@@ -1,3 +1,7 @@
+## 2026-11-29 — Batch #337
+- Bounded local companion/personality-settings loading to 512 KiB, with regular-file checks before and after opening and a capped read.
+- Added regression coverage for oversized and directory paths, plus a round-trip test proving the maximum supported set of 20 custom profiles and 16 KiB instruction fields fits within the persistence limit.
+
 ## 2026-11-29 — Batch #336
 - Corrected the new engine-settings rejection tests to inspect the Result error without imposing an unrelated Debug requirement on the production settings-store type.
 

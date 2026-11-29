@@ -1,10 +1,11 @@
 //! Device-local companion preferences and named character profiles.
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, io::Write, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::HashSet, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_PROFILES: usize = 20;
 const MAX_INSTRUCTIONS_BYTES: usize = 16_384;
+const MAX_SETTINGS_BYTES: u64 = 512 * 1024;
 const BUILT_INS: [&str; 6] = ["best-friend", "girlfriend", "boyfriend", "mentor", "professional", "custom"];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -77,6 +78,38 @@ impl CompanionSettings {
     }
 }
 
+fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not inspect companion settings: {error}")),
+    };
+    if !metadata.is_file() {
+        return Err("Companion settings path is not a regular file.".to_owned());
+    }
+    if metadata.len() > MAX_SETTINGS_BYTES {
+        return Err("Companion settings exceed the supported size.".to_owned());
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("Could not read companion settings: {error}"))?;
+    let opened_metadata = file.metadata()
+        .map_err(|error| format!("Could not inspect opened companion settings: {error}"))?;
+    if !opened_metadata.is_file() {
+        return Err("Companion settings path is not a regular file.".to_owned());
+    }
+    if opened_metadata.len() > MAX_SETTINGS_BYTES {
+        return Err("Companion settings exceed the supported size.".to_owned());
+    }
+    let mut contents = String::new();
+    file.take(MAX_SETTINGS_BYTES + 1)
+        .read_to_string(&mut contents)
+        .map_err(|error| format!("Companion settings could not be read: {error}"))?;
+    if contents.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err("Companion settings exceed the supported size.".to_owned());
+    }
+    Ok(Some(contents))
+}
+
 /// Stores only user-authored companion preferences; no chat messages or secrets.
 pub struct CompanionSettingsStore {
     path: PathBuf,
@@ -89,15 +122,14 @@ impl CompanionSettingsStore {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("Could not create companion settings directory: {error}"))?;
         }
-        let settings = match std::fs::read_to_string(path) {
-            Ok(contents) => {
+        let settings = match read_settings_file(path)? {
+            Some(contents) => {
                 let parsed: CompanionSettings = serde_json::from_str(&contents)
                     .map_err(|error| format!("Companion settings could not be read: {error}"))?;
                 parsed.validate()?;
                 parsed
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => CompanionSettings::default(),
-            Err(error) => return Err(format!("Could not read companion settings: {error}")),
+            None => CompanionSettings::default(),
         };
         Ok(Self { path: path.to_path_buf(), settings: Mutex::new(settings) })
     }
@@ -179,6 +211,41 @@ mod tests {
         settings.profiles.truncate(1);
         settings.custom_instructions = "x".repeat(MAX_INSTRUCTIONS_BYTES + 1);
         assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn maximum_valid_profile_configuration_fits_and_round_trips() {
+        let settings = CompanionSettings {
+            custom_instructions: "c".repeat(MAX_INSTRUCTIONS_BYTES),
+            profiles: (0..MAX_PROFILES).map(|index| CompanionProfile {
+                id: format!("profile-{index}"),
+                name: format!("Profile {index}"),
+                instructions: "i".repeat(MAX_INSTRUCTIONS_BYTES),
+            }).collect(),
+            ..CompanionSettings::default()
+        };
+        let encoded = serde_json::to_vec(&settings).unwrap();
+        assert!(encoded.len() as u64 <= MAX_SETTINGS_BYTES);
+
+        let path = test_path();
+        let store = CompanionSettingsStore::open(&path).unwrap();
+        store.save(settings.clone()).unwrap();
+        drop(store);
+        let reopened = CompanionSettingsStore::open(&path).unwrap();
+        assert_eq!(reopened.get().unwrap(), settings);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_oversized_and_non_file_settings_paths() {
+        let oversized = test_path();
+        std::fs::write(&oversized, vec![b'x'; MAX_SETTINGS_BYTES as usize + 1]).unwrap();
+        assert!(CompanionSettingsStore::open(&oversized).err().unwrap().contains("exceed the supported size"));
+        let _ = std::fs::remove_file(&oversized);
+        let directory = test_path();
+        std::fs::create_dir_all(&directory).unwrap();
+        assert!(CompanionSettingsStore::open(&directory).err().unwrap().contains("not a regular file"));
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
