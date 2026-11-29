@@ -1885,10 +1885,10 @@ impl ConversationStore {
         let mut statement = connection.prepare(
             "SELECT c.id, c.title, c.created_at, c.updated_at
              FROM conversations c
-             WHERE c.title LIKE ?1 COLLATE NOCASE LIKE ?1 ESCAPE '\\'
+             WHERE c.title COLLATE NOCASE LIKE ?1 ESCAPE '\\'
                 OR EXISTS (
                     SELECT 1 FROM conversation_messages m
-                    WHERE m.conversation_id = c.id AND m.content LIKE ?1 COLLATE NOCASE LIKE ?1 ESCAPE '\\'
+                    WHERE m.conversation_id = c.id AND m.content COLLATE NOCASE LIKE ?1 ESCAPE '\\'
                 )
              ORDER BY c.updated_at DESC, c.id DESC LIMIT ?2"
         ).map_err(|error| format!("Could not prepare conversation search: {error}"))?;
