@@ -1004,6 +1004,8 @@ button:disabled { cursor: not-allowed; }
 .ptt-live-indicator i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .ptt-live-indicator.active { color: #b42318; border-color: #e8a09a; background: #fff4f2; }
 .ptt-live-indicator.active i { background: #d92d20; box-shadow: 0 0 0 4px rgba(217,45,32,.12); animation: ptt-pulse 1.2s ease-in-out infinite; }
+.ptt-live-indicator.failed { color: var(--danger, #b42318); border-color: var(--danger, #b42318); background: color-mix(in srgb, var(--danger, #b42318) 8%, transparent); }
+.ptt-live-indicator.failed i { background: var(--danger, #b42318); }
 @keyframes ptt-pulse { 50% { box-shadow: 0 0 0 7px rgba(217,45,32,.04); } }
 .ptt-controls { display: grid; grid-template-columns: minmax(180px,1fr) minmax(180px,1fr); gap: 12px; margin-top: 16px; }
 .ptt-field { display: grid; gap: 6px; color: var(--soft); font-size: 11px; font-weight: 650; }

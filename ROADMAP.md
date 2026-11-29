@@ -3071,3 +3071,13 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [ ] Benchmark callback latency, dropped blocks, CPU and peak memory on 4/6/8/16/32 GB devices.
 
 **Scope:** This is the Push-to-Talk capture pipeline only. It does not activate Awareness or hands-free Voice Conversation, does not persist raw audio, and does not change the selected 15–120-second PTT duration. The queue is a bounded handoff to post-capture transcription, not a live Whisper streaming pipeline.
+
+
+### 2026-11-29 — Microphone failure feedback and recovery
+
+- [x] Preserve a clear native failure status when bounded queue saturation prevents complete capture.
+- [x] Distinguish queue overload, microphone stream errors, and background-worker failures.
+- [x] Keep incomplete or failed audio unavailable to transcription.
+- [x] Show actionable PTT guidance to stop, reconnect/reselect the microphone, shorten the recording, and retry.
+- [x] Clear a previous failure on cancellation or when a new capture starts.
+- [ ] Physically test microphone unplug/reconnect, permission revocation, device switching, and recovery on Windows 10/11, Linux, and macOS.

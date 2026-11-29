@@ -58,6 +58,7 @@ struct CaptureInner {
     push_to_talk_enabled: bool,
     active: Option<ActiveCapture>,
     completed: Option<CompletedCapture>,
+    last_error: Option<String>,
     next_id: u64,
 }
 
@@ -217,6 +218,7 @@ impl AudioCaptureManager {
         inner.next_id = inner.next_id.wrapping_add(1).max(1);
         let session_id = inner.next_id;
         inner.completed = None;
+        inner.last_error = None;
         inner.active = Some(ActiveCapture {
             id: session_id,
             _stream: stream,
@@ -265,6 +267,7 @@ impl AudioCaptureManager {
             if let Some(active) = inner.active.as_ref() { active.discard.store(true, Ordering::Release); }
             inner.active.take();
             inner.completed.take();
+            inner.last_error = None;
             return Ok(privacy_disabled_status());
         }
         Ok(idle_status())
@@ -284,6 +287,7 @@ impl AudioCaptureManager {
                     if let Some(active) = inner.active.as_ref() { active.discard.store(true, Ordering::Release); }
                     inner.active.take();
                     inner.completed.take();
+                    inner.last_error = None;
                 }
             }
             _ => return Err("Unknown voice mode. Choose Awareness, Voice Conversation, or Push-to-Talk.".to_owned()),
@@ -298,6 +302,7 @@ impl AudioCaptureManager {
         if let Some(active) = inner.active.as_ref() { active.discard.store(true, Ordering::Release); }
         inner.active.take();
         inner.completed.take();
+        inner.last_error = None;
         self.transcription_cancel.store(true, Ordering::Release);
         let privacy_enabled = inner.privacy_enabled;
         drop(inner);
@@ -326,7 +331,9 @@ impl AudioCaptureManager {
                 channels: Some(active.channels),
                 audio_ready: false,
                 message: Some(if active.overflowed.load(Ordering::Acquire) {
-                    "The capture limit was reached; stop to finalise the bounded audio.".to_owned()
+                    "The audio queue is overloaded. Stop this recording; incomplete audio will be discarded. Try again with a shorter recording or another microphone.".to_owned()
+                } else if active.callback_failed.load(Ordering::Acquire) {
+                    "The microphone reported a stream error. Stop this recording; reconnect or reselect the microphone before retrying.".to_owned()
                 } else {
                     "Microphone is active.".to_owned()
                 }),
@@ -341,6 +348,17 @@ impl AudioCaptureManager {
                 channels: Some(completed.audio.format.channels),
                 audio_ready: true,
                 message: Some("A short-lived in-memory capture is ready for the local speech pipeline.".to_owned()),
+            };
+        }
+        if let Some(message) = inner.last_error.as_ref() {
+            return AudioCaptureStatus {
+                status: "failed".to_owned(),
+                session_id: None,
+                sample_count: 0,
+                sample_rate_hz: None,
+                channels: None,
+                audio_ready: false,
+                message: Some(message.clone()),
             };
         }
         if inner.privacy_enabled { idle_status() } else { privacy_disabled_status() }
@@ -430,11 +448,22 @@ fn finish_if_active(inner: Weak<Mutex<CaptureInner>>, session_id: u64) {
     // Always join the consumer after the stream is stopped so queued blocks
     // are drained and the worker cannot outlive a normally completed session.
     let worker_result = active.worker.map(JoinHandle::join);
-    if active.callback_failed.load(Ordering::Acquire) || active.overflowed.load(Ordering::Acquire) {
+    if active.callback_failed.load(Ordering::Acquire) {
+        guard.last_error = Some("The microphone stream stopped unexpectedly. No audio was kept. Reconnect or reselect the microphone, then try again.".to_owned());
         return;
     }
-    if let Some(Ok(Ok(audio))) = worker_result {
-        guard.completed = Some(CompletedCapture { id: session_id, audio });
+    if active.overflowed.load(Ordering::Acquire) {
+        guard.last_error = Some("The microphone delivered audio faster than the capture queue could process it. This recording was discarded to avoid an incomplete transcript. Try a shorter recording or another microphone.".to_owned());
+        return;
+    }
+    match worker_result {
+        Some(Ok(Ok(audio))) => {
+            guard.last_error = None;
+            guard.completed = Some(CompletedCapture { id: session_id, audio });
+        }
+        Some(Ok(Err(message))) => guard.last_error = Some(format!("Audio capture could not be finalised: {message}")),
+        Some(Err(_)) => guard.last_error = Some("The background audio worker stopped unexpectedly. No audio was kept. Please retry the recording.".to_owned()),
+        None => guard.last_error = Some("The background audio worker was unavailable. No audio was kept.".to_owned()),
     }
 }
 
@@ -474,6 +503,32 @@ fn idle_status() -> AudioCaptureStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_status_exposes_a_clear_failure_after_queue_overflow() {
+        let manager = AudioCaptureManager::default();
+        manager.set_privacy_enabled(true).unwrap();
+        {
+            let mut inner = manager.inner.lock().unwrap();
+            inner.last_error = Some("Queue overflow test".to_owned());
+        }
+        let status = manager.status();
+        assert_eq!(status.status, "failed");
+        assert!(!status.audio_ready);
+        assert_eq!(status.message.as_deref(), Some("Queue overflow test"));
+    }
+
+    #[test]
+    fn cancelling_capture_clears_a_previous_failure_notice() {
+        let manager = AudioCaptureManager::default();
+        manager.set_privacy_enabled(true).unwrap();
+        {
+            let mut inner = manager.inner.lock().unwrap();
+            inner.last_error = Some("Previous queue failure".to_owned());
+        }
+        assert_eq!(manager.cancel().unwrap().status, "idle");
+        assert_eq!(manager.status().status, "idle");
+    }
 
     #[test]
     fn callback_queue_uses_preallocated_blocks_and_reports_full_queue_without_waiting() {
