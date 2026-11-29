@@ -45,7 +45,8 @@ pub fn list_input_devices() -> Result<AudioDeviceInventory, String> {
         }
 
         let name = device
-            .name()
+            .description()
+            .map(|description| description.name().to_owned())
             .unwrap_or_else(|_| "Unnamed input device".to_owned());
 
         let is_default = device_id
