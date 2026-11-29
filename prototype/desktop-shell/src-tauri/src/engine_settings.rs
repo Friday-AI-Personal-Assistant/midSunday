@@ -4,18 +4,28 @@ use std::{io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
 
 const MAX_SETTINGS_BYTES: u64 = 32 * 1024;
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+fn default_max_tokens() -> u32 { 512 }
+fn default_temperature() -> f32 { 0.7 }
+fn default_top_p() -> f32 { 0.9 }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineSettings {
     pub executable_path: String,
     pub model_path: String,
     pub context_tokens: u32,
     pub cpu_threads: Option<u16>,
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
+    #[serde(default = "default_temperature")]
+    pub temperature: f32,
+    #[serde(default = "default_top_p")]
+    pub top_p: f32,
 }
 
 impl Default for EngineSettings {
     fn default() -> Self {
-        Self { executable_path: String::new(), model_path: String::new(), context_tokens: 2048, cpu_threads: None }
+        Self { executable_path: String::new(), model_path: String::new(), context_tokens: 2048, cpu_threads: None, max_tokens: default_max_tokens(), temperature: default_temperature(), top_p: default_top_p() }
     }
 }
 
@@ -31,6 +41,15 @@ impl EngineSettings {
         }
         if self.cpu_threads.is_some_and(|threads| !(1..=256).contains(&threads)) {
             return Err("CPU threads must be between 1 and 256, or left on automatic.".to_owned());
+        }
+        if !(16..=4096).contains(&self.max_tokens) {
+            return Err("Maximum response length must be between 16 and 4,096 tokens.".to_owned());
+        }
+        if !self.temperature.is_finite() || !(0.0..=2.0).contains(&self.temperature) {
+            return Err("Temperature must be a finite number from 0 to 2.".to_owned());
+        }
+        if !self.top_p.is_finite() || self.top_p <= 0.0 || self.top_p > 1.0 {
+            return Err("Top-p must be a finite number greater than 0 and no greater than 1.".to_owned());
         }
         Ok(())
     }
@@ -129,6 +148,9 @@ mod tests {
         let settings = EngineSettings::default();
         assert_eq!(settings.context_tokens, 2048);
         assert_eq!(settings.cpu_threads, None);
+        assert_eq!(settings.max_tokens, 512);
+        assert_eq!(settings.temperature, 0.7);
+        assert_eq!(settings.top_p, 0.9);
         assert!(settings.validate().is_ok());
     }
 
@@ -143,6 +165,17 @@ mod tests {
         settings.cpu_threads = Some(257);
         assert!(settings.validate().is_err());
         settings.cpu_threads = None;
+        settings.max_tokens = 4095;
+        assert!(settings.validate().is_ok());
+        settings.max_tokens = 4097;
+        assert!(settings.validate().is_err());
+        settings.max_tokens = 512;
+        settings.temperature = f32::NAN;
+        assert!(settings.validate().is_err());
+        settings.temperature = 0.7;
+        settings.top_p = 0.0;
+        assert!(settings.validate().is_err());
+        settings.top_p = 0.9;
         settings.executable_path = "/tools/llama-server\ninvalid".to_owned();
         assert!(settings.validate().is_err());
     }
@@ -156,6 +189,9 @@ mod tests {
             model_path: "/models/example.gguf".to_owned(),
             context_tokens: 4096,
             cpu_threads: Some(6),
+            max_tokens: 768,
+            temperature: 0.65,
+            top_p: 0.92,
         };
         store.save(settings.clone()).unwrap();
         drop(store);
@@ -173,12 +209,18 @@ mod tests {
             model_path: "/models/old.gguf".to_owned(),
             context_tokens: 2048,
             cpu_threads: None,
+            max_tokens: 512,
+            temperature: 0.7,
+            top_p: 0.9,
         };
         let second = EngineSettings {
             executable_path: "/tools/new-server".to_owned(),
             model_path: "/models/new.gguf".to_owned(),
             context_tokens: 8192,
             cpu_threads: Some(8),
+            max_tokens: 1024,
+            temperature: 0.4,
+            top_p: 0.85,
         };
         store.save(first).unwrap();
         store.save(second.clone()).unwrap();

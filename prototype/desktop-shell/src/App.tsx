@@ -61,7 +61,7 @@ type HardwareSnapshot = {
   gpuMemoryHeadroom: GpuMemoryHeadroomAssessment;
   assessment: { suggestedMode: string; memoryTier: string; rationale: string; currentMemoryPressure: boolean; limitations: string };
 };
-type EngineSettings = { executablePath: string; modelPath: string; contextTokens: number; cpuThreads: number | null };
+type EngineSettings = { executablePath: string; modelPath: string; contextTokens: number; cpuThreads: number | null; maxTokens: number; temperature: number; topP: number };
 type LocalModel = { id: string; displayName: string; filePath: string; sizeBytes: number; sha256: string; source: string; license: string; addedAt: number };
 type ModelVerification = { valid: boolean; status: string; detail: string };
 type SetupFileCheck = { status: string; detail: string };
@@ -339,6 +339,10 @@ export default function App() {
   const [modelPath, setModelPath] = useState("");
   const [contextTokens, setContextTokens] = useState("2048");
   const [cpuThreads, setCpuThreads] = useState("");
+  const [maxTokens, setMaxTokens] = useState("512");
+  const [temperature, setTemperature] = useState("0.7");
+  const [topP, setTopP] = useState("0.9");
+  const [engineSettingsNotice, setEngineSettingsNotice] = useState("");
   const [localModels, setLocalModels] = useState<LocalModel[]>([]);
   const [modelDisplayName, setModelDisplayName] = useState("");
   const [modelSource, setModelSource] = useState("");
@@ -532,6 +536,9 @@ export default function App() {
         setModelPath(settings.modelPath);
         setContextTokens(String(settings.contextTokens));
         setCpuThreads(settings.cpuThreads === null ? "" : String(settings.cpuThreads));
+        setMaxTokens(String(settings.maxTokens));
+        setTemperature(String(settings.temperature));
+        setTopP(String(settings.topP));
       })
       .catch(() => { if (active) setRuntimeError("Could not load saved local engine settings."); });
     invoke<HardwareSnapshot>("get_hardware_snapshot", { modelPath: modelPath.trim() || null })
@@ -1213,9 +1220,9 @@ export default function App() {
         systemPrompt,
         prompt: text,
         history,
-        maxTokens: 512,
-        temperature: 0.7,
-        topP: 0.9,
+        maxTokens: Number(maxTokens),
+        temperature: Number(temperature),
+        topP: Number(topP),
         onDelta: channel,
       });
       setGenerationMemoryReport(memoryReport);
@@ -1737,6 +1744,37 @@ export default function App() {
     }
   }
 
+  async function saveEngineSettings() {
+    const parsedContext = Number(contextTokens);
+    const parsedThreads = cpuThreads.trim() === "" ? null : Number(cpuThreads);
+    const parsedMaxTokens = Number(maxTokens);
+    const parsedTemperature = Number(temperature);
+    const parsedTopP = Number(topP);
+    if (!Number.isInteger(parsedContext) || parsedContext < 512 || parsedContext > 32768
+      || (parsedThreads !== null && (!Number.isInteger(parsedThreads) || parsedThreads < 1 || parsedThreads > 256))
+      || !Number.isInteger(parsedMaxTokens) || parsedMaxTokens < 16 || parsedMaxTokens > 4096
+      || !Number.isFinite(parsedTemperature) || parsedTemperature < 0 || parsedTemperature > 2
+      || !Number.isFinite(parsedTopP) || parsedTopP <= 0 || parsedTopP > 1) {
+      setEngineSettingsNotice("Check the context, CPU thread, and response generation values before saving.");
+      return;
+    }
+    try {
+      const saved = await invoke<EngineSettings>("save_engine_settings", { value: {
+        executablePath: executablePath.trim(),
+        modelPath: modelPath.trim(),
+        contextTokens: parsedContext,
+        cpuThreads: parsedThreads,
+        maxTokens: parsedMaxTokens,
+        temperature: parsedTemperature,
+        topP: parsedTopP,
+      } });
+      setEngineSettingsNotice("Local AI and response settings saved on this device.");
+      setExecutablePath(saved.executablePath);
+    } catch (error) {
+      setEngineSettingsNotice("Could not save local AI settings: " + String(error));
+    }
+  }
+
   async function startLocalRuntime() {
     if (!executablePath.trim() || !modelPath.trim()) {
       setRuntimeError("Enter both the llama-server executable path and the GGUF model path.");
@@ -1744,12 +1782,21 @@ export default function App() {
     }
     const parsedContext = Number(contextTokens);
     const parsedThreads = cpuThreads.trim() === "" ? null : Number(cpuThreads);
+    const parsedMaxTokens = Number(maxTokens);
+    const parsedTemperature = Number(temperature);
+    const parsedTopP = Number(topP);
     if (!Number.isInteger(parsedContext) || parsedContext < 512 || parsedContext > 32768) {
       setRuntimeError("Context length must be a whole number from 512 to 32,768.");
       return;
     }
     if (parsedThreads !== null && (!Number.isInteger(parsedThreads) || parsedThreads < 1 || parsedThreads > 256)) {
       setRuntimeError("CPU threads must be a whole number from 1 to 256, or left blank for automatic.");
+      return;
+    }
+    if (!Number.isInteger(parsedMaxTokens) || parsedMaxTokens < 16 || parsedMaxTokens > 4096
+      || !Number.isFinite(parsedTemperature) || parsedTemperature < 0 || parsedTemperature > 2
+      || !Number.isFinite(parsedTopP) || parsedTopP <= 0 || parsedTopP > 1) {
+      setRuntimeError("Check response settings: maximum tokens 16–4,096, temperature 0–2, and top-p greater than 0 up to 1.");
       return;
     }
     setRuntimeBusy(true);
@@ -1762,6 +1809,9 @@ export default function App() {
         port: 9931,
         contextTokens: parsedContext,
         cpuThreads: parsedThreads,
+        maxTokens: parsedMaxTokens,
+        temperature: parsedTemperature,
+        topP: parsedTopP,
       });
       setRuntimeStatus(snapshot);
       setRuntimeProcessMemory(null);
@@ -2148,6 +2198,21 @@ export default function App() {
               <div className="path-field"><label htmlFor="model-path">GGUF model file</label><div className="path-input-row"><input id="model-path" value={modelPath} onChange={(event) => { setModelPath(event.target.value); invalidateLocalSetupCheck(); }} placeholder="Choose a .gguf model…" spellCheck={false} /><button type="button" className="browse-button" onClick={browseForModel}>Browse</button></div></div>
               <div className="path-field"><label htmlFor="context-tokens">Context length (tokens)</label><input id="context-tokens" type="number" min="512" max="32768" step="256" value={contextTokens} onChange={(event) => setContextTokens(event.target.value)} disabled={runtimeBusy || runtimeStatus.status === "ready"} /></div>
               <div className="path-field"><label htmlFor="cpu-threads">CPU threads (blank = automatic)</label><input id="cpu-threads" type="number" min="1" max="256" step="1" value={cpuThreads} onChange={(event) => setCpuThreads(event.target.value)} placeholder="Automatic" disabled={runtimeBusy || runtimeStatus.status === "ready"} /></div>
+              <div className="model-kv-estimate">
+                <strong>Response generation</strong>
+                <p className="settings-footnote">Choose how long and how creatively the local model responds. These settings are saved on this device and used for new replies.</p>
+                <div className="path-field"><label htmlFor="max-response-tokens">Maximum response length (16–4,096 tokens)</label><input id="max-response-tokens" type="number" min="16" max="4096" step="16" value={maxTokens} onChange={(event) => setMaxTokens(event.target.value)} /></div>
+                <div className="path-field"><label htmlFor="response-temperature">Temperature (0–2 · lower is more focused)</label><input id="response-temperature" type="number" min="0" max="2" step="0.05" value={temperature} onChange={(event) => setTemperature(event.target.value)} /></div>
+                <div className="path-field"><label htmlFor="response-top-p">Top-p (greater than 0 to 1)</label><input id="response-top-p" type="number" min="0.01" max="1" step="0.01" value={topP} onChange={(event) => setTopP(event.target.value)} /></div>
+                <div className="runtime-actions">
+                  <button className="secondary-action" type="button" onClick={() => { setMaxTokens("512"); setTemperature("0.7"); setTopP("0.9"); }}>Balanced defaults</button>
+                  <button className="secondary-action" type="button" onClick={() => { setMaxTokens("1024"); setTemperature("0.95"); setTopP("0.95"); }}>Creative preset</button>
+                  <button className="secondary-action" type="button" onClick={() => { setMaxTokens("512"); setTemperature("0.2"); setTopP("0.85"); }}>Focused preset</button>
+                </div>
+                <p className="settings-footnote">Presets are starting points, not quality guarantees. The selected model and its training still determine output quality.</p>
+                <div className="runtime-actions"><button className="primary-action" type="button" onClick={() => void saveEngineSettings()}>Save response settings</button></div>
+                {engineSettingsNotice && <p className="memory-notice" role="status">{engineSettingsNotice}</p>}
+              </div>
               <div className="runtime-actions"><button className="secondary-action" type="button" onClick={() => void checkLocalSetup()} disabled={localSetupBusy}>{localSetupBusy ? "Checking files…" : "Check setup files"}</button><button className="primary-action" onClick={startLocalRuntime} disabled={runtimeBusy || runtimeStatus.status === "ready"}>{runtimeBusy ? "Please wait…" : "Start local engine"}</button><button className="secondary-action" onClick={stopLocalRuntime} disabled={runtimeBusy || runtimeStatus.status === "notInstalled" || runtimeStatus.status === "stopped"}>Stop engine</button></div>
               {localSetupReadiness && <div className="setup-check-results" role="status"><strong>Local file check</strong><p><span>Server: {localSetupReadiness.executable.status.replace(/_/g, " ")}</span> · {localSetupReadiness.executable.detail}</p><p><span>Model: {localSetupReadiness.model.status.replace(/_/g, " ")}</span> · {localSetupReadiness.model.detail}</p><small>These checks inspect local file metadata and the GGUF header only. They do not launch the server, test model compatibility, or replace the SHA-256 integrity check performed before engine startup.</small></div>}
               {runtimeError && <p className="runtime-error" role="alert">{runtimeError}</p>}

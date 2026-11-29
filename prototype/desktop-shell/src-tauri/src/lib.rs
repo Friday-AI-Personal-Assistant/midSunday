@@ -787,12 +787,15 @@ async fn start_local_runtime(
     port: u16,
     context_tokens: u32,
     cpu_threads: Option<u16>,
+    max_tokens: u32,
+    temperature: f32,
+    top_p: f32,
 ) -> Result<RuntimeStatusSnapshot, String> {
     let verification = catalog.verify_path(&model_path)?;
     if !verification.valid {
         return Err(format!("Model verification failed ({}): {}", verification.status, verification.detail));
     }
-    settings.save(EngineSettings { executable_path: executable_path.clone(), model_path: model_path.clone(), context_tokens, cpu_threads })?;
+    settings.save(EngineSettings { executable_path: executable_path.clone(), model_path: model_path.clone(), context_tokens, cpu_threads, max_tokens, temperature, top_p })?;
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         manager.start(
