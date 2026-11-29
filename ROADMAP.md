@@ -377,6 +377,17 @@ Use semantic tokens (for example, primary, primary-strong, accent, surface, elev
 - [ ] Do not truncate a user's command at 15 seconds. Use streaming or bounded chunks for longer utterances, and let the user finish naturally; any exceptional safety ceiling must be clearly communicated and configurable.
 - [ ] Provide stop, cancel/discard, device selection, and clear capture status. Do not expose raw audio sample arrays to frontend JavaScript.
 
+### Persistent user preferences and feature permissions
+
+- [ ] Add a dedicated Voice & Awareness permissions/preferences area in Settings where users can independently enable or disable Awareness, Voice Conversation, and Push-to-Talk.
+- [ ] Users may permanently disable a mode until they explicitly re-enable it; disabled modes must not start through accidental button presses, shortcuts, startup routines, or background services.
+- [ ] Remember each user's chosen mode preferences across application restarts and updates. Do not repeatedly prompt users to choose a mode they have already selected.
+- [ ] A user's preferred mode (Push-to-Talk, Voice Conversation, Awareness, or none) remains their preference; do not force Push-to-Talk as the default or require Awareness for voice communication.
+- [ ] Keep mode controls visible on the home page for quick access, while Settings provides the durable permission and preference controls.
+- [ ] Provide a master microphone permission switch that immediately stops all midSunday microphone capture and prevents all voice modes from activating until re-enabled.
+- [ ] First-run setup must explain the modes in plain language and let users choose which, if any, to enable. All microphone modes are off until the user grants permission and opts in.
+- [ ] Respect operating-system microphone permissions in addition to in-app preferences. In-app enablement must never bypass OS-level denial.
+
 ### Shared voice foundations and quality gates
 - [ ] Implement and validate microphone permissions and device selection on Windows, Linux, and macOS.
 - [ ] Integrate local speech-to-text and local text-to-speech through replaceable adapters; no mandatory cloud fallback.
