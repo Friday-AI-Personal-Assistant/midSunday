@@ -68,6 +68,10 @@ type SpeechModel = { id: string; displayName: string; filePath: string; managedD
 type SpeechModelCatalogSnapshot = { storageDirectory: string; selectedModelId: string | null; models: SpeechModel[]; availableModels: SpeechModelDescriptor[] };
 type SpeechModelDownloadStatus = { status: string; modelId: string | null; downloadedBytes: number; totalBytes: number; percent: number; detail: string };
 type SpeechModelVerification = { valid: boolean; status: string; detail: string };
+type AudioCaptureStatus = { status: string; sessionId: number | null; sampleCount: number; sampleRateHz: number | null; channels: number | null; audioReady: boolean; message: string | null };
+type AudioInputDevice = { deviceId: string | null; name: string; isDefault: boolean };
+type AudioDeviceInventory = { status: string; devices: AudioInputDevice[]; audioCaptured: boolean };
+type SpeechTranscription = { text: string; languageHint: string | null; engine: string; sampleRateHz: number; inputDurationMs: number };
 type ModelVerification = { valid: boolean; status: string; detail: string };
 type ModelAuditReport = { total: number; verified: number; attention: number; results: { modelId: string; displayName: string; verification: ModelVerification }[] };
 type SetupFileCheck = { status: string; detail: string };
@@ -436,6 +440,15 @@ export default function App() {
   const [speechModelBusy, setSpeechModelBusy] = useState(false);
   const [speechModelNotice, setSpeechModelNotice] = useState("");
   const [speechModelVerifications, setSpeechModelVerifications] = useState<Record<string, SpeechModelVerification>>({});
+  const [audioCaptureStatus, setAudioCaptureStatus] = useState<AudioCaptureStatus | null>(null);
+  const [audioDevices, setAudioDevices] = useState<AudioInputDevice[]>([]);
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string>("");
+  const [speechLanguage, setSpeechLanguage] = useState<"auto" | "en" | "ur">("auto");
+  const [speechTranscript, setSpeechTranscript] = useState<SpeechTranscription | null>(null);
+  const [speechTranscriptDraft, setSpeechTranscriptDraft] = useState("");
+  const [speechCaptureBusy, setSpeechCaptureBusy] = useState(false);
+  const [speechTranscriptionBusy, setSpeechTranscriptionBusy] = useState(false);
+  const [speechCaptureNotice, setSpeechCaptureNotice] = useState("");
   const [verifyingModelId, setVerifyingModelId] = useState<string | null>(null);
   const [modelMetadata, setModelMetadata] = useState<Record<string, GgufMetadata>>({});
   const [inspectingModelId, setInspectingModelId] = useState<string | null>(null);
@@ -1899,6 +1912,97 @@ export default function App() {
     finally { setSpeechModelBusy(false); }
   }
 
+  async function refreshAudioDevices() {
+    try {
+      const inventory = await invoke<AudioDeviceInventory>("list_audio_input_devices");
+      setAudioDevices(inventory.devices);
+      if (selectedAudioDeviceId && !inventory.devices.some((device) => device.deviceId === selectedAudioDeviceId)) setSelectedAudioDeviceId("");
+      setSpeechCaptureNotice(inventory.devices.length
+        ? `Found ${inventory.devices.length} microphone input device(s). Device discovery does not activate the microphone.`
+        : "No microphone input devices were found. Check the operating-system audio settings.");
+    } catch (error) { setSpeechCaptureNotice("Could not list microphone devices: " + String(error)); }
+  }
+
+  async function startSpeechCapture() {
+    if (speechCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled) {
+      setSpeechCaptureNotice("Enable the master microphone gate and Push-to-Talk in Settings before starting.");
+      return;
+    }
+    setSpeechCaptureBusy(true);
+    setSpeechTranscript(null);
+    setSpeechTranscriptDraft("");
+    setSpeechCaptureNotice("Requesting microphone access from the operating system…");
+    try {
+      const status = await invoke<AudioCaptureStatus>("start_audio_capture", { deviceId: selectedAudioDeviceId || null, maxDurationSeconds: 15 });
+      setAudioCaptureStatus(status);
+      setSpeechCaptureNotice(status.message ?? "Microphone is active. Speak now.");
+    } catch (error) {
+      setSpeechCaptureNotice("Could not start microphone capture: " + String(error));
+      try { setAudioCaptureStatus(await invoke<AudioCaptureStatus>("get_audio_capture_status")); } catch { /* Keep the capture error visible. */ }
+    } finally { setSpeechCaptureBusy(false); }
+  }
+
+  async function stopSpeechCapture() {
+    setSpeechCaptureBusy(true);
+    try {
+      const status = await invoke<AudioCaptureStatus>("stop_audio_capture");
+      setAudioCaptureStatus(status);
+      setSpeechCaptureNotice(status.audioReady ? "Capture stopped. Your audio is held briefly in memory and is ready for local transcription." : status.message ?? "Capture stopped. No completed audio is available.");
+    } catch (error) { setSpeechCaptureNotice("Could not stop microphone capture: " + String(error)); }
+    finally { setSpeechCaptureBusy(false); }
+  }
+
+  async function cancelSpeechCapture() {
+    setSpeechCaptureBusy(true);
+    try {
+      setAudioCaptureStatus(await invoke<AudioCaptureStatus>("cancel_audio_capture"));
+      setSpeechCaptureNotice("Capture cancelled. The temporary audio buffer was discarded.");
+    } catch (error) { setSpeechCaptureNotice("Could not cancel microphone capture: " + String(error)); }
+    finally { setSpeechCaptureBusy(false); }
+  }
+
+  async function transcribeSpeechCapture() {
+    if (speechTranscriptionBusy || !audioCaptureStatus?.audioReady) return;
+    if (!speechModelCatalog?.selectedModelId) {
+      setSpeechCaptureNotice("Select an installed Whisper model in Settings → Speech Model Manager first.");
+      return;
+    }
+    setSpeechTranscriptionBusy(true);
+    setSpeechCaptureNotice("Transcribing on this device. No audio is sent to a remote service.");
+    try {
+      const result = await invoke<SpeechTranscription>("transcribe_completed_audio", { languageHint: speechLanguage === "auto" ? null : speechLanguage });
+      setSpeechTranscript(result);
+      setSpeechTranscriptDraft(result.text.trim());
+      setAudioCaptureStatus(await invoke<AudioCaptureStatus>("get_audio_capture_status"));
+      setSpeechCaptureNotice(result.text.trim() ? "Local transcription complete. Review and edit the words before adding them to your message." : "Transcription completed, but no speech was recognised. Try a clearer recording.");
+    } catch (error) {
+      setSpeechCaptureNotice("Local transcription failed: " + String(error) + ". Check that the selected model is valid and installed.");
+      try { setAudioCaptureStatus(await invoke<AudioCaptureStatus>("get_audio_capture_status")); } catch { /* Keep the transcription error visible. */ }
+    } finally { setSpeechTranscriptionBusy(false); }
+  }
+
+  useEffect(() => {
+    let active = true;
+    invoke<AudioCaptureStatus>("get_audio_capture_status")
+      .then((status) => { if (active) setAudioCaptureStatus(status); })
+      .catch(() => { if (active) setSpeechCaptureNotice("Microphone status is unavailable until the native audio service responds."); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (audioCaptureStatus?.status !== "listening") return;
+    let active = true;
+    const refresh = () => {
+      invoke<AudioCaptureStatus>("get_audio_capture_status").then((status) => {
+        if (!active) return;
+        setAudioCaptureStatus(status);
+        if (status.status === "completed" && status.audioReady) setSpeechCaptureNotice("The 15-second capture limit was reached. Your audio is ready for local transcription.");
+      }).catch((error) => { if (active) setSpeechCaptureNotice("Could not refresh microphone status: " + String(error)); });
+    };
+    const timer = window.setInterval(refresh, 350);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [audioCaptureStatus?.status]);
+
   async function verifyLocalModel(model: LocalModel) {
     setVerifyingModelId(model.id);
     setRuntimeError("");
@@ -2492,7 +2596,7 @@ export default function App() {
                         <span className="voice-mode-icon">⌁</span><strong>Push-to-Talk</strong><small>Speak only when you deliberately start</small><span className="voice-mode-state">{voicePreferences.pushToTalkEnabled ? "Preferred" : "Off"}</span>
                       </button>
                     </div>
-                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Native Push-to-Talk capture and local Whisper transcription foundations are in place; the complete speaking interface is still being connected." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
+                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Push-to-Talk capture and local Whisper transcription are available below the conversation. Awareness and hands-free Voice Conversation are still separate future milestones." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
                     <button type="button" className="voice-settings-shortcut" onClick={() => setSection("settings")}>Manage voice and privacy settings <span aria-hidden="true">→</span></button>
                   </section>
                   {runtimeStatus.status !== "ready" && <section className="setup-guide" aria-labelledby="setup-guide-title">
@@ -2523,6 +2627,24 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <section className="ptt-workspace" aria-labelledby="ptt-title">
+              <div className="ptt-workspace-heading"><div><span className="eyebrow">LOCAL VOICE INPUT</span><h3 id="ptt-title">Speak to midSunday</h3><p>Short, deliberate microphone sessions. Audio stays in memory and is processed by the local Whisper engine.</p></div><span className={audioCaptureStatus?.status === "listening" ? "ptt-live-indicator active" : "ptt-live-indicator"}><i />{audioCaptureStatus?.status === "listening" ? "Microphone active" : "Mic idle"}</span></div>
+              <div className="ptt-controls">
+                <label className="ptt-field"><span>Microphone</span><select value={selectedAudioDeviceId} onChange={(event) => setSelectedAudioDeviceId(event.target.value)} disabled={audioCaptureStatus?.status === "listening" || speechCaptureBusy}><option value="">System default microphone</option>{audioDevices.map((device, index) => <option key={device.deviceId ?? `${device.name}-${index}`} value={device.deviceId ?? ""} disabled={!device.deviceId}>{device.name}{device.isDefault ? " (default)" : ""}</option>)}</select></label>
+                <label className="ptt-field"><span>Recognition language</span><select value={speechLanguage} onChange={(event) => setSpeechLanguage(event.target.value as "auto" | "en" | "ur")}><option value="auto">Automatic detection</option><option value="en">English</option><option value="ur">Urdu</option></select></label>
+                <div className="ptt-action-row">
+                  {audioCaptureStatus?.status === "listening" ? <><button type="button" className="ptt-stop-button" onClick={() => void stopSpeechCapture()} disabled={speechCaptureBusy}>Stop microphone</button><button type="button" className="secondary-action" onClick={() => void cancelSpeechCapture()} disabled={speechCaptureBusy}>Cancel</button></> : <button type="button" className="primary-action" onClick={() => void startSpeechCapture()} disabled={speechCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled}>{speechCaptureBusy ? "Starting…" : "Start speaking"}</button>}
+                  <button type="button" className="secondary-action" onClick={() => void refreshAudioDevices()} disabled={speechCaptureBusy || audioCaptureStatus?.status === "listening"}>Refresh microphones</button>
+                  {audioCaptureStatus?.audioReady && <button type="button" className="primary-action" onClick={() => void transcribeSpeechCapture()} disabled={speechTranscriptionBusy || !speechModelCatalog?.selectedModelId}>{speechTranscriptionBusy ? "Transcribing locally…" : "Transcribe locally"}</button>}
+                </div>
+              </div>
+              <p className="ptt-helper" role="status">{speechCaptureNotice || (!voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled ? "Enable the master microphone gate and Push-to-Talk in Settings first. No microphone is opened until you press Start speaking." : !speechModelCatalog?.selectedModelId ? "Choose and install a Whisper model in Settings → Speech Model Manager before transcribing." : "Ready. This prototype currently limits each recording to 15 seconds; longer safe sessions will use chunked capture.")}</p>
+              {!speechModelCatalog?.selectedModelId && <button type="button" className="voice-settings-shortcut" onClick={() => { setSection("settings"); window.setTimeout(() => document.getElementById("speech-model-manager-settings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100); }}>Open Speech Model Manager →</button>}
+              {audioCaptureStatus?.status === "listening" && <p className="ptt-recording-meta">Recording in progress · {audioCaptureStatus.sampleRateHz ?? "—"} Hz · {audioCaptureStatus.channels ?? "—"} channel(s) · stops automatically at 15 seconds</p>}
+              {audioCaptureStatus?.audioReady && <p className="ptt-recording-meta">Capture ready · {audioCaptureStatus.sampleCount.toLocaleString()} samples held temporarily in memory</p>}
+              {speechTranscript && <div className="ptt-transcript"><div className="ptt-transcript-heading"><strong>Review your transcript</strong><span>{speechTranscript.engine} · {(speechTranscript.inputDurationMs / 1000).toFixed(1)}s</span></div><textarea aria-label="Edit speech transcript before using it" value={speechTranscriptDraft} onChange={(event) => setSpeechTranscriptDraft(event.target.value)} rows={4} maxLength={65536} placeholder="Your recognised words will appear here…" /><div className="ptt-transcript-actions"><button type="button" className="primary-action" onClick={() => { setDraft((current) => current.trim() ? `${current.trim()}\n${speechTranscriptDraft.trim()}` : speechTranscriptDraft.trim()); setSpeechCaptureNotice("Edited transcript added to your message draft. Review it before sending."); }}>Use in message draft</button><button type="button" className="secondary-action" onClick={() => { setSpeechTranscript(null); setSpeechTranscriptDraft(""); }}>Clear transcript</button></div></div>}
+            </section>
 
             <div className="composer-wrap">
               <form className="composer" onSubmit={sendMessage}>
@@ -2566,7 +2688,7 @@ export default function App() {
                 <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}><i /></button></div>
                 <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}><i /></button></div>
               </div>
-              <div className="voice-engine-notice" role="status"><strong>Voice engines are not connected yet.</strong><p>These settings save your choices locally, but do not capture audio. Operating-system microphone permission will be requested only when a working voice feature is deliberately started. No mode can bypass the master privacy gate.</p></div>
+              <div className="voice-engine-notice" role="status"><strong>Push-to-Talk is connected; other voice modes are not yet active.</strong><p>The chat workspace now provides deliberate microphone capture, local Whisper transcription, and an editable transcript. Awareness and hands-free Voice Conversation remain preferences only. The operating system may request microphone permission when you press Start speaking; no mode can bypass the master privacy gate.</p></div>
               <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>
             </section>
             <section className="settings-section appearance-section">

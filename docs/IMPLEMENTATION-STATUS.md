@@ -1,9 +1,9 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-29 (Speech Model Manager implementation batch)  
+**Audit date:** 2026-11-29 (Push-to-Talk transcription UI batch)  
 **Audited branch:** `main`  
-**Audited commit:** Speech Model Manager batch on `main` — pending cross-platform Run #398  
-**Latest verified cross-platform workflow:** Run #397 — Windows, Linux, and macOS passed; Speech Model Manager batch awaits Run #398  
+**Audited commit:** User-facing Push-to-Talk transcription batch on `main` — pending cross-platform CI validation  
+**Latest verified cross-platform workflow:** Run #398 — Windows, Linux, and macOS passed; current Push-to-Talk UI batch awaits CI validation  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -141,3 +141,12 @@ Runs #392, #393, #394 and #395 all passed Windows and Linux but failed in the ma
 A dedicated speech-model manager is now implemented separately from the GGUF LLM library. It offers pinned multilingual Whisper Tiny, Base and Small artifacts from `ggerganov/whisper.cpp` revision `fb5ed9369c26eaf08392504d8446da431e0fffb9`, with SHA-256 verification before atomic installation. Downloads require per-model confirmation, expose progress and cancellation, and can be manually retried after failure. The manager supports local `.bin`/`.ggml` import (copied into the managed folder and fingerprinted), a user-selected storage directory, inventory, saved default-model selection, file verification, and confirmed deletion of managed files. No model is downloaded at startup and installing a model does not change microphone permissions. The native transcription command now resolves its model path from the selected installed model rather than accepting an arbitrary frontend path.
 
 The current UI gives advisory starting guidance based on detected total RAM, not measured performance. Free-space preflight, resume, CPU/RAM/latency benchmarks, physical Urdu quality testing, and the complete user-facing Push-to-Talk → transcription → editable transcript flow remain open. Imported models are fingerprinted but their Whisper compatibility is not guaranteed until the engine loads them. Run #398 must pass Windows, Linux and macOS before this batch is considered CI-validated.
+
+
+## User-facing Push-to-Talk and editable transcript implementation
+
+The chat workspace now exposes a deliberate Push-to-Talk control connected to the existing native capture manager. Users can enumerate input devices without opening a stream, choose a device or system default, and start capture only when both the master microphone privacy gate and Push-to-Talk preference are enabled. The interface shows a visible active-microphone state, polls native status while listening, supports stop and cancel, and reports automatic completion at the current 15-second ceiling.
+
+Completed audio is passed directly from the native capture manager to the local Whisper adapter. The user can choose automatic language detection, English, or Urdu; the app uses the installed model selected in Settings → Speech Model Manager. No audio samples are sent to the frontend, persisted, or uploaded. Recognised text is shown in an editable transcript field and is only copied into the message draft after the user presses “Use in message draft”; it is never sent automatically.
+
+Important limits: this is the first connected PTT workflow, not final voice readiness. The 15-second ceiling is still temporary. Awareness and hands-free Voice Conversation remain saved preferences only. Physical OS permission behaviour, real microphones, unplugged-device handling, cancellation races, and Urdu/English quality remain unverified by hosted CI.

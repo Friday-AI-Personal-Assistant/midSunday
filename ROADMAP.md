@@ -3012,3 +3012,18 @@ This is the first native STT engine connection, not a complete user-facing voice
 **User-experience rules:** Downloads are optional and require user approval. Model files remain local. No cloud speech fallback. No surprise downloads or mandatory account. Users can continue using an already-installed model without internet access.
 
 **Status:** Implemented foundation — Settings UI, pinned multilingual Tiny/Base/Small catalogue, explicit downloads, progress/cancellation/manual retry, SHA-256 verification, atomic install, local import, selectable storage folder, inventory, default-model selection, verification, and confirmed deletion are implemented in the current batch. Run #398 is the cross-platform validation gate. Free-space preflight, resume, physical compatibility/quality benchmarks, and end-to-end PTT transcript UI remain open. The separate GGUF library still manages local chat LLM files only. Do not claim Awareness or hands-free Voice Conversation is functional until separately implemented and tested.
+
+
+## Voice milestone — user-facing Push-to-Talk and editable local transcription
+
+- [x] Add a chat-workspace Push-to-Talk panel with an explicit Start action and visible microphone-active indicator.
+- [x] Let users choose an enumerated microphone or the system default; device discovery does not open a stream.
+- [x] Provide automatic language detection plus explicit English and Urdu Whisper hints.
+- [x] Stop or cancel capture deliberately; show the native 15-second prototype ceiling and detect automatic completion.
+- [x] Run Whisper locally against the user-selected Speech Model Manager model; do not upload audio or use cloud fallback.
+- [x] Keep the transcript editable before it is added to the message draft; never auto-send recognised text.
+- [ ] Replace the temporary 15-second ceiling with bounded streaming/chunked capture and safe memory/back-pressure controls.
+- [ ] Validate OS microphone prompts, device switching, cancellation races, unplugged devices, and privacy-off during capture on physical Windows, Linux, and macOS machines.
+- [ ] Run native-speaker English and Pakistani Urdu/Urdu-English quality tests and record model-specific accuracy, CPU, RAM, cold-start and latency results.
+- [ ] Add transcript correction/formatting support for Roman Urdu only after evaluating a reliable local conversion path; Whisper Urdu output is not guaranteed to be Roman Urdu.
+- [ ] Implement actual Awareness and hands-free Voice Conversation lifecycles separately; their saved permissions are not active capture implementations.

@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** Requirements confirmed; native input-device discovery, bounded capture, backend-enforced privacy gates, CPU-first Whisper STT adapter, and the separate Speech Model Manager foundation are implemented. User-facing PTT transcription and physical-device permission/language-quality validation remain pending.
+**Status:** A user-facing Push-to-Talk → local Whisper → editable transcript workflow is connected. Physical-device permission/language-quality validation, longer safe capture, Awareness, and hands-free Voice Conversation remain pending.
 
 ## Language priorities
 1. English.
@@ -156,3 +156,12 @@ The adapter is not yet exposed through a finished user-facing microphone workflo
 A separate Settings → Speech Model Manager now manages Whisper speech assets; it does not reuse the GGUF LLM library. The first catalogue offers multilingual Tiny, Base and Small files from `ggerganov/whisper.cpp`, pinned to revision `fb5ed9369c26eaf08392504d8446da431e0fffb9`. The upstream repository identifies these converted Whisper files as MIT licensed and publishes per-file SHA-256 values. The manager asks for explicit confirmation before any download, displays progress, supports cancellation and manual retry, verifies exact size and SHA-256 before atomic installation, and discards incomplete or mismatched files. It can also copy a user-supplied `.bin`/`.ggml` file into the chosen local storage folder, fingerprint it, list installed models, set a default model, verify, and delete managed files after confirmation. Imported files are not guaranteed compatible until Whisper attempts to load them.
 
 The selected model path is now resolved by the native transcription command from the local catalogue. The model manager itself never activates the microphone, enables a voice mode, or sends audio/transcripts to a remote service. No model downloads on startup. Hardware guidance is currently a conservative advisory based on detected total RAM only; it is not a measured performance guarantee. Free-space preflight, resume, actual download fault-injection tests, real hardware/Urdu benchmarks, and the complete user-facing Push-to-Talk transcription interface remain future work.
+
+
+## 2026-11-29 — User-facing Push-to-Talk transcription workflow
+
+The chat workspace now connects the native capture and Whisper components. A user must explicitly press **Start speaking**; the UI then shows a live microphone indicator and offers a selected input device or system default. Device enumeration is separate and does not open the microphone. The native manager still enforces both the master privacy gate and the Push-to-Talk permission.
+
+Users can stop or cancel capture, see when the current 15-second limit is reached, and choose automatic language detection, English, or Urdu. Completed audio is consumed by the local Whisper adapter using the installed model selected in Speech Model Manager. Audio remains in process memory and is not exposed to frontend JavaScript, saved, or uploaded. The returned transcript is editable. It is copied into the chat message draft only after the user explicitly chooses **Use in message draft**; it is never auto-sent.
+
+This is a connected prototype workflow, not a claim of production-ready speech quality. The 15-second cap is temporary and must be replaced by bounded streaming/chunked capture. Urdu-script recognition, Roman Urdu handling, code-switching, device switching, physical OS permission prompts, cancellation races, and real hardware performance require testing. Awareness and hands-free Voice Conversation still have no active capture/session implementation.
