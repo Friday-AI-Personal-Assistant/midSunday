@@ -97,11 +97,18 @@ jobs:
       - name: Set macOS deployment target for Whisper native build
         if: runner.os == 'macOS'
         run: |
-          # whisper.cpp/ggml uses std::filesystem, which requires macOS 10.15+.
-          # The Rust cc crate otherwise injects its older 10.13 default into CMake.
+          # ggml uses std::filesystem, whose Apple SDK availability starts at macOS 10.15.
+          # A CMake toolchain file sets the deployment target before project() initializes
+          # compiler flags, overriding the 10.13 default injected by the Rust cc crate.
+          toolchain_file="$RUNNER_TEMP/midsunday-macos-toolchain.cmake"
+          cat > "$toolchain_file" <<'EOF'
+          set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "midSunday minimum macOS version" FORCE)
+          message(STATUS "midSunday native deployment target: ${CMAKE_OSX_DEPLOYMENT_TARGET}")
+          EOF
           echo "MACOSX_DEPLOYMENT_TARGET=10.15" >> "$GITHUB_ENV"
-          echo "CFLAGS_aarch64_apple_darwin=-mmacosx-version-min=10.15" >> "$GITHUB_ENV"
-          echo "CXXFLAGS_aarch64_apple_darwin=-mmacosx-version-min=10.15" >> "$GITHUB_ENV"
+          echo "CMAKE_TOOLCHAIN_FILE=$toolchain_file" >> "$GITHUB_ENV"
+          echo "Using CMake toolchain file: $toolchain_file"
+          cat "$toolchain_file"
 
       - name: Show toolchain versions
         shell: bash
