@@ -1,3 +1,7 @@
+## 2026-11-29 — Batch #341
+- Made conversation activity timestamps monotonic when appending messages or renaming a conversation: an operating-system clock adjustment can no longer move an existing conversation's updated timestamp backwards.
+- Added a regression test that simulates a future stored timestamp, then appends and renames while verifying the timestamp remains unchanged.
+
 ## 2026-11-29 — Batch #340
 - Bounded explicit local-runtime recovery retry delays to 30 seconds in addition to the existing maximum of three attempts, preventing an accidental or misconfigured recovery policy from pausing startup for an arbitrarily long period.
 - Added boundary tests for the maximum accepted delay and a rejected 31-second delay; the default recovery policy remains unchanged.

@@ -1916,7 +1916,7 @@ impl ConversationStore {
             params![conversation_id, role, content, now],
         ).map_err(|error| format!("Could not save message: {error}"))?;
         transaction.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+            "UPDATE conversations SET updated_at = MAX(updated_at, ?1) WHERE id = ?2",
             params![now, conversation_id],
         ).map_err(|error| error.to_string())?;
         transaction.commit().map_err(|error| format!("Could not commit conversation message: {error}"))
@@ -1927,7 +1927,7 @@ impl ConversationStore {
         let title = clean_title(title)?;
         let connection = self.lock()?;
         let changed = connection.execute(
-            "UPDATE conversations SET title = ?1, updated_at = ?2 WHERE id = ?3",
+            "UPDATE conversations SET title = ?1, updated_at = MAX(updated_at, ?2) WHERE id = ?3",
             params![title, unix_time(), conversation_id],
         ).map_err(|error| error.to_string())?;
         if changed == 0 { return Err("Conversation was not found.".to_owned()); }
@@ -3018,6 +3018,25 @@ mod tests {
         assert!(store.append(conversation.id, "system", "not allowed").is_err());
         assert!(store.append(conversation.id, "user", "  ").is_err());
         assert!(store.append(conversation.id, "user", &"x".repeat(32_769)).is_err());
+    }
+
+    #[test]
+    fn conversation_updated_timestamp_never_moves_backwards() {
+        let store = store();
+        let conversation = store.create("Clock rollback").unwrap();
+        let future_timestamp = 9_999_999_999_i64;
+        store.lock().unwrap().execute(
+            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
+            params![future_timestamp, conversation.id],
+        ).unwrap();
+
+        store.append(conversation.id, "user", "A new message").unwrap();
+        assert_eq!(store.list().unwrap()[0].updated_at, future_timestamp);
+
+        store.rename(conversation.id, "Renamed after clock rollback").unwrap();
+        let updated = store.list().unwrap().remove(0);
+        assert_eq!(updated.title, "Renamed after clock rollback");
+        assert_eq!(updated.updated_at, future_timestamp);
     }
 
     #[test]
