@@ -118,13 +118,13 @@ impl AudioCaptureManager {
         let error_buffer = Arc::clone(&callback_failed);
 
         let stream = match sample_format {
-            cpal::SampleFormat::F32 => device.build_input_stream::<f32>(
+            cpal::SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
                 config,
                 move |data, _| append_f32(&stream_buffer, &stream_failed, &stream_overflowed, data),
                 move |_error| error_buffer.store(true, Ordering::Release),
                 None,
             ),
-            cpal::SampleFormat::I16 => device.build_input_stream::<i16>(
+            cpal::SampleFormat::I16 => device.build_input_stream::<i16, _, _>(
                 config,
                 move |data, _| {
                     let converted: Vec<f32> = data.iter().map(|sample| *sample as f32 / 32_768.0).collect();
@@ -133,7 +133,7 @@ impl AudioCaptureManager {
                 move |_error| error_buffer.store(true, Ordering::Release),
                 None,
             ),
-            cpal::SampleFormat::U16 => device.build_input_stream::<u16>(
+            cpal::SampleFormat::U16 => device.build_input_stream::<u16, _, _>(
                 config,
                 move |data, _| {
                     let converted: Vec<f32> = data.iter().map(|sample| (*sample as f32 - 32_768.0) / 32_768.0).collect();
@@ -308,7 +308,7 @@ fn discard_expired(inner: Weak<Mutex<CaptureInner>>, session_id: u64) {
         if guard.completed.as_ref().map(|completed| completed.id) == Some(session_id) {
             guard.completed.take();
         }
-    }
+    };
 }
 
 fn idle_status() -> AudioCaptureStatus {
