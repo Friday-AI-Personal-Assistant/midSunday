@@ -2985,3 +2985,27 @@ This milestone hardens the native privacy boundary. It does not implement speech
 - [ ] Add a user-facing model picker, model download with explicit consent, and end-to-end PTT UI only after model and privacy UX validation.
 
 This is the first native STT engine connection, not a complete user-facing voice feature. No model is bundled, no audio/transcript is persisted, and Awareness / hands-free Voice Conversation remain unimplemented.
+
+
+
+### Planned voice milestone — Local Model Manager (added 2026-11-29)
+
+**Goal:** Remove the manual model-file setup burden from ordinary users while keeping downloads optional, transparent, and under the user's control.
+
+- [ ] Add a dedicated **Settings → Models / Model Manager** screen for speech-recognition models, with clear model names, languages, approximate download sizes, quality/resource trade-offs, licence information, and source attribution.
+- [ ] Offer supported Whisper model choices (for example Tiny, Base, and Small) only after validating the exact model files, upstream source, redistribution terms, and checksums. Do not assume every similarly named model file has identical licensing or quality.
+- [ ] Let users download a selected model only after an explicit confirmation that states the download size, destination, and that the model will be stored locally.
+- [ ] Never silently download model weights, start a download on first launch, or require a model download just to install or open midSunday. A voice feature that needs a model should explain what is missing and offer the Model Manager.
+- [ ] Provide download progress, cancellation, retry/resume where safely supported, clear failure messages, and adequate free-disk-space checks.
+- [ ] Verify downloaded files against trusted published checksums or equivalent integrity metadata before making them available. Download to a temporary file and install atomically; never leave a partial file marked as usable.
+- [ ] Allow users to import an existing compatible local model file, choose the model storage location, view installed models, and remove models with confirmation.
+- [ ] Detect available hardware using the Hardware Intelligence system and recommend a suitable model for the device's RAM/CPU profile. Recommendations must be advisory: users can choose another compatible model, and must not be excluded from features solely by an unverified 4 GB assumption.
+- [ ] Clearly distinguish model download from speech processing: once a compatible model is installed, transcription must run locally and offline without sending audio or transcripts to a cloud service.
+- [ ] Keep model management independent from microphone permissions. Installing a model must never enable Awareness, Voice Conversation, Push-to-Talk, or microphone access.
+- [ ] Keep the Whisper adapter's explicit local-file requirement as the safe backend contract; the Model Manager should resolve a verified installed model to that local path rather than introducing hidden network access into transcription.
+- [ ] Test corrupt/partial downloads, checksum mismatch, interrupted downloads, insufficient disk space, cancellation, model removal while in use, offline startup, and model upgrades on Windows, Linux, and macOS.
+- [ ] Benchmark actual cold-load time, transcription latency, peak RAM, CPU use, and Urdu/English quality for each supported model on representative 4/6/8/16/32 GB hardware before publishing recommendations.
+
+**User-experience rules:** Downloads are optional and require user approval. Model files remain local. No cloud speech fallback. No surprise downloads or mandatory account. Users can continue using an already-installed model without internet access.
+
+**Status:** Planned only — no Model Manager screen, model catalogue, downloader, automatic hardware-based recommendation, or model installation workflow has been implemented yet. Milestone #392 currently requires a user-supplied local Whisper model file.
