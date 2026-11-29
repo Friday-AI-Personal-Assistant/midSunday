@@ -591,3 +591,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 ## 2026-11-29 — Batch #344
 - Expanded adaptive hardware-assessment regression coverage at the 6/12/24/48 GiB RAM tier boundaries.
 - Verified incomplete CPU inventory remains undetermined, the pressure threshold is strict, and over-reported available RAM is safely clamped.
+
+
+## 2026-11-29 — Batch #345
+- Added recovery integration tests proving invalid retry policies and zero timing values are rejected before the existing server process is stopped or a replacement process is started.
+- Confirmed the failed session remains failed and its process stop count remains unchanged on both rejected paths.

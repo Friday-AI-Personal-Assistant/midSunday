@@ -723,5 +723,44 @@ mod recovery_integration_tests {
         assert!(matches!(result, Err(RuntimeSessionError::InvalidState)));
         assert_eq!(session.status(), RuntimeStatus::Ready);
     }
+
+    #[test]
+    fn recovery_rejects_invalid_policy_before_stopping_the_existing_process() {
+        let (port, server) = ready_server();
+        let (mut session, stop_count) = failed_session(port);
+        let error = session.recover_with(
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+            RecoveryPolicy { max_attempts: 0, retry_delay: Duration::ZERO },
+            |_, _, _| unreachable!("invalid policy must be rejected before a new process starts"),
+            Path::new("unused-server"),
+            Path::new("unused-model.gguf"),
+        );
+        assert!(matches!(error, Err(RuntimeSessionError::RecoveryPolicy(RecoveryPolicyError::InvalidAttemptCount))));
+        assert_eq!(stop_count.load(Ordering::SeqCst), 0);
+        assert_eq!(session.status(), RuntimeStatus::Failed);
+        drop(session);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn recovery_rejects_zero_timing_before_stopping_the_existing_process() {
+        let (port, server) = ready_server();
+        let (mut session, stop_count) = failed_session(port);
+        let error = session.recover_with(
+            Duration::ZERO,
+            Duration::from_millis(10),
+            RecoveryPolicy::default(),
+            |_, _, _| unreachable!("invalid timing must be rejected before a new process starts"),
+            Path::new("unused-server"),
+            Path::new("unused-model.gguf"),
+        );
+        assert!(matches!(error, Err(RuntimeSessionError::InvalidTiming)));
+        assert_eq!(stop_count.load(Ordering::SeqCst), 0);
+        assert_eq!(session.status(), RuntimeStatus::Failed);
+        drop(session);
+        server.join().unwrap();
+    }
+
 }
 
