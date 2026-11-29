@@ -1,0 +1,105 @@
+# midSunday — Implementation Status Audit
+
+**Audit date:** 2026-11-29  
+**Audited branch:** `main`  
+**Audited commit:** `f44795f620ae249373a1ba2724850fb4ac4f074c`  
+**Latest verified cross-platform workflow at audit time:** Run #368 — Windows, Linux, and macOS passed  
+**Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
+
+This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
+
+## Status definitions
+
+- **Complete (code):** The relevant code and interface are present, with automated coverage where applicable. Physical-device validation may still be outstanding and is called out separately.
+- **Partial:** A useful foundation exists, but one or more important product requirements or integration steps remain.
+- **Not started:** No meaningful implementation was found in the audited application.
+- **Blocked / validation required:** The next proof requires physical hardware, external evaluation, licence review, or another condition not established by CI.
+
+## Executive summary
+
+midSunday is an advanced desktop prototype, not yet a release-ready personal companion. The repository already contains a real local llama.cpp server integration, persistent chat, user-managed memories and Awareness, selectable companion personas, five themes, hardware inventory/monitoring, model-file integrity checks, diagnostics, and encrypted local database backups.
+
+The largest user-visible gaps are **voice**, **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
+
+No completion percentage is assigned. The old roadmap checkbox totals mix historical tasks, duplicated acceptance criteria, research tasks, and implementation tasks; they are not a reliable measure of product readiness.
+
+## Feature-by-feature status
+
+| Product area | Status | What exists now | What remains |
+|---|---|---|---|
+| Desktop application shell | **Complete (prototype)** | Tauri 2 + React 19 + TypeScript + Rust app, navigation, chat workspace, characters and settings screens, error boundary, responsive layout | Real-device usability/accessibility checks; production UX polish |
+| Cross-platform build pipeline | **Complete (CI)** | One workflow builds Windows, Linux and macOS; latest Run #368 passed all three jobs | Physical installation/launch testing; broader Linux distro and macOS architecture coverage |
+| Local AI runtime | **Partial — substantial implementation** | Managed llama.cpp server process, loopback-only HTTP client, readiness checks, streaming generation, cancellation, stop/recovery, multi-turn context, runtime metrics | User must supply compatible llama.cpp executable and GGUF model; no bundled/download manager; real-device model tests and licence approval |
+| Local chat and conversations | **Complete (prototype)** | Chat UI, streamed responses, bounded context, SQLite persistence, create/rename/delete, import/export, private conversation search, pin/archive/organization and message actions | Physical workflow testing, large-history performance and recovery testing |
+| Local model library | **Complete (foundation)** | GGUF registration, SHA-256 fingerprint, integrity verification/audit, metadata parsing, tensor analysis and KV-cache estimates | Curated/licence-cleared model catalogue, downloads, compatibility decisions and benchmark-backed model selection |
+| Saved memory | **Complete (prototype)** | Local CRUD, search, enable/disable, import/export, no arbitrary 100-entry cap, UI editing/deletion | Broader privacy testing and physical validation |
+| Awareness learning | **Complete (controlled prototype)** | Opt-in settings, local conversation analysis, sensitive-content screening, suggestion review/approval/rejection, source provenance, history and suppression controls | More adversarial/privacy evaluation and physical workflow testing |
+| User profile | **Complete (foundation)** | Preferred-name profile settings and use preference stored locally | Confirm full onboarding and end-to-end behaviour on device |
+| Companion personalities | **Complete (text persona prototype)** | Best friend, girlfriend, boyfriend, mentor, professional and custom profiles; per-conversation companion association; custom instructions | Visual identity/character presentation, richer controls, age/UX safeguards validation, physical testing |
+| Themes and accessibility preferences | **Complete (prototype)** | Sunday Green, Midnight Blue, Lavender Dream, Rose Blossom, Warm Sand; system/light/dark mode; text size, density and reduce-motion preferences; local persistence | Contrast, keyboard, scaling and restart validation on real Windows/Linux/macOS |
+| Voice (STT/TTS) | **Not started** | Requirements and candidate-engine research only; UI explicitly labels Voice as coming later | Select/licence engines and voices; implement microphone capture, speech recognition, speech synthesis, playback/interruption and Urdu/Roman Urdu evaluation |
+| Urdu and multilingual voice | **Not started / validation required** | Requirements define Pakistani Urdu, Urdu script, Roman Urdu and code-switching evaluation | No voice pipeline or validated language benchmark exists |
+| Hardware inventory | **Partial — substantial implementation** | CPU/RAM/storage inventory, CPU instruction-set probes, GPU adapter detection, Windows DXGI budgets, platform-specific GPU telemetry and live system monitor | Validate readings against real machines and vendor tools; macOS live GPU telemetry has limitations |
+| Adaptive performance / model recommendations | **Partial / not complete** | Conservative RAM/CPU starting-mode assessment; GGUF memory evidence, tensor storage, context/KV cache and runtime memory reports | No benchmark-backed model recommendation engine, no automatic safe workload adaptation, no 4/6/8/16/32 GB performance proof |
+| Safe PC control | **Not started** | Safety requirements and allow-list principles documented | No approved PC-action command surface or permission/confirmation workflow found |
+| Online search / web features | **Not started** | Product requirements identify internet-dependent features as optional | No search integration found in the app |
+| Local database backup | **Complete (prototype)** | SQLite snapshot, integrity/foreign-key/manifest verification, encrypted .msbackup using Argon2id + XChaCha20-Poly1305, encrypted verification and read-only restore-impact preview | Real-device large-database, low-space and interruption tests; backups exclude model files and separate JSON settings |
+| Encrypted database restore | **Partial — backend transaction exists, unavailable to users** | Private guarded transaction orchestration, source staging, runtime/database coordination, encrypted pre-restore safety archive, destination verification and rollback primitives; persistent recovery marker path | Restore is not exposed as a Tauri command or UI action; crash/restart boundary tests and physical Windows/Linux/macOS validation remain mandatory. Keep restore disabled |
+| Diagnostics and error handling | **Partial — substantial prototype** | Local health check, database status, executable/model checks, storage checks, reviewed redacted diagnostics export, React error boundary | Physical error/recovery scenarios, missing native dependency UX and full support diagnostics |
+| Launch at sign-in | **Complete (integration only)** | Opt-in Tauri autostart setting for Windows/Linux/macOS | Validate enable/disable, login behaviour and uninstall cleanup on physical systems |
+| Licensing / sales / activation | **Not started** | Commercial policy and planning notes only | Choose product licence, build/operate a licensing service, checkout/delivery, activation/deactivation, ownership recovery and legal documents |
+| Signing, updates and release distribution | **Not started** | CI creates platform packages; manual workflow can retain artifacts temporarily | Code signing/notarisation, update mechanism, reproducible releases, release notes, checksums, installer/uninstaller validation and support process |
+
+## Evidence and implementation notes
+
+### Runtime and local chat
+- `llama_process.rs`, `llama_client.rs`, `llama_runtime.rs`, and `runtime_manager.rs` implement a managed local llama.cpp server lifecycle and generation path.
+- The process is configured for loopback access; the app does not silently switch to a cloud model.
+- The local server executable and GGUF model are external user-provided files. The project does not currently bundle them or provide a model download catalogue.
+- `runtime.rs` contains an older module-level comment describing a future adapter boundary; the actual managed integration now lives in the other runtime modules. That comment should be reconciled during documentation cleanup.
+
+### Memory and companion experience
+- Conversation data and saved memories are stored in SQLite.
+- Awareness is a separate opt-in learning flow. The local model produces candidate suggestions; the user must approve them before they become retained Awareness items.
+- Companion settings are stored locally. Persona text changes response style only; it does not grant OS permissions.
+- Appearance preferences are persisted locally in the frontend.
+
+### Hardware intelligence
+- Hardware detection and monitoring are materially implemented, but this is not yet the planned Hardware Intelligence & Adaptive Resource Manager.
+- A RAM/CPU assessment is informational and explicitly not a model-fit guarantee.
+- GGUF metadata/tensor/KV-cache evidence is useful groundwork, not a benchmark-backed recommendation.
+- GPU readings differ by OS and vendor and require physical validation. CI cannot verify sensor correctness.
+
+### Backup and restore
+- The settings UI currently offers local backup, encrypted backup, verification and a read-only restore preview. It explicitly says actual restore is unavailable.
+- A private backend restore transaction has recently been added, but it is not wired into the Tauri command list or UI.
+- Do not expose restore until process-termination/restart tests prove safe outcomes at every critical transaction boundary and physical validation is complete.
+
+### Automated test footprint
+The audited Rust source contains approximately **292** unit-test annotations across the main backend modules (including conversation storage, GGUF parsing, hardware detection, runtime, model catalog, encryption and restore safety). The workflow runs the Rust library tests plus the frontend TypeScript/Vite build and native packaging on all three hosted operating systems. This count is a source inventory, not a substitute for reviewing test quality or executing on physical devices.
+
+## Main blockers
+
+1. **No physical desktop validation available yet.** The project owner currently develops through GitHub from an Android device; hosted CI cannot replace actual Windows/Linux/macOS installation and hardware tests.
+2. **Voice has not been implemented.** Pakistani Urdu, Roman Urdu and code-switching are important requirements, so engine selection must follow evaluation rather than guesswork.
+3. **No safe PC-control implementation exists.** This requires a separate permission and confirmation design before any OS action is added.
+4. **Adaptive recommendations are not ready.** More hardware measurements exist, but repeatable model/runtime benchmarks and tested recommendations do not.
+5. **Restore must remain unavailable.** Backend primitives are not proof of crash consistency or physical recoverability.
+6. **Commercial release is not cleared.** Exact dependency, model-weight, voice and creative-asset licence records are still required; signing, updates and sales/licensing infrastructure are not built.
+
+## Recommended development sequence
+
+Use one feature branch and one pull request per milestone. Keep the three-platform CI matrix. Merge only after all required checks pass, then delete the temporary branch.
+
+1. **Milestone A — Audit and roadmap reconciliation:** Keep this status document as the current implementation baseline; resolve stale or contradictory roadmap notes without inflating completion claims.
+2. **Milestone B — Local voice feasibility and vertical slice:** Compare actual English and Pakistani Urdu STT/TTS candidates, verify exact licences, then implement a small push-to-talk English prototype first. Keep Urdu clearly experimental until measured.
+3. **Milestone C — Hardware-aware model recommendations:** Turn existing hardware and GGUF evidence into a transparent, non-binding recommendation flow backed by a versioned catalogue and measured benchmarks. No silent model switching or downloads.
+4. **Milestone D — Safe PC-control foundation:** Define a tiny allow-list and explicit user approval flow before implementing any low-risk action.
+5. **Milestone E — Companion and release hardening:** Finish visual character direction, settings consistency, accessibility and physical validation; keep backup restore gated separately until crash/restart evidence is complete.
+6. **Milestone F — Release readiness:** Complete licensing, installer, signing, updates, privacy/security review, user documentation and support policy.
+
+The next coding milestone should be chosen after the audit document is merged and the roadmap contradictions are reconciled. Do not start five independent branches just to increase batch count.
+
+## Audit limitations
+
+This audit reviewed the current GitHub tree, key Rust modules, the main React application, project requirements, roadmap, backup design and latest workflow metadata. It did not execute code locally, inspect every line of every file, test a real llama.cpp model, test microphones, run the installer on physical computers, perform a security audit, or provide legal advice. Status should be refined as those validations become available.
