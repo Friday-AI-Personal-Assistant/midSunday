@@ -134,7 +134,7 @@ function loadConversationCompanions(): ConversationCompanionMap {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(CONVERSATION_COMPANION_STORAGE_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).filter(([key, value]) => /^\\d+$/.test(key) && typeof value === "string" && value.length <= 128));
+    return Object.fromEntries(Object.entries(parsed).filter(([key, value]) => /^\d+$/.test(key) && typeof value === "string" && value.length <= 128));
   } catch { return {}; }
 }
 function saveConversationCompanions(value: ConversationCompanionMap) {
@@ -536,9 +536,36 @@ export default function App() {
       setAwarenessHistory(history);
     }).catch(() => { if (active) setMemoryNotice("Could not load saved memory, Awareness, or profile settings."); });
     invoke<CompanionSettings>("get_companion_settings")
-      .then((settings) => {
+      .then(async (settings) => {
         if (!active) return;
-        setCompanionSettings(settings);
+        let resolvedSettings = settings;
+        const savedMap = loadConversationCompanions();
+        setConversationCompanions(savedMap);
+        try {
+          const savedChats = await invoke<ConversationSummary[]>("list_conversations");
+          const latest = savedChats[0];
+          const remembered = latest ? savedMap[String(latest.id)] : undefined;
+          if (remembered) {
+            const profileIsAvailable = remembered.startsWith("profile:")
+              ? settings.profiles.some((profile) => remembered === "profile:" + profile.id)
+              : true;
+            const restored = profileIsAvailable ? remembered : "best-friend";
+            if (restored !== settings.selectedPersonality) {
+              resolvedSettings = await invoke<CompanionSettings>("save_companion_settings", {
+                value: { ...settings, selectedPersonality: restored },
+              });
+            }
+            if (!profileIsAvailable) {
+              const repaired = { ...savedMap, [String(latest.id)]: "best-friend" };
+              saveConversationCompanions(repaired);
+              setConversationCompanions(repaired);
+            }
+          }
+        } catch {
+          // The global companion setting remains available if per-chat restoration cannot be read.
+        }
+        if (!active) return;
+        setCompanionSettings(resolvedSettings);
         const selectedProfile = settings.profiles.find((profile) => settings.selectedPersonality === "profile:" + profile.id);
         if (selectedProfile) {
           setProfileDraftName(selectedProfile.name);
