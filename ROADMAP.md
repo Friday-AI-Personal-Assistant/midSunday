@@ -667,15 +667,19 @@ This repository is the durable source of truth. ChatGPT conversations are workin
 - If a conversation is lost, start from this repository and its latest commit; do not rely on reconstructing decisions from memory.
 - Preserve previous decisions in Git history. Do not silently rewrite a confirmed decision; document a superseding decision and its reason.
 
-### Batch development and safe merging (approved 2026-11-29)
+### Development workflow — current decision (2026-11-29)
 
-- Work in cycles of **five independent feature batches** whenever practical.
-- Start each batch on its own branch from the same verified `main` baseline. Give each batch its own commit, pull request, and Windows, Linux, and macOS checks.
-- Fix a failed batch on its own branch and rerun its checks; do not merge a batch until all three operating-system checks pass.
-- After all five batches pass independently, merge their pull requests into `main` one at a time, checking for conflicts and compatibility as we go.
-- After merging, verify the main-branch checks for the latest combined commit on Windows, Linux, and macOS before starting the next five-batch cycle.
-- If five independent batches are not practical because of shared files or dependencies, use fewer batches rather than risk unsafe parallel work.
-- CI success confirms the checks that ran; it does not replace testing on real Windows, Linux, and macOS devices.
+The previous five-batch / parallel-branch workflow is **retired**. It added duplicate CI runs and branch/merge overhead without saving enough time.
+
+- Develop directly on the `main` branch for normal project work.
+- Work on one coherent feature milestone at a time; group related changes into a focused commit rather than splitting work into artificial batches.
+- After committing to `main`, use the single Windows, Linux, and macOS GitHub Actions matrix run as the automated validation for that commit.
+- If a check fails, diagnose and fix the issue directly on `main`, then let the next push trigger the validation run. Do not create a separate test branch or PR just to run the same checks again.
+- Do not create five parallel branches, five PRs, or a second post-merge CI run as a routine workflow.
+- Keep changes focused and inspect the affected code before committing. Use a separate branch only when the product owner explicitly requests one or a change genuinely cannot be handled safely on `main`.
+- CI success confirms only the automated checks that ran; it does not replace physical Windows, Linux, and macOS testing.
+
+Historical batch numbers and entries elsewhere in this roadmap are development history, not instructions to resume the retired five-batch workflow.
 
 
 ---
