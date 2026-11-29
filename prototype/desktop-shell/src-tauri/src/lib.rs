@@ -17,6 +17,7 @@ mod speech;
 mod audio_devices;
 mod audio_capture;
 mod whisper_stt;
+mod speech_model_manager;
 
 use tauri::{ipc::Channel, State};
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
@@ -28,6 +29,7 @@ use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
 use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
+use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
 
@@ -102,9 +104,10 @@ fn cancel_audio_capture(
 #[tauri::command]
 async fn transcribe_completed_audio(
     manager: State<'_, audio_capture::AudioCaptureManager>,
-    model_path: String,
+    speech_models: State<'_, SpeechModelManager>,
     language_hint: Option<String>,
 ) -> Result<whisper_stt::TranscriptionResult, String> {
+    let model_path = speech_models.selected_model_path()?;
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (audio, cancel) = manager.take_completed_audio_for_transcription()?
@@ -384,6 +387,49 @@ async fn assess_gguf_memory_evidence(file_path: String, context_tokens: u64) -> 
         };
         gguf_metadata::assess_memory_evidence(&metadata, &tensor_analysis, total_memory_bytes, available_memory_bytes, context_tokens, gpu_memory_context)
     }).await.map_err(|error| format!("Model memory evidence worker failed: {error}"))?
+}
+
+#[tauri::command]
+fn get_speech_model_catalog(manager: State<'_, SpeechModelManager>) -> Result<SpeechModelCatalogSnapshot, String> { manager.snapshot() }
+
+#[tauri::command]
+fn get_speech_model_download_status(manager: State<'_, SpeechModelManager>) -> SpeechModelDownloadStatus { manager.download_status() }
+
+#[tauri::command]
+async fn download_speech_model(manager: State<'_, SpeechModelManager>, model_id: String, confirmed: bool) -> Result<SpeechModelCatalogSnapshot, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.download_model(&model_id, confirmed))
+        .await.map_err(|error| format!("Speech-model download worker failed: {error}"))?
+}
+
+#[tauri::command]
+fn cancel_speech_model_download(manager: State<'_, SpeechModelManager>) -> Result<SpeechModelDownloadStatus, String> { manager.cancel_download() }
+
+#[tauri::command]
+async fn import_speech_model(manager: State<'_, SpeechModelManager>, file_path: String, display_name: String) -> Result<SpeechModelCatalogSnapshot, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.import_model(&file_path, &display_name))
+        .await.map_err(|error| format!("Speech-model import worker failed: {error}"))?
+}
+
+#[tauri::command]
+fn set_speech_model_storage_directory(manager: State<'_, SpeechModelManager>, path: String) -> Result<SpeechModelCatalogSnapshot, String> { manager.set_storage_directory(&path) }
+
+#[tauri::command]
+fn set_selected_speech_model(manager: State<'_, SpeechModelManager>, model_id: Option<String>) -> Result<SpeechModelCatalogSnapshot, String> { manager.set_selected_model(model_id.as_deref()) }
+
+#[tauri::command]
+async fn verify_speech_model(manager: State<'_, SpeechModelManager>, id: String) -> Result<SpeechModelVerification, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.verify_model(&id))
+        .await.map_err(|error| format!("Speech-model verification worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn remove_speech_model(manager: State<'_, SpeechModelManager>, id: String, confirmed: bool) -> Result<SpeechModelCatalogSnapshot, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.remove_model(&id, confirmed))
+        .await.map_err(|error| format!("Speech-model removal worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -1023,11 +1069,14 @@ pub fn run() {
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let models = ModelCatalog::open(&data_dir.join("models.json"))
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            let speech_models = SpeechModelManager::open(&data_dir)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let companions = CompanionSettingsStore::open(&data_dir.join("companion-settings.json"))
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             app.manage(store);
             app.manage(settings);
             app.manage(models);
+            app.manage(speech_models);
             app.manage(companions);
             Ok(())
         })
@@ -1056,6 +1105,15 @@ pub fn run() {
             cancel_audio_capture,
             get_audio_capture_status,
             transcribe_completed_audio,
+            get_speech_model_catalog,
+            get_speech_model_download_status,
+            download_speech_model,
+            cancel_speech_model_download,
+            import_speech_model,
+            set_speech_model_storage_directory,
+            set_selected_speech_model,
+            verify_speech_model,
+            remove_speech_model,
             list_local_models,
             inspect_gguf_metadata,
             estimate_gguf_kv_cache,

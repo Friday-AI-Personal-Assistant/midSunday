@@ -63,6 +63,11 @@ type HardwareSnapshot = {
 };
 type EngineSettings = { executablePath: string; modelPath: string; contextTokens: number; cpuThreads: number | null; maxTokens: number; temperature: number; topP: number };
 type LocalModel = { id: string; displayName: string; filePath: string; sizeBytes: number; sha256: string; source: string; license: string; addedAt: number };
+type SpeechModelDescriptor = { id: string; displayName: string; filename: string; downloadUrl: string; sizeBytes: number; sha256: string; license: string; source: string; sourceRevision: string; languages: string; resourceTier: string; description: string };
+type SpeechModel = { id: string; displayName: string; filePath: string; managedDirectory: string; sizeBytes: number; sha256: string; source: string; sourceRevision: string; license: string; languages: string; origin: string; addedAt: number };
+type SpeechModelCatalogSnapshot = { storageDirectory: string; selectedModelId: string | null; models: SpeechModel[]; availableModels: SpeechModelDescriptor[] };
+type SpeechModelDownloadStatus = { status: string; modelId: string | null; downloadedBytes: number; totalBytes: number; percent: number; detail: string };
+type SpeechModelVerification = { valid: boolean; status: string; detail: string };
 type ModelVerification = { valid: boolean; status: string; detail: string };
 type ModelAuditReport = { total: number; verified: number; attention: number; results: { modelId: string; displayName: string; verification: ModelVerification }[] };
 type SetupFileCheck = { status: string; detail: string };
@@ -426,6 +431,11 @@ export default function App() {
   const [modelVerifications, setModelVerifications] = useState<Record<string, ModelVerification>>({});
   const [modelAuditBusy, setModelAuditBusy] = useState(false);
   const [modelAuditReport, setModelAuditReport] = useState<ModelAuditReport | null>(null);
+  const [speechModelCatalog, setSpeechModelCatalog] = useState<SpeechModelCatalogSnapshot | null>(null);
+  const [speechModelDownloadStatus, setSpeechModelDownloadStatus] = useState<SpeechModelDownloadStatus | null>(null);
+  const [speechModelBusy, setSpeechModelBusy] = useState(false);
+  const [speechModelNotice, setSpeechModelNotice] = useState("");
+  const [speechModelVerifications, setSpeechModelVerifications] = useState<Record<string, SpeechModelVerification>>({});
   const [verifyingModelId, setVerifyingModelId] = useState<string | null>(null);
   const [modelMetadata, setModelMetadata] = useState<Record<string, GgufMetadata>>({});
   const [inspectingModelId, setInspectingModelId] = useState<string | null>(null);
@@ -657,6 +667,8 @@ export default function App() {
       })
       .catch(() => { if (active) setRuntimeError("Could not load local conversations."); });
     invoke<LocalModel[]>("list_local_models").then((items) => { if (active) setLocalModels(items); }).catch(() => { if (active) setRuntimeError("Could not load the local model library."); });
+    invoke<SpeechModelCatalogSnapshot>("get_speech_model_catalog").then((snapshot) => { if (active) setSpeechModelCatalog(snapshot); }).catch((error) => { if (active) setSpeechModelNotice("Could not load the speech-model manager: " + String(error)); });
+    invoke<SpeechModelDownloadStatus>("get_speech_model_download_status").then((status) => { if (active) setSpeechModelDownloadStatus(status); }).catch(() => { if (active) setSpeechModelNotice("Speech-model download status is unavailable."); });
     Promise.all([
       invoke<SavedMemory[]>("list_saved_memories"),
       invoke<boolean>("get_memory_enabled"),
@@ -1550,6 +1562,18 @@ export default function App() {
     setLocalSetupBusy(false);
   }
 
+  useEffect(() => {
+    if (!speechModelDownloadStatus || !["downloading", "cancelling"].includes(speechModelDownloadStatus.status)) return;
+    let active = true;
+    const refresh = () => {
+      invoke<SpeechModelDownloadStatus>("get_speech_model_download_status")
+        .then((status) => { if (active) setSpeechModelDownloadStatus(status); })
+        .catch(() => { if (active) setSpeechModelNotice("Could not refresh speech-model download progress."); });
+    };
+    const timer = window.setInterval(refresh, 500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [speechModelDownloadStatus?.status]);
+
   function jumpToDiagnosticSetting(targetId: "local-ai-settings" | "model-library-settings") {
     const target = document.getElementById(targetId);
     if (!target) return;
@@ -1781,6 +1805,100 @@ export default function App() {
     } catch (error) { setRuntimeError(String(error)); }
     finally { setModelCatalogBusy(false); }
   }
+  async function refreshSpeechModelManager() {
+    const [snapshot, downloadStatus] = await Promise.all([
+      invoke<SpeechModelCatalogSnapshot>("get_speech_model_catalog"),
+      invoke<SpeechModelDownloadStatus>("get_speech_model_download_status"),
+    ]);
+    setSpeechModelCatalog(snapshot);
+    setSpeechModelDownloadStatus(downloadStatus);
+  }
+
+  async function downloadSpeechModel(model: SpeechModelDescriptor) {
+    if (speechModelBusy || speechModelCatalog?.models.some((installed) => installed.id === model.id)) return;
+    const approved = window.confirm(
+      `Download ${model.displayName}?\n\nDownload size: ${formatModelSize(model.sizeBytes)}\nSource: ${model.source}\nLicence: ${model.license}\nDestination: ${speechModelCatalog?.storageDirectory ?? "the local midSunday speech-model folder"}\n\nThe file will be stored on this device and SHA-256 checked before installation. No microphone audio is uploaded.`
+    );
+    if (!approved) return;
+    setSpeechModelBusy(true);
+    setSpeechModelDownloadStatus({ status: "downloading", modelId: model.id, downloadedBytes: 0, totalBytes: model.sizeBytes, percent: 0, detail: "Preparing the approved model download…" });
+    setSpeechModelNotice("Starting the selected speech-model download…");
+    try {
+      const snapshot = await invoke<SpeechModelCatalogSnapshot>("download_speech_model", { modelId: model.id, confirmed: true });
+      setSpeechModelCatalog(snapshot);
+      const status = await invoke<SpeechModelDownloadStatus>("get_speech_model_download_status");
+      setSpeechModelDownloadStatus(status);
+      setSpeechModelNotice(status.detail);
+    } catch (error) {
+      setSpeechModelNotice("Speech-model download failed: " + String(error));
+      try { setSpeechModelDownloadStatus(await invoke<SpeechModelDownloadStatus>("get_speech_model_download_status")); } catch { /* keep the download error visible */ }
+    } finally {
+      setSpeechModelBusy(false);
+      try { await refreshSpeechModelManager(); } catch { /* retain the last known catalogue */ }
+    }
+  }
+
+  async function cancelSpeechModelDownload() {
+    try {
+      setSpeechModelDownloadStatus(await invoke<SpeechModelDownloadStatus>("cancel_speech_model_download"));
+      setSpeechModelNotice("Cancellation requested. The temporary file will be discarded safely.");
+    } catch (error) { setSpeechModelNotice("Could not cancel the speech-model download: " + String(error)); }
+  }
+
+  async function importSpeechModel() {
+    try {
+      const selected = await open({ multiple: false, directory: false, title: "Select an existing Whisper speech model", filters: [{ name: "Whisper ggml model", extensions: ["bin", "ggml"] }] });
+      if (typeof selected !== "string") return;
+      const fileName = selected.split(/[\\/]/).pop() ?? "Imported speech model";
+      setSpeechModelBusy(true);
+      setSpeechModelNotice("Copying and fingerprinting the selected local speech model…");
+      const snapshot = await invoke<SpeechModelCatalogSnapshot>("import_speech_model", { filePath: selected, displayName: fileName.replace(/\.(bin|ggml)$/i, "") });
+      setSpeechModelCatalog(snapshot);
+      setSpeechModelNotice("Speech model imported into the local model folder. Its file fingerprint is recorded; compatibility is checked when Whisper loads it.");
+    } catch (error) { setSpeechModelNotice("Could not import the speech model: " + String(error)); }
+    finally { setSpeechModelBusy(false); }
+  }
+
+  async function chooseSpeechModelStorageDirectory() {
+    try {
+      const selected = await open({ multiple: false, directory: true, title: "Choose where midSunday stores speech models" });
+      if (typeof selected !== "string") return;
+      const snapshot = await invoke<SpeechModelCatalogSnapshot>("set_speech_model_storage_directory", { path: selected });
+      setSpeechModelCatalog(snapshot);
+      setSpeechModelNotice("Future speech-model downloads and imports will use the selected folder. Existing models stay where they are.");
+    } catch (error) { setSpeechModelNotice("Could not change the speech-model folder: " + String(error)); }
+  }
+
+  async function selectSpeechModel(modelId: string | null) {
+    try {
+      const snapshot = await invoke<SpeechModelCatalogSnapshot>("set_selected_speech_model", { modelId });
+      setSpeechModelCatalog(snapshot);
+      setSpeechModelNotice(modelId ? "Default local speech-recognition model saved." : "No default speech-recognition model is selected.");
+    } catch (error) { setSpeechModelNotice("Could not save the selected speech model: " + String(error)); }
+  }
+
+  async function verifySpeechModel(model: SpeechModel) {
+    setSpeechModelBusy(true);
+    try {
+      const result = await invoke<SpeechModelVerification>("verify_speech_model", { id: model.id });
+      setSpeechModelVerifications((current) => ({ ...current, [model.id]: result }));
+    } catch (error) { setSpeechModelNotice("Could not verify this speech model: " + String(error)); }
+    finally { setSpeechModelBusy(false); }
+  }
+
+  async function removeSpeechModel(model: SpeechModel) {
+    const approved = window.confirm(`Delete ${model.displayName} from this device?\n\nThis permanently deletes the speech-model file from its managed storage folder and removes its catalogue record. It does not delete conversations or audio.`);
+    if (!approved) return;
+    setSpeechModelBusy(true);
+    try {
+      const snapshot = await invoke<SpeechModelCatalogSnapshot>("remove_speech_model", { id: model.id, confirmed: true });
+      setSpeechModelCatalog(snapshot);
+      setSpeechModelVerifications((current) => { const next = { ...current }; delete next[model.id]; return next; });
+      setSpeechModelNotice("Speech model file and catalogue entry removed.");
+    } catch (error) { setSpeechModelNotice("Could not remove this speech model: " + String(error)); }
+    finally { setSpeechModelBusy(false); }
+  }
+
   async function verifyLocalModel(model: LocalModel) {
     setVerifyingModelId(model.id);
     setRuntimeError("");
@@ -2374,7 +2492,7 @@ export default function App() {
                         <span className="voice-mode-icon">⌁</span><strong>Push-to-Talk</strong><small>Speak only when you deliberately start</small><span className="voice-mode-state">{voicePreferences.pushToTalkEnabled ? "Preferred" : "Off"}</span>
                       </button>
                     </div>
-                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your selected modes are saved on this device. Voice processing is not connected yet, so these preferences do not start microphone capture." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
+                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Native Push-to-Talk capture and local Whisper transcription foundations are in place; the complete speaking interface is still being connected." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
                     <button type="button" className="voice-settings-shortcut" onClick={() => setSection("settings")}>Manage voice and privacy settings <span aria-hidden="true">→</span></button>
                   </section>
                   {runtimeStatus.status !== "ready" && <section className="setup-guide" aria-labelledby="setup-guide-title">
@@ -2594,7 +2712,25 @@ export default function App() {
                 <div className="model-library-list">{localModels.map((model) => <div className="setting-row" key={model.id}><div><strong>{model.displayName}</strong><p>{formatModelSize(model.sizeBytes)} · SHA-256: {model.sha256.slice(0, 16)}…</p><p>{model.source || "Source not recorded"} · {model.license || "Licence not recorded"}</p><p className="model-path-text">{model.filePath}</p>{modelVerifications[model.id] && <p className={modelVerifications[model.id].valid ? "model-verify-good" : "model-verify-bad"}>{modelVerifications[model.id].status}: {modelVerifications[model.id].detail}</p>}</div>{modelMetadata[model.id] && <div className="model-metadata-panel"><strong>GGUF metadata · read-only inspection</strong><div className="model-metadata-grid"><span>Architecture<strong>{modelMetadata[model.id].architecture ?? "Not provided"}</strong></span><span>Quantisation<strong>{modelMetadata[model.id].fileTypeDescription ?? (modelMetadata[model.id].fileTypeCode === null ? "Not provided" : "File type " + modelMetadata[model.id].fileTypeCode)}</strong></span><span>Parameters<strong>{modelMetadata[model.id].parameterCount?.toLocaleString() ?? "Not provided"}</strong></span><span>Context length<strong>{modelMetadata[model.id].contextLength === null ? "Not provided" : modelMetadata[model.id].contextLength?.toLocaleString() + " tokens"}</strong></span><span>Layers / blocks<strong>{modelMetadata[model.id].blockCount ?? "Not provided"}</strong></span><span>Embedding length<strong>{modelMetadata[model.id].embeddingLength ?? "Not provided"}</strong></span><span>Attention heads<strong>{modelMetadata[model.id].attentionHeadCount ?? "Not provided"}</strong></span><span>KV heads<strong>{modelMetadata[model.id].attentionKvHeadCount ?? "Not provided"}</strong></span><span>Key / value head length<strong>{modelMetadata[model.id].attentionKeyLength ?? "Not provided"} / {modelMetadata[model.id].attentionValueLength ?? "Not provided"}</strong></span><span>RoPE dimensions<strong>{modelMetadata[model.id].ropeDimensionCount ?? "Not provided"}</strong></span><span>Experts<strong>{modelMetadata[model.id].expertCount ?? "Not provided"} / {modelMetadata[model.id].expertUsedCount ?? "Not provided"} used</strong></span><span>Quantisation version<strong>{modelMetadata[model.id].quantizationVersion ?? "Not provided"}</strong></span><span>GGUF alignment<strong>{modelMetadata[model.id].alignment ?? "Default / not provided"}</strong></span><span>Tensor count<strong>{modelMetadata[model.id].tensorCount.toLocaleString()}</strong></span></div><p>{modelMetadata[model.id].modelName ?? "No model display name is embedded in this file"} · GGUF v{modelMetadata[model.id].formatVersion} · {modelMetadata[model.id].metadataEntryCount} metadata entries</p><p className="settings-footnote">Metadata is supplied by the model file and is not a compatibility or safety guarantee. Missing fields are shown as unavailable.</p></div>}{modelKvCacheEstimates[model.id] && <div className="model-kv-estimate"><strong>Estimated KV cache · {modelKvCacheEstimates[model.id].contextTokens.toLocaleString()} tokens</strong>{modelKvCacheEstimates[model.id].status === "estimated" ? <div className="model-kv-grid"><span>Key cache<strong>{formatModelSize(modelKvCacheEstimates[model.id].keyCacheBytes ?? 0)}</strong></span><span>Value cache<strong>{formatModelSize(modelKvCacheEstimates[model.id].valueCacheBytes ?? 0)}</strong></span><span>Total estimate<strong>{formatModelSize(modelKvCacheEstimates[model.id].totalBytes ?? 0)}</strong></span></div> : <p className="settings-footnote">Not enough architecture metadata is available to calculate this estimate. No missing dimensions were guessed.</p>}<p className="settings-footnote">Context metadata · {modelKvCacheEstimates[model.id].contextLimitStatus.replace(/_/g, " ")} — {modelKvCacheEstimates[model.id].contextLimitNote}</p><p className="settings-footnote">{modelKvCacheEstimates[model.id].assumptions}</p></div>}{modelMemoryEvidence[model.id] && <div className={"model-memory-evidence model-memory-evidence-" + modelMemoryEvidence[model.id].status}><strong>Host-memory evidence · {modelMemoryEvidence[model.id].status.replace(/_/g, " ")}</strong><div className="model-metadata-grid"><span>Available system RAM<strong>{formatModelSize(modelMemoryEvidence[model.id].availableSystemMemoryBytes)}</strong></span><span>Estimated KV cache<strong>{modelMemoryEvidence[model.id].kvCacheEstimateBytes === null ? "Unavailable" : formatModelSize(modelMemoryEvidence[model.id].kvCacheEstimateBytes ?? 0)}</strong></span><span>KV cache / available RAM<strong>{modelMemoryEvidence[model.id].kvCachePercentOfAvailableMemory === null ? "Unavailable" : (modelMemoryEvidence[model.id].kvCachePercentOfAvailableMemory?.toFixed(1) ?? "Unavailable") + (modelMemoryEvidence[model.id].kvCachePercentOfAvailableMemory === null ? "" : "%")}</strong></span><span>Tensor analysis<strong>{modelMemoryEvidence[model.id].tensorAnalysisStatus} · {modelMemoryEvidence[model.id].unknownSizeTensorCount} unknown-size</strong></span><span>Known tensor payload<strong>{formatModelSize(modelMemoryEvidence[model.id].knownTensorPayloadBytes)}</strong></span><span>Model file size<strong>{formatModelSize(modelMemoryEvidence[model.id].modelFileSizeBytes)}</strong></span><span>GGUF-reported context<strong>{modelMemoryEvidence[model.id].reportedContextLength?.toLocaleString() ?? "Not provided"}</strong></span></div><div className="model-metadata-grid"><span>GPU inventory<strong>{modelMemoryEvidence[model.id].gpuMemoryContext.inventoryStatus.replace(/_/g, " ")} · {modelMemoryEvidence[model.id].gpuMemoryContext.physicalAdapterCount} physical</strong></span><span>GPU reservation headroom<strong>{modelMemoryEvidence[model.id].gpuMemoryContext.headroomStatus.replace(/_/g, " ")} · {modelMemoryEvidence[model.id].gpuMemoryContext.adaptersWithLocalBudget}/{modelMemoryEvidence[model.id].gpuMemoryContext.physicalAdapterCount} budgeted</strong></span><span>GPU headroom bands<strong>{modelMemoryEvidence[model.id].gpuMemoryContext.adaptersWithCriticalHeadroom} critical · {modelMemoryEvidence[model.id].gpuMemoryContext.adaptersWithConstrainedHeadroom} constrained · {modelMemoryEvidence[model.id].gpuMemoryContext.adaptersWithReportedHeadroom} more headroom</strong></span>{modelMemoryEvidence[model.id].gpuMemoryContext.lowestAvailableForReservationBytes !== null && <span>Lowest GPU reservation headroom<strong>{formatModelSize(modelMemoryEvidence[model.id].gpuMemoryContext.lowestAvailableForReservationBytes ?? 0)} · {modelMemoryEvidence[model.id].gpuMemoryContext.lowestHeadroomPercent}%</strong></span>}</div><p>{modelMemoryEvidence[model.id].explanation}</p><p className="settings-footnote">Context metadata · {modelMemoryEvidence[model.id].contextLimitStatus.replace(/_/g, " ")} — {modelMemoryEvidence[model.id].contextLimitNote}</p><p className="settings-footnote">{modelMemoryEvidence[model.id].limitations}</p></div>}{modelTensorAnalyses[model.id] && <div className="model-metadata-panel"><strong>Tensor storage analysis · read-only</strong><div className="model-metadata-grid"><span>Status<strong>{modelTensorAnalyses[model.id].status}</strong></span><span>Known tensor payload<strong>{formatModelSize(modelTensorAnalyses[model.id].knownPayloadBytes)}</strong></span><span>Declared tensor elements<strong>{modelTensorAnalyses[model.id].tensorElementCount.toLocaleString()}</strong></span><span>GGUF parameter count<strong>{modelTensorAnalyses[model.id].reportedParameterCount?.toLocaleString() ?? "Not provided"}</strong></span><span>Parameter-count comparison<strong>{modelTensorAnalyses[model.id].parameterCountStatus.replace(/_/g, " ")}</strong></span><span>Analysed tensors<strong>{modelTensorAnalyses[model.id].analysedTensorCount.toLocaleString()} / {modelTensorAnalyses[model.id].tensorCount.toLocaleString()}</strong></span><span>Unknown-size tensors<strong>{modelTensorAnalyses[model.id].unknownSizeTensorCount.toLocaleString()}</strong></span><span>Tensor data starts<strong>{modelTensorAnalyses[model.id].dataStartOffset.toLocaleString()} bytes</strong></span><span>Alignment<strong>{modelTensorAnalyses[model.id].alignment} bytes</strong></span></div><div className="model-metadata-grid">{modelTensorAnalyses[model.id].types.map((item) => <span key={item.typeCode}>{item.typeName} (type {item.typeCode})<strong>{item.tensorCount.toLocaleString()} tensors · {formatModelSize(item.knownPayloadBytes)}{item.unknownSizeTensorCount ? ` · ${item.unknownSizeTensorCount} unknown` : ""}</strong></span>)}</div><p className="settings-footnote">{modelTensorAnalyses[model.id].note}</p></div>}<div className="model-library-actions"><button className="secondary-action" type="button" onClick={() => void inspectLocalModel(model)} disabled={inspectingModelId !== null}>{inspectingModelId === model.id ? "Inspecting…" : "Inspect metadata"}</button><button className="secondary-action" type="button" onClick={() => void analyseLocalModelTensors(model)} disabled={analysingTensorModelId !== null}>{analysingTensorModelId === model.id ? "Analysing tensors…" : "Analyse tensor storage"}</button><button className="secondary-action" type="button" onClick={() => void estimateLocalModelKvCache(model)} disabled={estimatingKvCacheModelId !== null}>{estimatingKvCacheModelId === model.id ? "Estimating…" : "Estimate KV cache"}</button><button className="secondary-action" type="button" onClick={() => void assessLocalModelMemory(model)} disabled={assessingMemoryModelId !== null}>{assessingMemoryModelId === model.id ? "Checking memory…" : "Check memory evidence"}</button><button className="secondary-action" type="button" onClick={() => void verifyLocalModel(model)} disabled={verifyingModelId !== null}>{verifyingModelId === model.id ? "Verifying…" : "Verify file"}</button><button className="secondary-action" type="button" onClick={() => { setModelPath(model.filePath); invalidateLocalSetupCheck(); setModelDisplayName(model.displayName); setModelSource(model.source); setModelLicense(model.license); }}>Use model</button><button className="danger-action" type="button" onClick={() => void removeLocalModel(model)}>Remove</button></div></div>)}</div></>}
               <p className="settings-footnote">Removing an entry only removes its catalogue record. It never deletes the original model file. Always check the model's licence before redistribution or commercial use.</p>
             </section>
-            <section className="settings-section"><div className="settings-section-title"><div><h2>Conversation data</h2><p>Your chat history stays in the local app database. Export a portable copy or clear it from this device.</p></div><span className="settings-symbol">▤</span></div>
+            <section id="speech-model-manager-settings" tabIndex={-1} className="settings-section">
+               <div className="settings-section-title"><div><h2>Speech Model Manager</h2><p>Manage local Whisper speech-recognition models separately from GGUF models used by your chat engine.</p></div><span className="settings-symbol">♫</span></div>
+               <p className="settings-footnote">Downloads are optional and start only after you choose a model and confirm. Files are downloaded from a pinned upstream revision, checked against a published SHA-256 fingerprint, and stored locally. Once installed, speech recognition can work offline. Installing a model never enables microphone access or any voice mode.</p>
+               <div className="setting-row"><div><strong>Speech-model storage folder</strong><p className="model-path-text">{speechModelCatalog?.storageDirectory ?? "Loading local storage location…"}</p><p>Changing this folder affects future downloads and imports. Existing models are not moved.</p></div><button className="secondary-action" type="button" onClick={() => void chooseSpeechModelStorageDirectory()} disabled={speechModelBusy}>Choose folder</button></div>
+               <div className="model-kv-estimate"><strong>Device-aware starting guidance</strong><p>{!hardwareSnapshot ? "Hardware information is not available yet. Tiny is the lightest starting point; Base is a middle option; Small is the larger, more resource-intensive choice." : hardwareSnapshot.totalMemoryBytes <= 6 * 1024 ** 3 ? "This device has a constrained total-RAM profile. Tiny is the cautious first model to try; Base and Small remain selectable, but may increase memory pressure." : hardwareSnapshot.totalMemoryBytes <= 12 * 1024 ** 3 ? "This device has a moderate total-RAM profile. Tiny or Base are sensible starting points; try Small only if performance and memory headroom are comfortable." : "This device reports more total RAM headroom. Base is a balanced starting point, while Small is available if you prefer to test a larger model."}</p><p className="settings-footnote">Detected total RAM: {hardwareSnapshot ? formatModelSize(hardwareSnapshot.totalMemoryBytes) : "Unavailable"}. This is advisory guidance, not a benchmark or guaranteed minimum. Actual speed and memory use depend on the CPU, current workload, language and recording.</p></div>
+               <div className="memory-list-heading"><strong>Available multilingual models</strong></div>
+               <div className="model-library-list">{speechModelCatalog?.availableModels.map((model) => {
+                 const installed = speechModelCatalog.models.some((item) => item.id === model.id);
+                 return <div className="setting-row" key={model.id}><div><strong>{model.displayName}</strong><p>{formatModelSize(model.sizeBytes)} download · {model.resourceTier} · {model.license}</p><p>{model.description}</p><p className="settings-footnote">Languages: {model.languages}</p><p className="settings-footnote">Pinned source: {model.source} · revision {model.sourceRevision.slice(0, 12)}…</p></div><button className={installed ? "secondary-action" : "primary-action"} type="button" onClick={() => void downloadSpeechModel(model)} disabled={speechModelBusy || installed || speechModelDownloadStatus?.status === "downloading" || speechModelDownloadStatus?.status === "cancelling"}>{installed ? "Installed" : speechModelDownloadStatus?.status === "failed" && speechModelDownloadStatus.modelId === model.id ? "Retry download" : "Download model"}</button></div>;
+               }) ?? <p className="settings-footnote">Loading the approved speech-model catalogue…</p>}</div>
+               {speechModelDownloadStatus && ["downloading", "cancelling"].includes(speechModelDownloadStatus.status) && <div className="model-kv-estimate" role="status" aria-live="polite"><strong>{speechModelDownloadStatus.status === "cancelling" ? "Cancelling download…" : "Downloading speech model…"}</strong><p>{speechModelDownloadStatus.detail}</p><progress value={speechModelDownloadStatus.percent} max={100} style={{ width: "100%" }} /><p className="settings-footnote">{speechModelDownloadStatus.percent}% · {formatModelSize(speechModelDownloadStatus.downloadedBytes)} of {formatModelSize(speechModelDownloadStatus.totalBytes)}</p><button className="danger-action" type="button" onClick={() => void cancelSpeechModelDownload()}>Cancel download</button></div>}
+               <div className="runtime-actions"><button className="secondary-action" type="button" onClick={() => void importSpeechModel()} disabled={speechModelBusy || speechModelDownloadStatus?.status === "downloading"}>Import existing model file</button><span className="settings-footnote">Import copies a .bin or .ggml file into the selected folder. Its fingerprint is recorded, but imported files are not automatically trusted as compatible Whisper models.</span></div>
+               <div className="memory-list-heading"><strong>Installed speech models</strong></div>
+               {!speechModelCatalog || speechModelCatalog.models.length === 0 ? <p className="settings-footnote">No speech models are installed. You can keep using midSunday without downloading one, or import a compatible model you already have.</p> : <div className="model-library-list">{speechModelCatalog.models.map((model) => <div className="setting-row" key={model.id}><div><strong>{model.displayName}{speechModelCatalog.selectedModelId === model.id ? " · Selected" : ""}</strong><p>{formatModelSize(model.sizeBytes)} · {model.origin} · {model.license}</p><p>{model.source || "Source not recorded"}</p><p className="model-path-text">{model.filePath}</p>{speechModelVerifications[model.id] && <p className={speechModelVerifications[model.id].valid ? "model-verify-good" : "model-verify-bad"}>{speechModelVerifications[model.id].status}: {speechModelVerifications[model.id].detail}</p>}</div><div className="model-library-actions"><button className="secondary-action" type="button" onClick={() => void selectSpeechModel(model.id)} disabled={speechModelBusy || speechModelCatalog.selectedModelId === model.id}>Use for speech recognition</button><button className="secondary-action" type="button" onClick={() => void verifySpeechModel(model)} disabled={speechModelBusy}>Verify file</button><button className="danger-action" type="button" onClick={() => void removeSpeechModel(model)} disabled={speechModelBusy}>Delete model</button></div></div>)}</div>}
+               {speechModelCatalog?.selectedModelId && <div className="runtime-actions"><button className="secondary-action" type="button" onClick={() => void selectSpeechModel(null)} disabled={speechModelBusy}>Clear selected model</button><span className="settings-footnote">The selected model is saved locally as the default for the native transcription command.</span></div>}
+               {speechModelNotice && <p className="memory-notice" role="status">{speechModelNotice}</p>}
+               <p className="settings-footnote">Whisper Tiny, Base and Small multilingual files are offered here. Urdu is supported by the multilingual model family, but Pakistani Urdu accuracy has not yet been benchmarked. Model-file size is not the same as runtime RAM use. No speech model, audio or transcript is sent to a cloud service by this manager.</p>
+             </section>
+             <section className="settings-section"><div className="settings-section-title"><div><h2>Conversation data</h2><p>Your chat history stays in the local app database. Export a portable copy or clear it from this device.</p></div><span className="settings-symbol">▤</span></div>
               <div className="setting-row"><div><strong>Export conversation history</strong><p>Save all conversations and messages as a versioned JSON file. This export does not include future personal memories or model files.</p></div><button className="secondary-action" type="button" onClick={() => void exportConversations()}>Export JSON</button></div>
               <div className="setting-row"><div><strong>Import conversation backup</strong><p>Merge a versioned JSON backup into this device. Existing chats are never overwritten; exact duplicates are skipped.</p></div><><input ref={importFileRef} className="visually-hidden-file" type="file" accept=".json,application/json" onChange={(event) => void importConversations(event)} /><button className="secondary-action" type="button" onClick={() => importFileRef.current?.click()} disabled={importBusy || isGenerating}>{importBusy ? "Importing…" : "Import JSON"}</button></></div>
               <div className="setting-row"><div><strong>Clear all conversation history</strong><p>Delete every saved conversation and its messages. This does not affect separate memory data.</p></div><button className="danger-action" type="button" onClick={() => void clearAllConversations()} disabled={isGenerating}>Clear history</button></div>

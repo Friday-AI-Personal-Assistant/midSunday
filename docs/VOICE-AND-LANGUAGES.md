@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** Requirements confirmed; speech adapter contracts, native input-device discovery, bounded native capture, and a backend-enforced microphone privacy gate implemented. Speech engines and physical-device permission validation remain pending.
+**Status:** Requirements confirmed; native input-device discovery, bounded capture, backend-enforced privacy gates, CPU-first Whisper STT adapter, and the separate Speech Model Manager foundation are implemented. User-facing PTT transcription and physical-device permission/language-quality validation remain pending.
 
 ## Language priorities
 1. English.
@@ -149,3 +149,10 @@ The native backend now integrates `whisper-rs` (Rust bindings to whisper.cpp) fo
 The model file must already exist locally and pass basic regular-file/size checks. No model is bundled or downloaded. Captured samples are consumed in memory, are not sent to the frontend, and are not persisted. Disabling microphone privacy or Push-to-Talk sets the native abort token for an in-flight inference. The current capture ceiling remains 15 seconds and is a temporary implementation limit, not a final product design.
 
 The adapter is not yet exposed through a finished user-facing microphone workflow. Model selection, explicit model acquisition, user-visible transcription controls, longer safe chunked sessions, Urdu accuracy testing, and hardware benchmarking remain pending. Hosted CI only verifies compilation and unit tests; physical microphone, language-quality, CPU, RAM and latency tests are still required.
+
+
+## 2026-11-29 — Speech Model Manager implementation
+
+A separate Settings → Speech Model Manager now manages Whisper speech assets; it does not reuse the GGUF LLM library. The first catalogue offers multilingual Tiny, Base and Small files from `ggerganov/whisper.cpp`, pinned to revision `fb5ed9369c26eaf08392504d8446da431e0fffb9`. The upstream repository identifies these converted Whisper files as MIT licensed and publishes per-file SHA-256 values. The manager asks for explicit confirmation before any download, displays progress, supports cancellation and manual retry, verifies exact size and SHA-256 before atomic installation, and discards incomplete or mismatched files. It can also copy a user-supplied `.bin`/`.ggml` file into the chosen local storage folder, fingerprint it, list installed models, set a default model, verify, and delete managed files after confirmation. Imported files are not guaranteed compatible until Whisper attempts to load them.
+
+The selected model path is now resolved by the native transcription command from the local catalogue. The model manager itself never activates the microphone, enables a voice mode, or sends audio/transcripts to a remote service. No model downloads on startup. Hardware guidance is currently a conservative advisory based on detected total RAM only; it is not a measured performance guarantee. Free-space preflight, resume, actual download fault-injection tests, real hardware/Urdu benchmarks, and the complete user-facing Push-to-Talk transcription interface remain future work.

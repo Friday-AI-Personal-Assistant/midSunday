@@ -2982,30 +2982,33 @@ This milestone hardens the native privacy boundary. It does not implement speech
 - [x] Support regional language hints such as `ur-PK` by normalizing them to Whisper language codes; allow automatic detection when no hint is supplied.
 - [x] Abort in-flight transcription when microphone privacy or Push-to-Talk is disabled.
 - [ ] Validate actual Urdu and English transcription quality, CPU/RAM use, and latency on physical 4/6/8/16/32 GB devices.
-- [ ] Add a user-facing model picker, model download with explicit consent, and end-to-end PTT UI only after model and privacy UX validation.
+- [x] Add the dedicated user-facing Speech Model Manager with explicit model selection, import, and download confirmation.
+- [ ] Connect Push-to-Talk capture → selected local Whisper model → editable transcript UI after physical microphone/privacy validation.
 
 This is the first native STT engine connection, not a complete user-facing voice feature. No model is bundled, no audio/transcript is persisted, and Awareness / hands-free Voice Conversation remain unimplemented.
 
 
 
-### Planned voice milestone — Local Model Manager (added 2026-11-29)
+### Speech Model Manager — implementation batch (added 2026-11-29; implementation committed, CI pending)
 
 **Goal:** Remove the manual model-file setup burden from ordinary users while keeping downloads optional, transparent, and under the user's control.
 
-- [ ] Add a dedicated **Settings → Models / Model Manager** screen for speech-recognition models, with clear model names, languages, approximate download sizes, quality/resource trade-offs, licence information, and source attribution.
-- [ ] Offer supported Whisper model choices (for example Tiny, Base, and Small) only after validating the exact model files, upstream source, redistribution terms, and checksums. Do not assume every similarly named model file has identical licensing or quality.
-- [ ] Let users download a selected model only after an explicit confirmation that states the download size, destination, and that the model will be stored locally.
-- [ ] Never silently download model weights, start a download on first launch, or require a model download just to install or open midSunday. A voice feature that needs a model should explain what is missing and offer the Model Manager.
-- [ ] Provide download progress, cancellation, retry/resume where safely supported, clear failure messages, and adequate free-disk-space checks.
-- [ ] Verify downloaded files against trusted published checksums or equivalent integrity metadata before making them available. Download to a temporary file and install atomically; never leave a partial file marked as usable.
-- [ ] Allow users to import an existing compatible local model file, choose the model storage location, view installed models, and remove models with confirmation.
-- [ ] Detect available hardware using the Hardware Intelligence system and recommend a suitable model for the device's RAM/CPU profile. Recommendations must be advisory: users can choose another compatible model, and must not be excluded from features solely by an unverified 4 GB assumption.
-- [ ] Clearly distinguish model download from speech processing: once a compatible model is installed, transcription must run locally and offline without sending audio or transcripts to a cloud service.
-- [ ] Keep model management independent from microphone permissions. Installing a model must never enable Awareness, Voice Conversation, Push-to-Talk, or microphone access.
-- [ ] Keep the Whisper adapter's explicit local-file requirement as the safe backend contract; the Model Manager should resolve a verified installed model to that local path rather than introducing hidden network access into transcription.
-- [ ] Test corrupt/partial downloads, checksum mismatch, interrupted downloads, insufficient disk space, cancellation, model removal while in use, offline startup, and model upgrades on Windows, Linux, and macOS.
-- [ ] Benchmark actual cold-load time, transcription latency, peak RAM, CPU use, and Urdu/English quality for each supported model on representative 4/6/8/16/32 GB hardware before publishing recommendations.
+- [x] Add a dedicated **Settings → Speech Model Manager** screen with model names, languages, download sizes, resource tiers, licence, and pinned source attribution.
+- [x] Offer only pinned multilingual Whisper Tiny, Base, and Small files from `ggerganov/whisper.cpp` revision `fb5ed9369c26eaf08392504d8446da431e0fffb9`; record MIT source licensing and verify each file with its published SHA-256. English-only models are intentionally not in the first catalogue because Urdu is a priority.
+- [x] Require explicit per-model confirmation showing download size, source, licence, and local destination before starting a download.
+- [x] Never silently download weights or download on first launch; opening midSunday does not require a speech model. Installing a model does not enable microphone permissions or voice modes.
+- [x] Provide download progress, cancellation, clear failure messages, and manual retry after a failed attempt.
+- [ ] Add free-disk-space preflight and resumable downloads; neither is implemented in this batch.
+- [x] Verify downloaded files against pinned SHA-256 fingerprints, download to a temporary file, and atomically install only after size and digest checks. Failed/cancelled partial files are discarded.
+- [x] Allow local `.bin`/`.ggml` import into managed storage, choose a storage folder for future imports/downloads, view and verify installed models, select a default model, and delete managed files with confirmation. Imported file compatibility is not guaranteed until Whisper loads the model.
+- [x] Use detected total RAM to show advisory Tiny/Base/Small starting guidance. Users can still choose any listed model; the guidance is not a benchmark or guaranteed minimum.
+- [ ] Refine recommendations with CPU capability, measured peak RAM, and real-device benchmarks.
+- [x] Keep model download separate from speech processing; the selected installed model is passed to the native Whisper transcription command. No audio or transcript cloud path is added.
+- [x] Keep model management independent from microphone permissions. Installing a model never enables Awareness, Voice Conversation, Push-to-Talk, or microphone access.
+- [x] Keep the Whisper adapter local-file-only; the native transcription command now resolves the selected installed model path from the local manager. It performs no hidden download or cloud fallback.
+- [ ] Complete adversarial and physical tests for corrupt/partial downloads, checksum mismatch, interrupted downloads, insufficient disk space, cancellation, model removal while in use, offline startup, and upgrades on Windows, Linux, and macOS.
+- [ ] Benchmark actual cold-load time, transcription latency, peak RAM, CPU use, and Urdu/English quality for each supported model on representative 4/6/8/16/32 GB hardware before publishing performance recommendations.
 
 **User-experience rules:** Downloads are optional and require user approval. Model files remain local. No cloud speech fallback. No surprise downloads or mandatory account. Users can continue using an already-installed model without internet access.
 
-**Status:** Planned only — no speech Model Manager screen, speech-model catalogue, downloader, or speech-model installation workflow has been implemented yet. The existing Local model library is for GGUF LLM files and does not manage Whisper weights. Milestone #392 currently requires a user-supplied local Whisper model file. The next implementation milestone is the speech Model Manager plus a privacy-gated Push-to-Talk transcription flow; do not claim Awareness or hands-free Voice Conversation is functional until separately implemented and tested.
+**Status:** Implemented foundation — Settings UI, pinned multilingual Tiny/Base/Small catalogue, explicit downloads, progress/cancellation/manual retry, SHA-256 verification, atomic install, local import, selectable storage folder, inventory, default-model selection, verification, and confirmed deletion are implemented in the current batch. Run #398 is the cross-platform validation gate. Free-space preflight, resume, physical compatibility/quality benchmarks, and end-to-end PTT transcript UI remain open. The separate GGUF library still manages local chat LLM files only. Do not claim Awareness or hands-free Voice Conversation is functional until separately implemented and tested.
