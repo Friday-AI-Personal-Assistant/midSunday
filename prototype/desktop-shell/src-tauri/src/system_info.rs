@@ -1659,6 +1659,37 @@ mod tests {
         assert_eq!(assess_capability(64 * gib, 50 * gib, 2).suggested_mode, "Lightweight");
     }
 
+
+    #[test]
+    fn capability_assessment_covers_ram_tier_boundaries_and_incomplete_cpu_data() {
+        let gib = 1024_u64 * 1024 * 1024;
+        assert_eq!(assess_capability(6 * gib, 5 * gib, 8).memory_tier, "Entry");
+        assert_eq!(assess_capability(12 * gib, 10 * gib, 8).memory_tier, "Balanced");
+        assert_eq!(assess_capability(24 * gib, 20 * gib, 8).memory_tier, "High-capacity");
+        assert_eq!(assess_capability(48 * gib, 40 * gib, 8).memory_tier, "Very high-capacity");
+
+        let no_cpu = assess_capability(32 * gib, 20 * gib, 0);
+        assert_eq!(no_cpu.suggested_mode, "Undetermined");
+        assert_eq!(no_cpu.memory_tier, "Hardware data incomplete");
+        assert!(!no_cpu.current_memory_pressure);
+    }
+
+    #[test]
+    fn capability_assessment_pressure_threshold_is_strict_and_available_ram_is_clamped() {
+        let gib = 1024_u64 * 1024 * 1024;
+        let at_threshold = assess_capability(12 * gib, 2 * gib, 8);
+        assert!(!at_threshold.current_memory_pressure);
+        assert_eq!(at_threshold.suggested_mode, "Balanced");
+
+        let below_threshold = assess_capability(12 * gib, 2 * gib - 1, 8);
+        assert!(below_threshold.current_memory_pressure);
+        assert_eq!(below_threshold.suggested_mode, "Lightweight");
+
+        let overreported = assess_capability(8 * gib, u64::MAX, 8);
+        assert!(!overreported.current_memory_pressure);
+        assert_eq!(overreported.suggested_mode, "Lightweight");
+    }
+
     #[test]
     fn capability_assessment_downgrades_profiles_under_current_memory_pressure() {
         let gib = 1024_u64 * 1024 * 1024;

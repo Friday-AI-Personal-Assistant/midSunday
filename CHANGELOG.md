@@ -586,3 +586,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Hardened local model preflight so empty, oversized, or control-character paths are rejected before filesystem access.
 - Require the canonical selected path to identify a regular file before GGUF header validation.
 - Added invalid-path and Unix directory-path regression coverage.
+
+
+## 2026-11-29 — Batch #344
+- Expanded adaptive hardware-assessment regression coverage at the 6/12/24/48 GiB RAM tier boundaries.
+- Verified incomplete CPU inventory remains undetermined, the pressure threshold is strict, and over-reported available RAM is safely clamped.
