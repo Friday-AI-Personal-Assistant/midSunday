@@ -210,7 +210,7 @@ function buildCompanionSystemPrompt(personality: string, customInstructions: str
 }
 
 type BoundedHistoryResult = { messages: Array<{ role: "user" | "assistant"; content: string }>; estimatedTokens: number; budgetTokens: number; contextTokens: number };
-function estimateTokensFromBytes(byteLength: number) { return Math.ceil(Math.max(0, byteLength) / 4); }
+function estimateTokensFromBytes(byteLength: number) { return Math.ceil(Math.max(0, byteLength) / 3); }
 function buildBoundedHistory(messages: Message[], contextTokens: number, maxOutputTokens: number, systemPromptBytes: number, currentPromptBytes: number): BoundedHistoryResult {
   const encoder = new TextEncoder();
   const safeContext = Math.max(256, Math.min(131_072, Math.floor(Number.isFinite(contextTokens) ? contextTokens : 2048)));
@@ -1189,7 +1189,8 @@ export default function App() {
     if (new TextEncoder().encode(systemPrompt).byteLength > MAX_SYSTEM_PROMPT_BYTES) {
       setRuntimeError("The companion instructions and saved memory are too large together. Shorten custom style notes or disable/remove some saved memories.");
       return;
-    }    const contextPlan = buildBoundedHistory(
+    }
+    const contextPlan = buildBoundedHistory(
       messages,
       runtimeStatus.session?.contextTokens ?? Number(contextTokens),
       Number(maxTokens),
