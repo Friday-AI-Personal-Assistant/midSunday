@@ -14,6 +14,7 @@ mod setup_readiness;
 mod recovery_state;
 mod restore_transaction;
 mod speech;
+mod audio_devices;
 
 use tauri::{ipc::Channel, State};
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
@@ -42,6 +43,13 @@ fn parse_awareness_analysis_response(raw: &str) -> Result<Vec<AwarenessAnalysisC
 }
 
 
+
+#[tauri::command]
+async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventory, String> {
+    tauri::async_runtime::spawn_blocking(audio_devices::list_input_devices)
+        .await
+        .map_err(|error| format!("Audio-device discovery worker failed: {error}"))?
+}
 
 #[tauri::command]
 fn list_conversations(store: State<'_, ConversationStore>) -> Result<Vec<ConversationSummary>, String> {
@@ -969,6 +977,7 @@ pub fn run() {
             create_encrypted_restore_safety_backup,
             get_hardware_snapshot,
             get_live_system_metrics,
+            list_audio_input_devices,
             list_local_models,
             inspect_gguf_metadata,
             estimate_gguf_kv_cache,

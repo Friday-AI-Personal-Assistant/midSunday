@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** Requirements confirmed; engines, models, and voices not selected.
+**Status:** Requirements confirmed; speech adapter contracts and native input-device discovery foundation implemented. Capture and speech engines remain unimplemented.
 
 ## Language priorities
 1. English.
@@ -68,3 +68,12 @@ The Rust backend now contains an engine-independent speech contract in `prototyp
 This is deliberately **not** a microphone implementation, OS permission prompt, audio playback feature, or speech engine. No new crate, model, voice, network endpoint, or audio persistence has been added. The contract is designed to keep those later adapters replaceable and to make untrusted/oversized audio fail validation before reaching an engine.
 
 The current push-to-talk state machine represents application state only; platform permission checks and device capture must be implemented separately for Windows, Linux, and macOS. CI unit tests do not prove microphone operation or acoustic quality on physical hardware.
+
+
+## 2026-11-29 — Native audio-device discovery foundation
+
+The desktop backend now uses CPAL 0.18.2 to enumerate available input devices on Windows (WASAPI), Linux (ALSA), and macOS (CoreAudio). The Tauri command returns a device's stable backend identifier, display name, and whether it is the current default input device. Device enumeration runs on a blocking worker so it does not stall the UI thread.
+
+This step **does not open an input stream, request microphone permission, or capture audio**. It does not store device names or identifiers. No recording UI is connected yet. Linux CI installs the ALSA development headers required to compile CPAL.
+
+The next implementation step is a bounded native push-to-talk capture session with explicit OS permission handling, a visible active state, device selection, cancellation, and an in-memory-only sample buffer. macOS usage descriptions and entitlements, Windows privacy settings, and Linux audio-service behaviour must be validated before claiming microphone support. Hosted CI can prove compilation and unit tests only; it cannot prove physical microphone access.

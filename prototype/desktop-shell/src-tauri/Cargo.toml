@@ -27,6 +27,7 @@ ureq = { version = "3.5.2", default-features = false, features = ["json"] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 sysinfo = "0.37"
 starship-battery = "0.12"
+cpal = "0.18.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nvml-wrapper = "0.13"

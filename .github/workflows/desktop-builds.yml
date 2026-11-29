@@ -70,7 +70,8 @@ jobs:
             libssl-dev \
             librsvg2-dev \
             patchelf \
-            libwebkit2gtk-4.1-dev
+            libwebkit2gtk-4.1-dev \
+            libasound2-dev
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020

@@ -16,6 +16,7 @@ This register tracks licence checks for code, models, voices, and creative asset
 | Tauri 2 | Desktop shell | Not selected | Pending | Review framework and bundled dependency notices |
 | Tauri autostart plugin | Optional launch-at-sign-in integration | Tauri plugin v2 Rust and JavaScript packages | In review | Upstream states MIT or MIT/Apache-2.0; verify exact resolved versions and transitive notices before distribution |
 | Rust crates | Native backend | Not selected | Pending | Review each crate and transitive dependency |
+| CPAL | Native audio input/output device discovery and future capture | 0.18.2 | In review | Upstream is dual-licensed MIT/Apache-2.0; review exact resolved dependency tree and notices before distribution |
 | React / TypeScript / Vite | UI and build | Not selected | Pending | Review exact package versions and notices |
 | llama.cpp | Local inference runtime | Not selected | Pending | Runtime licence separate from model weights |
 | GGUF model weights | Local language model | Not selected | Pending | Review exact model card and redistribution terms |
