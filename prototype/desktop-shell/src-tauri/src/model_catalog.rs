@@ -20,6 +20,23 @@ pub struct ModelVerification {
     pub status: String,
     pub detail: String,
 }
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelAuditEntry {
+    pub model_id: String,
+    pub display_name: String,
+    pub verification: ModelVerification,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelAuditReport {
+    pub total: usize,
+    pub verified: usize,
+    pub attention: usize,
+    pub results: Vec<ModelAuditEntry>,
+}
+
 #[derive(Clone)]
 pub struct ModelCatalog { path: PathBuf, models: Arc<Mutex<Vec<LocalModel>>> }
 
@@ -108,6 +125,26 @@ impl ModelCatalog {
             .iter().find(|model| model.id == id).cloned()
             .ok_or_else(|| "The selected model is no longer in the local library.".to_owned())?;
         Ok(verify_record(&model))
+    }
+
+    /// Re-check every registered model without holding the catalogue lock while
+    /// potentially large files are fingerprinted. This is explicitly user-triggered.
+    pub fn audit_all(&self) -> Result<ModelAuditReport, String> {
+        let models = self.models.lock()
+            .map_err(|_| "Local model catalogue is unavailable.".to_owned())?
+            .clone();
+        let total = models.len();
+        let results: Vec<ModelAuditEntry> = models.into_iter().map(|model| {
+            let verification = verify_record(&model);
+            ModelAuditEntry {
+                model_id: model.id,
+                display_name: model.display_name,
+                verification,
+            }
+        }).collect();
+        let verified = results.iter().filter(|entry| entry.verification.valid).count();
+        let attention = total.saturating_sub(verified);
+        Ok(ModelAuditReport { total, verified, attention, results })
     }
 
     /// Validates a selected GGUF before launch. Registered files must still match
@@ -242,6 +279,36 @@ mod tests {
         let c=ModelCatalog::open(&d.join("models.json")).unwrap(); c.register(a.to_str().unwrap(),"First","","").unwrap(); c.register(b.to_str().unwrap(),"Second","","").unwrap();
         assert_eq!(c.list().unwrap().len(),1); assert_eq!(c.list().unwrap()[0].display_name,"Second"); let _=fs::remove_dir_all(d);
     }
+    #[test]
+    fn audit_all_reports_verified_changed_and_missing_models_without_mutating_catalogue() {
+        let d = dir();
+        let valid_path = d.join("valid.gguf");
+        let changed_path = d.join("changed.gguf");
+        let missing_path = d.join("missing.gguf");
+        fs::write(&valid_path, b"GGUF-valid-model").unwrap();
+        fs::write(&changed_path, b"GGUF-original-model").unwrap();
+        fs::write(&missing_path, b"GGUF-missing-model").unwrap();
+
+        let catalog = ModelCatalog::open(&d.join("models.json")).unwrap();
+        let valid = catalog.register(valid_path.to_str().unwrap(), "Valid", "", "").unwrap();
+        let changed = catalog.register(changed_path.to_str().unwrap(), "Changed", "", "").unwrap();
+        let missing = catalog.register(missing_path.to_str().unwrap(), "Missing", "", "").unwrap();
+
+        fs::write(&changed_path, b"GGUF-modified-model-with-new-size").unwrap();
+        fs::remove_file(&missing_path).unwrap();
+
+        let report = catalog.audit_all().unwrap();
+        assert_eq!(report.total, 3);
+        assert_eq!(report.verified, 1);
+        assert_eq!(report.attention, 2);
+        let find = |id: &str| report.results.iter().find(|entry| entry.model_id == id).unwrap();
+        assert_eq!(find(&valid.id).verification.status, "verified");
+        assert_eq!(find(&changed.id).verification.status, "sizeMismatch");
+        assert_eq!(find(&missing.id).verification.status, "missing");
+        assert_eq!(catalog.list().unwrap().len(), 3);
+        let _ = fs::remove_dir_all(d);
+    }
+
     #[test] fn rejects_wrong_extension_and_empty_files() {
         let d=dir(); let wrong=d.join("model.bin"); let empty=d.join("empty.gguf"); fs::write(&wrong,b"NOPE-not gguf").unwrap(); fs::write(&empty,b"").unwrap();
         let c=ModelCatalog::open(&d.join("models.json")).unwrap(); assert!(c.register(wrong.to_str().unwrap(),"Wrong","","").is_err()); assert!(c.register(empty.to_str().unwrap(),"Empty","","").is_err()); let _=fs::remove_dir_all(d);
