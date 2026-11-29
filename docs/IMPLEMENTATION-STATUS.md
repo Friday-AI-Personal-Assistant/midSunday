@@ -2,8 +2,8 @@
 
 **Audit date:** 2026-11-29  
 **Audited branch:** `main`  
-**Audited commit:** `f44795f620ae249373a1ba2724850fb4ac4f074c`  
-**Latest verified cross-platform workflow at audit time:** Run #368 — Windows, Linux, and macOS passed  
+**Audited commit:** `dcc31e0517588de273ef170c74418951ebdda1ca`  
+**Latest verified cross-platform workflow at audit time:** Run #384 — Windows, Linux, and macOS passed; Run #385 is validating the voice-preference UI commit  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -19,7 +19,7 @@ This is a source-and-documentation audit, not a claim that the application has b
 
 midSunday is an advanced desktop prototype, not yet a release-ready personal companion. The repository already contains a real local llama.cpp server integration, persistent chat, user-managed memories and Awareness, selectable companion personas, five themes, hardware inventory/monitoring, model-file integrity checks, diagnostics, and encrypted local database backups.
 
-The largest user-visible gaps are **voice**, **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
+The largest user-visible gaps are the **end-to-end voice experience** (speech engines and safe activation are not connected yet), **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
 
 No completion percentage is assigned. The old roadmap checkbox totals mix historical tasks, duplicated acceptance criteria, research tasks, and implementation tasks; they are not a reliable measure of product readiness.
 
@@ -37,7 +37,7 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 | User profile | **Complete (foundation)** | Preferred-name profile settings and use preference stored locally | Confirm full onboarding and end-to-end behaviour on device |
 | Companion personalities | **Complete (text persona prototype)** | Best friend, girlfriend, boyfriend, mentor, professional and custom profiles; per-conversation companion association; custom instructions | Visual identity/character presentation, richer controls, age/UX safeguards validation, physical testing |
 | Themes and accessibility preferences | **Complete (prototype)** | Sunday Green, Midnight Blue, Lavender Dream, Rose Blossom, Warm Sand; system/light/dark mode; text size, density and reduce-motion preferences; local persistence | Contrast, keyboard, scaling and restart validation on real Windows/Linux/macOS |
-| Voice (STT/TTS) | **Not started** | Requirements and candidate-engine research only; UI explicitly labels Voice as coming later | Select/licence engines and voices; implement microphone capture, speech recognition, speech synthesis, playback/interruption and Urdu/Roman Urdu evaluation |
+| Voice (STT/TTS) | **Partial — preference UI and native capture foundation** | Independent Awareness, Voice Conversation and Push-to-Talk preferences; local persistence; master in-app privacy gate; home quick controls; CPAL input-device discovery and bounded native microphone-capture foundation | Connect preferences to native capture/OS permission lifecycle; local STT/TTS adapters and licensed models/voices; VAD, playback, interruption, safe long-form streaming, Urdu/Roman Urdu evaluation and physical-device testing |
 | Urdu and multilingual voice | **Not started / validation required** | Requirements define Pakistani Urdu, Urdu script, Roman Urdu and code-switching evaluation | No voice pipeline or validated language benchmark exists |
 | Hardware inventory | **Partial — substantial implementation** | CPU/RAM/storage inventory, CPU instruction-set probes, GPU adapter detection, Windows DXGI budgets, platform-specific GPU telemetry and live system monitor | Validate readings against real machines and vendor tools; macOS live GPU telemetry has limitations |
 | Adaptive performance / model recommendations | **Partial / not complete** | Conservative RAM/CPU starting-mode assessment; GGUF memory evidence, tensor storage, context/KV cache and runtime memory reports | No benchmark-backed model recommendation engine, no automatic safe workload adaptation, no 4/6/8/16/32 GB performance proof |
@@ -57,6 +57,14 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 - The process is configured for loopback access; the app does not silently switch to a cloud model.
 - The local server executable and GGUF model are external user-provided files. The project does not currently bundle them or provide a model download catalogue.
 - `runtime.rs` contains an older module-level comment describing a future adapter boundary; the actual managed integration now lives in the other runtime modules. That comment should be reconciled during documentation cleanup.
+
+### Voice foundations and preference UI
+- `speech.rs` defines validated, bounded audio/request contracts, replaceable local-only STT/TTS adapter traits, and a Push-to-Talk session state machine.
+- `audio_devices.rs` provides CPAL input-device discovery without opening a stream or capturing audio.
+- `audio_capture.rs` provides an explicitly invoked, bounded native capture foundation. It currently has a temporary 15-second per-session cap and is not connected to the frontend voice controls or a speech engine.
+- The React UI now stores independent Awareness, Voice Conversation, and Push-to-Talk preferences locally, defaults all modes and the master privacy gate to off, and exposes quick controls on the home screen.
+- The master privacy gate is currently a UI preference guard; it is not yet wired to stop a native capture stream. No voice mode is currently activated by these controls, and the app must not claim voice conversation or continuous Awareness is working.
+- No STT/TTS engine, model, voice, or cloud fallback is bundled or active. Physical microphone permission and capture behaviour still require real Windows/Linux/macOS testing.
 
 ### Memory and companion experience
 - Conversation data and saved memories are stored in SQLite.

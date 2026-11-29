@@ -379,14 +379,20 @@ Use semantic tokens (for example, primary, primary-strong, accent, surface, elev
 
 ### Persistent user preferences and feature permissions
 
-- [ ] Add a dedicated Voice & Awareness permissions/preferences area in Settings where users can independently enable or disable Awareness, Voice Conversation, and Push-to-Talk.
+- [x] Add a dedicated Voice & Awareness permissions/preferences area in Settings where users can independently enable or disable Awareness, Voice Conversation, and Push-to-Talk.
 - [ ] Users may permanently disable a mode until they explicitly re-enable it; disabled modes must not start through accidental button presses, shortcuts, startup routines, or background services.
-- [ ] Remember each user's chosen mode preferences across application restarts and updates. Do not repeatedly prompt users to choose a mode they have already selected.
-- [ ] A user's preferred mode (Push-to-Talk, Voice Conversation, Awareness, or none) remains their preference; do not force Push-to-Talk as the default or require Awareness for voice communication.
-- [ ] Keep mode controls visible on the home page for quick access, while Settings provides the durable permission and preference controls.
+- [x] Remember each user's chosen mode preferences across application restarts and updates. Do not repeatedly prompt users to choose a mode they have already selected.
+- [x] A user's preferred mode (Push-to-Talk, Voice Conversation, Awareness, or none) remains their preference; do not force Push-to-Talk as the default or require Awareness for voice communication.
+- [x] Keep mode controls visible on the home page for quick access, while Settings provides the durable permission and preference controls.
 - [ ] Provide a master microphone permission switch that immediately stops all midSunday microphone capture and prevents all voice modes from activating until re-enabled.
 - [ ] First-run setup must explain the modes in plain language and let users choose which, if any, to enable. All microphone modes are off until the user grants permission and opts in.
 - [ ] Respect operating-system microphone permissions in addition to in-app preferences. In-app enablement must never bypass OS-level denial.
+
+### Implemented preference-UI checkpoint (2026-11-29)
+
+The desktop prototype now has a dedicated Settings section and home-screen quick controls for the three independent voice-mode preferences. Preferences are persisted in local app storage. A master in-app microphone privacy gate defaults off; all individual modes also default off on a fresh installation. Turning the gate off blocks the modes in the UI while retaining the user's saved individual choices.
+
+**Important boundary:** The gate and mode controls are currently preference/UI safeguards only. They are not yet connected to the native capture manager, OS microphone permission flow, speech recognition, speech synthesis, VAD, or playback. The controls do not start recording. Do not mark the master capture-stop requirement or any end-to-end voice experience complete until native activation is connected and tested.
 
 ### Shared voice foundations and quality gates
 - [ ] Implement and validate microphone permissions and device selection on Windows, Linux, and macOS.

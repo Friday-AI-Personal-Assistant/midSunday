@@ -601,3 +601,6 @@ All notable project changes are recorded here. The project is in foundation/prot
 ## 2026-11-29 — Batch #346
 - Corrected the recovery-precondition test harness to reserve and release an ephemeral loopback port without spawning an accept thread.
 - Prevents the test from waiting indefinitely while preserving the assertion that invalid recovery settings are rejected before any process stop or replacement launch.
+## 2026-11-29
+- Added independent Awareness, Voice Conversation, and Push-to-Talk preference controls to Settings and home-screen quick controls. Preferences persist locally; all modes and the master in-app microphone privacy gate default off. These controls do not yet activate native capture or speech engines.
+- Updated the voice roadmap and implementation audit to distinguish the preference UI and native capture foundation from the still-unimplemented end-to-end STT/TTS experience.
