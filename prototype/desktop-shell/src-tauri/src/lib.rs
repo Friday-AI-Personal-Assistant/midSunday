@@ -22,7 +22,7 @@ use conversation_store::{AwarenessHistoryEntry, AwarenessItem, AwarenessSettings
 use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
-use model_catalog::{LocalModel, ModelCatalog, ModelVerification};
+use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
 use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
 
@@ -320,6 +320,14 @@ fn remove_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<bo
 #[tauri::command]
 fn verify_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<ModelVerification, String> {
     catalog.verify(&id)
+}
+
+#[tauri::command]
+async fn audit_local_models(catalog: State<'_, ModelCatalog>) -> Result<ModelAuditReport, String> {
+    let catalog = catalog.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || catalog.audit_all())
+        .await
+        .map_err(|error| format!("Model library audit worker failed: {error}"))?
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -966,6 +974,7 @@ pub fn run() {
             register_local_model,
             remove_local_model,
             verify_local_model,
+            audit_local_models,
             list_conversations,
             create_conversation,
             get_conversation_messages,
