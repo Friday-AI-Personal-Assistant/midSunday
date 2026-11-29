@@ -1162,7 +1162,11 @@ export default function App() {
   async function exportConversations() {
     try {
       const json = await invoke<string>("export_conversations");
-      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const payload: unknown = JSON.parse(json);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("The conversation export returned an unexpected format.");
+      const enriched = { ...(payload as Record<string, unknown>), companionSelections: conversationCompanions };
+      const backupJson = JSON.stringify(enriched, null, 2);
+      const blob = new Blob([backupJson], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -1191,8 +1195,40 @@ export default function App() {
     setRuntimeError("");
     try {
       const json = await file.text();
+      let exportedChats: Array<{ id: number; title: string; createdAt: number; updatedAt: number }> = [];
+      let importedSelections: Record<string, string> = {};
+      try {
+        const parsed: unknown = JSON.parse(json);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const record = parsed as Record<string, unknown>;
+          if (Array.isArray(record.conversations)) {
+            exportedChats = record.conversations.filter((item): item is { id: number; title: string; createdAt: number; updatedAt: number } =>
+              !!item && typeof item === "object" &&
+              Number.isSafeInteger((item as Record<string, unknown>).id) &&
+              typeof (item as Record<string, unknown>).title === "string" &&
+              Number.isSafeInteger((item as Record<string, unknown>).createdAt) &&
+              Number.isSafeInteger((item as Record<string, unknown>).updatedAt));
+          }
+          if (record.companionSelections && typeof record.companionSelections === "object" && !Array.isArray(record.companionSelections)) {
+            importedSelections = Object.fromEntries(Object.entries(record.companionSelections as Record<string, unknown>)
+              .filter(([id, value]) => /^\\d+$/.test(id) && typeof value === "string" && value.length > 0 && value.length <= 128)) as Record<string, string>;
+          }
+        }
+      } catch {
+        // The backend reports the canonical validation error for malformed backup JSON.
+      }
       const result = await invoke<{ imported: number; skippedDuplicates: number }>("import_conversations", { json });
       const items = await invoke<ConversationSummary[]>("list_conversations");
+      if (exportedChats.length > 0 && Object.keys(importedSelections).length > 0) {
+        const nextSelections = { ...conversationCompanions };
+        for (const exported of exportedChats) {
+          const selection = importedSelections[String(exported.id)];
+          if (!selection) continue;
+          const matches = items.filter((item) => item.title === exported.title && item.createdAt === exported.createdAt && item.updatedAt === exported.updatedAt);
+          if (matches.length === 1) nextSelections[String(matches[0].id)] = selection;
+        }
+        if (saveConversationCompanions(nextSelections)) setConversationCompanions(nextSelections);
+      }
       setConversations(items);
       if (activeConversationId === null && items.length > 0) {
         const latest = items[0];
