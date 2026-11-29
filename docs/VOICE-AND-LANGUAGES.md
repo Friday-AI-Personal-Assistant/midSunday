@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** Requirements confirmed; speech adapter contracts, native input-device discovery, and bounded native push-to-talk capture implemented. Speech engines and physical-device permission validation remain pending.
+**Status:** Requirements confirmed; speech adapter contracts, native input-device discovery, bounded native capture, and a backend-enforced microphone privacy gate implemented. Speech engines and physical-device permission validation remain pending.
 
 ## Language priorities
 1. English.
@@ -32,12 +32,14 @@ Evaluate:
 A TTS runtime licence does not automatically grant rights to redistribute every voice model.
 
 ## Interaction requirements
-- Begin with push-to-talk.
-- Show a clear microphone-active indicator.
-- Provide explicit microphone permission and device selection.
+- Awareness, Voice Conversation, and Push-to-Talk are independent, optional modes; users may enable any combination or none.
+- The master microphone privacy gate defaults off and is enforced in the native capture manager, not only in the interface.
+- Closing the gate immediately drops active capture and completed in-memory audio; capture requests fail while it is off.
+- The app starts with native capture locked. The saved preference is synchronized before the UI allows mode controls to change.
+- Show a clear microphone-active indicator before any future capture mode begins.
+- Obtain operating-system microphone permission only as a consequence of an explicit user action that starts capture.
 - Allow users to stop playback and interrupt speech.
 - Provide editable transcripts before sending where practical.
-- Hands-free/wake-word mode is a later feature and requires a separate privacy review.
 - No audio may be sent to a remote service without explicit disclosure and consent.
 
 ## Candidate engines
@@ -104,3 +106,16 @@ The desktop backend now opens a CPAL input stream only after the explicit start_
 - macOS app bundles now include NSMicrophoneUsageDescription. On Windows and Linux, opening the stream delegates access checks to the platform audio backend and OS privacy controls.
 
 This milestone is a native capture backend, not yet a complete user-facing voice feature. A visible microphone control and live status indicator still need to be connected in the frontend. Hosted CI cannot grant or verify physical microphone permission; test Windows privacy settings, macOS first-run consent, and Linux ALSA/PipeWire/PulseAudio access on real devices before claiming production-ready microphone support. The first implementation intentionally supports a conservative set of common sample formats and default device formats; unsupported formats return a clear error instead of silently changing audio.
+
+
+## Backend-enforced microphone privacy gate (2026-11-29)
+
+- The native AudioCaptureManager starts with its privacy gate closed because the native state defaults to false.
+- start_audio_capture rejects requests before device access unless the backend gate has been explicitly enabled.
+- set_microphone_privacy_enabled(false) stops and drops an active stream and clears completed in-memory audio.
+- The native manager rechecks the gate while holding its state lock through stream startup, preventing a concurrent privacy-off request from being overtaken by a late stream installation.
+- Completed samples cannot be consumed by native speech code while the gate is closed.
+- The frontend synchronizes the locally saved preference with the native manager at startup and keeps controls unavailable until synchronization succeeds.
+- Automated tests cover the default-closed state, rejection before device access, enable-without-start behavior, and repeated privacy-off behavior.
+
+Hosted CI cannot validate real microphone permission prompts or physical device behavior; Windows, macOS, and Linux hardware checks remain required.

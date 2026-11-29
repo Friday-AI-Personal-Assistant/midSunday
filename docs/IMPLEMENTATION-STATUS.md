@@ -2,8 +2,8 @@
 
 **Audit date:** 2026-11-29  
 **Audited branch:** `main`  
-**Audited commit:** `dcc31e0517588de273ef170c74418951ebdda1ca`  
-**Latest verified cross-platform workflow at audit time:** Run #384 — Windows, Linux, and macOS passed; Run #385 is validating the voice-preference UI commit  
+**Audited commit:** Updated by the backend privacy-gate milestone on 2026-11-29  
+**Latest verified cross-platform workflow before this milestone:** Run #386 — Windows, Linux, and macOS passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -111,3 +111,12 @@ The next coding milestone should be chosen after the audit document is merged an
 ## Audit limitations
 
 This audit reviewed the current GitHub tree, key Rust modules, the main React application, project requirements, roadmap, backup design and latest workflow metadata. It did not execute code locally, inspect every line of every file, test a real llama.cpp model, test microphones, run the installer on physical computers, perform a security audit, or provide legal advice. Status should be refined as those validations become available.
+
+
+## Voice privacy-gate milestone — 2026-11-29
+
+**Status: Partial — backend privacy enforcement implemented; speech engines and end-to-end voice remain pending.**
+
+The native capture manager now defaults to privacy-off, rejects capture while locked, and clears active/completed in-memory audio when privacy is disabled. The frontend synchronizes the saved preference at startup and does not enable voice-mode controls until the native command acknowledges the setting. Automated tests cover fail-closed startup, capture rejection before device access, enabling without starting capture, and repeated privacy-off operations.
+
+This does not connect Awareness, Voice Conversation, or Push-to-Talk to speech engines. It does not prove OS microphone permission behavior or physical hardware operation. Do not claim voice conversation or awareness is functional until the corresponding capture, STT/TTS, visible active-state, cancellation, and real-device tests are complete.

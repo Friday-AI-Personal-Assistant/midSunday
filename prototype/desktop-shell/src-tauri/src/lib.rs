@@ -54,6 +54,14 @@ async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventor
 
 
 #[tauri::command]
+fn set_microphone_privacy_enabled(
+    manager: State<'_, audio_capture::AudioCaptureManager>,
+    enabled: bool,
+) -> Result<audio_capture::AudioCaptureStatus, String> {
+    manager.set_privacy_enabled(enabled)
+}
+
+#[tauri::command]
 async fn start_audio_capture(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     device_id: Option<String>,
@@ -1017,6 +1025,7 @@ pub fn run() {
             get_hardware_snapshot,
             get_live_system_metrics,
             list_audio_input_devices,
+            set_microphone_privacy_enabled,
             start_audio_capture,
             stop_audio_capture,
             cancel_audio_capture,

@@ -2957,3 +2957,17 @@ This batch verifies that the on-disk recovery block survives a real process boun
 - [ ] Exercise abrupt process termination at each future restore transaction boundary and complete physical Windows/Linux/macOS validation before enabling restore.
 
 This batch expands process-boundary regression coverage. It does not clear markers, open a blocked database, simulate power loss, add recovery UI, or enable restore.
+
+
+### 2026-11-29 — Backend-enforced microphone privacy gate
+
+- [x] Make native microphone privacy default to OFF, independently of the saved frontend preference.
+- [x] Reject native capture requests while the backend gate is closed, before microphone device access.
+- [x] Close the gate by dropping active capture and clearing completed in-memory audio.
+- [x] Prevent completed audio from being consumed while privacy is disabled.
+- [x] Synchronize the saved setting at startup and keep mode controls unavailable until the native backend confirms the gate state.
+- [x] Add regression tests for fail-closed startup, blocked capture, explicit enable without auto-capture, and repeated privacy-off.
+- [ ] Connect each independent voice mode to its own safe activation lifecycle and speech pipeline.
+- [ ] Validate OS permission prompts and microphone access on physical Windows, macOS, and Linux devices.
+
+This milestone hardens the native privacy boundary. It does not implement speech recognition, speech synthesis, always-on Awareness, hands-free Voice Conversation, or a functioning Push-to-Talk user experience.

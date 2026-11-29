@@ -45,6 +45,8 @@ struct CompletedCapture {
 
 #[derive(Default)]
 struct CaptureInner {
+    // Backend-authoritative privacy gate. Derived Default keeps it closed.
+    privacy_enabled: bool,
     active: Option<ActiveCapture>,
     completed: Option<CompletedCapture>,
     next_id: u64,
@@ -65,11 +67,14 @@ impl AudioCaptureManager {
             return Err(format!("Push-to-talk duration must be between 1 and {MAX_CAPTURE_SECONDS} seconds."));
         }
 
-        {
-            let inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
-            if inner.active.is_some() {
-                return Err("A microphone capture is already active.".to_owned());
-            }
+        // Hold the state lock until stream installation. A concurrent privacy-off
+        // command waits for startup to finish, then immediately tears it down.
+        let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
+        if !inner.privacy_enabled {
+            return Err("Microphone privacy is disabled. Enable it in Voice & microphone privacy settings before starting capture.".to_owned());
+        }
+        if inner.active.is_some() {
+            return Err("A microphone capture is already active.".to_owned());
         }
 
         let host = cpal::default_host();
@@ -147,25 +152,19 @@ impl AudioCaptureManager {
 
         stream.play().map_err(|error| format!("Microphone access could not start. Check operating-system privacy permissions and device availability: {error}"))?;
 
-        let session_id = {
-            let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
-            if inner.active.is_some() {
-                return Err("Another microphone capture started at the same time. Try again.".to_owned());
-            }
-            inner.next_id = inner.next_id.wrapping_add(1).max(1);
-            let id = inner.next_id;
-            inner.completed = None;
-            inner.active = Some(ActiveCapture {
-                id,
-                _stream: stream,
-                buffer,
-                callback_failed,
-                overflowed,
-                sample_rate_hz,
-                channels,
-            });
-            id
-        };
+        inner.next_id = inner.next_id.wrapping_add(1).max(1);
+        let session_id = inner.next_id;
+        inner.completed = None;
+        inner.active = Some(ActiveCapture {
+            id: session_id,
+            _stream: stream,
+            buffer,
+            callback_failed,
+            overflowed,
+            sample_rate_hz,
+            channels,
+        });
+        drop(inner);
 
         let weak = Arc::downgrade(&self.inner);
         thread::spawn(move || {
@@ -192,11 +191,26 @@ impl AudioCaptureManager {
         Ok(self.status())
     }
 
+    /// Change the backend-authoritative microphone gate. Closing it drops the
+    /// stream and destroys active and completed in-memory audio immediately.
+    pub fn set_privacy_enabled(&self, enabled: bool) -> Result<AudioCaptureStatus, String> {
+        let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
+        inner.privacy_enabled = enabled;
+        if !enabled {
+            inner.active.take();
+            inner.completed.take();
+            return Ok(privacy_disabled_status());
+        }
+        Ok(idle_status())
+    }
+
     pub fn cancel(&self) -> Result<AudioCaptureStatus, String> {
         let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
         inner.active.take();
         inner.completed.take();
-        Ok(idle_status())
+        let privacy_enabled = inner.privacy_enabled;
+        drop(inner);
+        Ok(if privacy_enabled { idle_status() } else { privacy_disabled_status() })
     }
 
     pub fn status(&self) -> AudioCaptureStatus {
@@ -240,13 +254,17 @@ impl AudioCaptureManager {
                 message: Some("A short-lived in-memory capture is ready for the local speech pipeline.".to_owned()),
             };
         }
-        idle_status()
+        if inner.privacy_enabled { idle_status() } else { privacy_disabled_status() }
     }
 
     /// Consume completed audio from native Rust speech code. Samples are never
     /// returned through a Tauri command or copied into frontend JavaScript.
     pub fn take_completed_audio(&self) -> Result<Option<AudioInput>, String> {
         let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
+        if !inner.privacy_enabled {
+            inner.completed.take();
+            return Ok(None);
+        }
         Ok(inner.completed.take().map(|completed| completed.audio))
     }
 
@@ -291,7 +309,7 @@ fn finish_if_active(inner: Weak<Mutex<CaptureInner>>, session_id: u64) {
     let Some(active) = guard.active.take() else { return; };
     drop(active._stream);
 
-    if active.callback_failed.load(Ordering::Acquire) {
+    if !guard.privacy_enabled || active.callback_failed.load(Ordering::Acquire) {
         return;
     }
     let Ok(mut buffer_guard) = active.buffer.lock() else { return; };
@@ -309,6 +327,18 @@ fn discard_expired(inner: Weak<Mutex<CaptureInner>>, session_id: u64) {
             guard.completed.take();
         }
     };
+}
+
+fn privacy_disabled_status() -> AudioCaptureStatus {
+    AudioCaptureStatus {
+        status: "privacy_disabled".to_owned(),
+        session_id: None,
+        sample_count: 0,
+        sample_rate_hz: None,
+        channels: None,
+        audio_ready: false,
+        message: Some("Microphone privacy is disabled. No capture is active.".to_owned()),
+    }
 }
 
 fn idle_status() -> AudioCaptureStatus {
@@ -332,6 +362,31 @@ mod tests {
         let manager = AudioCaptureManager::default();
         assert!(manager.start(None, 16).is_err());
         assert!(manager.start(None, 0).is_err());
+    }
+
+    #[test]
+    fn privacy_gate_defaults_closed_and_rejects_capture_before_device_access() {
+        let manager = AudioCaptureManager::default();
+        assert_eq!(manager.status().status, "privacy_disabled");
+        let error = manager.start(None, 5).unwrap_err();
+        assert!(error.contains("privacy is disabled"));
+        assert_eq!(manager.status().status, "privacy_disabled");
+    }
+
+    #[test]
+    fn disabling_privacy_clears_capture_state_and_is_idempotent() {
+        let manager = AudioCaptureManager::default();
+        assert_eq!(manager.set_privacy_enabled(false).unwrap().status, "privacy_disabled");
+        assert_eq!(manager.cancel().unwrap().status, "privacy_disabled");
+        assert_eq!(manager.set_privacy_enabled(true).unwrap().status, "idle");
+        assert_eq!(manager.set_privacy_enabled(false).unwrap().status, "privacy_disabled");
+    }
+
+    #[test]
+    fn enabling_privacy_does_not_start_capture() {
+        let manager = AudioCaptureManager::default();
+        assert_eq!(manager.set_privacy_enabled(true).unwrap().status, "idle");
+        assert_eq!(manager.status().status, "idle");
     }
 
     #[test]

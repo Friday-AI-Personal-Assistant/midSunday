@@ -1,3 +1,10 @@
+## 2026-11-29 — Backend-enforced microphone privacy gate
+- Made the native microphone capture manager fail closed: privacy is OFF on every app launch, and capture requests are rejected before device access until the saved setting is explicitly synchronized.
+- Added a native privacy-setting command. Turning the gate off drops the active stream and clears completed in-memory audio; completed samples cannot be consumed while privacy is disabled.
+- Synchronized the saved setting during frontend startup and kept voice-mode controls unavailable until the native backend confirms its state.
+- Added regression tests for default-closed behavior, blocked capture, enable-without-auto-capture, and repeated privacy-off operations.
+- Kept Awareness, Voice Conversation, and Push-to-Talk as independent preferences; speech engines and end-to-end voice behavior remain unimplemented.
+
 ## 2026-11-29 — Batch #342
 - Fixed the shared first-launch readiness regression from runs #339–#341: GGUF model paths now reject every Unicode control character before canonicalization, matching executable-path validation.
 - Kept missing-path reporting unchanged for ordinary paths and retained the opened-file regular-file checks. The existing newline, tab, and carriage-return regression test now covers both path types.
