@@ -336,3 +336,182 @@ mod tests {
         session.transition(PushToTalkState::Idle).unwrap();
     }
 }
+
+/// Maximum duration accepted by the first push-to-talk capture implementation.
+/// This is a hard memory bound, not a target recording length.
+pub const MAX_PUSH_TO_TALK_SECONDS: u16 = 15;
+/// Capture is normalised to at most 48 kHz and two channels before buffering.
+pub const MAX_CAPTURE_SAMPLE_RATE_HZ: u32 = 48_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureBufferError {
+    InvalidFormat,
+    InvalidDuration,
+    EmptyChunk,
+    MisalignedChannelFrame,
+    InvalidSample,
+    CapacityExceeded,
+}
+
+/// Bounded, in-memory staging area for one explicit push-to-talk interaction.
+/// It intentionally has no file or network API. The native audio callback will
+/// feed small chunks here; callers must stop the stream when CapacityExceeded
+/// is returned, then either finish or discard the buffer.
+pub struct CaptureBuffer {
+    format: AudioFormat,
+    max_duration_seconds: u16,
+    max_samples: usize,
+    samples: Vec<f32>,
+}
+
+impl CaptureBuffer {
+    pub fn new(
+        format: AudioFormat,
+        max_duration_seconds: u16,
+    ) -> Result<Self, CaptureBufferError> {
+        format.validate().map_err(|_| CaptureBufferError::InvalidFormat)?;
+        if format.sample_rate_hz > MAX_CAPTURE_SAMPLE_RATE_HZ {
+            return Err(CaptureBufferError::InvalidFormat);
+        }
+        if max_duration_seconds == 0 || max_duration_seconds > MAX_PUSH_TO_TALK_SECONDS {
+            return Err(CaptureBufferError::InvalidDuration);
+        }
+        let max_samples = (format.sample_rate_hz as usize)
+            .checked_mul(format.channels as usize)
+            .and_then(|count| count.checked_mul(max_duration_seconds as usize))
+            .ok_or(CaptureBufferError::CapacityExceeded)?;
+
+        Ok(Self {
+            format,
+            max_duration_seconds,
+            max_samples,
+            samples: Vec::new(),
+        })
+    }
+
+    /// Append one complete audio chunk. No partial chunk is accepted when it
+    /// would exceed the duration limit.
+    pub fn append(&mut self, chunk: &[f32]) -> Result<(), CaptureBufferError> {
+        if chunk.is_empty() {
+            return Err(CaptureBufferError::EmptyChunk);
+        }
+        if chunk.len() % self.format.channels as usize != 0 {
+            return Err(CaptureBufferError::MisalignedChannelFrame);
+        }
+        if chunk.iter().any(|sample| !sample.is_finite() || !(-1.0..=1.0).contains(sample)) {
+            return Err(CaptureBufferError::InvalidSample);
+        }
+        let new_len = self.samples.len()
+            .checked_add(chunk.len())
+            .ok_or(CaptureBufferError::CapacityExceeded)?;
+        if new_len > self.max_samples {
+            return Err(CaptureBufferError::CapacityExceeded);
+        }
+        self.samples.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    pub fn sample_count(&self) -> usize {
+        self.samples.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    /// Transfer the bounded samples to the existing speech adapter contract.
+    /// The caller owns the returned transient buffer and must not persist it
+    /// unless a separate, explicit recording feature is introduced.
+    pub fn finish(self) -> Result<AudioInput, CaptureBufferError> {
+        if self.samples.is_empty() {
+            return Err(CaptureBufferError::EmptyChunk);
+        }
+        let audio = AudioInput {
+            format: self.format,
+            samples: self.samples,
+            max_duration_seconds: self.max_duration_seconds,
+        };
+        audio.validate().map_err(|_| CaptureBufferError::InvalidSample)?;
+        Ok(audio)
+    }
+
+    /// Drop all buffered audio immediately and return only the discarded
+    /// sample count. No sample data is returned or written to disk.
+    pub fn discard(self) -> usize {
+        self.samples.len()
+    }
+}
+
+#[cfg(test)]
+mod capture_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn capture_buffer_enforces_a_fifteen_second_ceiling() {
+        let mut buffer = CaptureBuffer::new(AudioFormat::default(), 1).unwrap();
+        buffer.append(&vec![0.0; 16_000]).unwrap();
+        assert_eq!(
+            buffer.append(&[0.0]),
+            Err(CaptureBufferError::CapacityExceeded)
+        );
+        assert_eq!(buffer.sample_count(), 16_000);
+    }
+
+    #[test]
+    fn capture_buffer_rejects_unsupported_duration_and_sample_rate() {
+        assert!(matches!(
+            CaptureBuffer::new(AudioFormat::default(), 16),
+            Err(CaptureBufferError::InvalidDuration)
+        ));
+        let high_rate = AudioFormat {
+            sample_rate_hz: 96_000,
+            channels: 1,
+            sample_format: AudioSampleFormat::Float32,
+        };
+        assert!(matches!(
+            CaptureBuffer::new(high_rate, 5),
+            Err(CaptureBufferError::InvalidFormat)
+        ));
+    }
+
+    #[test]
+    fn capture_buffer_requires_complete_channel_frames() {
+        let stereo = AudioFormat {
+            sample_rate_hz: 16_000,
+            channels: 2,
+            sample_format: AudioSampleFormat::Float32,
+        };
+        let mut buffer = CaptureBuffer::new(stereo, 2).unwrap();
+        assert_eq!(
+            buffer.append(&[0.0, 0.0, 0.0]),
+            Err(CaptureBufferError::MisalignedChannelFrame)
+        );
+    }
+
+    #[test]
+    fn capture_buffer_rejects_invalid_samples_without_appending_them() {
+        let mut buffer = CaptureBuffer::new(AudioFormat::default(), 2).unwrap();
+        assert_eq!(
+            buffer.append(&[0.0, f32::NAN]),
+            Err(CaptureBufferError::InvalidSample)
+        );
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn capture_buffer_finish_transfers_only_valid_bounded_audio() {
+        let mut buffer = CaptureBuffer::new(AudioFormat::default(), 2).unwrap();
+        buffer.append(&[0.0; 32]).unwrap();
+        let audio = buffer.finish().unwrap();
+        assert_eq!(audio.samples.len(), 32);
+        assert_eq!(audio.max_duration_seconds, 2);
+        assert!(audio.validate().is_ok());
+    }
+
+    #[test]
+    fn capture_buffer_can_be_discarded_without_exposing_audio() {
+        let mut buffer = CaptureBuffer::new(AudioFormat::default(), 2).unwrap();
+        buffer.append(&[0.25; 64]).unwrap();
+        assert_eq!(buffer.discard(), 64);
+    }
+}

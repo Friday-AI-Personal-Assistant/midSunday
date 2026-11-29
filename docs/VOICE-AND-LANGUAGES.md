@@ -77,3 +77,16 @@ The desktop backend now uses CPAL 0.18.2 to enumerate available input devices on
 This step **does not open an input stream, request microphone permission, or capture audio**. It does not store device names or identifiers. No recording UI is connected yet. Linux CI installs the ALSA development headers required to compile CPAL.
 
 The next implementation step is a bounded native push-to-talk capture session with explicit OS permission handling, a visible active state, device selection, cancellation, and an in-memory-only sample buffer. macOS usage descriptions and entitlements, Windows privacy settings, and Linux audio-service behaviour must be validated before claiming microphone support. Hosted CI can prove compilation and unit tests only; it cannot prove physical microphone access.
+
+## 2026-11-29 — Bounded push-to-talk buffer foundation
+
+The speech module now includes an in-memory capture buffer contract for a future native microphone stream:
+
+- Hard maximum push-to-talk duration of 15 seconds.
+- Input format restricted to at most 48 kHz, mono or stereo Float32.
+- Complete channel-frame validation, finite/range-checked samples, and strict capacity checks.
+- Oversized chunks are rejected whole; callers must stop capture rather than silently truncate.
+- Explicit finish transfers the transient buffer to the speech adapter boundary; discard drops it without returning audio data.
+- Unit tests cover duration/rate limits, channel alignment, invalid samples, bounded completion, and discard.
+
+This is still a **buffering foundation, not microphone capture**. It does not open CPAL streams, request OS permissions, or expose a recording control in the UI. The next step is to connect this bounded buffer to a short-lived native input stream and verify platform-specific permission behaviour. No audio is saved by this implementation.
