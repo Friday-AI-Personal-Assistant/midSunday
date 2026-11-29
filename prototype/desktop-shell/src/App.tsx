@@ -214,7 +214,7 @@ function estimateTokensFromBytes(byteLength: number) { return Math.ceil(Math.max
 function buildBoundedHistory(messages: Message[], contextTokens: number, maxOutputTokens: number, systemPromptBytes: number, currentPromptBytes: number): BoundedHistoryResult {
   const encoder = new TextEncoder();
   const safeContext = Math.max(256, Math.min(131_072, Math.floor(Number.isFinite(contextTokens) ? contextTokens : 2048)));
-  const fixedTokens = estimateTokensFromBytes(systemPromptBytes) + estimateTokensFromBytes(currentPromptBytes) + Math.max(16, Math.min(4096, maxOutputTokens)) + 128;
+  const fixedTokens = estimateTokensFromBytes(systemPromptBytes) + estimateTokensFromBytes(currentPromptBytes) + Math.max(16, Math.min(4096, Number.isFinite(maxOutputTokens) ? maxOutputTokens : 512)) + 128;
   const availableTokens = Math.max(0, safeContext - fixedTokens);
   const budgetTokens = Math.min(Math.floor(safeContext * 0.65), Math.floor(availableTokens * 0.8));
   const selected: Array<{ role: "user" | "assistant"; content: string }> = [];
