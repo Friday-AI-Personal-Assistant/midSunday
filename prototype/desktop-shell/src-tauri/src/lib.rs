@@ -12,6 +12,7 @@ mod runtime_manager;
 mod system_info;
 mod setup_readiness;
 mod recovery_state;
+mod restore_transaction;
 
 use tauri::{ipc::Channel, State};
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
