@@ -291,6 +291,7 @@ export default function App() {
   const customPersonality = companionSettings.customInstructions;
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
   const [contextUsageNotice, setContextUsageNotice] = useState("");
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationOrganization, setConversationOrganization] = useState<ConversationOrganization>(() => loadConversationOrganization());
@@ -1140,6 +1141,23 @@ export default function App() {
     const next = { ...conversationCompanions, [String(conversationId)]: personalityId };
     if (!saveConversationCompanions(next)) setCompanionNotice("The conversation's companion could not be saved in local app storage. Check available disk space and app permissions.");
     setConversationCompanions(next);
+  }
+
+
+  async function copyMessage(message: Message) {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => setCopiedMessageId((current) => current === message.id ? null : current), 1800);
+    } catch {
+      setRuntimeError("Could not copy this message. Check the app's clipboard permission and try again.");
+    }
+  }
+
+  function quoteMessage(message: Message) {
+    if (!message.text.trim()) return;
+    setDraft((current) => current ? current + "\n\n" + message.text : message.text);
+    setSection("chat");
   }
 
   function startNewChat() {
@@ -2214,7 +2232,7 @@ export default function App() {
                   {messages.map((message) => (
                     <div className={`message-row ${message.role === "user" ? "user-message" : "assistant-message"}`} key={message.id}>
                       <div className="message-avatar">{message.role === "user" ? "Y" : "m"}</div>
-                      <div className="message-bubble">{message.text || (isGenerating && message.role === "assistant" ? "Thinking…" : "")}</div>
+                      <div className="message-content"><div className="message-bubble">{message.text || (isGenerating && message.role === "assistant" ? "Thinking…" : "")}</div><div className="message-actions"><button type="button" className="conversation-action" onClick={() => void copyMessage(message)} disabled={!message.text.trim()}>{copiedMessageId === message.id ? "Copied" : "Copy"}</button><button type="button" className="conversation-action" onClick={() => quoteMessage(message)} disabled={!message.text.trim()}>Use in draft</button></div></div>
                     </div>
                   ))}
                 </div>
