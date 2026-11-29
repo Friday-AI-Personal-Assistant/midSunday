@@ -120,3 +120,12 @@ This audit reviewed the current GitHub tree, key Rust modules, the main React ap
 The native capture manager now defaults to privacy-off, rejects capture while locked, and clears active/completed in-memory audio when privacy is disabled. The frontend synchronizes the saved preference at startup and does not enable voice-mode controls until the native command acknowledges the setting. Automated tests cover fail-closed startup, capture rejection before device access, enabling without starting capture, and repeated privacy-off operations.
 
 This does not connect Awareness, Voice Conversation, or Push-to-Talk to speech engines. It does not prove OS microphone permission behavior or physical hardware operation. Do not claim voice conversation or awareness is functional until the corresponding capture, STT/TTS, visible active-state, cancellation, and real-device tests are complete.
+
+
+## Local speech-recognition integration — Milestone #392
+
+**Status: Engine and native Push-to-Talk transcription path implemented; physical validation pending.**
+
+The Rust backend now includes the CPU-first `whisper-rs` / whisper.cpp adapter. A caller must supply a local model path; midSunday does not bundle, download, or select model weights automatically. The native transcription command consumes completed Push-to-Talk audio inside Rust, converts supported input to 16 kHz mono, applies an optional language hint (including `ur-PK` → `ur`), and returns transcript text only. Raw samples are never returned to JavaScript or written to disk. The engine uses bounded output, a conservative thread cap, and an abort callback tied to microphone privacy and Push-to-Talk disable actions.
+
+The workflow compile/tests do not establish real Urdu accuracy or hardware performance. Model choice remains an explicit evaluation: Whisper's multilingual tiny model is approximately 75 MiB on disk and base approximately 142 MiB; the smaller model is only a starting benchmark, not an approved quality choice. English and Pakistani Urdu, Roman Urdu, code-switching, names and numbers require native-speaker testing and measured CPU/RAM/latency results. No voice feature should be advertised as fully operational until the model-selection UI and physical end-to-end tests are complete.

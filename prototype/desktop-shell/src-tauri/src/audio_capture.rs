@@ -59,6 +59,7 @@ struct CaptureInner {
 #[derive(Clone, Default)]
 pub struct AudioCaptureManager {
     inner: Arc<Mutex<CaptureInner>>,
+    transcription_cancel: Arc<AtomicBool>,
 }
 
 impl AudioCaptureManager {
@@ -204,6 +205,7 @@ impl AudioCaptureManager {
         let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
         inner.privacy_enabled = enabled;
         if !enabled {
+            self.transcription_cancel.store(true, Ordering::Release);
             inner.active.take();
             inner.completed.take();
             return Ok(privacy_disabled_status());
@@ -221,6 +223,7 @@ impl AudioCaptureManager {
             "pushToTalk" => {
                 inner.push_to_talk_enabled = enabled;
                 if !enabled {
+                    self.transcription_cancel.store(true, Ordering::Release);
                     inner.active.take();
                     inner.completed.take();
                 }
@@ -236,6 +239,7 @@ impl AudioCaptureManager {
         let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
         inner.active.take();
         inner.completed.take();
+        self.transcription_cancel.store(true, Ordering::Release);
         let privacy_enabled = inner.privacy_enabled;
         drop(inner);
         Ok(if privacy_enabled { idle_status() } else { privacy_disabled_status() })
@@ -294,6 +298,18 @@ impl AudioCaptureManager {
             return Ok(None);
         }
         Ok(inner.completed.take().map(|completed| completed.audio))
+    }
+
+    /// Consume completed audio with a cancellation token tied to privacy and PTT.
+    pub fn take_completed_audio_for_transcription(&self) -> Result<Option<(AudioInput, Arc<AtomicBool>)>, String> {
+        let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
+        if !inner.privacy_enabled || !inner.push_to_talk_enabled {
+            inner.completed.take();
+            return Ok(None);
+        }
+        let Some(completed) = inner.completed.take() else { return Ok(None); };
+        self.transcription_cancel.store(false, Ordering::Release);
+        Ok(Some((completed.audio, Arc::clone(&self.transcription_cancel))))
     }
 
     fn current_session_id(&self) -> Result<u64, String> {

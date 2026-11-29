@@ -16,6 +16,7 @@ mod restore_transaction;
 mod speech;
 mod audio_devices;
 mod audio_capture;
+mod whisper_stt;
 
 use tauri::{ipc::Channel, State};
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
@@ -96,6 +97,20 @@ fn cancel_audio_capture(
     manager: State<'_, audio_capture::AudioCaptureManager>,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
     manager.cancel()
+}
+
+#[tauri::command]
+async fn transcribe_completed_audio(
+    manager: State<'_, audio_capture::AudioCaptureManager>,
+    model_path: String,
+    language_hint: Option<String>,
+) -> Result<whisper_stt::TranscriptionResult, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (audio, cancel) = manager.take_completed_audio_for_transcription()?
+            .ok_or_else(|| "No completed Push-to-Talk audio is available, or microphone privacy / Push-to-Talk is disabled.".to_owned())?;
+        whisper_stt::transcribe(&model_path, audio, language_hint.as_deref(), cancel)
+    }).await.map_err(|error| format!("Local transcription worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -1040,6 +1055,7 @@ pub fn run() {
             stop_audio_capture,
             cancel_audio_capture,
             get_audio_capture_status,
+            transcribe_completed_audio,
             list_local_models,
             inspect_gguf_metadata,
             estimate_gguf_kv_cache,

@@ -2971,3 +2971,17 @@ This batch expands process-boundary regression coverage. It does not clear marke
 - [ ] Validate OS permission prompts and microphone access on physical Windows, macOS, and Linux devices.
 
 This milestone hardens the native privacy boundary. It does not implement speech recognition, speech synthesis, always-on Awareness, hands-free Voice Conversation, or a functioning Push-to-Talk user experience.
+
+
+### 2026-11-29 — Local Whisper speech-recognition integration (Milestone #392)
+
+- [x] Add the CPU-first whisper.cpp Rust adapter with GPU acceleration features disabled by default.
+- [x] Accept only an explicitly selected local model file; do not bundle or download model weights.
+- [x] Connect completed, explicitly activated Push-to-Talk audio to native transcription without exposing raw samples to JavaScript.
+- [x] Convert captured mono/stereo audio to Whisper's 16 kHz mono input format and bound transcript output.
+- [x] Support regional language hints such as `ur-PK` by normalizing them to Whisper language codes; allow automatic detection when no hint is supplied.
+- [x] Abort in-flight transcription when microphone privacy or Push-to-Talk is disabled.
+- [ ] Validate actual Urdu and English transcription quality, CPU/RAM use, and latency on physical 4/6/8/16/32 GB devices.
+- [ ] Add a user-facing model picker, model download with explicit consent, and end-to-end PTT UI only after model and privacy UX validation.
+
+This is the first native STT engine connection, not a complete user-facing voice feature. No model is bundled, no audio/transcript is persisted, and Awareness / hands-free Voice Conversation remain unimplemented.

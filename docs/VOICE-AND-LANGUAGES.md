@@ -140,3 +140,12 @@ Hosted CI cannot validate real microphone permission prompts or physical device 
 ## 2026-11-29 — Native per-mode permission enforcement
 
 The native capture manager now maintains independent Awareness, Voice Conversation, and Push-to-Talk permission flags, all defaulting to off. The frontend synchronizes saved mode choices before opening the master gate on launch. Each mode change is acknowledged by the native command before the UI saves the updated preference. The current native capture-start command is Push-to-Talk-specific and rejects capture unless both the master privacy gate and Push-to-Talk permission are enabled. Disabling Push-to-Talk destroys its active/completed in-memory capture. Awareness and Voice Conversation remain preferences only; their actual capture/session implementations are not connected.
+
+
+## 2026-11-29 — Local Whisper STT adapter (Milestone #392)
+
+The native backend now integrates `whisper-rs` (Rust bindings to whisper.cpp) for offline speech recognition. The GPU acceleration features are not enabled by default; the initial path is CPU-first. The transcription command accepts an explicit local model path and never fetches model weights. It consumes completed Push-to-Talk audio inside Rust, downmixes stereo to mono, resamples to 16 kHz, supports language hints such as `ur-PK` (normalized to `ur`), and uses automatic language detection when no hint is provided.
+
+The model file must already exist locally and pass basic regular-file/size checks. No model is bundled or downloaded. Captured samples are consumed in memory, are not sent to the frontend, and are not persisted. Disabling microphone privacy or Push-to-Talk sets the native abort token for an in-flight inference. The current capture ceiling remains 15 seconds and is a temporary implementation limit, not a final product design.
+
+The adapter is not yet exposed through a finished user-facing microphone workflow. Model selection, explicit model acquisition, user-visible transcription controls, longer safe chunked sessions, Urdu accuracy testing, and hardware benchmarking remain pending. Hosted CI only verifies compilation and unit tests; physical microphone, language-quality, CPU, RAM and latency tests are still required.
