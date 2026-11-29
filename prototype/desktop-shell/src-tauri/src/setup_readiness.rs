@@ -26,7 +26,7 @@ pub fn check_local_setup(executable_path: &str, model_path: &str) -> LocalSetupR
 fn check_executable(value: &str) -> SetupFileCheck {
     let value = value.trim();
     if value.is_empty() { return result("not_configured", "Choose an existing llama.cpp server executable."); }
-    if value.len() > 4096 || value.contains('\0') { return result("invalid_path", "The server path is invalid or too long."); }
+    if value.len() > 4096 || value.chars().any(char::is_control) { return result("invalid_path", "The server path is invalid or too long."); }
     let canonical = match Path::new(value).canonicalize() {
         Ok(path) => path,
         Err(_) => return result("missing", "The selected server file could not be found. Check its path."),
@@ -36,6 +36,15 @@ fn check_executable(value: &str) -> SetupFileCheck {
         Err(_) => return result("unavailable", "The selected server file could not be inspected."),
     };
     if !metadata.is_file() { return result("not_a_file", "The selected server path is not a regular file."); }
+    let file = match File::open(&canonical) {
+        Ok(file) => file,
+        Err(_) => return result("unavailable", "The selected server file could not be opened for inspection."),
+    };
+    let opened_metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return result("unavailable", "The opened server file could not be inspected."),
+    };
+    if !opened_metadata.is_file() { return result("not_a_file", "The selected server path is not a regular file."); }
     #[cfg(windows)]
     if !canonical.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| extension.eq_ignore_ascii_case("exe")) {
         return result("wrong_file_type", "On Windows, select the llama-server.exe application file.");
@@ -43,7 +52,7 @@ fn check_executable(value: &str) -> SetupFileCheck {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o111 == 0 {
+        if opened_metadata.permissions().mode() & 0o111 == 0 {
             return result("not_executable", "The file has no executable permission. Check its permissions before continuing.");
         }
     }
@@ -62,15 +71,17 @@ fn check_gguf_model(value: &str) -> SetupFileCheck {
     if !canonical.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| extension.eq_ignore_ascii_case("gguf")) {
         return result("wrong_file_type", "The selected model file must use the .gguf extension.");
     }
-    let metadata = match fs::metadata(&canonical) {
-        Ok(metadata) => metadata,
-        Err(_) => return result("unavailable", "The selected model file could not be inspected."),
-    };
-    if metadata.len() <= 4 { return result("empty", "The GGUF file does not contain model data."); }
-    let mut file = match File::open(&canonical) {
+    let file = match File::open(&canonical) {
         Ok(file) => file,
         Err(_) => return result("unavailable", "The GGUF file could not be opened for a header check."),
     };
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return result("unavailable", "The opened GGUF file could not be inspected."),
+    };
+    if !metadata.is_file() { return result("not_a_file", "The selected model path is not a regular file."); }
+    if metadata.len() <= 4 { return result("empty", "The GGUF file does not contain model data."); }
+    let mut file = file;
     let mut magic = [0_u8; 4];
     if file.read_exact(&mut magic).is_err() || &magic != b"GGUF" {
         return result("invalid_gguf", "The file does not contain a valid GGUF header.");
@@ -156,6 +167,15 @@ mod tests {
     fn invalid_and_oversized_paths_are_rejected_before_filesystem_access() {
         let oversized = "x".repeat(4097);
         for invalid in ["\0", oversized.as_str()] {
+            let checked = check_local_setup(invalid, invalid);
+            assert_eq!(checked.executable.status, "invalid_path");
+            assert_eq!(checked.model.status, "invalid_path");
+        }
+    }
+
+    #[test]
+    fn all_control_characters_are_rejected_in_setup_paths() {
+        for invalid in ["server\nname", "server\tname", "model\rname"] {
             let checked = check_local_setup(invalid, invalid);
             assert_eq!(checked.executable.status, "invalid_path");
             assert_eq!(checked.model.status, "invalid_path");

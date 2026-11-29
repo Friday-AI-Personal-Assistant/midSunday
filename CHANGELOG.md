@@ -1,3 +1,8 @@
+## 2026-11-29 — Batch #339
+- Hardened first-launch path validation to reject every Unicode control character, not only NUL, before touching the filesystem.
+- Rechecked the opened executable and GGUF file handles as regular files; executable permission checks and GGUF header/size checks now use metadata from the opened file to reduce path-swap inconsistencies.
+- Added regression coverage for newline, tab, and carriage-return paths.
+
 ## 2026-11-29 — Batch #338
 - Required plaintext snapshot inputs and encrypted archive inputs to resolve to regular files before reading, then rechecked the opened file handle instead of relying only on path metadata.
 - Added cross-platform regression coverage proving directories are rejected before temporary output files are created; the encrypted backup format and destination no-overwrite behaviour are unchanged.
