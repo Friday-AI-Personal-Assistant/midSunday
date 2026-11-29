@@ -120,7 +120,7 @@ fn stitch_transcript(existing: &str, next: &str) -> String {
     }
     let mut merged = existing.trim().to_owned();
     if overlap < right.len() {
-        if !merged.ends_with(char::is_whitespace) { merged.push(' '); }
+        if !merged.chars().last().is_some_and(char::is_whitespace) { merged.push(' '); }
         merged.push_str(&right[overlap..].join(" "));
     }
     merged
