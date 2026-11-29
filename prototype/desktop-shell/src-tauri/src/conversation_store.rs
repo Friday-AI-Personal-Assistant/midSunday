@@ -1871,6 +1871,33 @@ impl ConversationStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
     }
 
+    /// Searches conversation titles and saved message text without returning message content.
+    /// Results are bounded and ordered by most recently updated conversations.
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<ConversationSummary>, String> {
+        let query = query.trim();
+        if query.chars().count() < 2 || query.chars().count() > 200 {
+            return Err("Search terms must contain between 2 and 200 characters.".to_owned());
+        }
+        let limit = limit.clamp(1, 100);
+        let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT c.id, c.title, c.created_at, c.updated_at
+             FROM conversations c
+             WHERE c.title COLLATE NOCASE LIKE ?1 ESCAPE '\\'
+                OR EXISTS (
+                    SELECT 1 FROM conversation_messages m
+                    WHERE m.conversation_id = c.id AND m.content COLLATE NOCASE LIKE ?1 ESCAPE '\\'
+                )
+             ORDER BY c.updated_at DESC, c.id DESC LIMIT ?2"
+        ).map_err(|error| format!("Could not prepare conversation search: {error}"))?;
+        let rows = statement.query_map(params![pattern, limit as i64], |row| Ok(ConversationSummary {
+            id: row.get(0)?, title: row.get(1)?, created_at: row.get(2)?, updated_at: row.get(3)?,
+        })).map_err(|error| format!("Could not search local conversations: {error}"))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|error| format!("Could not read conversation search results: {error}"))
+    }
+
     pub fn messages(&self, conversation_id: i64) -> Result<Vec<StoredMessage>, String> {
         if conversation_id <= 0 { return Err("Invalid conversation identifier.".to_owned()); }
         let connection = self.lock()?;
@@ -3133,6 +3160,22 @@ mod tests {
         assert_eq!(store.clear_all().unwrap(), 1);
         assert!(store.list_awareness_items().unwrap().is_empty());
         assert!(store.list_awareness_suggestions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn searches_titles_and_message_content_with_literal_wildcards_and_a_bounded_limit() {
+        let store = store();
+        let first = store.create("Astronomy notes").unwrap();
+        store.append(first.id, "user", "I enjoy looking at Jupiter.").unwrap();
+        let second = store.create("Weekend plans").unwrap();
+        store.append(second.id, "assistant", "Remember the 100% complete checklist.").unwrap();
+        store.create("Unrelated chat").unwrap();
+
+        assert_eq!(store.search("astronomy", 20).unwrap().iter().map(|item| item.id).collect::<Vec<_>>(), vec![first.id]);
+        assert_eq!(store.search("Jupiter", 20).unwrap().iter().map(|item| item.id).collect::<Vec<_>>(), vec![first.id]);
+        assert_eq!(store.search("100%", 20).unwrap().iter().map(|item| item.id).collect::<Vec<_>>(), vec![second.id]);
+        assert!(store.search("x", 20).is_err());
+        assert!(store.search("ok", 0).unwrap().len() <= 1);
     }
 
     #[test]
