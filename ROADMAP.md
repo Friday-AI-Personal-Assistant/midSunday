@@ -3095,3 +3095,16 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [ ] Physically test transcription and model-management interactions on supported desktop systems.
 
 The lease is an application-level safety mechanism. It does not prevent the user or an external process from modifying model files outside midSunday.
+
+
+## 2026-11-29 — Speech Model Manager destination-space preflight (Run #409)
+
+- [x] Detect the actual destination volume for the selected speech-model storage folder on Windows, Linux, and macOS using the system disk inventory.
+- [x] Check available capacity before creating a temporary file or beginning a network download.
+- [x] Require the complete model size plus a 64 MiB safety reserve for both downloaded models and imported local files.
+- [x] Fail closed with a clear message if the destination volume cannot be identified or free space is insufficient.
+- [x] Keep the existing temporary-file, SHA-256 verification, and atomic-install safeguards unchanged.
+- [x] Add regression tests for the exact reserve boundary, one-byte-short capacity, no-reserve capacity, and arithmetic overflow.
+- [ ] Validate free-space readings and low-disk behaviour on physical Windows 10/11, Linux, and macOS volumes.
+
+This is a preflight, not a reservation of disk blocks: another process can consume free space after the check, and the filesystem can still report a later write failure. The manager handles those write failures without registering or installing an unverified model. Downloads remain explicit and user-confirmed; no automatic download or resume behaviour is added.

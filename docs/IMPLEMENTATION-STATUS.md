@@ -1,9 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-29 (speech-model in-use protection batch)  
+**Audit date:** 2026-11-29 (speech-model storage preflight milestone)  
 **Audited branch:** `main`  
-**Audited branch:** `main`; speech-model in-use protection change is being validated by Run #407  
-**Latest verified cross-platform workflow before this change:** Run #406 — Windows, Linux, and macOS passed  
+**Latest verified cross-platform workflow:** Run #408 — Windows, Linux, and macOS passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -37,7 +36,7 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 | User profile | **Complete (foundation)** | Preferred-name profile settings and use preference stored locally | Confirm full onboarding and end-to-end behaviour on device |
 | Companion personalities | **Complete (text persona prototype)** | Best friend, girlfriend, boyfriend, mentor, professional and custom profiles; per-conversation companion association; custom instructions | Visual identity/character presentation, richer controls, age/UX safeguards validation, physical testing |
 | Themes and accessibility preferences | **Complete (prototype)** | Sunday Green, Midnight Blue, Lavender Dream, Rose Blossom, Warm Sand; system/light/dark mode; text size, density and reduce-motion preferences; local persistence | Contrast, keyboard, scaling and restart validation on real Windows/Linux/macOS |
-| Voice (STT/TTS) | **Partial — Whisper STT and Speech Model Manager foundation** | Independent Awareness, Voice Conversation and Push-to-Talk preferences; native privacy/mode gates; bounded CPAL PTT capture; CPU-first `whisper-rs` adapter; separate Settings → Speech Model Manager with pinned multilingual Tiny/Base/Small downloads, explicit confirmation, progress/cancellation/manual retry, SHA-256 verification, local import, custom storage folder, installed-model inventory, verify/delete, and saved default model selection | Connect capture → selected-model transcription → editable transcript UI; finish Awareness and Voice Conversation lifecycles; TTS/playback, VAD, interruption, safe long-form streaming; free-space preflight/resume; OS permission UX and physical-device validation; Urdu/Roman Urdu quality and CPU/RAM benchmarking |
+| Voice (STT/TTS) | **Partial — local Push-to-Talk STT vertical slice connected** | Independent Awareness, Voice Conversation and Push-to-Talk preferences; native privacy/mode gates; bounded CPAL PTT capture; CPU-first `whisper-rs` adapter; editable transcript flow; separate Speech Model Manager with pinned multilingual Tiny/Base/Small downloads, explicit confirmation, progress/cancellation/manual retry, SHA-256 verification, local import, custom storage folder, installed-model inventory, verify/delete, selected-model use lease, and destination-drive free-space preflight with 64 MiB reserve | Awareness and hands-free Voice Conversation lifecycles; TTS/playback, VAD, interruption, safe long-form streaming; resumable downloads; OS permission UX and physical-device validation; Urdu/Roman Urdu quality and CPU/RAM benchmarking |
 | Urdu and multilingual voice | **Not started / validation required** | Requirements define Pakistani Urdu, Urdu script, Roman Urdu and code-switching evaluation | No voice pipeline or validated language benchmark exists |
 | Hardware inventory | **Partial — substantial implementation** | CPU/RAM/storage inventory, CPU instruction-set probes, GPU adapter detection, Windows DXGI budgets, platform-specific GPU telemetry and live system monitor | Validate readings against real machines and vendor tools; macOS live GPU telemetry has limitations |
 | Adaptive performance / model recommendations | **Partial / not complete** | Conservative RAM/CPU starting-mode assessment; GGUF memory evidence, tensor storage, context/KV cache and runtime memory reports | No benchmark-backed model recommendation engine, no automatic safe workload adaptation, no 4/6/8/16/32 GB performance proof |
@@ -99,14 +98,13 @@ The audited Rust source contains approximately **292** unit-test annotations acr
 
 Use the current direct-to-`main` workflow documented in `ROADMAP.md`: implement one coherent milestone at a time, commit focused changes directly to `main`, and use the single Windows/Linux/macOS Actions run for that commit as automated validation. Do not create routine feature branches or PRs, and do not repeat CI after merging the same changes. Separate branches are exceptions only when explicitly requested or genuinely necessary for safety.
 
-1. **Milestone A — Audit and roadmap reconciliation:** The implementation status and roadmap now record the verified #392–#397 state; continue correcting older duplicated notes when touched.
-2. **Milestone B — User-facing Push-to-Talk transcription vertical slice:** Connect native capture to the selected Speech Model Manager model, return transcription text to an editable composer, and provide clear start/stop/cancel/active-microphone states. Keep Urdu experimental until native-speaker and hardware tests pass.
-3. **Milestone C — Hardware-aware LLM model recommendations:** Turn existing hardware and GGUF evidence into a transparent, non-binding recommendation flow backed by a versioned catalogue and measured benchmarks. No silent model switching or downloads.
-4. **Milestone D — Safe PC-control foundation:** Define a tiny allow-list and explicit user approval flow before implementing any low-risk action.
-5. **Milestone E — Companion and release hardening:** Finish visual character direction, settings consistency, accessibility and physical validation; keep backup restore gated separately until crash/restart evidence is complete.
-6. **Milestone F — Release readiness:** Complete licensing, installer, signing, updates, privacy/security review, user documentation and support policy.
-
-The next coding milestone should be chosen after the audit document is merged and the roadmap contradictions are reconciled. Do not start five independent branches just to increase batch count.
+1. **Complete physical Push-to-Talk validation:** Test microphone permissions, device switching/unplug/reconnect, cancellation, privacy-off during capture, two-minute sessions, and real English/Pakistani Urdu transcription on Windows 10/11, Linux, and macOS. Hosted CI cannot replace these tests.
+2. **Implement hands-free Voice Conversation as its own opt-in mode:** Add a visible session lifecycle, local speech input/output, voice activity detection, interruption/stop controls, and no capture outside an explicitly active session. It must remain independent from Push-to-Talk and Awareness.
+3. **Implement Awareness as a separate opt-in lifecycle:** Define when local audio observation is active, visible indicators, transcription boundaries, memory-consent rules, immediate privacy shutdown, and persistent per-mode preferences before enabling any always-on capture.
+4. **Evaluate and integrate local TTS:** Compare Urdu-script and English candidates, verify complete model/dataset/runtime/voice licensing, and benchmark naturalness, pronunciation, latency, CPU, RAM, and offline behaviour before approving a production voice.
+5. **Build benchmark-backed adaptive LLM recommendations:** Use a versioned catalogue and measured model/runtime evidence. Recommendations must be transparent and non-binding; never silently switch models or download weights.
+6. **Design the safe PC-control foundation:** Start with a tiny allow-list of low-risk actions, typed parameters, visible previews, and explicit approval. Never execute arbitrary model-generated shell commands.
+7. **Finish restore and release gates:** Keep restore unavailable until crash/restart boundary tests and physical recovery validation pass. Complete dependency/asset licence review, signing, updates, installers, privacy/security review, documentation, and support policy.
 
 ## Audit limitations
 

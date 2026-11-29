@@ -5,6 +5,7 @@
 //! Imported files are copied into the user's chosen local model directory.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sysinfo::Disks;
 use std::{
     fs::{self, File},
     io::{Read, Write},
@@ -20,8 +21,45 @@ use std::{
 const MAX_CATALOGUE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_MODEL_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 1024 * 1024;
+const MIN_FREE_SPACE_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
 const UPSTREAM_REVISION: &str = "fb5ed9369c26eaf08392504d8446da431e0fffb9";
 const UPSTREAM_REPOSITORY: &str = "ggerganov/whisper.cpp";
+
+/// Require extra free space for filesystem metadata and normal OS activity.
+fn required_space_with_reserve(model_bytes: u64) -> Option<u64> {
+    model_bytes.checked_add(MIN_FREE_SPACE_RESERVE_BYTES)
+}
+
+fn has_sufficient_space(model_bytes: u64, available_bytes: u64) -> bool {
+    required_space_with_reserve(model_bytes).is_some_and(|required| available_bytes >= required)
+}
+
+/// Check the actual volume containing the destination and fail closed if its
+/// free capacity cannot be identified.
+fn ensure_storage_capacity(directory: &Path, model_bytes: u64, operation: &str) -> Result<(), String> {
+    let canonical_directory = directory.canonicalize()
+        .map_err(|error| format!("Could not resolve the speech-model storage folder before {operation}: {error}"))?;
+    let disks = Disks::new_with_refreshed_list();
+    let matched = disks.iter().filter_map(|disk| {
+        let mount = disk.mount_point().canonicalize().ok()?;
+        canonical_directory.starts_with(&mount)
+            .then_some((mount.components().count(), mount, disk.available_space()))
+    }).max_by_key(|(depth, _, _)| *depth);
+
+    let Some((_, mount, available_bytes)) = matched else {
+        return Err("midSunday could not identify the drive containing the speech-model folder, so it cannot safely check free space. Check the folder or choose another storage location and try again.".to_owned());
+    };
+    let required_bytes = required_space_with_reserve(model_bytes)
+        .ok_or_else(|| "The required speech-model storage size is too large to calculate safely.".to_owned())?;
+    if available_bytes < required_bytes {
+        let mib = |bytes: u64| format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0));
+        return Err(format!(
+            "Not enough free space on {} to complete {operation}. The model needs {} plus a 64 MiB safety reserve ({} total); this drive currently has {} available. Free some space or choose another speech-model storage folder, then retry.",
+            mount.display(), mib(model_bytes), mib(required_bytes), mib(available_bytes)
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -299,6 +337,7 @@ impl SpeechModelManager {
             let state = self.inner.lock().map_err(|_| "Speech-model manager is unavailable.".to_owned())?;
             state.storage_directory.clone()
         };
+        ensure_storage_capacity(&storage_directory, metadata.len(), "copying the imported speech model")?;
         let mut temporary = tempfile::NamedTempFile::new_in(&storage_directory)
             .map_err(|error| format!("Could not prepare a safe import file: {error}"))?;
         let mut input = File::open(&source)
@@ -426,6 +465,7 @@ impl SpeechModelManager {
         if destination.exists() {
             return Err("A file with this name already exists. It was not overwritten; verify or remove it before retrying.".to_owned());
         }
+        ensure_storage_capacity(storage, descriptor.size_bytes, "downloading the speech model")?;
         let mut temporary = tempfile::NamedTempFile::new_in(storage)
             .map_err(|error| format!("Could not prepare a temporary download file: {error}"))?;
         let config = ureq::Agent::config_builder()
@@ -744,6 +784,22 @@ fn now_unix_seconds() -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn storage_preflight_requires_model_size_plus_safety_reserve() {
+        let model_bytes = 100 * 1024 * 1024;
+        let required = required_space_with_reserve(model_bytes).unwrap();
+        assert_eq!(required, model_bytes + MIN_FREE_SPACE_RESERVE_BYTES);
+        assert!(has_sufficient_space(model_bytes, required));
+        assert!(!has_sufficient_space(model_bytes, required - 1));
+        assert!(!has_sufficient_space(model_bytes, model_bytes));
+    }
+
+    #[test]
+    fn storage_preflight_rejects_capacity_arithmetic_overflow() {
+        assert!(required_space_with_reserve(u64::MAX).is_none());
+        assert!(!has_sufficient_space(u64::MAX, u64::MAX));
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
