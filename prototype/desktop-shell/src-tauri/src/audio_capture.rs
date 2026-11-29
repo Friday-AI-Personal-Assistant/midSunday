@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
-pub const MAX_CAPTURE_SECONDS: u16 = 15;
+pub const MAX_CAPTURE_SECONDS: u16 = 120;
 const COMPLETED_AUDIO_TTL_SECONDS: u64 = 60;
 
 #[derive(Clone, Debug, Serialize)]
@@ -402,9 +402,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn duration_limit_is_never_above_fifteen_seconds() {
+    fn duration_limit_is_never_above_two_minutes() {
         let manager = AudioCaptureManager::default();
-        assert!(manager.start(None, 16).is_err());
+        assert!(manager.start(None, 121).is_err());
         assert!(manager.start(None, 0).is_err());
     }
 

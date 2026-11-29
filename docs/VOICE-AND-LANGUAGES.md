@@ -165,3 +165,10 @@ The chat workspace now connects the native capture and Whisper components. A use
 Users can stop or cancel capture, see when the current 15-second limit is reached, and choose automatic language detection, English, or Urdu. Completed audio is consumed by the local Whisper adapter using the installed model selected in Speech Model Manager. Audio remains in process memory and is not exposed to frontend JavaScript, saved, or uploaded. The returned transcript is editable. It is copied into the chat message draft only after the user explicitly chooses **Use in message draft**; it is never auto-sent.
 
 This is a connected prototype workflow, not a claim of production-ready speech quality. The 15-second cap is temporary and must be replaced by bounded streaming/chunked capture. Urdu-script recognition, Roman Urdu handling, code-switching, device switching, physical OS permission prompts, cancellation races, and real hardware performance require testing. Awareness and hands-free Voice Conversation still have no active capture/session implementation.
+
+
+## 2026-11-29 — Bounded longer Push-to-Talk capture
+
+The first PTT recording ceiling is expanded from 15 seconds to user-selectable 15, 30, 60, 90, or 120 seconds (60 seconds by default). The native capture manager independently enforces the 120-second maximum. Capture samples are appended chunk-by-chunk from CPAL callbacks into a bounded in-memory buffer, with checked capacity arithmetic, a 64 MiB raw Float32 ceiling, and fallible allocation reservation. Existing explicit stop/cancel, privacy-off and PTT-disable destruction, and 60-second expiry of unconsumed audio remain in place. The UI displays elapsed recording time and the selected limit.
+
+The complete bounded recording is still passed to Whisper after capture ends; this is not real-time streaming transcription. A non-blocking bounded audio queue, chunked Whisper inference with overlap and transcript stitching, and physical-device memory/latency tests remain outstanding. CI compilation does not validate microphone timing or acoustic quality.

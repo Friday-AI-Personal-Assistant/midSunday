@@ -3019,11 +3019,26 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [x] Add a chat-workspace Push-to-Talk panel with an explicit Start action and visible microphone-active indicator.
 - [x] Let users choose an enumerated microphone or the system default; device discovery does not open a stream.
 - [x] Provide automatic language detection plus explicit English and Urdu Whisper hints.
-- [x] Stop or cancel capture deliberately; show the native 15-second prototype ceiling and detect automatic completion.
+- [x] Stop or cancel capture deliberately; show the selectable 15-second to 2-minute recording limit and detect automatic completion.
 - [x] Run Whisper locally against the user-selected Speech Model Manager model; do not upload audio or use cloud fallback.
 - [x] Keep the transcript editable before it is added to the message draft; never auto-send recognised text.
-- [ ] Replace the temporary 15-second ceiling with bounded streaming/chunked capture and safe memory/back-pressure controls.
+- [x] Replace the temporary 15-second ceiling with a bounded, chunk-by-chunk in-memory capture buffer, a 120-second backend cap, and a 64 MiB sample-memory ceiling.
+- [ ] Add a non-blocking bounded producer/consumer queue and segmented Whisper inference with transcript stitching; current inference still processes the complete bounded recording.
 - [ ] Validate OS microphone prompts, device switching, cancellation races, unplugged devices, and privacy-off during capture on physical Windows, Linux, and macOS machines.
 - [ ] Run native-speaker English and Pakistani Urdu/Urdu-English quality tests and record model-specific accuracy, CPU, RAM, cold-start and latency results.
 - [ ] Add transcript correction/formatting support for Roman Urdu only after evaluating a reliable local conversion path; Whisper Urdu output is not guaranteed to be Roman Urdu.
 - [ ] Implement actual Awareness and hands-free Voice Conversation lifecycles separately; their saved permissions are not active capture implementations.
+
+
+## Voice milestone — bounded longer Push-to-Talk capture
+
+- [x] Offer user-selectable 15, 30, 60, 90, or 120-second sessions (60 seconds default).
+- [x] Enforce a hard 120-second native maximum independently of frontend controls.
+- [x] Append CPAL callback chunks into a bounded in-memory buffer with checked sample arithmetic and a 64 MiB raw Float32 ceiling.
+- [x] Use fallible allocation reservation so memory-allocation failure becomes a controlled capture error.
+- [x] Preserve explicit stop/cancel, master privacy shutdown, PTT-disable cleanup, and 60-second expiry for unconsumed audio.
+- [x] Show elapsed recording time and the selected automatic-stop limit.
+- [ ] Add a bounded producer/consumer ring queue so the real-time audio callback never waits on the capture-buffer mutex; test overrun/back-pressure.
+- [ ] Process long recordings in Whisper-safe segments with overlap and transcript stitching; Whisper currently receives the complete finished capture.
+- [ ] Validate peak memory and latency on 4 GB, 6 GB, 8 GB, 16 GB, and 32 GB machines.
+- [ ] Test 2-minute sessions, unplugged devices, OS privacy shutdown, and cancellation during capture/transcription on physical devices.

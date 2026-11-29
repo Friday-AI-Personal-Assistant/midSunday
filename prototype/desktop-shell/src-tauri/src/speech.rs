@@ -65,7 +65,7 @@ impl AudioInput {
         if self.samples.is_empty() {
             return Err(AudioValidationError::EmptyAudio);
         }
-        if self.max_duration_seconds == 0 {
+        if self.max_duration_seconds == 0 || self.max_duration_seconds > MAX_PUSH_TO_TALK_SECONDS {
             return Err(AudioValidationError::AudioTooLong);
         }
         if self.samples.iter().any(|sample| !sample.is_finite() || !(-1.0..=1.0).contains(sample)) {
@@ -280,6 +280,9 @@ mod tests {
     #[test]
     fn rejects_audio_longer_than_the_declared_capture_limit() {
         assert_eq!(sample_audio(160_001).validate(), Err(AudioValidationError::AudioTooLong));
+        let mut overlong = sample_audio(1);
+        overlong.max_duration_seconds = 121;
+        assert_eq!(overlong.validate(), Err(AudioValidationError::AudioTooLong));
     }
 
     #[test]
@@ -337,9 +340,11 @@ mod tests {
     }
 }
 
-/// Maximum duration accepted by the first push-to-talk capture implementation.
-/// This is a hard memory bound, not a target recording length.
-pub const MAX_PUSH_TO_TALK_SECONDS: u16 = 15;
+/// Hard maximum duration for one explicit Push-to-Talk recording.
+/// The default UI duration is shorter; this cap protects worst-case memory use.
+pub const MAX_PUSH_TO_TALK_SECONDS: u16 = 120;
+/// Absolute cap for raw in-memory capture samples (64 MiB).
+pub const MAX_CAPTURE_BUFFER_BYTES: usize = 64 * 1024 * 1024;
 /// Capture is normalised to at most 48 kHz and two channels before buffering.
 pub const MAX_CAPTURE_SAMPLE_RATE_HZ: u32 = 48_000;
 
@@ -351,6 +356,7 @@ pub enum CaptureBufferError {
     MisalignedChannelFrame,
     InvalidSample,
     CapacityExceeded,
+    AllocationFailed,
 }
 
 /// Bounded, in-memory staging area for one explicit push-to-talk interaction.
@@ -380,6 +386,11 @@ impl CaptureBuffer {
             .checked_mul(format.channels as usize)
             .and_then(|count| count.checked_mul(max_duration_seconds as usize))
             .ok_or(CaptureBufferError::CapacityExceeded)?;
+        let max_bytes = max_samples.checked_mul(std::mem::size_of::<f32>())
+            .ok_or(CaptureBufferError::CapacityExceeded)?;
+        if max_bytes > MAX_CAPTURE_BUFFER_BYTES {
+            return Err(CaptureBufferError::CapacityExceeded);
+        }
 
         Ok(Self {
             format,
@@ -407,6 +418,7 @@ impl CaptureBuffer {
         if new_len > self.max_samples {
             return Err(CaptureBufferError::CapacityExceeded);
         }
+        self.samples.try_reserve(chunk.len()).map_err(|_| CaptureBufferError::AllocationFailed)?;
         self.samples.extend_from_slice(chunk);
         Ok(())
     }
@@ -447,14 +459,16 @@ mod capture_buffer_tests {
     use super::*;
 
     #[test]
-    fn capture_buffer_enforces_a_fifteen_second_ceiling() {
-        let mut buffer = CaptureBuffer::new(AudioFormat::default(), 1).unwrap();
-        buffer.append(&vec![0.0; 16_000]).unwrap();
-        assert_eq!(
-            buffer.append(&[0.0]),
-            Err(CaptureBufferError::CapacityExceeded)
-        );
-        assert_eq!(buffer.sample_count(), 16_000);
+    fn capture_buffer_accepts_audio_in_multiple_chunks_within_two_minute_limit() {
+        let mut buffer = CaptureBuffer::new(AudioFormat::default(), 120).unwrap();
+        for _ in 0..120 { buffer.append(&vec![0.0; 16_000]).unwrap(); }
+        assert_eq!(buffer.sample_count(), 1_920_000);
+        assert_eq!(buffer.append(&[0.0]), Err(CaptureBufferError::CapacityExceeded));
+    }
+
+    #[test]
+    fn capture_buffer_rejects_duration_above_two_minutes() {
+        assert!(matches!(CaptureBuffer::new(AudioFormat::default(), 121), Err(CaptureBufferError::InvalidDuration)));
     }
 
     #[test]

@@ -444,6 +444,7 @@ export default function App() {
   const [audioDevices, setAudioDevices] = useState<AudioInputDevice[]>([]);
   const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState<string>("");
   const [speechLanguage, setSpeechLanguage] = useState<"auto" | "en" | "ur">("auto");
+  const [speechCaptureDuration, setSpeechCaptureDuration] = useState<number>(60);
   const [speechTranscript, setSpeechTranscript] = useState<SpeechTranscription | null>(null);
   const [speechTranscriptDraft, setSpeechTranscriptDraft] = useState("");
   const [speechCaptureBusy, setSpeechCaptureBusy] = useState(false);
@@ -1933,7 +1934,7 @@ export default function App() {
     setSpeechTranscriptDraft("");
     setSpeechCaptureNotice("Requesting microphone access from the operating system…");
     try {
-      const status = await invoke<AudioCaptureStatus>("start_audio_capture", { deviceId: selectedAudioDeviceId || null, maxDurationSeconds: 15 });
+      const status = await invoke<AudioCaptureStatus>("start_audio_capture", { deviceId: selectedAudioDeviceId || null, maxDurationSeconds: speechCaptureDuration });
       setAudioCaptureStatus(status);
       setSpeechCaptureNotice(status.message ?? "Microphone is active. Speak now.");
     } catch (error) {
@@ -1996,7 +1997,7 @@ export default function App() {
       invoke<AudioCaptureStatus>("get_audio_capture_status").then((status) => {
         if (!active) return;
         setAudioCaptureStatus(status);
-        if (status.status === "completed" && status.audioReady) setSpeechCaptureNotice("The 15-second capture limit was reached. Your audio is ready for local transcription.");
+        if (status.status === "completed" && status.audioReady) setSpeechCaptureNotice("The selected recording limit was reached. Your audio is ready for local transcription.");
       }).catch((error) => { if (active) setSpeechCaptureNotice("Could not refresh microphone status: " + String(error)); });
     };
     const timer = window.setInterval(refresh, 350);
@@ -2632,6 +2633,7 @@ export default function App() {
               <div className="ptt-workspace-heading"><div><span className="eyebrow">LOCAL VOICE INPUT</span><h3 id="ptt-title">Speak to midSunday</h3><p>Short, deliberate microphone sessions. Audio stays in memory and is processed by the local Whisper engine.</p></div><span className={audioCaptureStatus?.status === "listening" ? "ptt-live-indicator active" : "ptt-live-indicator"}><i />{audioCaptureStatus?.status === "listening" ? "Microphone active" : "Mic idle"}</span></div>
               <div className="ptt-controls">
                 <label className="ptt-field"><span>Microphone</span><select value={selectedAudioDeviceId} onChange={(event) => setSelectedAudioDeviceId(event.target.value)} disabled={audioCaptureStatus?.status === "listening" || speechCaptureBusy}><option value="">System default microphone</option>{audioDevices.map((device, index) => <option key={device.deviceId ?? `${device.name}-${index}`} value={device.deviceId ?? ""} disabled={!device.deviceId}>{device.name}{device.isDefault ? " (default)" : ""}</option>)}</select></label>
+                <label className="ptt-field"><span>Recording limit</span><select value={speechCaptureDuration} onChange={(event) => setSpeechCaptureDuration(Number(event.target.value))} disabled={audioCaptureStatus?.status === "listening" || speechCaptureBusy}><option value={15}>15 seconds</option><option value={30}>30 seconds</option><option value={60}>1 minute</option><option value={90}>1 minute 30 seconds</option><option value={120}>2 minutes</option></select></label>
                 <label className="ptt-field"><span>Recognition language</span><select value={speechLanguage} onChange={(event) => setSpeechLanguage(event.target.value as "auto" | "en" | "ur")}><option value="auto">Automatic detection</option><option value="en">English</option><option value="ur">Urdu</option></select></label>
                 <div className="ptt-action-row">
                   {audioCaptureStatus?.status === "listening" ? <><button type="button" className="ptt-stop-button" onClick={() => void stopSpeechCapture()} disabled={speechCaptureBusy}>Stop microphone</button><button type="button" className="secondary-action" onClick={() => void cancelSpeechCapture()} disabled={speechCaptureBusy}>Cancel</button></> : <button type="button" className="primary-action" onClick={() => void startSpeechCapture()} disabled={speechCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled}>{speechCaptureBusy ? "Starting…" : "Start speaking"}</button>}
@@ -2639,9 +2641,9 @@ export default function App() {
                   {audioCaptureStatus?.audioReady && <button type="button" className="primary-action" onClick={() => void transcribeSpeechCapture()} disabled={speechTranscriptionBusy || !speechModelCatalog?.selectedModelId}>{speechTranscriptionBusy ? "Transcribing locally…" : "Transcribe locally"}</button>}
                 </div>
               </div>
-              <p className="ptt-helper" role="status">{speechCaptureNotice || (!voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled ? "Enable the master microphone gate and Push-to-Talk in Settings first. No microphone is opened until you press Start speaking." : !speechModelCatalog?.selectedModelId ? "Choose and install a Whisper model in Settings → Speech Model Manager before transcribing." : "Ready. This prototype currently limits each recording to 15 seconds; longer safe sessions will use chunked capture.")}</p>
+              <p className="ptt-helper" role="status">{speechCaptureNotice || (!voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled ? "Enable the master microphone gate and Push-to-Talk in Settings first. No microphone is opened until you press Start speaking." : !speechModelCatalog?.selectedModelId ? "Choose and install a Whisper model in Settings → Speech Model Manager before transcribing." : "Choose a recording length from 15 seconds to 2 minutes. Audio is accumulated in bounded callback chunks and remains temporary in memory.")}</p>
               {!speechModelCatalog?.selectedModelId && <button type="button" className="voice-settings-shortcut" onClick={() => { setSection("settings"); window.setTimeout(() => document.getElementById("speech-model-manager-settings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100); }}>Open Speech Model Manager →</button>}
-              {audioCaptureStatus?.status === "listening" && <p className="ptt-recording-meta">Recording in progress · {audioCaptureStatus.sampleRateHz ?? "—"} Hz · {audioCaptureStatus.channels ?? "—"} channel(s) · stops automatically at 15 seconds</p>}
+              {audioCaptureStatus?.status === "listening" && <p className="ptt-recording-meta">Recording in progress · {(audioCaptureStatus.sampleCount / ((audioCaptureStatus.sampleRateHz ?? 1) * (audioCaptureStatus.channels ?? 1))).toFixed(1)}s captured · {audioCaptureStatus.sampleRateHz ?? "—"} Hz · {audioCaptureStatus.channels ?? "—"} channel(s) · stops at {speechCaptureDuration}s</p>}
               {audioCaptureStatus?.audioReady && <p className="ptt-recording-meta">Capture ready · {audioCaptureStatus.sampleCount.toLocaleString()} samples held temporarily in memory</p>}
               {speechTranscript && <div className="ptt-transcript"><div className="ptt-transcript-heading"><strong>Review your transcript</strong><span>{speechTranscript.engine} · {(speechTranscript.inputDurationMs / 1000).toFixed(1)}s</span></div><textarea aria-label="Edit speech transcript before using it" value={speechTranscriptDraft} onChange={(event) => setSpeechTranscriptDraft(event.target.value)} rows={4} maxLength={65536} placeholder="Your recognised words will appear here…" /><div className="ptt-transcript-actions"><button type="button" className="primary-action" onClick={() => { setDraft((current) => current.trim() ? `${current.trim()}\n${speechTranscriptDraft.trim()}` : speechTranscriptDraft.trim()); setSpeechCaptureNotice("Edited transcript added to your message draft. Review it before sending."); }}>Use in message draft</button><button type="button" className="secondary-action" onClick={() => { setSpeechTranscript(null); setSpeechTranscriptDraft(""); }}>Clear transcript</button></div></div>}
             </section>
