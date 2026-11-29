@@ -392,6 +392,13 @@ mod tests {
     #[test]
     fn cancel_without_active_capture_is_safe_and_idempotent() {
         let manager = AudioCaptureManager::default();
+
+        // A new manager is privacy-locked, so cancellation must preserve that state.
+        assert_eq!(manager.cancel().unwrap().status, "privacy_disabled");
+        assert_eq!(manager.cancel().unwrap().status, "privacy_disabled");
+
+        // Once the user explicitly enables the gate, idle cancellation stays idle.
+        assert_eq!(manager.set_privacy_enabled(true).unwrap().status, "idle");
         assert_eq!(manager.cancel().unwrap().status, "idle");
         assert_eq!(manager.cancel().unwrap().status, "idle");
     }
