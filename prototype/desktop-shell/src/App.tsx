@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
@@ -534,29 +534,39 @@ export default function App() {
     }
   }, [voicePreferences]);
 
+  // Apply a privacy change through the native manager before unlocking the
+  // controls again. A failed IPC leaves every voice-mode control locked and
+  // exposes a retry action; the UI never assumes the native gate changed.
+  const synchronizeNativePrivacyGate = useCallback(async (enabled: boolean, savePreference: boolean) => {
+    setNativePrivacyGateReady(false);
+    setPrivacyGateNotice(enabled
+      ? "Enabling the microphone privacy gate…"
+      : "Closing the native microphone privacy gate…");
+    if (savePreference) {
+      setVoicePreferences((current) => ({ ...current, microphonePrivacyEnabled: enabled }));
+    }
+    try {
+      await invoke("set_microphone_privacy_enabled", { enabled });
+      setNativePrivacyGateReady(true);
+      setPrivacyGateNotice(enabled
+        ? "Microphone privacy is enabled. Capture still requires a separate, explicit action."
+        : "Microphone privacy is off. The native capture manager is locked.");
+      return true;
+    } catch (error) {
+      setNativePrivacyGateReady(false);
+      setPrivacyGateNotice("Could not synchronize microphone privacy: " + String(error) + ". Voice controls remain locked. Retry synchronization.");
+      if (!savePreference && enabled) {
+        setVoicePreferences((current) => ({ ...current, microphonePrivacyEnabled: false }));
+      }
+      return false;
+    }
+  }, []);
+
   // The native manager starts locked on every launch. Synchronize the saved
   // preference before making voice-mode controls available.
   useEffect(() => {
-    let active = true;
-    const enabled = voicePreferences.microphonePrivacyEnabled;
-    setNativePrivacyGateReady(false);
-    setPrivacyGateNotice("Synchronizing microphone privacy with the local core…");
-    invoke("set_microphone_privacy_enabled", { enabled })
-      .then(() => {
-        if (!active) return;
-        setNativePrivacyGateReady(true);
-        setPrivacyGateNotice(enabled
-          ? "Microphone privacy is enabled. Capture still requires a separate, explicit action."
-          : "Microphone privacy is off. The native capture manager is locked.");
-      })
-      .catch((error) => {
-        if (!active) return;
-        setNativePrivacyGateReady(false);
-        setPrivacyGateNotice("Could not synchronize microphone privacy: " + String(error));
-        if (enabled) setVoicePreferences((current) => ({ ...current, microphonePrivacyEnabled: false }));
-      });
-    return () => { active = false; };
-  }, [voicePreferences.microphonePrivacyEnabled]);
+    void synchronizeNativePrivacyGate(voicePreferences.microphonePrivacyEnabled, false);
+  }, [synchronizeNativePrivacyGate]);
 
   useEffect(() => {
     if (!appearancePreferencesLoaded) return;
@@ -2391,9 +2401,10 @@ export default function App() {
               <div className="settings-section-title"><div><h2>Voice & microphone privacy</h2><p>Choose independently how midSunday may use voice. Every option starts off on a new installation.</p></div><span className="settings-symbol">◖</span></div>
               <div className="voice-privacy-card">
                 <div className="voice-privacy-card-copy"><strong>Master microphone privacy gate</strong><p>When off, every voice mode is blocked. Turning it on only unlocks your in-app preferences; it does not start listening or grant operating-system microphone permission.</p></div>
-                <button type="button" role="switch" aria-label="Master microphone privacy gate" aria-checked={voicePreferences.microphonePrivacyEnabled} disabled={!nativePrivacyGateReady} className={voicePreferences.microphonePrivacyEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, microphonePrivacyEnabled: !current.microphonePrivacyEnabled }))}><i /></button>
+                <button type="button" role="switch" aria-label="Master microphone privacy gate" aria-checked={voicePreferences.microphonePrivacyEnabled} disabled={!nativePrivacyGateReady} className={voicePreferences.microphonePrivacyEnabled ? "toggle on" : "toggle"} onClick={() => { void synchronizeNativePrivacyGate(!voicePreferences.microphonePrivacyEnabled, true); }}><i /></button>
               </div>
               <p className="voice-home-note" role="status">{privacyGateNotice}</p>
+              {!nativePrivacyGateReady && privacyGateNotice.startsWith("Could not synchronize") && <button type="button" className="secondary-button" onClick={() => { void synchronizeNativePrivacyGate(voicePreferences.microphonePrivacyEnabled, false); }}>Retry privacy synchronization</button>}
               <div className="voice-mode-settings-list">
                 <div className="setting-row"><div><strong>Awareness</strong><p>Optional ambient voice awareness. It must never run while disabled, and enabling this preference does not start microphone capture.</p></div><button type="button" role="switch" aria-label="Enable Awareness voice mode" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, awarenessEnabled: !current.awarenessEnabled }))}><i /></button></div>
                 <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, voiceConversationEnabled: !current.voiceConversationEnabled }))}><i /></button></div>

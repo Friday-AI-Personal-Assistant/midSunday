@@ -1,3 +1,10 @@
+# Changelog
+
+## Unreleased
+
+- Hardened the master microphone privacy control: user changes are sent to the native capture manager directly, voice controls stay locked during synchronization, and failed synchronization offers an explicit retry.
+- Recorded an Urdu TTS evaluation shortlist. Kani-TTS-400M-UR is the lead Urdu-script evaluation candidate; no TTS model is approved or bundled yet.
+
 ## 2026-11-29 — Backend-enforced microphone privacy gate
 - Made the native microphone capture manager fail closed: privacy is OFF on every app launch, and capture requests are rejected before device access until the saved setting is explicitly synchronized.
 - Added a native privacy-setting command. Turning the gate off drops the active stream and clears completed in-memory audio; completed samples cannot be consumed while privacy is disabled.

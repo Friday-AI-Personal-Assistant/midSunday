@@ -43,7 +43,22 @@ A TTS runtime licence does not automatically grant rights to redistribute every 
 - No audio may be sent to a remote service without explicit disclosure and consent.
 
 ## Candidate engines
-Vosk, whisper.cpp, Piper, and Kokoro are research candidates only. Each exact release, runtime, model, and voice must be reviewed for language quality, performance, maintenance, and commercial distribution rights before adoption.
+Vosk, whisper.cpp, Piper, and Kokoro remain general speech-stack research candidates. Exact releases, runtimes, models, and voices require review before adoption.
+
+### Urdu TTS candidate review (2026-11-29)
+
+No Urdu TTS model is approved as the production/default engine yet. The current shortlist is:
+
+| Candidate | Strength | Important limitation | Decision |
+|---|---|---|---|
+| Kani-TTS-400M-UR | Urdu-focused, approximately 400M parameters, Apache-2.0 model card | BF16 checkpoint; runtime memory, Urdu-script behaviour, pronunciation, speed, and complete training-data rights are not independently verified | **Lead evaluation candidate** |
+| Smol Urdu TTS V1 | Approximately 135M parameters, Apache-2.0 model card | Explicitly experimental; quality and runtime performance need testing | Low-memory research alternative |
+| tiny-urdu-tts 4.5M | Approximately 21 MB ONNX model; CPU/browser inference; Apache-2.0 model card | Roman Urdu only, one male voice, slightly robotic/mispronunciations; dataset provenance and commercial rights need review | Optional Roman Urdu experiment, not the Urdu-script default |
+| Orpheus Urdu | Urdu fine-tune based on the 3B Orpheus family | Large resource footprint; experimental fine-tune and full asset chain need review | Not selected for the 4 GB baseline |
+
+**Current engineering decision:** evaluate Kani-TTS-400M-UR first for Urdu-script output, while retaining Smol Urdu TTS as a smaller experimental comparison. Do not bundle or download either model automatically. The tiny Roman Urdu model may be tested separately, but it does not satisfy Urdu-script support. This is a test priority, not a claim that Kani is already the best-quality or production-ready voice.
+
+Before approval, compare identical consent-cleared Pakistani Urdu test sentences (including names, numbers, English loanwords, and code-switching) across intelligibility, native-listener naturalness, pronunciation, CPU latency, peak RAM, cold-start time, and offline operation. Verify the base-model, fine-tune, dataset, tokenizer, vocoder/codec, runtime, and voice licences as a complete chain. Model-card licence labels alone are insufficient for commercial redistribution.
 
 ## Test governance
 Maintain a small, representative, permissioned evaluation set. Avoid retaining personal recordings unnecessarily. Document consent, anonymisation, storage, and deletion. Never use private user audio as a training dataset without separate informed permission.
