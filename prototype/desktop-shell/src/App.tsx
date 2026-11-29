@@ -130,6 +130,23 @@ type CompanionProfile = { id: string; name: string; instructions: string };
 type CompanionSettings = { schemaVersion: number; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[] };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
+
+type ConversationOrganization = { pinned: number[]; archived: number[] };
+const CONVERSATION_ORGANIZATION_KEY = "midsunday-conversation-organization-v1";
+function loadConversationOrganization(): ConversationOrganization {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(CONVERSATION_ORGANIZATION_KEY) ?? "{}");
+    if (!value || typeof value !== "object") return { pinned: [], archived: [] };
+    const record = value as { pinned?: unknown; archived?: unknown };
+    const clean = (items: unknown) => Array.isArray(items) ? [...new Set(items.filter((item): item is number => Number.isSafeInteger(item) && item > 0))] : [];
+    return { pinned: clean(record.pinned), archived: clean(record.archived) };
+  } catch { return { pinned: [], archived: [] }; }
+}
+function saveConversationOrganization(value: ConversationOrganization) {
+  try { localStorage.setItem(CONVERSATION_ORGANIZATION_KEY, JSON.stringify(value)); return true; }
+  catch { return false; }
+}
+
 function loadConversationCompanions(): ConversationCompanionMap {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(CONVERSATION_COMPANION_STORAGE_KEY) ?? "{}");
@@ -276,6 +293,8 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [contextUsageNotice, setContextUsageNotice] = useState("");
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationOrganization, setConversationOrganization] = useState<ConversationOrganization>(() => loadConversationOrganization());
+  const [showArchivedConversations, setShowArchivedConversations] = useState(false);
   const [conversationCompanions, setConversationCompanions] = useState<ConversationCompanionMap>(() => loadConversationCompanions());
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [conversationName, setConversationName] = useState("A fresh start");
@@ -1092,6 +1111,29 @@ export default function App() {
       if (selected.length >= 20) break;
     }
     return selected.reverse().join("\n");
+  }
+
+
+  function updateConversationOrganization(next: ConversationOrganization) {
+    if (!saveConversationOrganization(next)) {
+      setRuntimeError("Conversation organization could not be saved in local app storage. Check disk space and app permissions.");
+      return;
+    }
+    setConversationOrganization(next);
+  }
+
+  function toggleConversationPinned(conversationId: number) {
+    const pinned = conversationOrganization.pinned.includes(conversationId)
+      ? conversationOrganization.pinned.filter((id) => id !== conversationId)
+      : [...conversationOrganization.pinned, conversationId];
+    updateConversationOrganization({ ...conversationOrganization, pinned });
+  }
+
+  function toggleConversationArchived(conversationId: number) {
+    const archived = conversationOrganization.archived.includes(conversationId)
+      ? conversationOrganization.archived.filter((id) => id !== conversationId)
+      : [...conversationOrganization.archived, conversationId];
+    updateConversationOrganization({ ...conversationOrganization, archived });
   }
 
   function rememberConversationCompanion(conversationId: number, personalityId: string) {
@@ -2100,6 +2142,10 @@ export default function App() {
     ]) ?? []),
   ];
 
+  const visibleConversations = conversations
+    .filter((conversation) => conversationOrganization.archived.includes(conversation.id) === showArchivedConversations)
+    .sort((left, right) => Number(conversationOrganization.pinned.includes(right.id)) - Number(conversationOrganization.pinned.includes(left.id)) || right.updatedAt - left.updatedAt);
+
   return (
     <main className="workspace">
       <aside className="sidebar">
@@ -2117,8 +2163,9 @@ export default function App() {
           <button className={section === "settings" ? "nav-item active" : "nav-item"} onClick={() => setSection("settings")}><span className="nav-icon">⚙</span> Settings</button>
         </nav>
 
-        <div className="side-label recent-label">RECENT</div>
-        <div className="conversation-list">{conversations.slice(0, 8).map((conversation) => <div className="conversation-list-row" key={conversation.id}><button className={activeConversationId === conversation.id ? "recent-chat selected" : "recent-chat"} onClick={() => void openConversation(conversation)}><span className="recent-dot" />{conversation.title}</button><button className="conversation-action" title="Rename conversation" aria-label={`Rename ${conversation.title}`} onClick={() => void renameConversation(conversation)}>✎</button><button className="conversation-action delete" title="Delete conversation" aria-label={`Delete ${conversation.title}`} onClick={() => void deleteConversation(conversation)}>×</button></div>)}</div>
+        <div className="side-label recent-label">{showArchivedConversations ? "ARCHIVED" : "RECENT"}</div>
+        <button className="conversation-action" style={{ width: "100%", marginBottom: 8 }} onClick={() => setShowArchivedConversations((value) => !value)}>{showArchivedConversations ? "← Back to recent" : "▤ View archived conversations"}</button>
+        <div className="conversation-list">{visibleConversations.slice(0, 30).map((conversation) => <div className="conversation-list-row" key={conversation.id}><button className={activeConversationId === conversation.id ? "recent-chat selected" : "recent-chat"} onClick={() => void openConversation(conversation)}><span className="recent-dot" />{conversationOrganization.pinned.includes(conversation.id) ? "★ " : ""}{conversation.title}</button><button className="conversation-action" title="Pin or unpin conversation" aria-label="Pin or unpin conversation" onClick={() => toggleConversationPinned(conversation.id)}>{conversationOrganization.pinned.includes(conversation.id) ? "★" : "☆"}</button><button className="conversation-action" title="Archive or restore conversation" aria-label="Archive or restore conversation" onClick={() => toggleConversationArchived(conversation.id)}>{showArchivedConversations ? "↩" : "▤"}</button><button className="conversation-action" title="Rename conversation" aria-label="Rename conversation" onClick={() => void renameConversation(conversation)}>✎</button><button className="conversation-action delete" title="Delete conversation" aria-label="Delete conversation" onClick={() => void deleteConversation(conversation)}>×</button></div>)}</div>
 
         <div className="sidebar-bottom">
           <div className="privacy-mini"><span className="privacy-icon">⌑</span><div><strong>Private by design</strong><span>Your space stays yours.</span></div></div>
