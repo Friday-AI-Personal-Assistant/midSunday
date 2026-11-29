@@ -1,3 +1,7 @@
+## 2026-11-29 — Batch #342
+- Fixed the shared first-launch readiness regression from runs #339–#341: GGUF model paths now reject every Unicode control character before canonicalization, matching executable-path validation.
+- Kept missing-path reporting unchanged for ordinary paths and retained the opened-file regular-file checks. The existing newline, tab, and carriage-return regression test now covers both path types.
+
 ## 2026-11-29 — Batch #341
 - Made conversation activity timestamps monotonic when appending messages or renaming a conversation: an operating-system clock adjustment can no longer move an existing conversation's updated timestamp backwards.
 - Added a regression test that simulates a future stored timestamp, then appends and renames while verifying the timestamp remains unchanged.

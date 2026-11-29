@@ -62,7 +62,7 @@ fn check_executable(value: &str) -> SetupFileCheck {
 fn check_gguf_model(value: &str) -> SetupFileCheck {
     let value = value.trim();
     if value.is_empty() { return result("not_configured", "Choose an existing GGUF model file."); }
-    if value.len() > 4096 || value.contains('\0') { return result("invalid_path", "The model path is invalid or too long."); }
+    if value.len() > 4096 || value.chars().any(char::is_control) { return result("invalid_path", "The model path is invalid or too long."); }
     let canonical = match Path::new(value).canonicalize() {
         Ok(path) => path,
         Err(_) => return result("missing", "The selected model file could not be found. Check its path."),
