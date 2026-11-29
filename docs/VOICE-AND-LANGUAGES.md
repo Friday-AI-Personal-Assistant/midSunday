@@ -54,3 +54,17 @@ Use precise labels such as "English offline speech recognition tested" or "Urdu 
 - Should speech output support Urdu script and Roman Urdu independently?
 - Which voices have clear commercial redistribution rights?
 - What is the best UX for correcting mixed-language transcripts?
+
+## 2026-11-29 — Speech adapter foundation
+
+The Rust backend now contains an engine-independent speech contract in `prototype/desktop-shell/src-tauri/src/speech.rs`. It defines:
+
+- A bounded mono/stereo Float32 audio boundary with sample-rate, sample-value, and maximum-duration validation.
+- Optional BCP-47 language hints, including tags such as `en` and `ur-PK`.
+- Separate `SpeechToText` and `TextToSpeech` adapter traits with explicit availability/error states.
+- Bounded synthesis requests and typed output audio.
+- A push-to-talk domain state machine covering permission-required, listening, processing, cancellation, and failure states.
+
+This is deliberately **not** a microphone implementation, OS permission prompt, audio playback feature, or speech engine. No new crate, model, voice, network endpoint, or audio persistence has been added. The contract is designed to keep those later adapters replaceable and to make untrusted/oversized audio fail validation before reaching an engine.
+
+The current push-to-talk state machine represents application state only; platform permission checks and device capture must be implemented separately for Windows, Linux, and macOS. CI unit tests do not prove microphone operation or acoustic quality on physical hardware.
