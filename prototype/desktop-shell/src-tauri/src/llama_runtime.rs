@@ -726,7 +726,9 @@ mod recovery_integration_tests {
 
     #[test]
     fn recovery_rejects_invalid_policy_before_stopping_the_existing_process() {
-        let (port, server) = ready_server();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
         let (mut session, stop_count) = failed_session(port);
         let error = session.recover_with(
             Duration::from_secs(1),
@@ -740,12 +742,13 @@ mod recovery_integration_tests {
         assert_eq!(stop_count.load(Ordering::SeqCst), 0);
         assert_eq!(session.status(), RuntimeStatus::Failed);
         drop(session);
-        server.join().unwrap();
     }
 
     #[test]
     fn recovery_rejects_zero_timing_before_stopping_the_existing_process() {
-        let (port, server) = ready_server();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
         let (mut session, stop_count) = failed_session(port);
         let error = session.recover_with(
             Duration::ZERO,
@@ -759,7 +762,6 @@ mod recovery_integration_tests {
         assert_eq!(stop_count.load(Ordering::SeqCst), 0);
         assert_eq!(session.status(), RuntimeStatus::Failed);
         drop(session);
-        server.join().unwrap();
     }
 
 }

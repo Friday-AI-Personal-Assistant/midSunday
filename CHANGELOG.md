@@ -596,3 +596,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 ## 2026-11-29 — Batch #345
 - Added recovery integration tests proving invalid retry policies and zero timing values are rejected before the existing server process is stopped or a replacement process is started.
 - Confirmed the failed session remains failed and its process stop count remains unchanged on both rejected paths.
+
+
+## 2026-11-29 — Batch #346
+- Corrected the recovery-precondition test harness to reserve and release an ephemeral loopback port without spawning an accept thread.
+- Prevents the test from waiting indefinitely while preserving the assertion that invalid recovery settings are rejected before any process stop or replacement launch.
