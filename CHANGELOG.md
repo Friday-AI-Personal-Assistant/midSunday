@@ -580,3 +580,9 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Updated the local llama-server supervisor to clear its child-process handle after `try_wait` observes and reaps an exited process.
 - Prevents the supervisor from continuing to expose a stale process ID after an unexpected server exit; repeated stop calls remain safe.
 - Expanded the child-process lifecycle regression test to assert that the PID is cleared after exit detection.
+
+
+## 2026-11-29 — Batch #343
+- Hardened local model preflight so empty, oversized, or control-character paths are rejected before filesystem access.
+- Require the canonical selected path to identify a regular file before GGUF header validation.
+- Added invalid-path and Unix directory-path regression coverage.

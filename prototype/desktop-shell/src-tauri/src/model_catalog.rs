@@ -114,8 +114,16 @@ impl ModelCatalog {
     /// their recorded size and SHA-256 fingerprint; unregistered files must have
     /// a valid GGUF header but are not assigned catalogue metadata.
     pub fn verify_path(&self, file_path: &str) -> Result<ModelVerification, String> {
+        if file_path.is_empty() || file_path.len() > 4096 || file_path.chars().any(char::is_control) {
+            return Err("The selected GGUF model path is invalid or contains control characters.".to_owned());
+        }
         let canonical = Path::new(file_path).canonicalize()
             .map_err(|_| "The selected GGUF model file could not be found. Check its path.".to_owned())?;
+        let metadata = fs::metadata(&canonical)
+            .map_err(|_| "The selected GGUF model file could not be inspected.".to_owned())?;
+        if !metadata.is_file() {
+            return Err("The selected GGUF model path is not a regular file.".to_owned());
+        }
         validate_gguf_header(&canonical)?;
         let models = self.models.lock().map_err(|_| "Local model catalogue is unavailable.".to_owned())?;
         if let Some(model) = models.iter().find(|model| Path::new(&model.file_path) == canonical) {
@@ -342,6 +350,26 @@ mod tests {
         assert!(catalogue.list().unwrap().is_empty());
 
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn verify_path_rejects_invalid_paths_before_filesystem_access() {
+        let catalogue = ModelCatalog::open(Path::new("unused-verify-path-catalogue.json")).unwrap();
+        for invalid in ["bad\nmodel.gguf", "bad\tmodel.gguf", "bad\rmodel.gguf"] {
+            assert!(catalogue.verify_path(invalid).is_err());
+        }
+        assert!(catalogue.verify_path(&"x".repeat(4097)).is_err());
+        assert!(catalogue.verify_path("").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_path_rejects_directories_as_model_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let catalogue = ModelCatalog::open(&directory.path().join("catalogue.json")).unwrap();
+        let error = catalogue.verify_path(directory.path().to_str().unwrap())
+            .expect_err("directory must not be accepted as a GGUF file");
+        assert!(error.contains("not a regular file"));
     }
 
     #[test] fn malformed_catalogue_is_not_silently_overwritten() {
