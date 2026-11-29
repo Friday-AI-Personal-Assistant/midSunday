@@ -4,7 +4,7 @@
 
 midSunday is an independent, local-first desktop AI companion designed to combine useful assistance with a personal, customisable companion experience.
 
-> Project status: **Interactive desktop workspace prototype implemented; cross-platform CI passing; local runtime integration in progress**  
+> Project status: **Interactive desktop prototype with a managed local llama.cpp runtime; voice, safe PC control, adaptive recommendations, and release readiness remain incomplete**  
 > Build targets: **Windows, Linux and macOS** (Windows first priority)  
 > Core direction: **Offline-capable, privacy-first, no mandatory subscription**
 
@@ -32,6 +32,7 @@ The product must remain useful without a cloud account. Online features must be 
 
 ### Master planning and continuity
 - [Complete product roadmap](ROADMAP.md)
+- [Current implementation status audit](docs/IMPLEMENTATION-STATUS.md)
 - [Project history](docs/PROJECT-HISTORY.md)
 - [Decision log](docs/DECISIONS.md)
 - [Risks and open questions](docs/RISKS-AND-OPEN-QUESTIONS.md)
