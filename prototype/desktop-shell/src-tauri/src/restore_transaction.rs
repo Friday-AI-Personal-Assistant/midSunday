@@ -1,0 +1,216 @@
+//! Private orchestration for the encrypted database-restore safety transaction.
+//!
+//! This deliberately is not registered as a Tauri command and is not exposed in
+//! the UI. Physical-device crash/restart validation remains a release gate.
+
+use crate::{
+    backup_encryption,
+    conversation_store::ConversationStore,
+    recovery_state::RecoveryState,
+    runtime_manager::RuntimeManager,
+};
+use std::path::Path;
+
+fn validate_safety_destination(path: &Path) -> Result<(), String> {
+    let text = path.to_string_lossy();
+    if text.is_empty() || text.len() > 4096 || text.chars().any(char::is_control) {
+        return Err("Choose a valid destination for the encrypted pre-restore safety archive.".to_owned());
+    }
+    if !path.extension().and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("msbackup"))
+    {
+        return Err("Choose a .msbackup file for the encrypted pre-restore safety archive.".to_owned());
+    }
+    Ok(())
+}
+
+/// Applies a fully verified encrypted backup to the existing live connection.
+///
+/// The source candidate is prepared before acquiring locks. The operation then
+/// acquires the runtime gate followed by the database guard, creates and verifies
+/// an encrypted pre-restore safety archive while both are held, stages a rollback
+/// candidate from that exact snapshot, and applies the requested candidate with
+/// exact verification and fail-closed rollback handling. The safety archive is
+/// retained even when restore fails.
+///
+/// This remains an internal backend primitive until physical Windows, Linux, and
+/// macOS crash/restart validation has been completed.
+pub(crate) fn restore_encrypted_database_backup(
+    manager: &RuntimeManager,
+    store: &ConversationStore,
+    data_dir: &Path,
+    source_path: &str,
+    password: &str,
+    safety_archive_path: &str,
+) -> Result<(), String> {
+    let safety_destination = Path::new(safety_archive_path);
+    validate_safety_destination(safety_destination)?;
+
+    // Fully authenticate, decrypt, stage, and verify the selected source before
+    // taking either application lock. This does not touch the live database.
+    let candidate = crate::prepare_encrypted_restore_candidate(source_path, password)?;
+
+    let parent = safety_destination.parent()
+        .filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let plaintext_dir = tempfile::Builder::new()
+        .prefix("midsunday-restore-transaction-")
+        .tempdir()
+        .map_err(|_| "A private temporary workspace could not be created for the restore transaction.".to_owned())?;
+    let output_dir = tempfile::Builder::new()
+        .prefix(".midsunday-restore-archive-")
+        .tempdir_in(parent)
+        .map_err(|_| "A temporary safety-archive workspace could not be created in the selected folder.".to_owned())?;
+
+    let snapshot_path = plaintext_dir.path().join("pre-restore.sqlite3");
+    let verification_path = plaintext_dir.path().join("safety-verified.sqlite3");
+    let encrypted_path = output_dir.path().join("pre-restore.msbackup");
+
+    let result = (|| -> Result<(), String> {
+        // Lock order is mandatory: runtime operation gate first, database mutex second.
+        let _runtime_guard = manager.try_acquire_restore_gate()?;
+        let mut database_guard = store.try_acquire_restore_lock()?;
+
+        // The snapshot, rollback candidate, and encrypted safety archive all
+        // represent the same locked pre-restore database state.
+        database_guard.backup_to(&snapshot_path)?;
+        let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&snapshot_path)?;
+
+        backup_encryption::encrypt_file(&snapshot_path, &encrypted_path, password)?;
+        backup_encryption::decrypt_file(&encrypted_path, &verification_path, password)?;
+        let safety_verification = ConversationStore::verify_backup_file(&verification_path)?;
+        if !safety_verification.valid || safety_verification.backup_format_version != Some(2) {
+            return Err("The encrypted pre-restore safety archive did not pass full database and manifest verification.".to_owned());
+        }
+
+        // Publish without replacement before the first live-database write.
+        std::fs::hard_link(&encrypted_path, safety_destination).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                "A file already exists at that location. Choose a new filename; existing files are never overwritten.".to_owned()
+            } else {
+                "The verified encrypted safety archive could not be saved. Check folder permissions and available disk space.".to_owned()
+            }
+        })?;
+
+        database_guard.copy_from_candidate_with_rollback(
+            &candidate,
+            &rollback_candidate,
+            &RecoveryState::in_data_dir(data_dir),
+        )
+    })();
+
+    // Drop the source candidate and its private workspace before closing the
+    // transaction's temporary directories.
+    drop(candidate);
+    let output_cleanup = output_dir.close();
+    let plaintext_cleanup = plaintext_dir.close();
+    let cleanup_failed = output_cleanup.is_err() || plaintext_cleanup.is_err();
+
+    match (result, cleanup_failed) {
+        (Ok(()), false) => Ok(()),
+        (Err(error), false) => Err(error),
+        (Ok(()), true) => Err("The database restore completed and was verified, but a temporary working file could not be removed. Check the temporary folders and keep this device private.".to_owned()),
+        (Err(error), true) => Err(format!("{error} A temporary plaintext or working file could not be removed; check the temporary folders and keep this device private.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup_encryption;
+    use std::{fs, path::PathBuf};
+    use tempfile::TempDir;
+
+    const TEST_PASSWORD: &str = "midSunday-restore-test-password";
+
+    fn make_store(path: &Path) -> ConversationStore {
+        ConversationStore::open(path).unwrap()
+    }
+
+    fn make_encrypted_source(root: &Path) -> PathBuf {
+        let source_store = make_store(&root.join("source.sqlite3"));
+        source_store.create("Restored conversation").unwrap();
+        let plain = root.join("source-backup.sqlite3");
+        let encrypted = root.join("source.msbackup");
+        source_store.backup_to(&plain).unwrap();
+        backup_encryption::encrypt_file(&plain, &encrypted, TEST_PASSWORD).unwrap();
+        fs::remove_file(plain).unwrap();
+        encrypted
+    }
+
+    #[test]
+    fn encrypted_restore_publishes_verified_safety_archive_and_replaces_live_records() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        live.create("Original conversation").unwrap();
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let manager = RuntimeManager::default();
+
+        restore_encrypted_database_backup(
+            &manager,
+            &live,
+            root.path(),
+            source.to_str().unwrap(),
+            TEST_PASSWORD,
+            safety.to_str().unwrap(),
+        ).unwrap();
+
+        assert!(safety.is_file());
+        assert_eq!(live.content_inventory().unwrap().conversation_count, 1);
+        let verified_safety = crate::verify_encrypted_database_backup(
+            safety.to_str().unwrap(),
+            TEST_PASSWORD,
+        ).unwrap();
+        assert!(verified_safety.valid);
+        assert_eq!(verified_safety.conversation_count, 1);
+    }
+
+    #[test]
+    fn existing_safety_archive_is_never_overwritten_and_live_database_is_unchanged() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        live.create("Keep this conversation").unwrap();
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("existing.msbackup");
+        fs::write(&safety, b"preserve existing file").unwrap();
+        let manager = RuntimeManager::default();
+
+        let result = restore_encrypted_database_backup(
+            &manager,
+            &live,
+            root.path(),
+            source.to_str().unwrap(),
+            TEST_PASSWORD,
+            safety.to_str().unwrap(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&safety).unwrap(), b"preserve existing file");
+        assert_eq!(live.content_inventory().unwrap().conversation_count, 1);
+    }
+
+    #[test]
+    fn active_runtime_gate_refuses_restore_before_creating_safety_archive_or_mutating_data() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        live.create("Keep this conversation").unwrap();
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let manager = RuntimeManager::default();
+        let _held_gate = manager.try_acquire_restore_gate().unwrap();
+
+        let result = restore_encrypted_database_backup(
+            &manager,
+            &live,
+            root.path(),
+            source.to_str().unwrap(),
+            TEST_PASSWORD,
+            safety.to_str().unwrap(),
+        );
+
+        assert!(result.unwrap_err().contains("runtime is busy"));
+        assert!(!safety.exists());
+        assert_eq!(live.content_inventory().unwrap().conversation_count, 1);
+    }
+}
