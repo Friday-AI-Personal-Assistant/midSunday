@@ -457,3 +457,75 @@ The Tauri 2 versus Electron desk evaluation is recorded in [DESKTOP-FRAMEWORK-EV
 The comparison records Tauri's WebView2 dependency and the distinction between a small app-specific package and an offline-ready installer: the documented offline WebView2 installer adds about 127 MB, while the default bootstrapper may need internet if WebView2 is missing. Electron bundles its runtime, Chromium, and Node.js, offering consistent rendering but a larger app payload and a separate security-hardening checklist. No generic memory winner is assumed.
 
 **Next engineering step:** Build a minimal Tauri Windows shell prototype with a Rust health command, narrowly scoped frontend capabilities, and no AI model, cloud service, telemetry, or paid dependency. Measure startup, idle memory, package size, accessibility, offline launch, and WebView2 behaviour on an actual Windows machine before production approval.
+
+## 20. Voice feasibility refresh — offline STT/TTS candidates (2026-11-29)
+
+**Status:** Desk research only. No speech engine, model, voice, or microphone dependency has been added to the application. No audio benchmark has been run. The following is a shortlist for controlled evaluation, not approval to bundle or redistribute.
+
+### 20.1 Speech-to-text (STT)
+
+**whisper.cpp remains the first engine to evaluate.** Its upstream runtime repository is MIT-licensed, supports CPU inference and multiple acceleration backends, and its language table includes Urdu (`ur`). The underlying Whisper model card describes multilingual transcription but explicitly warns that accuracy varies across languages, accents, and domains, and that hallucinated text can occur. Urdu language-code support is therefore only a technical capability signal—not evidence of acceptable Pakistani conversational accuracy.
+
+- Runtime licence: https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE
+- Language table (Urdu code): https://github.com/ggml-org/whisper.cpp/blob/master/src/whisper.cpp
+- Whisper model limitations: https://huggingface.co/openai/whisper-large-v3
+
+**Vosk is not currently the Urdu path.** Its published model catalogue includes small English models and useful lightweight options, but the reviewed official list does not include an Urdu model. It may be retained as an English-only comparison if it offers a measurable advantage; do not claim Urdu support from Vosk without a separately sourced and licensed model.
+
+- https://alphacephei.com/vosk/models
+
+**Urdu-specific ASR fine-tunes:** keep the previously identified `whisper-small-ur-en` as a benchmark candidate, subject to verification of base-model terms, training data provenance, and exact model files. Do not bundle Urdu Sukhan ASR under its currently published non-commercial terms.
+
+### 20.2 Text-to-speech (TTS)
+
+**Kokoro 82M remains an English-first candidate.** Its upstream model is Apache-2.0, and current published voice catalogues include English and several other languages, but not Urdu. It must not be presented as a Pakistani Urdu voice. Test a pinned model/voice revision for English naturalness, CPU performance, memory, and short-response latency.
+
+- https://huggingface.co/hexgrad/Kokoro-82M
+- https://huggingface.co/litert-community/Kokoro-82M
+
+**A very small Roman Urdu experiment has surfaced:** `zafar205/tiny-urdu-tts-4.5-million-parameters` is listed as Apache-2.0, approximately 4.5M parameters / 21 MB, and intended for Roman Urdu on CPU. Its card reports one male voice trained from about eight hours of single-speaker material, notes robotic quality and pronunciation errors, and does not support Urdu-script input. The upstream UrduTTS dataset, alignment model, training assets, and redistribution rights still need independent verification; a model-card licence label alone is not a complete provenance audit.
+
+- https://huggingface.co/zafar205/tiny-urdu-tts-4.5-million-parameters
+- https://huggingface.co/kaab4321/UrduTTS
+
+**DeepSpeak-v1 is an experimental Urdu-script candidate, not a default.** Its card lists Apache-2.0 for the model, but describes an unfinished training run (18,000 / 100,000 steps), roughly 400M parameters, BF16 inference, a separate semantic codec with separate terms, speaker-reference audio, and a CUDA-oriented example. This is not presently a realistic default for a constrained CPU-only profile. Revisit only after its training, codec licence, inference path, and hardware requirements are independently verified.
+
+- https://huggingface.co/mahwizzzz/deepspeak-v1
+- Codec source/terms referenced by the model card: https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim
+
+**Dia-1.6B-Urdu is a high-resource research candidate, not a low-memory baseline.** Its published card describes a 1.6B fine-tune and reports training on an RTX 3090-class GPU. It is not a sensible first target for 4 GB systems; verify the base model, codec, dataset, and exact licence before any further consideration.
+
+- https://huggingface.co/mahwizzzz/Dia-1.6B-Urdu
+
+**Piper remains conditional.** Its current runtime is GPL-3.0-or-later and each voice has separate provenance and licence considerations. It is not approved for bundling merely because the runtime is available.
+
+- https://github.com/OHF-Voice/piper1-gpl
+- https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md
+
+### 20.3 Recommended evaluation order
+
+1. **STT baseline:** compare whisper.cpp multilingual tiny/base/small configurations on the same permissioned English and Pakistani Urdu audio. Include Urdu script, Roman Urdu transcript formatting, Pakistani-accented English, names/numbers, and Urdu-English code-switching. Add the Urdu-English fine-tune only after provenance review.
+2. **English TTS baseline:** test a pinned Kokoro English voice on short conversational responses and longer utterances; measure latency, peak memory, CPU use, pronunciation, and listener ratings.
+3. **Roman Urdu TTS experiment:** test tiny-urdu-tts only as an experimental baseline. Record that it is single-speaker and Roman-Urdu-only; do not use it to claim Urdu-script support.
+4. **Urdu-script TTS research:** inspect DeepSpeak-v1 and other candidates after checking all component/data licences and whether CPU inference is feasible. Do not select it based on the Apache label alone.
+5. **Integrated workload:** only after independent STT/TTS baselines, measure concurrent LLM + STT + TTS memory, latency, interruption, and recovery on representative 4/6/8/16/32 GB machines.
+
+### 20.4 Product and privacy constraints
+
+- Begin with explicit **push-to-talk**, not always-on listening or wake-word capture.
+- Show a visible microphone-active state and provide a clear stop/cancel control.
+- Ask for microphone permission at the point of use; explain that recognition is local.
+- Do not retain raw recordings by default. Temporary audio buffers should be discarded after transcription unless the user explicitly chooses a separately disclosed recording feature.
+- Never silently upload audio, transcripts, or diagnostic samples. No cloud fallback.
+- Keep speech engines behind replaceable STT/TTS adapters so model changes do not couple microphone, UI, and conversation storage to one vendor.
+- Do not add a heavy Python/PyTorch runtime to the desktop app merely because a research model's example uses it. Prefer a practical native/ONNX/runtime path after proof-of-concept and licence review.
+
+### 20.5 Current conclusion
+
+- **First STT evaluation target:** whisper.cpp multilingual; Pakistani Urdu quality remains unverified.
+- **English TTS evaluation target:** Kokoro 82M; English only for our current shortlist.
+- **Roman Urdu experimental target:** tiny-urdu-tts; promising footprint but limited single-speaker quality and incomplete provenance review.
+- **Urdu-script TTS:** no release-ready, low-resource, commercially cleared candidate has been established. DeepSpeak-v1 is experimental and resource-heavy in its published example.
+- **Not approved:** Vosk as Urdu STT, Kokoro as Urdu TTS, Piper voices without individual rights review, or any model based solely on a permissive model-card label.
+- **Implementation decision:** do not add production speech dependencies yet. The next deliverable is a small, reproducible benchmark and licence/provenance record. Actual audio quality and performance testing requires a Windows/Linux/macOS machine and permissioned Pakistani Urdu recordings; hosted CI passing cannot substitute for those tests.
+
