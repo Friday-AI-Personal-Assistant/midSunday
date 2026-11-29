@@ -474,7 +474,7 @@ mod capture_buffer_tests {
     #[test]
     fn capture_buffer_rejects_unsupported_duration_and_sample_rate() {
         assert!(matches!(
-            CaptureBuffer::new(AudioFormat::default(), 16),
+            CaptureBuffer::new(AudioFormat::default(), 121),
             Err(CaptureBufferError::InvalidDuration)
         ));
         let high_rate = AudioFormat {
