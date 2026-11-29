@@ -3055,3 +3055,19 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [ ] Validate actual microphone permission, capture timing, and device removal on Windows 10/11, Linux, and macOS.
 
 **Important:** Chunked Whisper inference happens after capture stops. It is not continuous/live transcription, and it does not change the separate 15–120-second Push-to-Talk recording choices. Awareness and hands-free Voice Conversation remain independent modes and are not implemented by this milestone.
+
+
+### 2026-11-29 — Non-blocking Push-to-Talk capture queue
+
+- [x] Remove the capture-buffer mutex from the real-time CPAL callback.
+- [x] Preallocate a bounded pool of reusable Float32 callback blocks before opening the microphone.
+- [x] Use non-blocking bounded queue operations to hand blocks to a dedicated consumer thread.
+- [x] Keep duration/64 MiB capture bounds in the consumer-owned CaptureBuffer.
+- [x] Treat queue saturation, missing blocks, and oversized callback blocks as explicit capture overflow; never block the audio callback waiting for queue capacity.
+- [x] Drain and join the consumer on normal stop before finalising completed audio.
+- [x] Discard active capture on master privacy-off, PTT disable, or explicit cancel.
+- [ ] Validate actual callback block sizes and queue capacity on real microphones across Windows 10/11, Linux, and macOS.
+- [ ] Add clear user-facing overflow/retry messaging and test device unplug/reconnect during capture.
+- [ ] Benchmark callback latency, dropped blocks, CPU and peak memory on 4/6/8/16/32 GB devices.
+
+**Scope:** This is the Push-to-Talk capture pipeline only. It does not activate Awareness or hands-free Voice Conversation, does not persist raw audio, and does not change the selected 15–120-second PTT duration. The queue is a bounded handoff to post-capture transcription, not a live Whisper streaming pipeline.

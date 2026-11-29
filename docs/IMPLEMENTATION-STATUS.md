@@ -162,3 +162,10 @@ This is bounded chunk-by-chunk capture, not real-time streaming transcription: t
 ## Chunked Whisper inference — implementation batch (2026-11-29)
 
 The Push-to-Talk transcription adapter now divides a completed mono 16 kHz recording into sequential 20-second Whisper windows with a 1-second overlap. A small word-overlap stitcher removes repeated boundary words, preserving the original token spelling/punctuation. Cancellation is checked before and after each window and by Whisper's abort callback; transcript output remains capped at 64 KiB. This is not live transcription: recording still completes before inference begins. The overlap heuristic requires evaluation on real English, Pakistani Urdu, and code-switched recordings. The non-blocking callback queue and physical-device validation remain open.
+
+
+## Non-blocking Push-to-Talk capture queue — implementation batch
+
+The CPAL callback no longer locks the growing capture buffer. Before starting the stream, the backend creates a bounded queue of eight reusable Float32 blocks (16,384-sample capacity each) and starts a dedicated consumer thread. The callback obtains a reusable block and enqueues it using non-blocking channel operations; sample-format conversion writes into the preallocated block. The consumer appends blocks to the existing duration- and byte-bounded CaptureBuffer. A missing block, full queue, or oversized callback is surfaced as an overflow and prevents an incomplete capture from being marked ready.
+
+Normal stop closes the stream and joins the consumer, draining queued blocks before finalisation. Privacy-off, PTT disable, and cancel mark the session for discard; audio is never persisted or sent to the frontend. Physical callback sizing, queue-overflow UX, device unplug behaviour, latency, and memory measurements remain pending. The fixed queue is intentionally scoped to explicit PTT and does not implement Awareness or Voice Conversation.

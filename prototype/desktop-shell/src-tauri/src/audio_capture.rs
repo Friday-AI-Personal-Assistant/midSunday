@@ -427,13 +427,14 @@ fn finish_if_active(inner: Weak<Mutex<CaptureInner>>, session_id: u64) {
     if !guard.privacy_enabled || active.discard.load(Ordering::Acquire) {
         return;
     }
+    // Always join the consumer after the stream is stopped so queued blocks
+    // are drained and the worker cannot outlive a normally completed session.
+    let worker_result = active.worker.map(JoinHandle::join);
     if active.callback_failed.load(Ordering::Acquire) || active.overflowed.load(Ordering::Acquire) {
         return;
     }
-    if let Some(worker) = active.worker {
-        if let Ok(Ok(audio)) = worker.join() {
-            guard.completed = Some(CompletedCapture { id: session_id, audio });
-        }
+    if let Some(Ok(Ok(audio))) = worker_result {
+        guard.completed = Some(CompletedCapture { id: session_id, audio });
     }
 }
 
@@ -473,6 +474,62 @@ fn idle_status() -> AudioCaptureStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn callback_queue_uses_preallocated_blocks_and_reports_full_queue_without_waiting() {
+        let (queue_tx, queue_rx) = sync_channel::<Vec<f32>>(1);
+        let (free_tx, free_rx) = sync_channel::<Vec<f32>>(1);
+        free_tx.send(Vec::with_capacity(8)).unwrap();
+        queue_tx.send(vec![9.0]).unwrap();
+        let overflowed = AtomicBool::new(false);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+
+        enqueue_audio_block(
+            &free_rx, &free_tx, &queue_tx, [0.1_f32, 0.2].into_iter(), 2,
+            &overflowed, &count,
+        );
+
+        assert!(overflowed.load(Ordering::Acquire));
+        assert_eq!(count.load(Ordering::Acquire), 0);
+        assert_eq!(queue_rx.try_recv().unwrap(), vec![9.0]);
+        assert_eq!(free_rx.try_recv().unwrap().capacity(), 8);
+    }
+
+    #[test]
+    fn callback_queue_converts_and_counts_a_successful_block() {
+        let (queue_tx, queue_rx) = sync_channel::<Vec<f32>>(1);
+        let (free_tx, free_rx) = sync_channel::<Vec<f32>>(1);
+        free_tx.send(Vec::with_capacity(8)).unwrap();
+        let overflowed = AtomicBool::new(false);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+
+        enqueue_audio_block(
+            &free_rx, &free_tx, &queue_tx, [-1.0_f32, 0.0, 1.0].into_iter(), 3,
+            &overflowed, &count,
+        );
+
+        assert!(!overflowed.load(Ordering::Acquire));
+        assert_eq!(count.load(Ordering::Acquire), 3);
+        assert_eq!(queue_rx.try_recv().unwrap(), vec![-1.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn callback_queue_rejects_oversized_device_blocks_safely() {
+        let (queue_tx, _queue_rx) = sync_channel::<Vec<f32>>(1);
+        let (free_tx, free_rx) = sync_channel::<Vec<f32>>(1);
+        free_tx.send(Vec::with_capacity(2)).unwrap();
+        let overflowed = AtomicBool::new(false);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+
+        enqueue_audio_block(
+            &free_rx, &free_tx, &queue_tx, [0.1_f32, 0.2, 0.3].into_iter(), 3,
+            &overflowed, &count,
+        );
+
+        assert!(overflowed.load(Ordering::Acquire));
+        assert_eq!(count.load(Ordering::Acquire), 0);
+        assert_eq!(free_rx.try_recv().unwrap().capacity(), 2);
+    }
 
     #[test]
     fn duration_limit_is_never_above_two_minutes() {
