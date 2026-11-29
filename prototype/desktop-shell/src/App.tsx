@@ -30,7 +30,7 @@ type Section = "chat" | "characters" | "settings";
 type Message = { id: number; role: "user" | "assistant" | "system"; text: string };
 type RuntimeStartupMemoryReport = { status: string; startupDurationMs: number; initialResidentBytes: number | null; initialVirtualBytes: number | null; peakResidentBytes: number | null; peakVirtualBytes: number | null; peakResidentGrowthBytes: number | null; peakVirtualGrowthBytes: number | null; sampleCount: number; samplingIntervalMs: number; capturedAtUnixSeconds: number };
 type RuntimeSessionSnapshot = { modelFileSizeBytes: number | null; contextTokens: number; cpuThreads: number | null; uptimeSeconds: number };
-type RuntimeStatusSnapshot = { status: string; detail: string | null; startupMemory: RuntimeStartupMemoryReport | null; session: RuntimeSessionSnapshot | null };
+type RuntimeStatusSnapshot = { status: string; detail: string | null; startupMemory: RuntimeStartupMemoryReport | null; session: RuntimeSessionSnapshot | null; usage: { completedGenerations: number; cancelledGenerations: number; failedGenerations: number; totalGenerationDurationMs: number; totalResponseBytes: number; lastGenerationAtUnixSeconds: number | null } };
 type RuntimeProcessMemorySnapshot = { status: string; residentBytes: number | null; virtualBytes: number | null };
 type RuntimeGenerationMemoryReport = {
   status: string;
@@ -296,7 +296,7 @@ export default function App() {
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [launchAtLoginBusy, setLaunchAtLoginBusy] = useState(false);
   const [launchAtLoginError, setLaunchAtLoginError] = useState("");
-  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusSnapshot>({ status: "notInstalled", detail: null, startupMemory: null, session: null });
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusSnapshot>({ status: "notInstalled", detail: null, startupMemory: null, session: null, usage: { completedGenerations: 0, cancelledGenerations: 0, failedGenerations: 0, totalGenerationDurationMs: 0, totalResponseBytes: 0, lastGenerationAtUnixSeconds: null } });
   const [runtimeBusy, setRuntimeBusy] = useState(false);
   const [runtimeError, setRuntimeError] = useState("");
   const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<DiagnosticsSnapshot | null>(null);
@@ -2151,6 +2151,18 @@ export default function App() {
             <section id="local-ai-settings" tabIndex={-1} className="settings-section runtime-settings"><div className="settings-section-title"><div><h2>Local AI engine</h2><p>Connect an existing llama.cpp server executable and a GGUF model stored on this device.</p></div><span className="settings-symbol">◈</span></div>
               <div className="runtime-status-line"><span className={runtimeStatus.status === "ready" || runtimeStatus.status === "generating" ? "core-dot good" : runtimeStatus.status === "failed" ? "core-dot bad" : "core-dot"} />Engine status: <strong>{runtimeStatus.status}</strong></div>
               {runtimeStatus.status === "failed" && runtimeStatus.detail === "The local engine process exited unexpectedly. Check the configured server file and model, then start the engine again." && <p className="memory-notice" role="alert">{runtimeStatus.detail}</p>}
+              <div className="model-kv-estimate">
+                <strong>Local engine usage · this app session</strong>
+                <p className="settings-footnote">Content-free totals since midSunday was opened. Prompts and generated text are not stored in these counters; values reset when the app restarts.</p>
+                <div className="model-kv-grid">
+                  <span>Completed replies<strong>{runtimeStatus.usage.completedGenerations.toLocaleString()}</strong></span>
+                  <span>Cancelled replies<strong>{runtimeStatus.usage.cancelledGenerations.toLocaleString()}</strong></span>
+                  <span>Failed replies<strong>{runtimeStatus.usage.failedGenerations.toLocaleString()}</strong></span>
+                  <span>Total generation time<strong>{formatDuration(Math.floor(runtimeStatus.usage.totalGenerationDurationMs / 1000))}</strong></span>
+                  <span>Generated text volume<strong>{formatModelSize(runtimeStatus.usage.totalResponseBytes)}</strong></span>
+                  <span>Last generation<strong>{runtimeStatus.usage.lastGenerationAtUnixSeconds === null ? "Not yet used" : new Date(runtimeStatus.usage.lastGenerationAtUnixSeconds * 1000).toLocaleTimeString()}</strong></span>
+                </div>
+              </div>
               {runtimeStatus.session && <div className="model-kv-estimate">
                 <strong>Active local session</strong>
                 <p className="settings-footnote">Details describe the model session currently managed by midSunday. The local executable path, model path, and process ID are not exposed here.</p>
