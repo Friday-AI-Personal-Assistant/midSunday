@@ -14,6 +14,17 @@ use crate::llama_runtime::{LlamaRuntimeSession, RecoveryPolicy, RuntimeSessionEr
 use crate::runtime::{GenerationRequest, RuntimeConfig, RuntimeStatus};
 use crate::system_info::{collect_known_process_memory, ProcessMemorySnapshot};
 
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeUsageSnapshot {
+    pub completed_generations: u64,
+    pub cancelled_generations: u64,
+    pub failed_generations: u64,
+    pub total_generation_duration_ms: u64,
+    pub total_response_bytes: u64,
+    pub last_generation_at_unix_seconds: Option<u64>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStatusSnapshot {
@@ -21,6 +32,7 @@ pub struct RuntimeStatusSnapshot {
     pub detail: Option<String>,
     pub startup_memory: Option<RuntimeStartupMemoryReport>,
     pub session: Option<RuntimeSessionSnapshot>,
+    pub usage: RuntimeUsageSnapshot,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -119,6 +131,7 @@ impl Default for RuntimeManager {
                     detail: None,
                     startup_memory: None,
                     session: None,
+                    usage: RuntimeUsageSnapshot::default(),
                 }),
                 session_details: Mutex::new(None),
                 active_cancellation: Mutex::new(None),
@@ -328,9 +341,13 @@ impl RuntimeManager {
             })
         });
 
+        let generation_started_at = Instant::now();
+        let mut response_bytes = 0_u64;
         let result = session.generate_streaming(&request, &cancellation, |delta| {
+            response_bytes = response_bytes.saturating_add(u64::try_from(delta.len()).unwrap_or(u64::MAX));
             on_delta(delta);
         });
+        let generation_duration_ms = u64::try_from(generation_started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
 
         stop_sampling.store(true, Ordering::Relaxed);
         if let Some(handle) = sampler {
@@ -371,6 +388,23 @@ impl RuntimeManager {
 
         if let Ok(mut active) = self.inner.active_cancellation.lock() {
             *active = None;
+        }
+
+        // Keep aggregate, content-free usage counters in the in-memory status
+        // snapshot. Prompt text and generated text are never retained here.
+        if let Ok(mut snapshot) = self.inner.status.lock() {
+            snapshot.usage.total_generation_duration_ms = snapshot.usage.total_generation_duration_ms
+                .saturating_add(generation_duration_ms);
+            snapshot.usage.total_response_bytes = snapshot.usage.total_response_bytes
+                .saturating_add(response_bytes);
+            snapshot.usage.last_generation_at_unix_seconds = Some(
+                SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+            );
+            match &result {
+                Ok(()) => snapshot.usage.completed_generations = snapshot.usage.completed_generations.saturating_add(1),
+                Err(RuntimeSessionError::Cancelled) => snapshot.usage.cancelled_generations = snapshot.usage.cancelled_generations.saturating_add(1),
+                Err(_) => snapshot.usage.failed_generations = snapshot.usage.failed_generations.saturating_add(1),
+            }
         }
 
         match result {
