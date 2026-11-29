@@ -607,6 +607,7 @@ export default function App() {
     const profile = { id, name, instructions };
     const next = { ...companionSettings, selectedPersonality: "profile:" + id, profiles: [...companionSettings.profiles, profile] };
     if (await persistCompanionSettings(next)) {
+      if (activeConversationId !== null) rememberConversationCompanion(activeConversationId, "profile:" + id);
       setProfileDraftName(name);
       setProfileDraftInstructions(instructions);
       setNewProfileName("");
