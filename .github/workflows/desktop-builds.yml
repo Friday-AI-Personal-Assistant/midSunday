@@ -98,8 +98,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           # whisper.cpp/ggml uses std::filesystem, which requires macOS 10.15+.
-          # Keep the native dependency and the packaged app on the same baseline.
+          # The Rust cc crate otherwise injects its older 10.13 default into CMake.
           echo "MACOSX_DEPLOYMENT_TARGET=10.15" >> "$GITHUB_ENV"
+          echo "CFLAGS_aarch64_apple_darwin=-mmacosx-version-min=10.15" >> "$GITHUB_ENV"
+          echo "CXXFLAGS_aarch64_apple_darwin=-mmacosx-version-min=10.15" >> "$GITHUB_ENV"
 
       - name: Show toolchain versions
         shell: bash
