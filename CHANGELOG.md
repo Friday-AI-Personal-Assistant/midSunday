@@ -1,3 +1,6 @@
+## 2026-11-29 — Batch #336
+- Corrected the new engine-settings rejection tests to inspect the Result error without imposing an unrelated Debug requirement on the production settings-store type.
+
 ## 2026-11-29 — Batch #335
 - Bounded local engine-settings loading to 32 KiB, checking that the settings path is a regular file and enforcing the limit again on the opened handle and during the read.
 - Rejected all control characters in configured executable/model paths, with regression coverage for oversized files, directory paths, and invalid path characters.

@@ -193,11 +193,11 @@ mod tests {
     fn rejects_oversized_and_non_file_settings_paths() {
         let oversized = test_path();
         std::fs::write(&oversized, vec![b'x'; MAX_SETTINGS_BYTES as usize + 1]).unwrap();
-        assert!(EngineSettingsStore::open(&oversized).unwrap_err().contains("exceed the supported size"));
+        assert!(EngineSettingsStore::open(&oversized).err().unwrap().contains("exceed the supported size"));
         let _ = std::fs::remove_file(&oversized);
         let directory = test_path();
         std::fs::create_dir_all(&directory).unwrap();
-        assert!(EngineSettingsStore::open(&directory).unwrap_err().contains("not a regular file"));
+        assert!(EngineSettingsStore::open(&directory).err().unwrap().contains("not a regular file"));
         let _ = std::fs::remove_dir_all(directory);
     }
 
