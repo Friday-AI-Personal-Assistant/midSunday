@@ -847,8 +847,11 @@ mod tests {
         fs::write(&model.file_path, vec![9_u8; 1_048_576]).unwrap();
 
         assert!(manager.acquire_selected_model().is_err());
-        let error = manager.remove_model(&model.id, true).unwrap_err();
-        assert!(!error.contains("currently being used"));
+        // Verification failed, so the temporary lease must already be released.
+        // A damaged model may still be removed once it is no longer in use.
+        let snapshot = manager.remove_model(&model.id, true).unwrap();
+        assert!(snapshot.models.is_empty());
+        assert!(!Path::new(&model.file_path).exists());
         let _ = fs::remove_dir_all(directory);
     }
 

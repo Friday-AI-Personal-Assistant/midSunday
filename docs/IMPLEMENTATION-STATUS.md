@@ -179,3 +179,8 @@ The native capture manager now retains a short-lived, user-visible failure reaso
 ## 2026-11-29 — Speech-model in-use protection
 
 The Speech Model Manager now provides an RAII lease for the selected Whisper model. The transcription command acquires the lease before verification and holds it across the complete native inference task. Model removal is rejected while one or more leases are active, and becomes available again after all leases are dropped. Automated tests cover both the active-use rejection and release after failed verification. This is an application-level guard; it cannot prevent external tools or manual file operations from changing a model file.
+
+
+## Run #407 failure analysis
+
+All three platform jobs reached and ran the Rust test suite; each failed the same assertion in `failed_model_verification_releases_its_usage_lease`. The implementation correctly released the RAII lease after verification failed. The test incorrectly expected removal of the now-unused, integrity-damaged model to return an error. The corrected assertion verifies successful removal after the failed acquisition, proving the lease was released.

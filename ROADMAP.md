@@ -3090,7 +3090,8 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [x] Hold the lease for the full native transcription task, including error exits.
 - [x] Reject model removal while a transcription lease is active; allow removal after release.
 - [x] Add automated tests for active-use protection and lease release after failed verification.
-- [ ] Validate the change with the Windows, Linux, and macOS GitHub Actions run (#407).
+- [x] Inspect Run #407: all three platforms exposed the same incorrect test expectation; fix the assertion so failed verification is followed by successful removal after lease release.
+- [ ] Validate the correction with the Windows, Linux, and macOS GitHub Actions run (#408).
 - [ ] Physically test transcription and model-management interactions on supported desktop systems.
 
 The lease is an application-level safety mechanism. It does not prevent the user or an external process from modifying model files outside midSunday.

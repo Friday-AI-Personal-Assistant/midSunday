@@ -196,3 +196,6 @@ Queue saturation, microphone stream errors, and consumer-worker failures now pro
 ## 2026-11-29 — Speech-model use protection
 
 The Speech Model Manager now issues an in-memory RAII usage lease for the selected Whisper model before verifying and starting transcription. The native transcription command holds that lease until inference finishes or returns an error. Removing a model that has an active lease is rejected with a clear explanation; the model becomes removable again after the lease is released. The usage count is not persisted because active inference does not survive an application restart. This protects the model file from deletion through midSunday while it is in use; it does not prevent a user or another process from modifying the file outside the app.
+
+
+Run #407 exposed a test expectation error in the model-lease failure path: a model whose integrity check fails is still eligible for removal once its temporary lease has been released. The corrected test now verifies that a failed verification releases the lease and that the damaged model can then be safely removed.
