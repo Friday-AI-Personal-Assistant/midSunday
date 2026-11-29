@@ -34,8 +34,9 @@ A TTS runtime licence does not automatically grant rights to redistribute every 
 ## Interaction requirements
 - Awareness, Voice Conversation, and Push-to-Talk are independent, optional modes; users may enable any combination or none.
 - The master microphone privacy gate defaults off and is enforced in the native capture manager, not only in the interface.
+- Awareness, Voice Conversation, and Push-to-Talk preferences are independently enforced by the native manager. The current capture start command is specifically Push-to-Talk and rejects requests unless both the master gate and Push-to-Talk preference are enabled.
 - Closing the gate immediately drops active capture and completed in-memory audio; capture requests fail while it is off.
-- The app starts with native capture locked. The saved preference is synchronized before the UI allows mode controls to change.
+- The app starts with the master gate and every individual mode locked. Saved mode permissions are synchronized with the native manager first, then the master gate; UI controls remain unavailable if synchronization fails.
 - Show a clear microphone-active indicator before any future capture mode begins.
 - Obtain operating-system microphone permission only as a consequence of an explicit user action that starts capture.
 - Allow users to stop playback and interrupt speech.
@@ -134,3 +135,8 @@ This milestone is a native capture backend, not yet a complete user-facing voice
 - Automated tests cover the default-closed state, rejection before device access, enable-without-start behavior, and repeated privacy-off behavior.
 
 Hosted CI cannot validate real microphone permission prompts or physical device behavior; Windows, macOS, and Linux hardware checks remain required.
+
+
+## 2026-11-29 — Native per-mode permission enforcement
+
+The native capture manager now maintains independent Awareness, Voice Conversation, and Push-to-Talk permission flags, all defaulting to off. The frontend synchronizes saved mode choices before opening the master gate on launch. Each mode change is acknowledged by the native command before the UI saves the updated preference. The current native capture-start command is Push-to-Talk-specific and rejects capture unless both the master privacy gate and Push-to-Talk permission are enabled. Disabling Push-to-Talk destroys its active/completed in-memory capture. Awareness and Voice Conversation remain preferences only; their actual capture/session implementations are not connected.

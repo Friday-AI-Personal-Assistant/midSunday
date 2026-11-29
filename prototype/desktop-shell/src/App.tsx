@@ -534,9 +534,25 @@ export default function App() {
     }
   }, [voicePreferences]);
 
+  // Persist each independent mode in the native manager. The React preference
+  // changes only after native acknowledgement, so a disabled mode cannot be
+  // re-enabled by a stale UI state or shortcut.
+  const updateNativeVoiceMode = useCallback(async (mode: "awareness" | "voiceConversation" | "pushToTalk", enabled: boolean) => {
+    try {
+      await invoke("set_voice_mode_enabled", { mode, enabled });
+      const preferenceKey = mode === "awareness" ? "awarenessEnabled" : mode === "voiceConversation" ? "voiceConversationEnabled" : "pushToTalkEnabled";
+      setVoicePreferences((current) => ({ ...current, [preferenceKey]: enabled }));
+      setPrivacyGateNotice(mode === "awareness" ? "Awareness preference saved in the native privacy gate." : mode === "voiceConversation" ? "Voice Conversation preference saved in the native privacy gate." : "Push-to-Talk preference saved in the native privacy gate.");
+      return true;
+    } catch (error) {
+      setPrivacyGateNotice("Could not update the native voice-mode permission: " + String(error));
+      return false;
+    }
+  }, []);
+
   // Apply a privacy change through the native manager before unlocking the
   // controls again. A failed IPC leaves every voice-mode control locked and
-  // exposes a retry action; the UI never assumes the native gate changed.
+  // exposes a retry action; the UI never assumes the change succeeded.
   const synchronizeNativePrivacyGate = useCallback(async (enabled: boolean, savePreference: boolean) => {
     setNativePrivacyGateReady(false);
     setPrivacyGateNotice(enabled
@@ -562,12 +578,34 @@ export default function App() {
     }
   }, []);
 
-  // The native manager starts locked on every launch. Synchronize the saved
-  // preference before making voice-mode controls available.
+  // All native mode gates start closed on every launch. Restore each saved
+  // preference first, then synchronize the master privacy gate last.
   useEffect(() => {
-    void synchronizeNativePrivacyGate(voicePreferences.microphonePrivacyEnabled, false);
-  }, [synchronizeNativePrivacyGate]);
-
+    let active = true;
+    const synchronize = async () => {
+      setNativePrivacyGateReady(false);
+      setPrivacyGateNotice("Synchronizing voice-mode permissions with the local core…");
+      try {
+        await Promise.all([
+          invoke("set_voice_mode_enabled", { mode: "awareness", enabled: voicePreferences.awarenessEnabled }),
+          invoke("set_voice_mode_enabled", { mode: "voiceConversation", enabled: voicePreferences.voiceConversationEnabled }),
+          invoke("set_voice_mode_enabled", { mode: "pushToTalk", enabled: voicePreferences.pushToTalkEnabled }),
+        ]);
+        await invoke("set_microphone_privacy_enabled", { enabled: voicePreferences.microphonePrivacyEnabled });
+        if (!active) return;
+        setNativePrivacyGateReady(true);
+        setPrivacyGateNotice(voicePreferences.microphonePrivacyEnabled
+          ? "Microphone privacy is enabled. Only individually enabled modes may request their own explicit capture action."
+          : "Microphone privacy is off. The native capture manager is locked.");
+      } catch (error) {
+        if (!active) return;
+        setNativePrivacyGateReady(false);
+        setPrivacyGateNotice("Could not synchronize saved voice permissions: " + String(error) + ". Voice controls remain locked. Restart midSunday to retry.");
+      }
+    };
+    void synchronize();
+    return () => { active = false; };
+  }, [voicePreferences.awarenessEnabled, voicePreferences.voiceConversationEnabled, voicePreferences.pushToTalkEnabled, voicePreferences.microphonePrivacyEnabled]);
   useEffect(() => {
     if (!appearancePreferencesLoaded) return;
     document.documentElement.dataset.theme = appearanceTheme;
@@ -2326,13 +2364,13 @@ export default function App() {
                       <span className={voicePreferences.microphonePrivacyEnabled ? "voice-privacy-status enabled" : "voice-privacy-status"}>{voicePreferences.microphonePrivacyEnabled ? "Privacy gate on" : "Microphone blocked"}</span>
                     </div>
                     <div className="voice-home-controls">
-                      <button type="button" role="switch" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => setVoicePreferences((current) => ({ ...current, awarenessEnabled: !current.awarenessEnabled }))}>
+                      <button type="button" role="switch" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}>
                         <span className="voice-mode-icon">◉</span><strong>Awareness</strong><small>Optional ambient voice awareness</small><span className="voice-mode-state">{voicePreferences.awarenessEnabled ? "Preferred" : "Off"}</span>
                       </button>
-                      <button type="button" role="switch" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => setVoicePreferences((current) => ({ ...current, voiceConversationEnabled: !current.voiceConversationEnabled }))}>
+                      <button type="button" role="switch" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}>
                         <span className="voice-mode-icon">◖</span><strong>Voice Conversation</strong><small>Hands-free, multi-turn conversation</small><span className="voice-mode-state">{voicePreferences.voiceConversationEnabled ? "Preferred" : "Off"}</span>
                       </button>
-                      <button type="button" role="switch" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => setVoicePreferences((current) => ({ ...current, pushToTalkEnabled: !current.pushToTalkEnabled }))}>
+                      <button type="button" role="switch" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}>
                         <span className="voice-mode-icon">⌁</span><strong>Push-to-Talk</strong><small>Speak only when you deliberately start</small><span className="voice-mode-state">{voicePreferences.pushToTalkEnabled ? "Preferred" : "Off"}</span>
                       </button>
                     </div>
@@ -2406,9 +2444,9 @@ export default function App() {
               <p className="voice-home-note" role="status">{privacyGateNotice}</p>
               {!nativePrivacyGateReady && privacyGateNotice.startsWith("Could not synchronize") && <button type="button" className="secondary-button" onClick={() => { void synchronizeNativePrivacyGate(voicePreferences.microphonePrivacyEnabled, false); }}>Retry privacy synchronization</button>}
               <div className="voice-mode-settings-list">
-                <div className="setting-row"><div><strong>Awareness</strong><p>Optional ambient voice awareness. It must never run while disabled, and enabling this preference does not start microphone capture.</p></div><button type="button" role="switch" aria-label="Enable Awareness voice mode" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, awarenessEnabled: !current.awarenessEnabled }))}><i /></button></div>
-                <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, voiceConversationEnabled: !current.voiceConversationEnabled }))}><i /></button></div>
-                <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, pushToTalkEnabled: !current.pushToTalkEnabled }))}><i /></button></div>
+                <div className="setting-row"><div><strong>Awareness</strong><p>Optional ambient voice awareness. It must never run while disabled, and enabling this preference does not start microphone capture.</p></div><button type="button" role="switch" aria-label="Enable Awareness voice mode" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}><i /></button></div>
+                <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}><i /></button></div>
+                <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}><i /></button></div>
               </div>
               <div className="voice-engine-notice" role="status"><strong>Voice engines are not connected yet.</strong><p>These settings save your choices locally, but do not capture audio. Operating-system microphone permission will be requested only when a working voice feature is deliberately started. No mode can bypass the master privacy gate.</p></div>
               <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>

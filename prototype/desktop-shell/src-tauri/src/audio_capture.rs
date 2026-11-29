@@ -45,8 +45,12 @@ struct CompletedCapture {
 
 #[derive(Default)]
 struct CaptureInner {
-    // Backend-authoritative privacy gate. Derived Default keeps it closed.
+    // Backend-authoritative privacy and per-mode permissions. Derived Default
+    // keeps every gate closed until the UI synchronizes saved user choices.
     privacy_enabled: bool,
+    awareness_enabled: bool,
+    voice_conversation_enabled: bool,
+    push_to_talk_enabled: bool,
     active: Option<ActiveCapture>,
     completed: Option<CompletedCapture>,
     next_id: u64,
@@ -72,6 +76,9 @@ impl AudioCaptureManager {
         let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
         if !inner.privacy_enabled {
             return Err("Microphone privacy is disabled. Enable it in Voice & microphone privacy settings before starting capture.".to_owned());
+        }
+        if !inner.push_to_talk_enabled {
+            return Err("Push-to-Talk is disabled. Enable this mode in Voice & microphone privacy settings before starting a push-to-talk capture.".to_owned());
         }
         if inner.active.is_some() {
             return Err("A microphone capture is already active.".to_owned());
@@ -202,6 +209,27 @@ impl AudioCaptureManager {
             return Ok(privacy_disabled_status());
         }
         Ok(idle_status())
+    }
+
+    /// Store one independent mode preference in the native permission gate.
+    /// Disabling Push-to-Talk also destroys any active/completed PTT audio.
+    pub fn set_voice_mode_enabled(&self, mode: &str, enabled: bool) -> Result<AudioCaptureStatus, String> {
+        let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
+        match mode {
+            "awareness" => inner.awareness_enabled = enabled,
+            "voiceConversation" => inner.voice_conversation_enabled = enabled,
+            "pushToTalk" => {
+                inner.push_to_talk_enabled = enabled;
+                if !enabled {
+                    inner.active.take();
+                    inner.completed.take();
+                }
+            }
+            _ => return Err("Unknown voice mode. Choose Awareness, Voice Conversation, or Push-to-Talk.".to_owned()),
+        }
+        let privacy_enabled = inner.privacy_enabled;
+        drop(inner);
+        Ok(if privacy_enabled { idle_status() } else { privacy_disabled_status() })
     }
 
     pub fn cancel(&self) -> Result<AudioCaptureStatus, String> {
@@ -387,6 +415,35 @@ mod tests {
         let manager = AudioCaptureManager::default();
         assert_eq!(manager.set_privacy_enabled(true).unwrap().status, "idle");
         assert_eq!(manager.status().status, "idle");
+    }
+
+    #[test]
+    fn every_voice_mode_defaults_disabled_and_push_to_talk_requires_explicit_opt_in() {
+        let manager = AudioCaptureManager::default();
+        manager.set_privacy_enabled(true).unwrap();
+        let error = manager.start(None, 5).unwrap_err();
+        assert!(error.contains("Push-to-Talk is disabled"));
+        assert_eq!(manager.status().status, "idle");
+    }
+
+    #[test]
+    fn disabling_push_to_talk_is_idempotent_and_does_not_disable_other_preferences() {
+        let manager = AudioCaptureManager::default();
+        manager.set_privacy_enabled(true).unwrap();
+        manager.set_voice_mode_enabled("awareness", true).unwrap();
+        manager.set_voice_mode_enabled("voiceConversation", true).unwrap();
+        manager.set_voice_mode_enabled("pushToTalk", false).unwrap();
+        manager.set_voice_mode_enabled("pushToTalk", false).unwrap();
+        assert!(manager.start(None, 5).unwrap_err().contains("Push-to-Talk is disabled"));
+        assert!(manager.set_voice_mode_enabled("awareness", false).is_ok());
+        assert!(manager.set_voice_mode_enabled("voiceConversation", false).is_ok());
+    }
+
+    #[test]
+    fn unknown_voice_mode_is_rejected_without_changing_privacy_gate() {
+        let manager = AudioCaptureManager::default();
+        assert!(manager.set_voice_mode_enabled("alwaysListening", true).is_err());
+        assert_eq!(manager.status().status, "privacy_disabled");
     }
 
     #[test]

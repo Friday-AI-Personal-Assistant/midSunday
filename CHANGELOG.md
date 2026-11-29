@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added native per-mode microphone permission gates for Awareness, Voice Conversation and Push-to-Talk; all default off, and current PTT capture now requires both the master privacy gate and explicit PTT opt-in.
+- Synchronized saved voice-mode permissions with the native manager before opening the master gate; UI preference changes now wait for native acknowledgement.
+
+## Unreleased
+
 - Hardened the master microphone privacy control: user changes are sent to the native capture manager directly, voice controls stay locked during synchronization, and failed synchronization offers an explicit retry.
 - Recorded an Urdu TTS evaluation shortlist. Kani-TTS-400M-UR is the lead Urdu-script evaluation candidate; no TTS model is approved or bundled yet.
 
