@@ -15,6 +15,7 @@ mod recovery_state;
 mod restore_transaction;
 mod speech;
 mod audio_devices;
+mod audio_capture;
 
 use tauri::{ipc::Channel, State};
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
@@ -50,6 +51,43 @@ async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventor
         .await
         .map_err(|error| format!("Audio-device discovery worker failed: {error}"))?
 }
+
+
+#[tauri::command]
+async fn start_audio_capture(
+    manager: State<'_, audio_capture::AudioCaptureManager>,
+    device_id: Option<String>,
+    max_duration_seconds: Option<u16>,
+) -> Result<audio_capture::AudioCaptureStatus, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.start(device_id, max_duration_seconds.unwrap_or(audio_capture::MAX_CAPTURE_SECONDS))
+    })
+    .await
+    .map_err(|error| format!("Microphone start worker failed: {error}"))?
+}
+
+#[tauri::command]
+fn stop_audio_capture(
+    manager: State<'_, audio_capture::AudioCaptureManager>,
+) -> Result<audio_capture::AudioCaptureStatus, String> {
+    manager.stop()
+}
+
+#[tauri::command]
+fn cancel_audio_capture(
+    manager: State<'_, audio_capture::AudioCaptureManager>,
+) -> Result<audio_capture::AudioCaptureStatus, String> {
+    manager.cancel()
+}
+
+#[tauri::command]
+fn get_audio_capture_status(
+    manager: State<'_, audio_capture::AudioCaptureManager>,
+) -> audio_capture::AudioCaptureStatus {
+    manager.status()
+}
+
 
 #[tauri::command]
 fn list_conversations(store: State<'_, ConversationStore>) -> Result<Vec<ConversationSummary>, String> {
@@ -965,6 +1003,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![])))
         .manage(RuntimeManager::default())
         .manage(SystemMonitor::default())
+        .manage(audio_capture::AudioCaptureManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
             get_diagnostics_snapshot,
@@ -978,6 +1017,10 @@ pub fn run() {
             get_hardware_snapshot,
             get_live_system_metrics,
             list_audio_input_devices,
+            start_audio_capture,
+            stop_audio_capture,
+            cancel_audio_capture,
+            get_audio_capture_status,
             list_local_models,
             inspect_gguf_metadata,
             estimate_gguf_kv_cache,

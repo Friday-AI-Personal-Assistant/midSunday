@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** Requirements confirmed; speech adapter contracts and native input-device discovery foundation implemented. Capture and speech engines remain unimplemented.
+**Status:** Requirements confirmed; speech adapter contracts, native input-device discovery, and bounded native push-to-talk capture implemented. Speech engines and physical-device permission validation remain pending.
 
 ## Language priorities
 1. English.
@@ -90,3 +90,17 @@ The speech module now includes an in-memory capture buffer contract for a future
 - Unit tests cover duration/rate limits, channel alignment, invalid samples, bounded completion, and discard.
 
 This is still a **buffering foundation, not microphone capture**. It does not open CPAL streams, request OS permissions, or expose a recording control in the UI. The next step is to connect this bounded buffer to a short-lived native input stream and verify platform-specific permission behaviour. No audio is saved by this implementation.
+
+
+## 2026-11-29 — Native push-to-talk capture
+
+The desktop backend now opens a CPAL input stream only after the explicit start_audio_capture command. It supports the selected stable device ID or the system default input device, using the device's default F32, I16, or U16 format when it is 8–48 kHz and mono/stereo.
+
+- Capture has a hard maximum of 15 seconds and stops automatically at the selected duration.
+- The user can stop early or cancel; cancellation discards the active and completed samples.
+- Samples are converted to bounded Float32 and remain in process memory only.
+- Completed audio is available only to native Rust speech code, never returned as sample arrays to frontend JavaScript, and is automatically discarded after 60 seconds if not consumed.
+- Tauri exposes status metadata only; it does not expose raw audio, write recordings, or send audio to a network service.
+- macOS app bundles now include NSMicrophoneUsageDescription. On Windows and Linux, opening the stream delegates access checks to the platform audio backend and OS privacy controls.
+
+This milestone is a native capture backend, not yet a complete user-facing voice feature. A visible microphone control and live status indicator still need to be connected in the frontend. Hosted CI cannot grant or verify physical microphone permission; test Windows privacy settings, macOS first-run consent, and Linux ALSA/PipeWire/PulseAudio access on real devices before claiming production-ready microphone support. The first implementation intentionally supports a conservative set of common sample formats and default device formats; unsupported formats return a clear error instead of silently changing audio.
