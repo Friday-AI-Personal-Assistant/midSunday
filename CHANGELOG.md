@@ -1,3 +1,7 @@
+## 2026-11-29 — Batch #338
+- Required plaintext snapshot inputs and encrypted archive inputs to resolve to regular files before reading, then rechecked the opened file handle instead of relying only on path metadata.
+- Added cross-platform regression coverage proving directories are rejected before temporary output files are created; the encrypted backup format and destination no-overwrite behaviour are unchanged.
+
 ## 2026-11-29 — Batch #337
 - Bounded local companion/personality-settings loading to 512 KiB, with regular-file checks before and after opening and a capped read.
 - Added regression coverage for oversized and directory paths, plus a round-trip test proving the maximum supported set of 20 custom profiles and 16 KiB instruction fields fits within the persistence limit.

@@ -57,12 +57,28 @@ fn destination_parent(destination: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
+fn open_regular_file(path: &Path, description: &str) -> Result<File, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|_| format!("The {description} could not be opened."))?;
+    if !metadata.is_file() {
+        return Err(format!("The {description} is not a regular file."));
+    }
+
+    let file = File::open(path)
+        .map_err(|_| format!("The {description} could not be opened."))?;
+    let opened_metadata = file.metadata()
+        .map_err(|_| format!("The opened {description} could not be inspected."))?;
+    if !opened_metadata.is_file() {
+        return Err(format!("The {description} is not a regular file."));
+    }
+    Ok(file)
+}
+
 /// Encrypts a file in independently authenticated 1 MiB chunks.
 /// The authenticated final marker makes truncation and reordering detectable.
 pub fn encrypt_file(source: &Path, destination: &Path, password: &str) -> Result<(), String> {
     validate_password(password)?;
-    let mut input = File::open(source)
-        .map_err(|_| "The database snapshot could not be opened for encryption.".to_owned())?;
+    let mut input = open_regular_file(source, "database snapshot")?;
     let mut output = tempfile::NamedTempFile::new_in(destination_parent(destination))
         .map_err(|_| "The encrypted backup temporary file could not be created.".to_owned())?;
 
@@ -113,8 +129,7 @@ pub fn encrypt_file(source: &Path, destination: &Path, password: &str) -> Result
 /// reordering, and trailing bytes are rejected; partial plaintext is removed.
 pub fn decrypt_file(source: &Path, destination: &Path, password: &str) -> Result<(), String> {
     validate_password(password)?;
-    let mut input = File::open(source)
-        .map_err(|_| "The encrypted backup could not be opened.".to_owned())?;
+    let mut input = open_regular_file(source, "encrypted backup")?;
     let mut output = tempfile::NamedTempFile::new_in(destination_parent(destination))
         .map_err(|_| "A temporary verification file could not be created.".to_owned())?;
 
@@ -190,6 +205,19 @@ mod tests {
         let root = std::env::temp_dir().join(format!("midsunday-encryption-{}-{id}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         (root.join("plain.bin"), root.join("encrypted.msbackup"), root.join("restored.bin"))
+    }
+
+    #[test]
+    fn encryption_and_decryption_reject_non_regular_input_paths() {
+        let (plain, encrypted, restored) = paths();
+        let directory = plain.parent().unwrap();
+        assert!(encrypt_file(directory, &encrypted, "a-long-test-backup-password")
+            .err().unwrap().contains("not a regular file"));
+        assert!(decrypt_file(directory, &restored, "a-long-test-backup-password")
+            .err().unwrap().contains("not a regular file"));
+        assert!(!encrypted.exists());
+        assert!(!restored.exists());
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
