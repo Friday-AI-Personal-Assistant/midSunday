@@ -1,3 +1,7 @@
+## 2026-11-29 — Batch #340
+- Bounded explicit local-runtime recovery retry delays to 30 seconds in addition to the existing maximum of three attempts, preventing an accidental or misconfigured recovery policy from pausing startup for an arbitrarily long period.
+- Added boundary tests for the maximum accepted delay and a rejected 31-second delay; the default recovery policy remains unchanged.
+
 ## 2026-11-29 — Batch #339
 - Hardened first-launch path validation to reject every Unicode control character, not only NUL, before touching the filesystem.
 - Rechecked the opened executable and GGUF file handles as regular files; executable permission checks and GGUF header/size checks now use metadata from the opened file to reduce path-swap inconsistencies.

@@ -20,6 +20,7 @@ pub struct RecoveryPolicy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecoveryPolicyError {
     InvalidAttemptCount,
+    InvalidRetryDelay,
 }
 
 impl Default for RecoveryPolicy {
@@ -32,6 +33,9 @@ impl RecoveryPolicy {
     pub fn validate(&self) -> Result<(), RecoveryPolicyError> {
         if !(1..=3).contains(&self.max_attempts) {
             return Err(RecoveryPolicyError::InvalidAttemptCount);
+        }
+        if self.retry_delay > Duration::from_secs(30) {
+            return Err(RecoveryPolicyError::InvalidRetryDelay);
         }
         Ok(())
     }
@@ -447,6 +451,24 @@ mod recovery_policy_tests {
     fn recovery_policy_rejects_more_than_three_attempts() {
         let policy = RecoveryPolicy { max_attempts: 4, retry_delay: Duration::ZERO };
         assert_eq!(policy.validate(), Err(RecoveryPolicyError::InvalidAttemptCount));
+    }
+
+    #[test]
+    fn recovery_policy_rejects_retry_delays_over_thirty_seconds() {
+        let policy = RecoveryPolicy {
+            max_attempts: 2,
+            retry_delay: Duration::from_secs(31),
+        };
+        assert_eq!(policy.validate(), Err(RecoveryPolicyError::InvalidRetryDelay));
+    }
+
+    #[test]
+    fn recovery_policy_accepts_the_maximum_retry_delay() {
+        let policy = RecoveryPolicy {
+            max_attempts: 3,
+            retry_delay: Duration::from_secs(30),
+        };
+        assert_eq!(policy.validate(), Ok(()));
     }
 }
 
