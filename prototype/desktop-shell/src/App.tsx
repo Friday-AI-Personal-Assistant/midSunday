@@ -1211,7 +1211,7 @@ export default function App() {
           }
           if (record.companionSelections && typeof record.companionSelections === "object" && !Array.isArray(record.companionSelections)) {
             importedSelections = Object.fromEntries(Object.entries(record.companionSelections as Record<string, unknown>)
-              .filter(([id, value]) => /^\\d+$/.test(id) && typeof value === "string" && value.length > 0 && value.length <= 128)) as Record<string, string>;
+              .filter(([id, value]) => /^\d+$/.test(id) && typeof value === "string" && value.length > 0 && value.length <= 128)) as Record<string, string>;
           }
         }
       } catch {
