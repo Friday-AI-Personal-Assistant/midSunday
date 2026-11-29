@@ -3008,4 +3008,4 @@ This is the first native STT engine connection, not a complete user-facing voice
 
 **User-experience rules:** Downloads are optional and require user approval. Model files remain local. No cloud speech fallback. No surprise downloads or mandatory account. Users can continue using an already-installed model without internet access.
 
-**Status:** Planned only — no Model Manager screen, model catalogue, downloader, automatic hardware-based recommendation, or model installation workflow has been implemented yet. Milestone #392 currently requires a user-supplied local Whisper model file.
+**Status:** Planned only — no speech Model Manager screen, speech-model catalogue, downloader, or speech-model installation workflow has been implemented yet. The existing Local model library is for GGUF LLM files and does not manage Whisper weights. Milestone #392 currently requires a user-supplied local Whisper model file. The next implementation milestone is the speech Model Manager plus a privacy-gated Push-to-Talk transcription flow; do not claim Awareness or hands-free Voice Conversation is functional until separately implemented and tested.

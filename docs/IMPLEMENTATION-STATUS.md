@@ -1,9 +1,9 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-29  
+**Audit date:** 2026-11-29 (reconciled after Run #396)  
 **Audited branch:** `main`  
-**Audited commit:** Updated by the backend privacy-gate milestone on 2026-11-29  
-**Latest verified cross-platform workflow:** Run #389 — Windows, Linux, and macOS passed  
+**Audited commit:** `8b6b990a0c51c782c2a23d531ca58967bcf0cbb5` — Whisper macOS deployment-target fix  
+**Latest verified cross-platform workflow:** Run #396 — Windows, Linux, and macOS passed; Whisper native dependency builds successfully with macOS deployment target 10.15  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -19,7 +19,7 @@ This is a source-and-documentation audit, not a claim that the application has b
 
 midSunday is an advanced desktop prototype, not yet a release-ready personal companion. The repository already contains a real local llama.cpp server integration, persistent chat, user-managed memories and Awareness, selectable companion personas, five themes, hardware inventory/monitoring, model-file integrity checks, diagnostics, and encrypted local database backups.
 
-The largest user-visible gaps are the **end-to-end voice experience** (speech engines and safe activation are not connected yet), **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
+The largest user-visible gaps are the **end-to-end voice experience** (Whisper STT now compiles and has a native transcription command, but the model manager and user-facing capture/transcription flow are not connected), **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
 
 No completion percentage is assigned. The old roadmap checkbox totals mix historical tasks, duplicated acceptance criteria, research tasks, and implementation tasks; they are not a reliable measure of product readiness.
 
@@ -37,7 +37,7 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 | User profile | **Complete (foundation)** | Preferred-name profile settings and use preference stored locally | Confirm full onboarding and end-to-end behaviour on device |
 | Companion personalities | **Complete (text persona prototype)** | Best friend, girlfriend, boyfriend, mentor, professional and custom profiles; per-conversation companion association; custom instructions | Visual identity/character presentation, richer controls, age/UX safeguards validation, physical testing |
 | Themes and accessibility preferences | **Complete (prototype)** | Sunday Green, Midnight Blue, Lavender Dream, Rose Blossom, Warm Sand; system/light/dark mode; text size, density and reduce-motion preferences; local persistence | Contrast, keyboard, scaling and restart validation on real Windows/Linux/macOS |
-| Voice (STT/TTS) | **Partial — preference UI and native capture foundation** | Independent Awareness, Voice Conversation and Push-to-Talk preferences; local persistence; master in-app privacy gate; native per-mode permission flags defaulting off; Push-to-Talk capture requires both master and mode permission; native acknowledgement before UI preference changes; home quick controls; CPAL input-device discovery and bounded native microphone-capture foundation | Connect Awareness and Voice Conversation session lifecycles; OS permission UX and physical-device validation; local STT/TTS adapters and licensed models/voices; VAD, playback, interruption, safe long-form streaming, Urdu/Roman Urdu evaluation |
+| Voice (STT/TTS) | **Partial — native Whisper STT adapter added** | Independent Awareness, Voice Conversation and Push-to-Talk preferences; local persistence; native master privacy gate and per-mode permissions defaulting off; bounded CPAL Push-to-Talk capture; CPU-first `whisper-rs` adapter and native `transcribe_completed_audio` command; cancellation tied to privacy/PTT disable | Speech model manager and explicit model selection/download/import; connect capture, transcription and editable transcript UI; Awareness and Voice Conversation lifecycles; TTS/playback, VAD, interruption, safe long-form streaming; OS permission UX and physical-device validation; Urdu/Roman Urdu quality evaluation |
 | Urdu and multilingual voice | **Not started / validation required** | Requirements define Pakistani Urdu, Urdu script, Roman Urdu and code-switching evaluation | No voice pipeline or validated language benchmark exists |
 | Hardware inventory | **Partial — substantial implementation** | CPU/RAM/storage inventory, CPU instruction-set probes, GPU adapter detection, Windows DXGI budgets, platform-specific GPU telemetry and live system monitor | Validate readings against real machines and vendor tools; macOS live GPU telemetry has limitations |
 | Adaptive performance / model recommendations | **Partial / not complete** | Conservative RAM/CPU starting-mode assessment; GGUF memory evidence, tensor storage, context/KV cache and runtime memory reports | No benchmark-backed model recommendation engine, no automatic safe workload adaptation, no 4/6/8/16/32 GB performance proof |
@@ -63,8 +63,8 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 - `audio_devices.rs` provides CPAL input-device discovery without opening a stream or capturing audio.
 - `audio_capture.rs` provides an explicitly invoked, bounded native capture foundation. It currently has a temporary 15-second per-session cap and is not connected to the frontend voice controls or a speech engine.
 - The React UI now stores independent Awareness, Voice Conversation, and Push-to-Talk preferences locally, defaults all modes and the master privacy gate to off, and exposes quick controls on the home screen.
-- The master privacy gate is currently a UI preference guard; it is not yet wired to stop a native capture stream. No voice mode is currently activated by these controls, and the app must not claim voice conversation or continuous Awareness is working.
-- No STT/TTS engine, model, voice, or cloud fallback is bundled or active. Physical microphone permission and capture behaviour still require real Windows/Linux/macOS testing.
+- The master privacy gate and per-mode permissions are enforced by the native capture manager. Push-to-Talk can open a bounded native capture stream only when both gates are enabled. The Whisper transcription command consumes completed audio in native Rust and requires an existing local model file path. These backend commands are not yet connected to a finished user-facing recording/transcription workflow. Awareness and Voice Conversation remain preferences only; do not claim either mode is functional.
+- Whisper STT is now integrated as a CPU-first native adapter, but no model weights are bundled or downloaded and the frontend does not yet provide a speech-model manager or complete PTT-to-transcript flow. No TTS engine or voice is active. Physical microphone permission/capture, Urdu accuracy, CPU/RAM use and latency require real-device testing.
 
 ### Memory and companion experience
 - Conversation data and saved memories are stored in SQLite.
@@ -89,7 +89,7 @@ The audited Rust source contains approximately **292** unit-test annotations acr
 ## Main blockers
 
 1. **No physical desktop validation available yet.** The project owner currently develops through GitHub from an Android device; hosted CI cannot replace actual Windows/Linux/macOS installation and hardware tests.
-2. **Voice has not been implemented.** Pakistani Urdu, Roman Urdu and code-switching are important requirements, so engine selection must follow evaluation rather than guesswork.
+2. **Voice is only partially integrated.** Whisper STT compiles and exposes a native transcription command, but speech-model management, user-facing PTT transcription, TTS, Awareness/Voice Conversation sessions, and Pakistani Urdu/Roman Urdu evaluation remain open.
 3. **No safe PC-control implementation exists.** This requires a separate permission and confirmation design before any OS action is added.
 4. **Adaptive recommendations are not ready.** More hardware measurements exist, but repeatable model/runtime benchmarks and tested recommendations do not.
 5. **Restore must remain unavailable.** Backend primitives are not proof of crash consistency or physical recoverability.
@@ -99,9 +99,9 @@ The audited Rust source contains approximately **292** unit-test annotations acr
 
 Use the current direct-to-`main` workflow documented in `ROADMAP.md`: implement one coherent milestone at a time, commit focused changes directly to `main`, and use the single Windows/Linux/macOS Actions run for that commit as automated validation. Do not create routine feature branches or PRs, and do not repeat CI after merging the same changes. Separate branches are exceptions only when explicitly requested or genuinely necessary for safety.
 
-1. **Milestone A — Audit and roadmap reconciliation:** Keep this status document as the current implementation baseline; resolve stale or contradictory roadmap notes without inflating completion claims.
-2. **Milestone B — Local voice feasibility and vertical slice:** Compare actual English and Pakistani Urdu STT/TTS candidates, verify exact licences, then implement a small push-to-talk English prototype first. Keep Urdu clearly experimental until measured.
-3. **Milestone C — Hardware-aware model recommendations:** Turn existing hardware and GGUF evidence into a transparent, non-binding recommendation flow backed by a versioned catalogue and measured benchmarks. No silent model switching or downloads.
+1. **Milestone A — Audit and roadmap reconciliation:** This document now records the verified #392–#396 voice/build state. Continue correcting older duplicated roadmap entries when touched; do not inflate completion claims.
+2. **Milestone B — Speech Model Manager and PTT vertical slice:** Build a separate manager for Whisper/other speech model assets (the existing GGUF library is for local LLMs), with explicit import/download consent, integrity checks, hardware-aware guidance, and storage controls. Then connect Push-to-Talk capture → local Whisper transcription → editable transcript. Keep Urdu experimental until native-speaker and hardware tests pass.
+3. **Milestone C — Hardware-aware LLM model recommendations:** Turn existing hardware and GGUF evidence into a transparent, non-binding recommendation flow backed by a versioned catalogue and measured benchmarks. No silent model switching or downloads.
 4. **Milestone D — Safe PC-control foundation:** Define a tiny allow-list and explicit user approval flow before implementing any low-risk action.
 5. **Milestone E — Companion and release hardening:** Finish visual character direction, settings consistency, accessibility and physical validation; keep backup restore gated separately until crash/restart evidence is complete.
 6. **Milestone F — Release readiness:** Complete licensing, installer, signing, updates, privacy/security review, user documentation and support policy.
@@ -129,3 +129,8 @@ This does not connect Awareness, Voice Conversation, or Push-to-Talk to speech e
 The Rust backend now includes the CPU-first `whisper-rs` / whisper.cpp adapter. A caller must supply a local model path; midSunday does not bundle, download, or select model weights automatically. The native transcription command consumes completed Push-to-Talk audio inside Rust, converts supported input to 16 kHz mono, applies an optional language hint (including `ur-PK` → `ur`), and returns transcript text only. Raw samples are never returned to JavaScript or written to disk. The engine uses bounded output, a conservative thread cap, and an abort callback tied to microphone privacy and Push-to-Talk disable actions.
 
 The workflow compile/tests do not establish real Urdu accuracy or hardware performance. Model choice remains an explicit evaluation: Whisper's multilingual tiny model is approximately 75 MiB on disk and base approximately 142 MiB; the smaller model is only a starting benchmark, not an approved quality choice. English and Pakistani Urdu, Roman Urdu, code-switching, names and numbers require native-speaker testing and measured CPU/RAM/latency results. No voice feature should be advertised as fully operational until the model-selection UI and physical end-to-end tests are complete.
+
+
+## Cross-platform Whisper build verification — Runs #392–#396 (2026-11-29)
+
+Runs #392, #393, #394 and #395 all passed Windows and Linux but failed in the macOS packaging step while compiling the native Whisper/ggml dependency. Run #393 was a documentation-only commit but still rebuilt the existing Whisper code, so it reproduced the same macOS failure. Two deployment-target overrides did not take effect because CMake appended its 10.13 default after the compiler flags. Commit `8b6b990a0c51c782c2a23d531ca58967bcf0cbb5` supplies a CMake toolchain file setting `CMAKE_OSX_DEPLOYMENT_TARGET` to 10.15 before project compiler initialization. Run #396 passed all three jobs. The macOS log confirms the toolchain file and 10.15 target were used. This verifies hosted compilation and tests only, not physical microphone operation or speech quality.
