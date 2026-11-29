@@ -9,12 +9,15 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, Weak};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 pub const MAX_CAPTURE_SECONDS: u16 = 120;
 const COMPLETED_AUDIO_TTL_SECONDS: u64 = 60;
+const AUDIO_QUEUE_BLOCKS: usize = 8;
+const MAX_CALLBACK_SAMPLES: usize = 16_384;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,9 +34,11 @@ pub struct AudioCaptureStatus {
 struct ActiveCapture {
     id: u64,
     _stream: cpal::Stream,
-    buffer: Arc<Mutex<Option<CaptureBuffer>>>,
+    worker: Option<JoinHandle<Result<AudioInput, String>>>,
     callback_failed: Arc<AtomicBool>,
     overflowed: Arc<AtomicBool>,
+    discard: Arc<AtomicBool>,
+    sample_count: Arc<std::sync::atomic::AtomicUsize>,
     sample_rate_hz: u32,
     channels: u8,
 }
@@ -118,47 +123,96 @@ impl AudioCaptureManager {
             channels,
             sample_format: AudioSampleFormat::Float32,
         };
-        let buffer = Arc::new(Mutex::new(Some(
-            CaptureBuffer::new(format, max_duration_seconds)
-                .map_err(|_| "Could not allocate the bounded microphone buffer.".to_owned())?
-        )));
+        // A bounded SPSC-style handoff keeps the real-time CPAL callback away
+        // from the capture-state mutex and the growing recording buffer. Reusable
+        // blocks are preallocated before the microphone stream starts.
+        let capture_buffer = CaptureBuffer::new(format, max_duration_seconds)
+            .map_err(|_| "Could not allocate the bounded microphone buffer.".to_owned())?;
+        let (queue_tx, queue_rx) = sync_channel::<Vec<f32>>(AUDIO_QUEUE_BLOCKS);
+        let (free_tx, free_rx) = sync_channel::<Vec<f32>>(AUDIO_QUEUE_BLOCKS);
+        for _ in 0..AUDIO_QUEUE_BLOCKS {
+            free_tx.send(Vec::with_capacity(MAX_CALLBACK_SAMPLES))
+                .map_err(|_| "Could not prepare the microphone audio queue.".to_owned())?;
+        }
         let callback_failed = Arc::new(AtomicBool::new(false));
         let overflowed = Arc::new(AtomicBool::new(false));
+        let discard = Arc::new(AtomicBool::new(false));
+        let sample_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-        let stream_buffer = Arc::clone(&buffer);
-        let stream_failed = Arc::clone(&callback_failed);
+        let worker_failed = Arc::clone(&callback_failed);
+        let worker_discard = Arc::clone(&discard);
+        let worker_free_tx = free_tx.clone();
+        let worker = thread::Builder::new()
+            .name("midsunday-audio-queue".to_owned())
+            .spawn(move || {
+                let mut buffer = capture_buffer;
+                while let Ok(mut block) = queue_rx.recv() {
+                    if !worker_discard.load(Ordering::Acquire) {
+                        if buffer.append(&block).is_err() {
+                            worker_failed.store(true, Ordering::Release);
+                        }
+                    }
+                    block.clear();
+                    let _ = worker_free_tx.try_send(block);
+                }
+                if worker_discard.load(Ordering::Acquire) {
+                    return Err("Audio capture was discarded.".to_owned());
+                }
+                if worker_failed.load(Ordering::Acquire) {
+                    return Err("The microphone audio queue could not safely process a captured block.".to_owned());
+                }
+                buffer.finish().map_err(|_| "The captured microphone audio could not be finalised.".to_owned())
+            })
+            .map_err(|error| format!("Could not start the microphone audio worker: {error}"))?;
+
+        let stream_free_rx = free_rx;
+        let stream_free_tx = free_tx;
+        let stream_queue_tx = queue_tx;
         let stream_overflowed = Arc::clone(&overflowed);
+        let stream_sample_count = Arc::clone(&sample_count);
         let error_buffer = Arc::clone(&callback_failed);
 
         let stream = match sample_format {
             cpal::SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
                 config,
-                move |data, _| append_f32(&stream_buffer, &stream_failed, &stream_overflowed, data),
+                move |data, _| enqueue_audio_block(
+                    &stream_free_rx, &stream_free_tx, &stream_queue_tx,
+                    data.iter().copied(), data.len(), &stream_overflowed, &stream_sample_count,
+                ),
                 move |_error| error_buffer.store(true, Ordering::Release),
                 None,
             ),
             cpal::SampleFormat::I16 => device.build_input_stream::<i16, _, _>(
                 config,
-                move |data, _| {
-                    let converted: Vec<f32> = data.iter().map(|sample| *sample as f32 / 32_768.0).collect();
-                    append_f32(&stream_buffer, &stream_failed, &stream_overflowed, &converted);
-                },
+                move |data, _| enqueue_audio_block(
+                    &stream_free_rx, &stream_free_tx, &stream_queue_tx,
+                    data.iter().map(|sample| *sample as f32 / 32_768.0), data.len(),
+                    &stream_overflowed, &stream_sample_count,
+                ),
                 move |_error| error_buffer.store(true, Ordering::Release),
                 None,
             ),
             cpal::SampleFormat::U16 => device.build_input_stream::<u16, _, _>(
                 config,
-                move |data, _| {
-                    let converted: Vec<f32> = data.iter().map(|sample| (*sample as f32 - 32_768.0) / 32_768.0).collect();
-                    append_f32(&stream_buffer, &stream_failed, &stream_overflowed, &converted);
-                },
+                move |data, _| enqueue_audio_block(
+                    &stream_free_rx, &stream_free_tx, &stream_queue_tx,
+                    data.iter().map(|sample| (*sample as f32 - 32_768.0) / 32_768.0), data.len(),
+                    &stream_overflowed, &stream_sample_count,
+                ),
                 move |_error| error_buffer.store(true, Ordering::Release),
                 None,
             ),
-            other => return Err(format!("The microphone uses an unsupported sample format ({other:?}).")),
+            other => {
+                drop(worker);
+                return Err(format!("The microphone uses an unsupported sample format ({other:?})."));
+            }
         }.map_err(|error| format!("Could not open the microphone stream. Check microphone permissions and that the device is not busy: {error}"))?;
 
-        stream.play().map_err(|error| format!("Microphone access could not start. Check operating-system privacy permissions and device availability: {error}"))?;
+        if let Err(error) = stream.play() {
+            drop(stream);
+            drop(worker);
+            return Err(format!("Microphone access could not start. Check operating-system privacy permissions and device availability: {error}"));
+        }
 
         inner.next_id = inner.next_id.wrapping_add(1).max(1);
         let session_id = inner.next_id;
@@ -166,9 +220,11 @@ impl AudioCaptureManager {
         inner.active = Some(ActiveCapture {
             id: session_id,
             _stream: stream,
-            buffer,
+            worker: Some(worker),
             callback_failed,
             overflowed,
+            discard,
+            sample_count,
             sample_rate_hz,
             channels,
         });
@@ -206,6 +262,7 @@ impl AudioCaptureManager {
         inner.privacy_enabled = enabled;
         if !enabled {
             self.transcription_cancel.store(true, Ordering::Release);
+            if let Some(active) = inner.active.as_ref() { active.discard.store(true, Ordering::Release); }
             inner.active.take();
             inner.completed.take();
             return Ok(privacy_disabled_status());
@@ -224,6 +281,7 @@ impl AudioCaptureManager {
                 inner.push_to_talk_enabled = enabled;
                 if !enabled {
                     self.transcription_cancel.store(true, Ordering::Release);
+                    if let Some(active) = inner.active.as_ref() { active.discard.store(true, Ordering::Release); }
                     inner.active.take();
                     inner.completed.take();
                 }
@@ -237,6 +295,7 @@ impl AudioCaptureManager {
 
     pub fn cancel(&self) -> Result<AudioCaptureStatus, String> {
         let mut inner = self.inner.lock().map_err(|_| "Audio capture state is unavailable.".to_owned())?;
+        if let Some(active) = inner.active.as_ref() { active.discard.store(true, Ordering::Release); }
         inner.active.take();
         inner.completed.take();
         self.transcription_cancel.store(true, Ordering::Release);
@@ -258,9 +317,7 @@ impl AudioCaptureManager {
             };
         };
         if let Some(active) = inner.active.as_ref() {
-            let sample_count = active.buffer.lock().ok()
-                .and_then(|buffer| buffer.as_ref().map(CaptureBuffer::sample_count))
-                .unwrap_or(0);
+            let sample_count = active.sample_count.load(Ordering::Acquire);
             return AudioCaptureStatus {
                 status: "listening".to_owned(),
                 session_id: Some(active.id),
@@ -321,26 +378,40 @@ impl AudioCaptureManager {
     }
 }
 
-fn append_f32(
-    buffer: &Arc<Mutex<Option<CaptureBuffer>>>,
-    callback_failed: &Arc<AtomicBool>,
-    overflowed: &Arc<AtomicBool>,
-    samples: &[f32],
+/// Copy one CPAL callback block into a preallocated reusable queue block.
+/// All channel operations are try_* calls: the audio callback never waits.
+fn enqueue_audio_block(
+    free_rx: &Receiver<Vec<f32>>,
+    free_tx: &SyncSender<Vec<f32>>,
+    queue_tx: &SyncSender<Vec<f32>>,
+    samples: impl Iterator<Item = f32>,
+    sample_len: usize,
+    overflowed: &AtomicBool,
+    sample_count: &std::sync::atomic::AtomicUsize,
 ) {
-    match buffer.lock() {
-        Ok(mut guard) => {
-            if let Some(buffer) = guard.as_mut() {
-                if let Err(error) = buffer.append(samples) {
-                    match error {
-                        crate::speech::CaptureBufferError::CapacityExceeded => {
-                            overflowed.store(true, Ordering::Release);
-                        }
-                        _ => callback_failed.store(true, Ordering::Release),
-                    }
-                }
-            }
+    let Ok(mut block) = free_rx.try_recv() else {
+        overflowed.store(true, Ordering::Release);
+        return;
+    };
+    if sample_len > block.capacity() {
+        overflowed.store(true, Ordering::Release);
+        let _ = free_tx.try_send(block);
+        return;
+    }
+    block.clear();
+    block.extend(samples);
+    match queue_tx.try_send(block) {
+        Ok(()) => { sample_count.fetch_add(sample_len, Ordering::AcqRel); }
+        Err(TrySendError::Full(mut returned)) => {
+            returned.clear();
+            let _ = free_tx.try_send(returned);
+            overflowed.store(true, Ordering::Release);
         }
-        Err(_) => callback_failed.store(true, Ordering::Release),
+        Err(TrySendError::Disconnected(mut returned)) => {
+            returned.clear();
+            let _ = free_tx.try_send(returned);
+            overflowed.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -353,14 +424,16 @@ fn finish_if_active(inner: Weak<Mutex<CaptureInner>>, session_id: u64) {
     let Some(active) = guard.active.take() else { return; };
     drop(active._stream);
 
-    if !guard.privacy_enabled || active.callback_failed.load(Ordering::Acquire) {
+    if !guard.privacy_enabled || active.discard.load(Ordering::Acquire) {
         return;
     }
-    let Ok(mut buffer_guard) = active.buffer.lock() else { return; };
-    let Some(buffer) = buffer_guard.take() else { return; };
-    drop(buffer_guard);
-    if let Ok(audio) = buffer.finish() {
-        guard.completed = Some(CompletedCapture { id: session_id, audio });
+    if active.callback_failed.load(Ordering::Acquire) || active.overflowed.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some(worker) = active.worker {
+        if let Ok(Ok(audio)) = worker.join() {
+            guard.completed = Some(CompletedCapture { id: session_id, audio });
+        }
     }
 }
 
