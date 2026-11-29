@@ -1744,6 +1744,37 @@ export default function App() {
     }
   }
 
+  async function saveEngineSettings() {
+    const parsedContext = Number(contextTokens);
+    const parsedThreads = cpuThreads.trim() === "" ? null : Number(cpuThreads);
+    const parsedMaxTokens = Number(maxTokens);
+    const parsedTemperature = Number(temperature);
+    const parsedTopP = Number(topP);
+    if (!Number.isInteger(parsedContext) || parsedContext < 512 || parsedContext > 32768
+      || (parsedThreads !== null && (!Number.isInteger(parsedThreads) || parsedThreads < 1 || parsedThreads > 256))
+      || !Number.isInteger(parsedMaxTokens) || parsedMaxTokens < 16 || parsedMaxTokens > 4096
+      || !Number.isFinite(parsedTemperature) || parsedTemperature < 0 || parsedTemperature > 2
+      || !Number.isFinite(parsedTopP) || parsedTopP <= 0 || parsedTopP > 1) {
+      setEngineSettingsNotice("Check the context, CPU thread, and response generation values before saving.");
+      return;
+    }
+    try {
+      const saved = await invoke<EngineSettings>("save_engine_settings", { value: {
+        executablePath: executablePath.trim(),
+        modelPath: modelPath.trim(),
+        contextTokens: parsedContext,
+        cpuThreads: parsedThreads,
+        maxTokens: parsedMaxTokens,
+        temperature: parsedTemperature,
+        topP: parsedTopP,
+      } });
+      setEngineSettingsNotice("Local AI and response settings saved on this device.");
+      setExecutablePath(saved.executablePath);
+    } catch (error) {
+      setEngineSettingsNotice("Could not save local AI settings: " + String(error));
+    }
+  }
+
   async function startLocalRuntime() {
     if (!executablePath.trim() || !modelPath.trim()) {
       setRuntimeError("Enter both the llama-server executable path and the GGUF model path.");
@@ -2179,6 +2210,8 @@ export default function App() {
                   <button className="secondary-action" type="button" onClick={() => { setMaxTokens("512"); setTemperature("0.2"); setTopP("0.85"); }}>Focused preset</button>
                 </div>
                 <p className="settings-footnote">Presets are starting points, not quality guarantees. The selected model and its training still determine output quality.</p>
+                <div className="runtime-actions"><button className="primary-action" type="button" onClick={() => void saveEngineSettings()}>Save response settings</button></div>
+                {engineSettingsNotice && <p className="memory-notice" role="status">{engineSettingsNotice}</p>}
               </div>
               <div className="runtime-actions"><button className="secondary-action" type="button" onClick={() => void checkLocalSetup()} disabled={localSetupBusy}>{localSetupBusy ? "Checking files…" : "Check setup files"}</button><button className="primary-action" onClick={startLocalRuntime} disabled={runtimeBusy || runtimeStatus.status === "ready"}>{runtimeBusy ? "Please wait…" : "Start local engine"}</button><button className="secondary-action" onClick={stopLocalRuntime} disabled={runtimeBusy || runtimeStatus.status === "notInstalled" || runtimeStatus.status === "stopped"}>Stop engine</button></div>
               {localSetupReadiness && <div className="setup-check-results" role="status"><strong>Local file check</strong><p><span>Server: {localSetupReadiness.executable.status.replace(/_/g, " ")}</span> · {localSetupReadiness.executable.detail}</p><p><span>Model: {localSetupReadiness.model.status.replace(/_/g, " ")}</span> · {localSetupReadiness.model.detail}</p><small>These checks inspect local file metadata and the GGUF header only. They do not launch the server, test model compatibility, or replace the SHA-256 integrity check performed before engine startup.</small></div>}
