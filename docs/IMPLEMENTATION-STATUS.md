@@ -89,7 +89,7 @@ The audited Rust source contains approximately **292** unit-test annotations acr
 
 ## Recommended development sequence
 
-Use one feature branch and one pull request per milestone. Keep the three-platform CI matrix. Merge only after all required checks pass, then delete the temporary branch.
+Use the current direct-to-`main` workflow documented in `ROADMAP.md`: implement one coherent milestone at a time, commit focused changes directly to `main`, and use the single Windows/Linux/macOS Actions run for that commit as automated validation. Do not create routine feature branches or PRs, and do not repeat CI after merging the same changes. Separate branches are exceptions only when explicitly requested or genuinely necessary for safety.
 
 1. **Milestone A — Audit and roadmap reconciliation:** Keep this status document as the current implementation baseline; resolve stale or contradictory roadmap notes without inflating completion claims.
 2. **Milestone B — Local voice feasibility and vertical slice:** Compare actual English and Pakistani Urdu STT/TTS candidates, verify exact licences, then implement a small push-to-talk English prototype first. Keep Urdu clearly experimental until measured.
