@@ -5,7 +5,7 @@
 > **Roadmap version:** 0.1  
 > **Status:** Foundation / planning  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-11-28  
+> **Last updated:** 2026-11-29  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
@@ -666,6 +666,17 @@ This repository is the durable source of truth. ChatGPT conversations are workin
 - At the end of a major development session, write a handoff note with files changed, commit references, tests run, outcomes, unresolved issues, and next exact step.
 - If a conversation is lost, start from this repository and its latest commit; do not rely on reconstructing decisions from memory.
 - Preserve previous decisions in Git history. Do not silently rewrite a confirmed decision; document a superseding decision and its reason.
+
+### Batch development and safe merging (approved 2026-11-29)
+
+- Work in cycles of **five independent feature batches** whenever practical.
+- Start each batch on its own branch from the same verified `main` baseline. Give each batch its own commit, pull request, and Windows, Linux, and macOS checks.
+- Fix a failed batch on its own branch and rerun its checks; do not merge a batch until all three operating-system checks pass.
+- After all five batches pass independently, merge their pull requests into `main` one at a time, checking for conflicts and compatibility as we go.
+- After merging, verify the main-branch checks for the latest combined commit on Windows, Linux, and macOS before starting the next five-batch cycle.
+- If five independent batches are not practical because of shared files or dependencies, use fewer batches rather than risk unsafe parallel work.
+- CI success confirms the checks that ran; it does not replace testing on real Windows, Linux, and macOS devices.
+
 
 ---
 
