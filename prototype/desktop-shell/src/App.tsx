@@ -209,25 +209,31 @@ function buildCompanionSystemPrompt(personality: string, customInstructions: str
   return foundation + "\nCompanion style: " + style + named + custom + addressPreference + memory + awareness;
 }
 
-function buildBoundedHistory(messages: Message[]) {
+type BoundedHistoryResult = { messages: Array<{ role: "user" | "assistant"; content: string }>; estimatedTokens: number; budgetTokens: number; contextTokens: number };
+function estimateTokensFromBytes(byteLength: number) { return Math.ceil(Math.max(0, byteLength) / 4); }
+function buildBoundedHistory(messages: Message[], contextTokens: number, maxOutputTokens: number, systemPromptBytes: number, currentPromptBytes: number): BoundedHistoryResult {
   const encoder = new TextEncoder();
+  const safeContext = Math.max(256, Math.min(131_072, Math.floor(Number.isFinite(contextTokens) ? contextTokens : 2048)));
+  const fixedTokens = estimateTokensFromBytes(systemPromptBytes) + estimateTokensFromBytes(currentPromptBytes) + Math.max(16, Math.min(4096, maxOutputTokens)) + 128;
+  const availableTokens = Math.max(0, safeContext - fixedTokens);
+  const budgetTokens = Math.min(Math.floor(safeContext * 0.65), Math.floor(availableTokens * 0.8));
   const selected: Array<{ role: "user" | "assistant"; content: string }> = [];
   let totalBytes = 0;
-
+  let estimatedTokens = 0;
+  const byteBudget = Math.min(MAX_HISTORY_TOTAL_BYTES, budgetTokens * 4);
   for (const message of [...messages].reverse()) {
     if (message.role !== "user" && message.role !== "assistant") continue;
     if (!message.text.trim()) continue;
-
     const byteLength = encoder.encode(message.text).byteLength;
-    if (byteLength > MAX_HISTORY_MESSAGE_BYTES) continue;
-    if (totalBytes + byteLength > MAX_HISTORY_TOTAL_BYTES) continue;
-
+    const messageTokens = estimateTokensFromBytes(byteLength);
+    if (byteLength > MAX_HISTORY_MESSAGE_BYTES || messageTokens > budgetTokens) continue;
+    if (totalBytes + byteLength > byteBudget || estimatedTokens + messageTokens > budgetTokens) continue;
     selected.push({ role: message.role, content: message.text });
     totalBytes += byteLength;
+    estimatedTokens += messageTokens;
     if (selected.length >= MAX_HISTORY_MESSAGES) break;
   }
-
-  return selected.reverse();
+  return { messages: selected.reverse(), estimatedTokens, budgetTokens, contextTokens: safeContext };
 }
 
 const personalities = [
@@ -254,6 +260,7 @@ export default function App() {
   const customPersonality = companionSettings.customInstructions;
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [contextUsageNotice, setContextUsageNotice] = useState("");
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [conversationName, setConversationName] = useState("A fresh start");
@@ -1044,6 +1051,7 @@ export default function App() {
     setActiveConversationId(null);
     setDraft("");
     setConversationName("A fresh start");
+    setContextUsageNotice("");
     setSection("chat");
   }
 
@@ -1164,7 +1172,6 @@ export default function App() {
       setRuntimeError("That message is too large. Please keep each message under 32 KB.");
       return;
     }
-    const history = buildBoundedHistory(messages);
     const selectedProfile = companionSettings.profiles.find((profile) => personality === "profile:" + profile.id);
     const memoryContext = memoryEnabled ? buildMemoryContext(memories) : "";
     let awarenessContext = "";
@@ -1182,7 +1189,15 @@ export default function App() {
     if (new TextEncoder().encode(systemPrompt).byteLength > MAX_SYSTEM_PROMPT_BYTES) {
       setRuntimeError("The companion instructions and saved memory are too large together. Shorten custom style notes or disable/remove some saved memories.");
       return;
-    }
+    }    const contextPlan = buildBoundedHistory(
+      messages,
+      runtimeStatus.session?.contextTokens ?? Number(contextTokens),
+      Number(maxTokens),
+      new TextEncoder().encode(systemPrompt).byteLength,
+      new TextEncoder().encode(text).byteLength,
+    );
+    const history = contextPlan.messages;
+    setContextUsageNotice("Context estimate: " + contextPlan.estimatedTokens.toLocaleString() + " history tokens selected from a " + contextPlan.budgetTokens.toLocaleString() + " token history budget (" + contextPlan.contextTokens.toLocaleString() + " context tokens). Estimates are approximate; the model tokenizer may differ.");
     let conversationId = activeConversationId;
     try {
       if (conversationId === null) {
@@ -2094,6 +2109,7 @@ export default function App() {
                 <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message your companion…" rows={2} aria-label="Message your companion" />
                 <div className="composer-tools"><div className="composer-hint"><span>↵</span> to send <span className="hint-divider">·</span> Shift + ↵ for a new line</div><div className="composer-actions">{isGenerating ? <button className="stop-button" type="button" onClick={cancelGeneration}>Stop generating</button> : <><span className="voice-disabled" title="Voice will be added in a later phase">◖ Voice</span><button className="send-button" type="submit" disabled={!draft.trim() || runtimeStatus.status !== "ready"} aria-label="Send message">↑</button></>}</div></div>
               </form>
+              {contextUsageNotice && <p className="composer-disclaimer" role="status">{contextUsageNotice}</p>}
               <p className="composer-disclaimer">{runtimeStatus.status === "ready" ? "Local model connected · Conversations are stored on this device" : "Connect a local model in Settings to start chatting · Local conversation storage"}</p>
             </div>
           </div>
