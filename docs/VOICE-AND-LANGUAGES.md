@@ -199,3 +199,9 @@ The Speech Model Manager now issues an in-memory RAII usage lease for the select
 
 
 Run #407 exposed a test expectation error in the model-lease failure path: a model whose integrity check fails is still eligible for removal once its temporary lease has been released. The corrected test now verifies that a failed verification releases the lease and that the damaged model can then be safely removed.
+
+## Resumable speech-model downloads
+
+The Speech Model Manager stores an incomplete model download in a private partial file in the selected model folder. Cancelling or losing the connection preserves the downloaded prefix. Retry re-hashes that prefix and uses an HTTP Range request when the pinned upstream server supports it; the response's byte-range start and total are checked before any append. If the server returns a full response instead, the partial is truncated and the transfer restarts safely. The final full file must match the catalogue size and SHA-256 before installation. A partial file is never listed as an installed model or made available to transcription.
+
+This is best-effort resume: an upstream server or intermediary that does not honour Range causes a safe restart from zero. Real network interruption/retry behaviour still needs physical validation.

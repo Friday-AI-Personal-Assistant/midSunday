@@ -1831,11 +1831,11 @@ export default function App() {
   async function downloadSpeechModel(model: SpeechModelDescriptor) {
     if (speechModelBusy || speechModelCatalog?.models.some((installed) => installed.id === model.id)) return;
     const approved = window.confirm(
-      `Download ${model.displayName}?\n\nDownload size: ${formatModelSize(model.sizeBytes)}\nSource: ${model.source}\nLicence: ${model.license}\nDestination: ${speechModelCatalog?.storageDirectory ?? "the local midSunday speech-model folder"}\n\nThe file will be stored on this device and SHA-256 checked before installation. No microphone audio is uploaded.`
+      `Download ${model.displayName}?\n\nDownload size: ${formatModelSize(model.sizeBytes)}\nSource: ${model.source}\nLicence: ${model.license}\nDestination: ${speechModelCatalog?.storageDirectory ?? "the local midSunday speech-model folder"}\n\nThe file will be stored on this device and SHA-256 checked before installation. If a connection is interrupted or you cancel, the partial download is kept locally so Retry can continue where supported. No microphone audio is uploaded.`
     );
     if (!approved) return;
     setSpeechModelBusy(true);
-    setSpeechModelDownloadStatus({ status: "downloading", modelId: model.id, downloadedBytes: 0, totalBytes: model.sizeBytes, percent: 0, detail: "Preparing the approved model download…" });
+    setSpeechModelDownloadStatus({ status: "downloading", modelId: model.id, downloadedBytes: 0, totalBytes: model.sizeBytes, percent: 0, detail: "Preparing the approved model download or checking saved progress…" });
     setSpeechModelNotice("Starting the selected speech-model download…");
     try {
       const snapshot = await invoke<SpeechModelCatalogSnapshot>("download_speech_model", { modelId: model.id, confirmed: true });
@@ -1855,7 +1855,7 @@ export default function App() {
   async function cancelSpeechModelDownload() {
     try {
       setSpeechModelDownloadStatus(await invoke<SpeechModelDownloadStatus>("cancel_speech_model_download"));
-      setSpeechModelNotice("Cancellation requested. The temporary file will be discarded safely.");
+      setSpeechModelNotice("Cancellation requested. Download progress will be saved locally for a later retry.");
     } catch (error) { setSpeechModelNotice("Could not cancel the speech-model download: " + String(error)); }
   }
 

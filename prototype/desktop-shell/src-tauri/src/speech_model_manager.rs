@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sysinfo::Disks;
 use std::{
-    fs::{self, File},
-    io::{Read, Write},
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     collections::HashMap,
     sync::{
@@ -32,6 +32,17 @@ fn required_space_with_reserve(model_bytes: u64) -> Option<u64> {
 
 fn has_sufficient_space(model_bytes: u64, available_bytes: u64) -> bool {
     required_space_with_reserve(model_bytes).is_some_and(|required| available_bytes >= required)
+}
+
+/// Parse a byte-range response without trusting the server's claimed offsets.
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let value = value.strip_prefix("bytes ")?;
+    let (range, total) = value.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start = start.parse::<u64>().ok()?;
+    let end = end.parse::<u64>().ok()?;
+    let total = total.parse::<u64>().ok()?;
+    (end >= start && total > end).then_some((start, end, total))
 }
 
 /// Check the actual volume containing the destination and fail closed if its
@@ -443,6 +454,9 @@ impl SpeechModelManager {
                         return Err(state.download_status.detail.clone());
                     }
                 }
+                // Keep the verified partial until the catalogue commit succeeds. If
+                // persistence fails, the next retry can reuse the complete file.
+                let _ = fs::remove_file(storage_directory.join(format!(".{}.download.part", descriptor.filename)));
                 state.download_status.status = "completed".to_owned();
                 state.download_status.downloaded_bytes = descriptor.size_bytes;
                 state.download_status.total_bytes = descriptor.size_bytes;
@@ -452,7 +466,7 @@ impl SpeechModelManager {
             Err(error) => {
                 let cancelled = cancel.load(Ordering::Acquire);
                 state.download_status.status = if cancelled { "cancelled" } else { "failed" }.to_owned();
-                state.download_status.detail = if cancelled { "Download cancelled. The incomplete temporary file was discarded.".to_owned() } else { error.clone() };
+                state.download_status.detail = if cancelled { "Download cancelled. The partial file was saved locally; choose Retry download to continue from the saved progress.".to_owned() } else { format!("{error} Any verified partial download has been kept for a safe retry.") };
                 if !cancelled { return Err(error); }
             }
         }
@@ -466,62 +480,142 @@ impl SpeechModelManager {
             return Err("A file with this name already exists. It was not overwritten; verify or remove it before retrying.".to_owned());
         }
         ensure_storage_capacity(storage, descriptor.size_bytes, "downloading the speech model")?;
-        let mut temporary = tempfile::NamedTempFile::new_in(storage)
-            .map_err(|error| format!("Could not prepare a temporary download file: {error}"))?;
+        let partial_path = storage.join(format!(".{}.download.part", descriptor.filename));
+        let mut partial_file = match fs::symlink_metadata(&partial_path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err("The saved partial-download path is not a regular file. It was left untouched for safety; inspect the speech-model folder before retrying.".to_owned());
+            }
+            Ok(metadata) if metadata.len() > descriptor.size_bytes => {
+                fs::remove_file(&partial_path)
+                    .map_err(|error| format!("Could not discard an oversized partial download: {error}"))?;
+                OpenOptions::new().read(true).write(true).create_new(true).open(&partial_path)
+                    .map_err(|error| format!("Could not create a safe partial-download file: {error}"))?
+            }
+            Ok(_) => OpenOptions::new().read(true).write(true).open(&partial_path)
+                .map_err(|error| format!("Could not reopen the saved partial download: {error}"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound =>
+                OpenOptions::new().read(true).write(true).create_new(true).open(&partial_path)
+                    .map_err(|error| format!("Could not create a safe partial-download file: {error}"))?,
+            Err(error) => return Err(format!("Could not inspect the saved partial download: {error}")),
+        };
+
+        let mut downloaded = partial_file.metadata()
+            .map_err(|error| format!("Could not inspect saved download progress: {error}"))?.len();
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
+        // Re-hash the saved prefix before appending. A partial file is never
+        // trusted merely because it exists or has the expected length.
+        partial_file.seek(SeekFrom::Start(0))
+            .map_err(|error| format!("Could not read saved download progress: {error}"))?;
+        let mut hashed_prefix = 0_u64;
+        while hashed_prefix < downloaded {
+            let count = partial_file.read(&mut buffer)
+                .map_err(|error| format!("Could not verify saved download progress: {error}"))?;
+            if count == 0 { break; }
+            hasher.update(&buffer[..count]);
+            hashed_prefix += count as u64;
+        }
+        if hashed_prefix != downloaded {
+            return Err("The saved partial download could not be read completely. It has been kept for inspection; remove it manually before starting over.".to_owned());
+        }
+
         let config = ureq::Agent::config_builder()
             .timeout_connect(Some(std::time::Duration::from_secs(30)))
             .timeout_recv_response(Some(std::time::Duration::from_secs(60)))
             .timeout_per_read(Some(std::time::Duration::from_secs(30)))
             .build();
         let agent: ureq::Agent = config.into();
-        let mut response = agent.get(&descriptor.download_url)
-            .header("User-Agent", "midSunday-local-speech-model-manager/0.1")
-            .call()
-            .map_err(|error| format!("Could not download the model from the pinned upstream source: {error}"))?;
-        let announced_length = response.headers().get("content-length")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok());
-        if announced_length.is_some_and(|length| length != descriptor.size_bytes) {
-            return Err("The upstream server announced an unexpected file size. Nothing was installed.".to_owned());
+        if downloaded < descriptor.size_bytes {
+            let mut request = agent.get(&descriptor.download_url)
+                .header("User-Agent", "midSunday-local-speech-model-manager/0.1");
+            if downloaded > 0 {
+                request = request.header("Range", &format!("bytes={downloaded}-"));
+                self.update_progress(descriptor, downloaded, "Resuming the saved speech-model download…");
+            }
+            let mut response = request.call()
+                .map_err(|error| format!("Could not download the model from the pinned upstream source: {error}"))?;
+            let status = response.status().as_u16();
+            if downloaded > 0 && status == 200 {
+                // Some mirrors ignore Range. Restart from byte zero rather than
+                // appending a full response to an existing prefix.
+                partial_file.set_len(0)
+                    .map_err(|error| format!("Could not safely restart the model download: {error}"))?;
+                partial_file.seek(SeekFrom::Start(0))
+                    .map_err(|error| format!("Could not reset the partial download: {error}"))?;
+                downloaded = 0;
+                hasher = Sha256::new();
+            } else if status == 206 {
+                let range = response.headers().get("content-range")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(parse_content_range)
+                    .ok_or_else(|| "The upstream server returned an invalid byte-range response. The saved partial download was preserved.".to_owned())?;
+                if downloaded == 0 || range.0 != downloaded || range.2 != descriptor.size_bytes {
+                    return Err("The upstream server returned a byte range that did not match the saved download. The partial file was preserved.".to_owned());
+                }
+            } else if status != 200 {
+                return Err(format!("The upstream server returned unexpected HTTP status {status}. The partial file was preserved."));
+            }
+
+            let expected_response_bytes = descriptor.size_bytes - downloaded;
+            let announced_length = response.headers().get("content-length")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok());
+            if announced_length.is_some_and(|length| length != expected_response_bytes) {
+                return Err("The upstream server announced an unexpected response size. The partial file was preserved.".to_owned());
+            }
+            partial_file.seek(SeekFrom::Start(downloaded))
+                .map_err(|error| format!("Could not position the partial download safely: {error}"))?;
+            let mut reader = response.body_mut().as_reader();
+            let mut last_reported = downloaded;
+            loop {
+                if cancel.load(Ordering::Acquire) {
+                    partial_file.sync_all().map_err(|error| format!("Download was cancelled, but saved progress could not be flushed: {error}"))?;
+                    return Err("Download cancelled.".to_owned());
+                }
+                let count = reader.read(&mut buffer)
+                    .map_err(|error| format!("The model download was interrupted: {error}"))?;
+                if count == 0 { break; }
+                downloaded = downloaded.checked_add(count as u64)
+                    .ok_or_else(|| "Downloaded byte count overflowed; the partial file was preserved.".to_owned())?;
+                if downloaded > descriptor.size_bytes || downloaded > MAX_MODEL_BYTES {
+                    let _ = fs::remove_file(&partial_path);
+                    return Err("The download exceeded the published model size. The invalid partial file was discarded.".to_owned());
+                }
+                partial_file.write_all(&buffer[..count])
+                    .map_err(|error| format!("Could not write the partial model download: {error}"))?;
+                hasher.update(&buffer[..count]);
+                if downloaded.saturating_sub(last_reported) >= 1024 * 1024 {
+                    self.update_progress(descriptor, downloaded, "Downloading and checking the model…");
+                    last_reported = downloaded;
+                }
+            }
+            partial_file.sync_all()
+                .map_err(|error| format!("Could not flush the partial model download: {error}"))?;
+        } else {
+            self.update_progress(descriptor, downloaded, "Verifying the complete saved download…");
         }
-        let mut reader = response.body_mut().as_reader();
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
-        let mut downloaded = 0_u64;
-        let mut last_reported = 0_u64;
-        loop {
-            if cancel.load(Ordering::Acquire) {
-                return Err("Download cancelled.".to_owned());
-            }
-            let count = reader.read(&mut buffer)
-                .map_err(|error| format!("The model download was interrupted: {error}"))?;
-            if count == 0 { break; }
-            downloaded = downloaded.saturating_add(count as u64);
-            if downloaded > descriptor.size_bytes || downloaded > MAX_MODEL_BYTES {
-                return Err("The download exceeded the published model size. The temporary file was discarded.".to_owned());
-            }
-            temporary.write_all(&buffer[..count])
-                .map_err(|error| format!("Could not write the downloaded model: {error}"))?;
-            hasher.update(&buffer[..count]);
-            if downloaded.saturating_sub(last_reported) >= 1024 * 1024 {
-                self.update_progress(descriptor, downloaded, "Downloading and checking the model…");
-                last_reported = downloaded;
-            }
-        }
+
         if cancel.load(Ordering::Acquire) {
+            partial_file.sync_all().map_err(|error| format!("Download was cancelled, but saved progress could not be flushed: {error}"))?;
             return Err("Download cancelled.".to_owned());
         }
         if downloaded != descriptor.size_bytes {
-            return Err(format!("The downloaded file size did not match the pinned source (expected {} bytes, received {downloaded}). Nothing was installed.", descriptor.size_bytes));
+            return Err(format!("The saved download is incomplete (expected {} bytes, received {downloaded}). Its progress has been kept; retry to resume.", descriptor.size_bytes));
         }
         let digest = hex_digest(hasher.finalize().as_slice());
         if digest != descriptor.sha256 {
-            return Err("SHA-256 verification failed. The downloaded file was discarded and cannot be used.".to_owned());
+            drop(partial_file);
+            let _ = fs::remove_file(&partial_path);
+            return Err("SHA-256 verification failed. The saved partial file was discarded and cannot be used.".to_owned());
         }
-        temporary.as_file().sync_all()
+        partial_file.sync_all()
             .map_err(|error| format!("Could not flush the verified speech model: {error}"))?;
-        temporary.persist_noclobber(&destination)
-            .map_err(|error| format!("Could not atomically install the verified model: {}", error.error))?;
+        drop(partial_file);
+        // A hard link provides an atomic no-clobber install on the same volume.
+        // Keep the partial name until the catalogue commit succeeds so recovery
+        // remains possible if the metadata write fails.
+        fs::hard_link(&partial_path, &destination)
+            .map_err(|error| format!("Could not atomically install the verified model without overwriting an existing file: {error}"))?;
         Ok(SpeechModel {
             id: descriptor.id.clone(),
             display_name: descriptor.display_name.clone(),
@@ -784,6 +878,16 @@ fn now_unix_seconds() -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_range_parser_accepts_only_well_formed_ranges() {
+        assert_eq!(parse_content_range("bytes 10-19/100"), Some((10, 19, 100)));
+        assert_eq!(parse_content_range("bytes 0-99/100"), Some((0, 99, 100)));
+        assert_eq!(parse_content_range("bytes 10-100/100"), None);
+        assert_eq!(parse_content_range("bytes 19-10/100"), None);
+        assert_eq!(parse_content_range("bytes */100"), None);
+        assert_eq!(parse_content_range("items 10-19/100"), None);
+    }
+
     #[test]
     fn storage_preflight_requires_model_size_plus_safety_reserve() {
         let model_bytes = 100 * 1024 * 1024;
