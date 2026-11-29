@@ -267,6 +267,35 @@ function buildBoundedHistory(messages: Message[], contextTokens: number, maxOutp
   return { messages: selected.reverse(), estimatedTokens, budgetTokens, contextTokens: safeContext };
 }
 
+type VoiceModePreferences = {
+  microphonePrivacyEnabled: boolean;
+  awarenessEnabled: boolean;
+  voiceConversationEnabled: boolean;
+  pushToTalkEnabled: boolean;
+};
+const VOICE_MODE_STORAGE_KEY = "midsunday-voice-mode-preferences-v1";
+const DEFAULT_VOICE_MODE_PREFERENCES: VoiceModePreferences = {
+  microphonePrivacyEnabled: false,
+  awarenessEnabled: false,
+  voiceConversationEnabled: false,
+  pushToTalkEnabled: false,
+};
+function loadVoiceModePreferences(): VoiceModePreferences {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(VOICE_MODE_STORAGE_KEY) ?? "null");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_VOICE_MODE_PREFERENCES;
+    const value = parsed as Partial<VoiceModePreferences>;
+    return {
+      microphonePrivacyEnabled: value.microphonePrivacyEnabled === true,
+      awarenessEnabled: value.awarenessEnabled === true,
+      voiceConversationEnabled: value.voiceConversationEnabled === true,
+      pushToTalkEnabled: value.pushToTalkEnabled === true,
+    };
+  } catch {
+    return DEFAULT_VOICE_MODE_PREFERENCES;
+  }
+}
+
 const personalities = [
   { id: "best-friend", name: "Best friend", detail: "Easygoing, honest and supportive", mark: "B" },
   { id: "girlfriend", name: "Girlfriend", detail: "Affectionate, playful and caring", mark: "♡" },
@@ -280,6 +309,7 @@ export default function App() {
   const [backendState, setBackendState] = useState<BackendState>("checking");
   const [backendMessage, setBackendMessage] = useState("Checking the local Rust core…");
   const [section, setSection] = useState<Section>("chat");
+  const [voicePreferences, setVoicePreferences] = useState<VoiceModePreferences>(() => loadVoiceModePreferences());
   const [companionSettings, setCompanionSettings] = useState<CompanionSettings>(DEFAULT_COMPANION_SETTINGS);
   const [companionLoaded, setCompanionLoaded] = useState(false);
   const [companionNotice, setCompanionNotice] = useState("");
@@ -493,6 +523,14 @@ export default function App() {
       setAppearancePreferencesLoaded(true);
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(VOICE_MODE_STORAGE_KEY, JSON.stringify(voicePreferences));
+    } catch {
+      // Voice preferences remain active for this session if local storage is unavailable.
+    }
+  }, [voicePreferences]);
 
   useEffect(() => {
     if (!appearancePreferencesLoaded) return;
@@ -2246,6 +2284,25 @@ export default function App() {
                   <div className="orb-wrap"><div className="orb"><span>m</span></div><i className="orb-spark spark-one">✦</i><i className="orb-spark spark-two">✧</i></div>
                   <h2>What’s on your mind?</h2>
                   <p>Start with a thought, a question, or something you want to get done.</p>
+                  <section className="voice-home-panel" aria-labelledby="voice-home-title">
+                    <div className="voice-home-heading">
+                      <div><span className="eyebrow">VOICE & PRIVACY</span><h3 id="voice-home-title">Choose how you speak</h3><p>Pick the interaction styles that suit you. You can choose one, several, or none.</p></div>
+                      <span className={voicePreferences.microphonePrivacyEnabled ? "voice-privacy-status enabled" : "voice-privacy-status"}>{voicePreferences.microphonePrivacyEnabled ? "Privacy gate on" : "Microphone blocked"}</span>
+                    </div>
+                    <div className="voice-home-controls">
+                      <button type="button" role="switch" aria-checked={voicePreferences.awarenessEnabled} disabled={!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled} className={voicePreferences.awarenessEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => setVoicePreferences((current) => ({ ...current, awarenessEnabled: !current.awarenessEnabled }))}>
+                        <span className="voice-mode-icon">◉</span><strong>Awareness</strong><small>Optional ambient voice awareness</small><span className="voice-mode-state">{voicePreferences.awarenessEnabled ? "Preferred" : "Off"}</span>
+                      </button>
+                      <button type="button" role="switch" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled} className={voicePreferences.voiceConversationEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => setVoicePreferences((current) => ({ ...current, voiceConversationEnabled: !current.voiceConversationEnabled }))}>
+                        <span className="voice-mode-icon">◖</span><strong>Voice Conversation</strong><small>Hands-free, multi-turn conversation</small><span className="voice-mode-state">{voicePreferences.voiceConversationEnabled ? "Preferred" : "Off"}</span>
+                      </button>
+                      <button type="button" role="switch" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled} className={voicePreferences.pushToTalkEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => setVoicePreferences((current) => ({ ...current, pushToTalkEnabled: !current.pushToTalkEnabled }))}>
+                        <span className="voice-mode-icon">⌁</span><strong>Push-to-Talk</strong><small>Speak only when you deliberately start</small><span className="voice-mode-state">{voicePreferences.pushToTalkEnabled ? "Preferred" : "Off"}</span>
+                      </button>
+                    </div>
+                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your selected modes are saved on this device. Voice processing is not connected yet, so these preferences do not start microphone capture." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
+                    <button type="button" className="voice-settings-shortcut" onClick={() => setSection("settings")}>Manage voice and privacy settings <span aria-hidden="true">→</span></button>
+                  </section>
                   {runtimeStatus.status !== "ready" && <section className="setup-guide" aria-labelledby="setup-guide-title">
                     <div className="setup-guide-heading"><div><span className="eyebrow">FIRST STEPS</span><h3 id="setup-guide-title">Get your local companion ready</h3><p>midSunday runs models stored on your device. No account, cloud model, or automatic download is required.</p></div><span className="setup-guide-mark" aria-hidden="true">✦</span></div>
                     <div className="setup-guide-steps">
@@ -2278,7 +2335,7 @@ export default function App() {
             <div className="composer-wrap">
               <form className="composer" onSubmit={sendMessage}>
                 <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message your companion…" rows={2} aria-label="Message your companion" />
-                <div className="composer-tools"><div className="composer-hint"><span>↵</span> to send <span className="hint-divider">·</span> Shift + ↵ for a new line</div><div className="composer-actions">{isGenerating ? <button className="stop-button" type="button" onClick={cancelGeneration}>Stop generating</button> : <><span className="voice-disabled" title="Voice will be added in a later phase">◖ Voice</span><button className="send-button" type="submit" disabled={!draft.trim() || runtimeStatus.status !== "ready"} aria-label="Send message">↑</button></>}</div></div>
+                <div className="composer-tools"><div className="composer-hint"><span>↵</span> to send <span className="hint-divider">·</span> Shift + ↵ for a new line</div><div className="composer-actions">{isGenerating ? <button className="stop-button" type="button" onClick={cancelGeneration}>Stop generating</button> : <><button className="voice-settings-shortcut" type="button" title="Manage voice preferences" onClick={() => setSection("settings")}>◖ Voice settings</button><button className="send-button" type="submit" disabled={!draft.trim() || runtimeStatus.status !== "ready"} aria-label="Send message">↑</button></>}</div></div>
               </form>
               {contextUsageNotice && <p className="composer-disclaimer" role="status">{contextUsageNotice}</p>}
               <p className="composer-disclaimer">{runtimeStatus.status === "ready" ? "Local model connected · Conversations are stored on this device" : "Connect a local model in Settings to start chatting · Local conversation storage"}</p>
@@ -2304,6 +2361,20 @@ export default function App() {
         {section === "settings" && (
           <div className="page-content settings-page">
             <p className="eyebrow">YOUR CONTROL CENTRE</p><h1>Settings.</h1><p className="page-lead">Clear controls. No surprises.</p>
+            <section className="settings-section voice-settings-section" id="voice-settings">
+              <div className="settings-section-title"><div><h2>Voice & microphone privacy</h2><p>Choose independently how midSunday may use voice. Every option starts off on a new installation.</p></div><span className="settings-symbol">◖</span></div>
+              <div className="voice-privacy-card">
+                <div className="voice-privacy-card-copy"><strong>Master microphone privacy gate</strong><p>When off, every voice mode is blocked. Turning it on only unlocks your in-app preferences; it does not start listening or grant operating-system microphone permission.</p></div>
+                <button type="button" role="switch" aria-label="Master microphone privacy gate" aria-checked={voicePreferences.microphonePrivacyEnabled} className={voicePreferences.microphonePrivacyEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, microphonePrivacyEnabled: !current.microphonePrivacyEnabled }))}><i /></button>
+              </div>
+              <div className="voice-mode-settings-list">
+                <div className="setting-row"><div><strong>Awareness</strong><p>Optional ambient voice awareness. It must never run while disabled, and enabling this preference does not start microphone capture.</p></div><button type="button" role="switch" aria-label="Enable Awareness voice mode" aria-checked={voicePreferences.awarenessEnabled} disabled={!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled} className={voicePreferences.awarenessEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, awarenessEnabled: !current.awarenessEnabled }))}><i /></button></div>
+                <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, voiceConversationEnabled: !current.voiceConversationEnabled }))}><i /></button></div>
+                <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => setVoicePreferences((current) => ({ ...current, pushToTalkEnabled: !current.pushToTalkEnabled }))}><i /></button></div>
+              </div>
+              <div className="voice-engine-notice" role="status"><strong>Voice engines are not connected yet.</strong><p>These settings save your choices locally, but do not capture audio. Operating-system microphone permission will be requested only when a working voice feature is deliberately started. No mode can bypass the master privacy gate.</p></div>
+              <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>
+            </section>
             <section className="settings-section appearance-section">
               <div className="settings-section-title"><div><h2>Appearance & themes</h2><p>Make midSunday feel like your space. Changes apply immediately and stay on this device.</p></div><span className="settings-symbol">◐</span></div>
               <div className="appearance-theme-grid" role="group" aria-label="Choose a colour theme">
