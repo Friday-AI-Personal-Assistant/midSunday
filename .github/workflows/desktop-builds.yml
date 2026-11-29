@@ -94,6 +94,13 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      - name: Set macOS deployment target for Whisper native build
+        if: runner.os == 'macOS'
+        run: |
+          # whisper.cpp/ggml uses std::filesystem, which requires macOS 10.15+.
+          # Keep the native dependency and the packaged app on the same baseline.
+          echo "MACOSX_DEPLOYMENT_TARGET=10.15" >> "$GITHUB_ENV"
+
       - name: Show toolchain versions
         shell: bash
         run: |
