@@ -348,26 +348,52 @@ Use semantic tokens (for example, primary, primary-strong, accent, surface, elev
 
 **Exit gate:** Users understand what is stored, can control every learning source and setting, and can inspect/export/delete learned knowledge and relevant source evidence without hidden copies or unexpected cloud transfer. The initial Awareness schema, opt-in preferences, category exclusions, Rust-enforced guarded ingestion boundary, pending-review queue, and explicitly user-triggered local conversation analysis are implemented. No background extraction, automatic activity collection, in-app-search extraction, or cloud transfer is active. Scalable retrieval, import/restore, retention controls, and real desktop crash/restart verification remain open.
 
-## Phase 6 — Voice and multilingual experience
+## Phase 6 — Voice, Awareness, and multilingual companion experience
 
-**Goal:** Enable natural voice interaction with realistic language support.
+**Goal:** Make voice a natural, flexible companion capability rather than a short-recording feature. Push-to-talk, hands-free voice conversation, and Awareness are three distinct experiences with independent controls.
 
-- [ ] Implement microphone permissions and device selection.
-- [ ] Implement push-to-talk first.
-- [ ] Integrate local speech-to-text through an adapter.
-- [ ] Integrate local text-to-speech through an adapter.
-- [ ] Add voice selection, speed, volume, and playback controls.
-- [ ] Add interruption/stop-speaking behaviour.
-- [ ] Add optional hands-free mode only after privacy and activation safeguards.
+### Approved voice experience and control model
+
+**A. Awareness — optional ambient speech awareness**
+- [ ] Add a prominent Awareness on/off control to the main home page; users must not need to visit Settings for routine toggling.
+- [ ] Add a global, configurable keyboard shortcut to turn Awareness on/off, with a visible state change and accessible feedback. Proposed default: Ctrl + Shift + A, subject to cross-platform shortcut-conflict testing.
+- [ ] When enabled, use local voice-activity detection (VAD) to detect speech before invoking heavier local recognition. Do not continuously run a large speech model when silence is detected.
+- [ ] Process eligible speech locally and use the existing user-controlled Awareness learning/review system; do not assume every sound or every spoken sentence should become a saved memory.
+- [ ] Make the microphone-active state unmistakable, explain what Awareness is processing, and provide an immediate pause/disable action.
+- [ ] Awareness must be explicitly opt-in, off by default on first launch, and independently controllable from Voice Conversation and Push-to-Talk.
+- [ ] Do not secretly record, retain raw audio, or send audio/transcripts to a cloud provider. Raw audio is discarded after local processing by default; any optional retention or additional source must require separate explicit consent.
+- [ ] Respect operating-system microphone permissions and provide clear permission-denied, device-unavailable, and capture-error states.
+
+**B. Voice Conversation — natural hands-free communication**
+- [ ] Add a separate home-page control to start/stop a two-way voice conversation.
+- [ ] Support natural multi-turn conversation, speech turn detection, spoken AI responses, interruption/barge-in, and a clear stop control.
+- [ ] Do not impose an arbitrary 15-second maximum on a conversation or on the user's ability to finish a spoken command.
+- [ ] Process long speech safely as bounded streaming/segmented audio chunks, with back-pressure and resource limits; chunk limits are internal memory-safety controls, not user-visible conversation limits.
+- [ ] Allow Voice Conversation when Awareness is off; stopping a conversation must not silently enable Awareness.
+
+**C. Push-to-Talk — separate explicit speaking mode**
+- [ ] Keep Push-to-Talk as an independent alternative to hands-free conversation, with a visible home-page microphone control and configurable keyboard shortcut/key binding.
+- [ ] Support press-and-hold/release and an accessible click-to-start/click-to-stop alternative.
+- [ ] Do not truncate a user's command at 15 seconds. Use streaming or bounded chunks for longer utterances, and let the user finish naturally; any exceptional safety ceiling must be clearly communicated and configurable.
+- [ ] Provide stop, cancel/discard, device selection, and clear capture status. Do not expose raw audio sample arrays to frontend JavaScript.
+
+### Shared voice foundations and quality gates
+- [ ] Implement and validate microphone permissions and device selection on Windows, Linux, and macOS.
+- [ ] Integrate local speech-to-text and local text-to-speech through replaceable adapters; no mandatory cloud fallback.
+- [ ] Add voice selection, speed, volume, playback controls, and interruption/stop-speaking behaviour.
 - [ ] Test English recognition and synthesis.
 - [ ] Test Urdu recognition and synthesis, including Pakistani pronunciation and accents.
-- [ ] Test Urdu script and Roman Urdu.
-- [ ] Test Urdu-English code-switching in the same sentence.
-- [ ] Test noisy rooms, low-quality microphones, and CPU-only hardware.
-- [ ] Clearly label language/voice quality limitations.
-- [ ] Document which features are fully offline and which require downloads.
+- [ ] Test Urdu script, Roman Urdu, and Urdu-English code-switching in the same sentence.
+- [ ] Test noisy rooms, low-quality microphones, CPU-only machines, and sustained sessions.
+- [ ] Build adaptive resource profiles using RAM/CPU/GPU availability. Low-memory profiles should reduce model size, concurrency, and background workload rather than arbitrarily remove core voice features.
+- [ ] Benchmark 4/6/8/16/32 GB RAM classes where representative hardware is available; publish measured limits instead of promising identical performance on every device.
+- [ ] Clearly label language/voice quality limitations and document which features are fully offline and which require model downloads.
 
-**Exit gate:** Voice works reliably for the languages explicitly marked supported, on documented hardware, without silently sending audio to a cloud service.
+**Independence rule:** Awareness, Voice Conversation, and Push-to-Talk must be independently switchable. A user may enable Awareness without speaking to the assistant, use Push-to-Talk with Awareness disabled, or start Voice Conversation with Awareness disabled. A master microphone privacy control must be available to stop all app microphone use immediately.
+
+**Implementation note:** The current native capture prototype's 15-second per-session cap is a temporary bounded-buffer implementation limit, not an approved product limit. Replace it with safe streaming/segmentation before presenting long-form Push-to-Talk or Voice Conversation as supported. Never describe the current prototype as continuous Awareness or completed voice conversation.
+
+**Exit gate:** Users can choose each voice mode independently, complete natural-length spoken commands and conversations without arbitrary short cutoffs, understand when the microphone is active, and use validated local speech capabilities on documented hardware without silent cloud audio transfer.
 
 ## Phase 7 — Personalities, characters, and companion experience
 
