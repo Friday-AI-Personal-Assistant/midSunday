@@ -806,3 +806,151 @@ body { color:var(--text-main); background:var(--app-bg); }
 .database-backup-card .secondary-action { min-width: 150px; }
 .database-backup-status { margin: 10px 0 0; color: var(--green); font-size: 11px; line-height: 1.5; }
 @media (max-width: 560px) { .database-backup-card { align-items: stretch; flex-direction: column; } .database-backup-card .secondary-action { width: 100%; } }
+
+
+/* midSunday interface refinement — shared semantic surfaces and theme-aware controls */
+:root {
+  --accent: var(--green);
+  --accent-strong: var(--green-strong);
+  --accent-soft: color-mix(in srgb, var(--green) 12%, transparent);
+  --accent-border: color-mix(in srgb, var(--green) 30%, var(--line));
+  --surface-raised: color-mix(in srgb, var(--surface) 76%, var(--panel));
+  --surface-subtle: color-mix(in srgb, var(--panel) 72%, transparent);
+  --text-dim: var(--muted);
+  --control-bg: var(--surface);
+  --focus-ring: color-mix(in srgb, var(--green) 72%, white);
+}
+:root[data-mode="light"] {
+  --surface-raised: #ffffff;
+  --surface-subtle: color-mix(in srgb, var(--panel) 82%, transparent);
+  --control-bg: #ffffff;
+  --focus-ring: color-mix(in srgb, var(--green-strong) 78%, #ffffff);
+}
+body { color: var(--text-main); background: var(--app-bg); }
+.workspace { background: radial-gradient(ellipse at 72% 12%, var(--accent-soft), transparent 42%), var(--app-bg); }
+.sidebar { background: var(--sidebar-bg); }
+.brand-copy span, .side-label, .version-label, .status-detail { color: var(--muted); }
+.nav-item { color: var(--soft); }
+.nav-item:hover, .nav-item.active { background: var(--accent-soft); color: var(--text-main); }
+.nav-item.active { box-shadow: inset 3px 0 var(--accent); }
+.nav-icon, .privacy-icon, .settings-symbol, .eyebrow { color: var(--accent); }
+.brand-mark { background: var(--accent); color: var(--on-accent); }
+.new-chat-button { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-main); }
+.new-chat-button:hover { border-color: var(--accent); background: color-mix(in srgb, var(--green) 18%, transparent); }
+.privacy-mini { background: var(--surface-subtle); }
+.privacy-mini strong, .profile-copy strong { color: var(--text-strong); }
+.profile-avatar, .message-avatar, .personality-mark { background: var(--accent-soft); color: var(--accent); }
+.topbar { background: color-mix(in srgb, var(--app-bg) 88%, transparent); }
+.breadcrumb, .breadcrumb strong, .breadcrumb b { color: var(--muted); }
+.offline-pill { border-color: var(--accent-border); color: var(--text-strong); }
+.offline-pill i, .recent-dot { background: var(--accent-strong); }
+h1, .empty-state h2 { color: var(--text-main); }
+.heading-subtitle, .page-lead, .empty-state > p { color: var(--muted); }
+.orb { border-color: var(--accent-border); background: radial-gradient(circle at 35% 25%, color-mix(in srgb, var(--green-strong) 52%, var(--panel)), var(--panel) 72%); box-shadow: 0 0 42px var(--accent-soft), inset 0 0 18px var(--accent-soft); }
+.orb span, .orb-spark { color: var(--accent); }
+.suggestion-grid button, .personality-card, .profile-editor, .settings-section, .hardware-card, .hardware-assessment, .system-monitor-panel {
+  background: var(--surface-subtle);
+}
+.suggestion-grid button:hover, .personality-card:hover, .personality-card.selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.suggestion-grid button > span, .suggestion-grid strong, .personality-card strong { color: var(--text-strong); }
+.suggestion-grid button > span, .select-state { color: var(--accent); }
+.composer { border-color: var(--accent-border); background: var(--surface-raised); }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer textarea { color: var(--text-main); }
+.send-button, .primary-action { background: var(--accent); color: var(--on-accent); }
+.send-button:hover:not(:disabled), .primary-action:hover:not(:disabled) { filter: brightness(1.06); }
+.send-button:disabled { background: var(--surface); color: var(--muted); }
+.message-bubble { background: var(--surface-subtle); color: var(--text-main); }
+.message-avatar { flex: 0 0 auto; }
+.assistant-message .message-avatar { background: var(--accent-soft); color: var(--accent); }
+.message-content { min-width: 0; }
+.user-message { flex-direction: row-reverse; }
+.user-message .message-bubble { border-radius: 12px 4px 12px 12px; background: var(--accent-soft); }
+.user-message .message-content { display: flex; flex-direction: column; align-items: flex-end; }
+.prototype-note, .info-strip { border-color: var(--accent-border); background: var(--accent-soft); }
+.prototype-note > span, .info-strip > span { color: var(--accent); }
+.prototype-note strong { color: var(--text-strong); }
+.statusbar { background: var(--sidebar-bg); }
+.core-dot.good { background: #36a878; }
+.settings-section { border-color: var(--line); }
+.settings-section-title h2, .setting-row strong, .memory-list-heading strong { color: var(--text-strong); }
+.settings-section-title p, .setting-row p, .settings-footnote { color: var(--muted); }
+.setting-row { border-color: var(--line); }
+.toggle.on { background: var(--accent-strong); }
+.appearance-theme-option, .appearance-mode-option {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--text-main);
+}
+.appearance-theme-option:hover, .appearance-mode-option:hover,
+.appearance-theme-option.selected, .appearance-mode-option.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.appearance-theme-check { color: var(--accent); }
+.path-field, .path-field label { color: var(--soft); }
+.path-field input, .path-field textarea, .profile-editor .path-field textarea,
+.awareness-manager .path-field textarea, .memory-manager .path-field textarea,
+.memory-edit textarea, .awareness-create-row select, .awareness-edit select, .memory-edit select {
+  background: var(--control-bg);
+  color: var(--text-main);
+  border-color: var(--line);
+}
+.path-field input:focus, .path-field textarea:focus,
+.profile-editor .path-field textarea:focus, .awareness-manager .path-field textarea:focus,
+.memory-manager .path-field textarea:focus, .memory-edit textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.path-field input::placeholder, .composer textarea::placeholder { color: var(--muted); }
+.browse-button { background: var(--surface); color: var(--text-main); }
+.browse-button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.secondary-action {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--text-strong);
+}
+.secondary-action:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.stop-button { border-color: rgba(210,105,95,.35); background: rgba(180,75,65,.12); color: #e7a39a; }
+.conversation-list-row .recent-chat.selected { background: var(--accent-soft); color: var(--text-main); }
+.conversation-action:hover { background: var(--surface-hover); color: var(--text-main); }
+.memory-item p, .awareness-history-entry strong { color: var(--text-strong); }
+.model-kv-estimate { border-color: var(--accent-border); background: var(--accent-soft); }
+.model-kv-estimate > strong, .model-kv-grid strong { color: var(--text-strong); }
+.hardware-disk-fill { background: var(--accent-strong); }
+.hardware-assessment p { color: var(--soft); }
+.cpu-feature { background: var(--surface); }
+.icon-button { background: var(--surface); color: var(--text-main); }
+.icon-button:hover { border-color: var(--accent); background: var(--accent-soft); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role="switch"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+button:disabled { cursor: not-allowed; }
+@media (max-width: 760px) {
+  .workspace { grid-template-columns: 224px minmax(0, 1fr); }
+  .sidebar { padding-top: 20px; }
+  .chat-layout, .page-content { width: min(100% - 40px, 920px); }
+}
+@media (max-width: 560px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { background: var(--sidebar-bg); }
+  .main-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .nav-item { color: var(--soft); }
+  .nav-item.active { box-shadow: inset 0 -2px var(--accent); }
+  .conversation-list { display: flex; gap: 5px; max-width: 100%; overflow-x: auto; padding: 7px 0 2px; }
+  .conversation-list-row { flex: 0 0 190px; }
+  .conversation-list-row .conversation-action { display: none; }
+  .conversation-list-row .recent-chat { min-height: 34px; background: var(--surface-subtle); }
+  .sidebar-bottom { display: none; }
+  .suggestion-grid { grid-template-columns: 1fr; }
+  .personality-grid { grid-template-columns: 1fr; }
+  .user-message .message-bubble { max-width: calc(100vw - 100px); }
+  .settings-section { background: var(--surface-subtle); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
