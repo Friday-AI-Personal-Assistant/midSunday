@@ -128,6 +128,20 @@ const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnCon
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
 type CompanionProfile = { id: string; name: string; instructions: string };
 type CompanionSettings = { schemaVersion: number; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[] };
+const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
+type ConversationCompanionMap = Record<string, string>;
+function loadConversationCompanions(): ConversationCompanionMap {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(CONVERSATION_COMPANION_STORAGE_KEY) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([key, value]) => /^\\d+$/.test(key) && typeof value === "string" && value.length <= 128));
+  } catch { return {}; }
+}
+function saveConversationCompanions(value: ConversationCompanionMap) {
+  try { localStorage.setItem(CONVERSATION_COMPANION_STORAGE_KEY, JSON.stringify(value)); return true; }
+  catch { return false; }
+}
+
 const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, selectedPersonality: "best-friend", customInstructions: "", profiles: [] };
 
 const MAX_HISTORY_MESSAGES = 64;
@@ -255,6 +269,7 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationCompanions, setConversationCompanions] = useState<ConversationCompanionMap>(() => loadConversationCompanions());
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [conversationName, setConversationName] = useState("A fresh start");
   const [memoryEnabled, setMemoryEnabled] = useState(false);
@@ -568,9 +583,12 @@ export default function App() {
     if (!companionLoaded) return;
     const profile = companionSettings.profiles.find((item) => id === "profile:" + item.id);
     const next = { ...companionSettings, selectedPersonality: id };
-    if (await persistCompanionSettings(next) && profile) {
-      setProfileDraftName(profile.name);
-      setProfileDraftInstructions(profile.instructions);
+    if (await persistCompanionSettings(next)) {
+      if (activeConversationId !== null) rememberConversationCompanion(activeConversationId, id);
+      if (profile) {
+        setProfileDraftName(profile.name);
+        setProfileDraftInstructions(profile.instructions);
+      }
     }
   }
 
@@ -609,6 +627,9 @@ export default function App() {
     const id = personality.startsWith("profile:") ? personality.slice(8) : "";
     if (!id) return;
     const profiles = companionSettings.profiles.filter((profile) => profile.id !== id);
+    const nextCompanions = Object.fromEntries(Object.entries(conversationCompanions).map(([key, value]) => [key, value === "profile:" + id ? "best-friend" : value]));
+    saveConversationCompanions(nextCompanions);
+    setConversationCompanions(nextCompanions);
     if (await persistCompanionSettings({ ...companionSettings, profiles, selectedPersonality: "best-friend" })) {
       setProfileDraftName("");
       setProfileDraftInstructions("");
@@ -1038,6 +1059,14 @@ export default function App() {
     return selected.reverse().join("\n");
   }
 
+  function rememberConversationCompanion(conversationId: number, personalityId: string) {
+    setConversationCompanions((current) => {
+      const next = { ...current, [String(conversationId)]: personalityId };
+      if (!saveConversationCompanions(next)) setCompanionNotice("The conversation's companion could not be saved in local app storage. Check available disk space and app permissions.");
+      return next;
+    });
+  }
+
   function startNewChat() {
     if (isGenerating) void cancelGeneration();
     setMessages([]);
@@ -1051,6 +1080,13 @@ export default function App() {
     if (isGenerating) return;
     try {
       const saved = await invoke<StoredMessage[]>("get_conversation_messages", { conversationId: conversation.id });
+      const storedPersonality = conversationCompanions[String(conversation.id)];
+      const profileExists = storedPersonality?.startsWith("profile:")
+        ? companionSettings.profiles.some((profile) => storedPersonality === "profile:" + profile.id)
+        : true;
+      const restoredPersonality = storedPersonality && profileExists ? storedPersonality : storedPersonality?.startsWith("profile:") ? "best-friend" : storedPersonality ?? personality;
+      if (restoredPersonality !== personality) await persistCompanionSettings({ ...companionSettings, selectedPersonality: restoredPersonality });
+      if (!storedPersonality || !profileExists) rememberConversationCompanion(conversation.id, restoredPersonality);
       setActiveConversationId(conversation.id);
       setConversationName(conversation.title);
       setMessages(saved.map((message) => ({ id: message.id, role: message.role, text: message.content })));
@@ -1075,6 +1111,10 @@ export default function App() {
     if (!window.confirm(`Delete “${conversation.title}” and its saved messages from this device?`)) return;
     try {
       await invoke<void>("delete_conversation", { conversationId: conversation.id });
+      const nextCompanions = { ...conversationCompanions };
+      delete nextCompanions[String(conversation.id)];
+      saveConversationCompanions(nextCompanions);
+      setConversationCompanions(nextCompanions);
       const items = await invoke<ConversationSummary[]>("list_conversations");
       setConversations(items);
       if (activeConversationId === conversation.id) {
@@ -1141,6 +1181,8 @@ export default function App() {
     try {
       await invoke<number>("clear_conversations");
       setConversations([]);
+      saveConversationCompanions({});
+      setConversationCompanions({});
       setActiveConversationId(null);
       setMessages([]);
       setConversationName("A fresh start");
@@ -1188,6 +1230,7 @@ export default function App() {
       if (conversationId === null) {
         const created = await invoke<ConversationSummary>("create_conversation", { title: text.slice(0, 80) || "New conversation" });
         conversationId = created.id;
+        rememberConversationCompanion(created.id, personality);
         setActiveConversationId(created.id);
       }
       await invoke<void>("append_conversation_message", { conversationId, role: "user", content: text });
