@@ -1,3 +1,7 @@
+## 2026-11-29 — Batch #335
+- Bounded local engine-settings loading to 32 KiB, checking that the settings path is a regular file and enforcing the limit again on the opened handle and during the read.
+- Rejected all control characters in configured executable/model paths, with regression coverage for oversized files, directory paths, and invalid path characters.
+
 ## 2026-11-28 — Batch #330
 - Corrected the #327 model-catalogue regression tests to inspect expected errors without requiring the production `ModelCatalog` type to implement `Debug`.
 - This shared compile-time test issue blocked the downstream #328 and #329 commits too; the focused correction preserves the production API and fixes the common blocker for all three batches.

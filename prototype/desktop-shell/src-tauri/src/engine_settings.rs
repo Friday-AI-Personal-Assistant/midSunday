@@ -1,6 +1,8 @@
 //! User-controlled local inference settings persisted on this device.
 use serde::{Deserialize, Serialize};
-use std::{io::Write, path::{Path, PathBuf}, sync::Mutex};
+use std::{io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
+
+const MAX_SETTINGS_BYTES: u64 = 32 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -20,7 +22,7 @@ impl Default for EngineSettings {
 impl EngineSettings {
     pub fn validate(&self) -> Result<(), String> {
         for (label, value) in [("llama-server path", &self.executable_path), ("GGUF model path", &self.model_path)] {
-            if value.len() > 4096 || value.contains('\0') {
+            if value.len() > 4096 || value.chars().any(char::is_control) {
                 return Err(format!("The {label} is invalid or too long."));
             }
         }
@@ -34,6 +36,38 @@ impl EngineSettings {
     }
 }
 
+fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not inspect local engine settings: {error}")),
+    };
+    if !metadata.is_file() {
+        return Err("Local engine settings path is not a regular file.".to_owned());
+    }
+    if metadata.len() > MAX_SETTINGS_BYTES {
+        return Err("Local engine settings exceed the supported size.".to_owned());
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("Could not read local engine settings: {error}"))?;
+    let opened_metadata = file.metadata()
+        .map_err(|error| format!("Could not inspect opened local engine settings: {error}"))?;
+    if !opened_metadata.is_file() {
+        return Err("Local engine settings path is not a regular file.".to_owned());
+    }
+    if opened_metadata.len() > MAX_SETTINGS_BYTES {
+        return Err("Local engine settings exceed the supported size.".to_owned());
+    }
+    let mut contents = String::new();
+    file.take(MAX_SETTINGS_BYTES + 1)
+        .read_to_string(&mut contents)
+        .map_err(|error| format!("Local engine settings could not be read: {error}"))?;
+    if contents.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err("Local engine settings exceed the supported size.".to_owned());
+    }
+    Ok(Some(contents))
+}
+
 /// Stores only local file paths and inference tuning values; no prompts or secrets.
 pub struct EngineSettingsStore {
     path: PathBuf,
@@ -45,15 +79,14 @@ impl EngineSettingsStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| format!("Could not create settings directory: {error}"))?;
         }
-        let settings = match std::fs::read_to_string(path) {
-            Ok(contents) => {
+        let settings = match read_settings_file(path)? {
+            Some(contents) => {
                 let parsed: EngineSettings = serde_json::from_str(&contents)
                     .map_err(|error| format!("Local engine settings could not be read: {error}"))?;
                 parsed.validate()?;
                 parsed
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => EngineSettings::default(),
-            Err(error) => return Err(format!("Could not read local engine settings: {error}")),
+            None => EngineSettings::default(),
         };
         Ok(Self { path: path.to_path_buf(), settings: Mutex::new(settings) })
     }
@@ -109,6 +142,9 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.cpu_threads = Some(257);
         assert!(settings.validate().is_err());
+        settings.cpu_threads = None;
+        settings.executable_path = "/tools/llama-server\ninvalid".to_owned();
+        assert!(settings.validate().is_err());
     }
 
     #[test]
@@ -151,6 +187,18 @@ mod tests {
         let reopened = EngineSettingsStore::open(&path).unwrap();
         assert_eq!(reopened.get().unwrap(), second);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_oversized_and_non_file_settings_paths() {
+        let oversized = test_path();
+        std::fs::write(&oversized, vec![b'x'; MAX_SETTINGS_BYTES as usize + 1]).unwrap();
+        assert!(EngineSettingsStore::open(&oversized).unwrap_err().contains("exceed the supported size"));
+        let _ = std::fs::remove_file(&oversized);
+        let directory = test_path();
+        std::fs::create_dir_all(&directory).unwrap();
+        assert!(EngineSettingsStore::open(&directory).unwrap_err().contains("not a regular file"));
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
