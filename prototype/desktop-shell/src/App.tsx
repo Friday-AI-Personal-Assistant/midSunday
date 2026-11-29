@@ -1061,11 +1061,9 @@ export default function App() {
   }
 
   function rememberConversationCompanion(conversationId: number, personalityId: string) {
-    setConversationCompanions((current) => {
-      const next = { ...current, [String(conversationId)]: personalityId };
-      if (!saveConversationCompanions(next)) setCompanionNotice("The conversation's companion could not be saved in local app storage. Check available disk space and app permissions.");
-      return next;
-    });
+    const next = { ...conversationCompanions, [String(conversationId)]: personalityId };
+    if (!saveConversationCompanions(next)) setCompanionNotice("The conversation's companion could not be saved in local app storage. Check available disk space and app permissions.");
+    setConversationCompanions(next);
   }
 
   function startNewChat() {
