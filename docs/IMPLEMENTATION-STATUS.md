@@ -1,9 +1,9 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-29 (bounded capture and chunked Whisper inference batch)  
+**Audit date:** 2026-11-29 (speech-model in-use protection batch)  
 **Audited branch:** `main`  
-**Audited commit:** `085f365a0dee3cc289b8a7f06ca8292308e19935` — bounded capture baseline validated by Run #401; subsequent chunked-inference batch pending CI  
-**Latest verified cross-platform workflow:** Run #398 — Windows, Linux, and macOS passed; current Push-to-Talk UI batch awaits CI validation  
+**Audited branch:** `main`; speech-model in-use protection change is being validated by Run #407  
+**Latest verified cross-platform workflow before this change:** Run #406 — Windows, Linux, and macOS passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -174,3 +174,8 @@ Normal stop closes the stream and joins the consumer, draining queued blocks bef
 ## Microphone queue failure and retry feedback
 
 The native capture manager now retains a short-lived, user-visible failure reason when queue saturation, CPAL stream failure, or background-worker failure prevents a recording from being safely finalised. The status command reports `failed` with no audio-ready flag; cancellation clears the prior error, and starting a fresh session resets it. The PTT UI presents an alert-style message, distinguishes a failed microphone state, and explains retry steps. No incomplete recording is exposed to Whisper. Actual unplug/reconnect behaviour and platform-specific CPAL error callbacks still require physical-device validation.
+
+
+## 2026-11-29 — Speech-model in-use protection
+
+The Speech Model Manager now provides an RAII lease for the selected Whisper model. The transcription command acquires the lease before verification and holds it across the complete native inference task. Model removal is rejected while one or more leases are active, and becomes available again after all leases are dropped. Automated tests cover both the active-use rejection and release after failed verification. This is an application-level guard; it cannot prevent external tools or manual file operations from changing a model file.

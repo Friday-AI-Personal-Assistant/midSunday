@@ -107,12 +107,14 @@ async fn transcribe_completed_audio(
     speech_models: State<'_, SpeechModelManager>,
     language_hint: Option<String>,
 ) -> Result<whisper_stt::TranscriptionResult, String> {
-    let model_path = speech_models.selected_model_path()?;
+    let model_lease = speech_models.acquire_selected_model()?;
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Keep the model file reserved until Whisper has fully released it.
+        let _model_lease = model_lease;
         let (audio, cancel) = manager.take_completed_audio_for_transcription()?
             .ok_or_else(|| "No completed Push-to-Talk audio is available, or microphone privacy / Push-to-Talk is disabled.".to_owned())?;
-        whisper_stt::transcribe(&model_path, audio, language_hint.as_deref(), cancel)
+        whisper_stt::transcribe(&_model_lease.file_path, audio, language_hint.as_deref(), cancel)
     }).await.map_err(|error| format!("Local transcription worker failed: {error}"))?
 }
 

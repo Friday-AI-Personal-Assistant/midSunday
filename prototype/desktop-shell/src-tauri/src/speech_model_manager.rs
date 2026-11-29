@@ -9,6 +9,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -103,6 +104,8 @@ struct ManagerState {
     storage_directory: PathBuf,
     selected_model_id: Option<String>,
     models: Vec<SpeechModel>,
+    // Reference counts keep model files in place while native inference uses them.
+    active_model_uses: HashMap<String, usize>,
     download_status: SpeechModelDownloadStatus,
     cancel_token: Option<Arc<AtomicBool>>,
 }
@@ -165,6 +168,7 @@ impl SpeechModelManager {
                 storage_directory,
                 selected_model_id,
                 models,
+                active_model_uses: HashMap::new(),
                 download_status: SpeechModelDownloadStatus::default(),
                 cancel_token: None,
             })),
@@ -239,20 +243,33 @@ impl SpeechModelManager {
         self.snapshot()
     }
 
-    pub fn selected_model_path(&self) -> Result<String, String> {
+    /// Reserve the selected model until the returned lease is dropped.
+    /// The reservation is registered before verification so removal cannot race
+    /// the integrity check or the subsequent native inference.
+    pub fn acquire_selected_model(&self) -> Result<SpeechModelLease, String> {
         let (id, file_path) = {
-            let state = self.inner.lock().map_err(|_| "Speech-model manager is unavailable.".to_owned())?;
+            let mut state = self.inner.lock().map_err(|_| "Speech-model manager is unavailable.".to_owned())?;
             let id = state.selected_model_id.clone()
                 .ok_or_else(|| "Choose or install a speech-recognition model in Settings → Speech Model Manager first.".to_owned())?;
-            let model = state.models.iter().find(|model| model.id == id)
-                .ok_or_else(|| "The selected speech model is no longer installed.".to_owned())?;
-            (id, model.file_path.clone())
+            let file_path = state.models.iter().find(|model| model.id == id)
+                .ok_or_else(|| "The selected speech model is no longer installed.".to_owned())?
+                .file_path.clone();
+            let uses = state.active_model_uses.entry(id.clone()).or_insert(0);
+            *uses = uses.checked_add(1)
+                .ok_or_else(|| "The selected speech model is already in use too many times.".to_owned())?;
+            (id, file_path)
+        };
+
+        let lease = SpeechModelLease {
+            manager: Arc::clone(&self.inner),
+            model_id: id.clone(),
+            file_path,
         };
         let verification = self.verify_model(&id)?;
         if !verification.valid {
             return Err(format!("The selected speech model failed its local integrity check: {}", verification.detail));
         }
-        Ok(file_path)
+        Ok(lease)
     }
 
     pub fn import_model(&self, source_path: &str, display_name: &str) -> Result<SpeechModelCatalogSnapshot, String> {
@@ -531,6 +548,9 @@ impl SpeechModelManager {
         let mut state = self.inner.lock().map_err(|_| "Speech-model manager is unavailable.".to_owned())?;
         let index = state.models.iter().position(|model| model.id == id)
             .ok_or_else(|| "The selected speech model is no longer installed.".to_owned())?;
+        if state.active_model_uses.get(id).copied().unwrap_or(0) > 0 {
+            return Err("This speech model is currently being used for local transcription. Wait for transcription to finish before removing it.".to_owned());
+        }
         let model = state.models[index].clone();
         let path = Path::new(&model.file_path);
         let canonical = path.canonicalize()
@@ -562,6 +582,33 @@ impl SpeechModelManager {
         fs::remove_file(&quarantine)
             .map_err(|error| format!("The model was removed from the catalogue, but its staged file could not be permanently deleted: {error}"))?;
         self.snapshot()
+    }
+}
+
+/// An RAII reservation for a speech-model file used by native inference.
+/// Dropping the lease releases the reservation, including on errors or panic unwinding.
+pub struct SpeechModelLease {
+    manager: Arc<Mutex<ManagerState>>,
+    model_id: String,
+    pub file_path: String,
+}
+
+impl Drop for SpeechModelLease {
+    fn drop(&mut self) {
+        let Ok(mut state) = self.manager.lock() else { return; };
+        let remove_entry = if let Some(uses) = state.active_model_uses.get_mut(&self.model_id) {
+            if *uses <= 1 {
+                true
+            } else {
+                *uses -= 1;
+                false
+            }
+        } else {
+            false
+        };
+        if remove_entry {
+            state.active_model_uses.remove(&self.model_id);
+        }
     }
 }
 
@@ -764,6 +811,44 @@ mod tests {
         assert!(snapshot.models.is_empty());
         assert!(!Path::new(&model.file_path).exists());
         assert!(source.exists());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn active_transcription_lease_prevents_model_removal_until_released() {
+        let directory = test_dir();
+        let source = directory.join("leased-model.bin");
+        fs::write(&source, vec![5_u8; 1_048_576]).unwrap();
+        let manager = SpeechModelManager::open(&directory).unwrap();
+        let model = manager.import_model(source.to_str().unwrap(), "Leased model").unwrap().models.remove(0);
+        manager.set_selected_model(Some(&model.id)).unwrap();
+
+        let lease = manager.acquire_selected_model().unwrap();
+        assert_eq!(lease.file_path, model.file_path);
+        let error = manager.remove_model(&model.id, true).unwrap_err();
+        assert!(error.contains("currently being used"));
+        assert!(Path::new(&model.file_path).is_file());
+
+        drop(lease);
+        let snapshot = manager.remove_model(&model.id, true).unwrap();
+        assert!(snapshot.models.is_empty());
+        assert!(!Path::new(&model.file_path).exists());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn failed_model_verification_releases_its_usage_lease() {
+        let directory = test_dir();
+        let source = directory.join("changed-model.bin");
+        fs::write(&source, vec![6_u8; 1_048_576]).unwrap();
+        let manager = SpeechModelManager::open(&directory).unwrap();
+        let model = manager.import_model(source.to_str().unwrap(), "Changed model").unwrap().models.remove(0);
+        manager.set_selected_model(Some(&model.id)).unwrap();
+        fs::write(&model.file_path, vec![9_u8; 1_048_576]).unwrap();
+
+        assert!(manager.acquire_selected_model().is_err());
+        let error = manager.remove_model(&model.id, true).unwrap_err();
+        assert!(!error.contains("currently being used"));
         let _ = fs::remove_dir_all(directory);
     }
 

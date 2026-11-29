@@ -3081,3 +3081,16 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [x] Show actionable PTT guidance to stop, reconnect/reselect the microphone, shorten the recording, and retry.
 - [x] Clear a previous failure on cancellation or when a new capture starts.
 - [ ] Physically test microphone unplug/reconnect, permission revocation, device switching, and recovery on Windows 10/11, Linux, and macOS.
+
+
+## 2026-11-29 — Speech-model inference lifecycle safeguard
+
+- [x] Add an in-memory reference-counted lease for the selected Whisper model.
+- [x] Acquire the lease before model verification to close the verification/removal race.
+- [x] Hold the lease for the full native transcription task, including error exits.
+- [x] Reject model removal while a transcription lease is active; allow removal after release.
+- [x] Add automated tests for active-use protection and lease release after failed verification.
+- [ ] Validate the change with the Windows, Linux, and macOS GitHub Actions run (#407).
+- [ ] Physically test transcription and model-management interactions on supported desktop systems.
+
+The lease is an application-level safety mechanism. It does not prevent the user or an external process from modifying model files outside midSunday.

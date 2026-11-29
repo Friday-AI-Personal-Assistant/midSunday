@@ -191,3 +191,8 @@ The consumer thread alone appends blocks to the preallocated, duration-limited i
 ## 2026-11-29 — Microphone queue failure and retry feedback
 
 Queue saturation, microphone stream errors, and consumer-worker failures now produce an explicit failed capture status instead of silently returning to an idle state. The PTT workspace explains when a recording has been discarded, why it could not be completed, and what the user can try next (shorter capture, reconnect/reselect the microphone). During capture, a queue-overload or stream-error warning is surfaced while Stop/Cancel remain available. Failed or partial audio is never offered for transcription.
+
+
+## 2026-11-29 — Speech-model use protection
+
+The Speech Model Manager now issues an in-memory RAII usage lease for the selected Whisper model before verifying and starting transcription. The native transcription command holds that lease until inference finishes or returns an error. Removing a model that has an active lease is rejected with a clear explanation; the model becomes removable again after the lease is released. The usage count is not persisted because active inference does not survive an application restart. This protects the model file from deletion through midSunday while it is in use; it does not prevent a user or another process from modifying the file outside the app.
