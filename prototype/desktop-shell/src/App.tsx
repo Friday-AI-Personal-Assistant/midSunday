@@ -255,6 +255,9 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationSearchQuery, setConversationSearchQuery] = useState("");
+  const [conversationSearchResults, setConversationSearchResults] = useState<ConversationSummary[] | null>(null);
+  const [conversationSearchBusy, setConversationSearchBusy] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<number | null>(null);
   const [conversationName, setConversationName] = useState("A fresh start");
   const [memoryEnabled, setMemoryEnabled] = useState(false);
@@ -1058,6 +1061,20 @@ export default function App() {
       setRuntimeError("");
       setSection("chat");
     } catch (error) { setRuntimeError(`Could not open conversation: ${String(error)}`); }
+  }
+
+  async function searchConversations() {
+    const query = conversationSearchQuery.trim();
+    if (!query) { setConversationSearchResults(null); return; }
+    if (Array.from(query).length < 2) { setRuntimeError("Enter at least two characters to search conversations."); return; }
+    setConversationSearchBusy(true);
+    try {
+      const results = await invoke<ConversationSummary[]>("search_conversations", { query, limit: 50 });
+      setConversationSearchResults(results);
+      setRuntimeError("");
+    } catch (error) {
+      setRuntimeError("Could not search saved conversations: " + String(error));
+    } finally { setConversationSearchBusy(false); }
   }
 
   async function renameConversation(conversation: ConversationSummary) {
@@ -2033,7 +2050,12 @@ export default function App() {
         </nav>
 
         <div className="side-label recent-label">RECENT</div>
-        <div className="conversation-list">{conversations.slice(0, 8).map((conversation) => <div className="conversation-list-row" key={conversation.id}><button className={activeConversationId === conversation.id ? "recent-chat selected" : "recent-chat"} onClick={() => void openConversation(conversation)}><span className="recent-dot" />{conversation.title}</button><button className="conversation-action" title="Rename conversation" aria-label={`Rename ${conversation.title}`} onClick={() => void renameConversation(conversation)}>✎</button><button className="conversation-action delete" title="Delete conversation" aria-label={`Delete ${conversation.title}`} onClick={() => void deleteConversation(conversation)}>×</button></div>)}</div>
+        <form className="conversation-search" onSubmit={(event) => { event.preventDefault(); void searchConversations(); }}>
+          <input aria-label="Search saved conversations" placeholder="Search conversations…" value={conversationSearchQuery} onChange={(event) => { setConversationSearchQuery(event.target.value); if (!event.target.value.trim()) setConversationSearchResults(null); }} maxLength={200} />
+          <button type="submit" disabled={conversationSearchBusy || conversationSearchQuery.trim().length < 2} aria-label="Search conversations">{conversationSearchBusy ? "…" : "⌕"}</button>
+        </form>
+        {conversationSearchResults && <div className="conversation-search-meta" role="status">{conversationSearchResults.length} matching conversation(s) <button type="button" onClick={() => { setConversationSearchResults(null); setConversationSearchQuery(""); }}>Clear</button></div>}
+        <div className="conversation-list">{(conversationSearchResults ?? conversations.slice(0, 8)).map((conversation) => <div className="conversation-list-row" key={conversation.id}><button className={activeConversationId === conversation.id ? "recent-chat selected" : "recent-chat"} onClick={() => void openConversation(conversation)}><span className="recent-dot" />{conversation.title}</button><button className="conversation-action" title="Rename conversation" aria-label={`Rename ${conversation.title}`} onClick={() => void renameConversation(conversation)}>✎</button><button className="conversation-action delete" title="Delete conversation" aria-label={`Delete ${conversation.title}`} onClick={() => void deleteConversation(conversation)}>×</button></div>)}</div>
 
         <div className="sidebar-bottom">
           <div className="privacy-mini"><span className="privacy-icon">⌑</span><div><strong>Private by design</strong><span>Your space stays yours.</span></div></div>
