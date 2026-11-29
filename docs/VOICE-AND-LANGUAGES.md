@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** A user-facing Push-to-Talk → local Whisper → editable transcript workflow is connected. Physical-device permission/language-quality validation, longer safe capture, Awareness, and hands-free Voice Conversation remain pending.
+**Status:** A user-facing Push-to-Talk → local Whisper → editable transcript workflow is connected, with bounded 15–120-second capture (60-second default) and chunked Whisper inference with overlap-based transcript stitching. Physical-device permission/language-quality validation, Awareness, and hands-free Voice Conversation remain pending.
 
 ## Language priorities
 1. English.
@@ -146,7 +146,7 @@ The native capture manager now maintains independent Awareness, Voice Conversati
 
 The native backend now integrates `whisper-rs` (Rust bindings to whisper.cpp) for offline speech recognition. The GPU acceleration features are not enabled by default; the initial path is CPU-first. The transcription command accepts an explicit local model path and never fetches model weights. It consumes completed Push-to-Talk audio inside Rust, downmixes stereo to mono, resamples to 16 kHz, supports language hints such as `ur-PK` (normalized to `ur`), and uses automatic language detection when no hint is provided.
 
-The model file must already exist locally and pass basic regular-file/size checks. No model is bundled or downloaded. Captured samples are consumed in memory, are not sent to the frontend, and are not persisted. Disabling microphone privacy or Push-to-Talk sets the native abort token for an in-flight inference. The current capture ceiling remains 15 seconds and is a temporary implementation limit, not a final product design.
+The model file must already exist locally and pass basic regular-file/size checks. No model is bundled or downloaded. Captured samples are consumed in memory, are not sent to the frontend, and are not persisted. Disabling microphone privacy or Push-to-Talk sets the native abort token for an in-flight inference. Capture is user-selectable at 15, 30, 60, 90, or 120 seconds (60 seconds by default). The native manager enforces a 120-second maximum and a 64 MiB raw Float32 buffer ceiling. Whisper processes the completed recording in 20-second windows with a 1-second overlap; adjacent transcript windows are stitched to reduce repeated boundary words. This remains post-capture transcription, not live streaming transcription.
 
 The adapter is not yet exposed through a finished user-facing microphone workflow. Model selection, explicit model acquisition, user-visible transcription controls, longer safe chunked sessions, Urdu accuracy testing, and hardware benchmarking remain pending. Hosted CI only verifies compilation and unit tests; physical microphone, language-quality, CPU, RAM and latency tests are still required.
 
@@ -162,7 +162,7 @@ The selected model path is now resolved by the native transcription command from
 
 The chat workspace now connects the native capture and Whisper components. A user must explicitly press **Start speaking**; the UI then shows a live microphone indicator and offers a selected input device or system default. Device enumeration is separate and does not open the microphone. The native manager still enforces both the master privacy gate and the Push-to-Talk permission.
 
-Users can stop or cancel capture, see when the current 15-second limit is reached, and choose automatic language detection, English, or Urdu. Completed audio is consumed by the local Whisper adapter using the installed model selected in Speech Model Manager. Audio remains in process memory and is not exposed to frontend JavaScript, saved, or uploaded. The returned transcript is editable. It is copied into the chat message draft only after the user explicitly chooses **Use in message draft**; it is never auto-sent.
+Users can stop or cancel capture, choose a 15, 30, 60, 90, or 120-second automatic-stop limit, see elapsed recording time, and choose automatic language detection, English, or Urdu. Completed audio is consumed by the local Whisper adapter using the installed model selected in Speech Model Manager. Audio remains in process memory and is not exposed to frontend JavaScript, saved, or uploaded. The returned transcript is editable. It is copied into the chat message draft only after the user explicitly chooses **Use in message draft**; it is never auto-sent.
 
 This is a connected prototype workflow, not a claim of production-ready speech quality. The 15-second cap is temporary and must be replaced by bounded streaming/chunked capture. Urdu-script recognition, Roman Urdu handling, code-switching, device switching, physical OS permission prompts, cancellation races, and real hardware performance require testing. Awareness and hands-free Voice Conversation still have no active capture/session implementation.
 
@@ -172,3 +172,10 @@ This is a connected prototype workflow, not a claim of production-ready speech q
 The first PTT recording ceiling is expanded from 15 seconds to user-selectable 15, 30, 60, 90, or 120 seconds (60 seconds by default). The native capture manager independently enforces the 120-second maximum. Capture samples are appended chunk-by-chunk from CPAL callbacks into a bounded in-memory buffer, with checked capacity arithmetic, a 64 MiB raw Float32 ceiling, and fallible allocation reservation. Existing explicit stop/cancel, privacy-off and PTT-disable destruction, and 60-second expiry of unconsumed audio remain in place. The UI displays elapsed recording time and the selected limit.
 
 The complete bounded recording is still passed to Whisper after capture ends; this is not real-time streaming transcription. A non-blocking bounded audio queue, chunked Whisper inference with overlap and transcript stitching, and physical-device memory/latency tests remain outstanding. CI compilation does not validate microphone timing or acoustic quality.
+
+
+## 2026-11-29 — Chunked local Whisper inference
+
+Completed recordings are now converted to mono 16 kHz and passed to Whisper in bounded 20-second windows with a 1-second overlap. Each window is processed sequentially; transcript stitching removes a matching suffix/prefix overlap of up to 16 words while retaining the original text and punctuation. Cancellation and the 64 KiB transcript-output ceiling are checked between windows and during each Whisper inference. This reduces the peak audio working set used by an individual Whisper inference call and avoids asking Whisper to decode a single two-minute input at once.
+
+This remains post-capture processing: the microphone still records into the bounded in-memory capture buffer until the user stops or the selected PTT duration expires. It is not live transcription, and overlap stitching is a practical heuristic that needs evaluation with real English and Pakistani Urdu recordings. The non-blocking audio callback queue, physical-device memory/latency tests, and Urdu transcript-quality evaluation remain outstanding.

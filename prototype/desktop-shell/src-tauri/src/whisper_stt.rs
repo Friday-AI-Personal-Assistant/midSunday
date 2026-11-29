@@ -20,38 +20,117 @@ pub struct TranscriptionResult {
     pub input_duration_ms: u64,
 }
 
+const WHISPER_CHUNK_SECONDS: usize = 20;
+const WHISPER_CHUNK_OVERLAP_SECONDS: usize = 1;
+
 pub fn transcribe(model_path: &str, audio: AudioInput, language_hint: Option<&str>, cancel: Arc<AtomicBool>) -> Result<TranscriptionResult, String> {
     audio.validate().map_err(|error| format!("Captured audio is invalid: {error:?}"))?;
-    if cancel.load(Ordering::Acquire) { return Err("Transcription cancelled because microphone privacy or Push-to-Talk was disabled.".to_owned()); }
+    ensure_not_cancelled(&cancel)?;
     validate_model_file(model_path)?;
     let language = normalize_language_hint(language_hint)?;
     let samples = to_whisper_mono_16khz(&audio)?;
     let context = WhisperContext::new_with_params(model_path, WhisperContextParameters::default())
         .map_err(|error| format!("Could not load the selected local Whisper model: {error}"))?;
-    if cancel.load(Ordering::Acquire) { return Err("Transcription cancelled because microphone privacy or Push-to-Talk was disabled.".to_owned()); }
-    let mut state = context.create_state().map_err(|error| format!("Could not create a local speech-recognition session: {error}"))?;
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_n_threads(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 4) as i32);
-    params.set_print_progress(false); params.set_print_realtime(false); params.set_print_timestamps(false);
-    params.set_print_special(false); params.set_no_context(true);
-    if let Some(ref lang) = language { params.set_language(Some(lang)); } else { params.set_detect_language(true); }
-    let abort_token = Arc::clone(&cancel);
-    params.set_abort_callback_safe(move || abort_token.load(Ordering::Acquire));
-    state.full(params, &samples).map_err(|error| {
-        if cancel.load(Ordering::Acquire) { "Transcription cancelled because microphone privacy or Push-to-Talk was disabled.".to_owned() }
-        else { format!("Local speech recognition failed: {error}") }
-    })?;
-    if cancel.load(Ordering::Acquire) { return Err("Transcription cancelled because microphone privacy or Push-to-Talk was disabled.".to_owned()); }
     let mut text = String::new();
-    for segment in state.as_iter() {
-        text.push_str(&segment.to_string());
-        if text.len() > MAX_TRANSCRIPT_BYTES { return Err("The transcription exceeded the safe output limit.".to_owned()); }
+    let chunk_samples = WHISPER_CHUNK_SECONDS * TARGET_RATE as usize;
+    let overlap_samples = WHISPER_CHUNK_OVERLAP_SECONDS * TARGET_RATE as usize;
+    let step_samples = chunk_samples.saturating_sub(overlap_samples);
+    if step_samples == 0 { return Err("The local speech chunk configuration is invalid.".to_owned()); }
+
+    let mut offset = 0usize;
+    while offset < samples.len() {
+        ensure_not_cancelled(&cancel)?;
+        let end = offset.saturating_add(chunk_samples).min(samples.len());
+        let chunk = &samples[offset..end];
+        let chunk_text = transcribe_chunk(&context, chunk, language.as_deref(), Arc::clone(&cancel))?;
+        text = stitch_transcript(&text, &chunk_text);
+        if text.len() > MAX_TRANSCRIPT_BYTES {
+            return Err("The transcription exceeded the safe output limit.".to_owned());
+        }
+        if end == samples.len() { break; }
+        offset = offset.saturating_add(step_samples);
     }
+    ensure_not_cancelled(&cancel)?;
     Ok(TranscriptionResult {
         text: text.trim().to_owned(), language_hint: language, engine: "whisper.cpp",
         sample_rate_hz: TARGET_RATE,
         input_duration_ms: (audio.samples.len() as u64 * 1_000) / (audio.format.sample_rate_hz as u64 * audio.format.channels as u64),
     })
+}
+
+fn ensure_not_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        Err("Transcription cancelled because microphone privacy or Push-to-Talk was disabled.".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+fn transcribe_chunk(
+    context: &WhisperContext,
+    samples: &[f32],
+    language: Option<&str>,
+    cancel: Arc<AtomicBool>,
+) -> Result<String, String> {
+    ensure_not_cancelled(&cancel)?;
+    let mut state = context.create_state()
+        .map_err(|error| format!("Could not create a local speech-recognition session: {error}"))?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_n_threads(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 4) as i32);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_print_special(false);
+    params.set_no_context(true);
+    if let Some(lang) = language { params.set_language(Some(lang)); }
+    else { params.set_detect_language(true); }
+    let abort_token = Arc::clone(&cancel);
+    params.set_abort_callback_safe(move || abort_token.load(Ordering::Acquire));
+    state.full(params, samples).map_err(|error| {
+        if cancel.load(Ordering::Acquire) {
+            "Transcription cancelled because microphone privacy or Push-to-Talk was disabled.".to_owned()
+        } else {
+            format!("Local speech recognition failed: {error}")
+        }
+    })?;
+    ensure_not_cancelled(&cancel)?;
+    let mut text = String::new();
+    for segment in state.as_iter() {
+        text.push_str(&segment.to_string());
+        if text.len() > MAX_TRANSCRIPT_BYTES {
+            return Err("The transcription exceeded the safe output limit.".to_owned());
+        }
+    }
+    Ok(text.trim().to_owned())
+}
+
+/// Merge adjacent overlapping Whisper windows by removing the longest matching
+/// suffix/prefix of up to 16 words. Original spelling and punctuation are kept.
+fn stitch_transcript(existing: &str, next: &str) -> String {
+    if existing.trim().is_empty() { return next.trim().to_owned(); }
+    if next.trim().is_empty() { return existing.trim().to_owned(); }
+    let left: Vec<&str> = existing.split_whitespace().collect();
+    let right: Vec<&str> = next.split_whitespace().collect();
+    let max_overlap = left.len().min(right.len()).min(16);
+    let mut overlap = 0usize;
+    for count in (1..=max_overlap).rev() {
+        let matches = left[left.len() - count..].iter().zip(&right[..count])
+            .all(|(a, b)| normalize_word(a) == normalize_word(b));
+        if matches { overlap = count; break; }
+    }
+    let mut merged = existing.trim().to_owned();
+    if overlap < right.len() {
+        if !merged.ends_with(char::is_whitespace) { merged.push(' '); }
+        merged.push_str(&right[overlap..].join(" "));
+    }
+    merged
+}
+
+fn normalize_word(word: &str) -> String {
+    word.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn validate_model_file(path: &str) -> Result<(), String> {
@@ -115,6 +194,20 @@ mod tests {
     fn rejects_invalid_language_hints() {
         assert!(normalize_language_hint(Some("ur--PK")).is_err());
         assert!(normalize_language_hint(Some("")).is_err());
+    }
+    #[test]
+    fn transcript_stitching_removes_repeated_overlap_words_case_insensitively() {
+        assert_eq!(stitch_transcript("Hello there, how are", "HOW ARE you today?"), "Hello there, how are you today?");
+    }
+    #[test]
+    fn transcript_stitching_preserves_non_overlapping_repeated_phrases() {
+        assert_eq!(stitch_transcript("yes yes", "yes yes"), "yes yes");
+        assert_eq!(stitch_transcript("Good morning", "everyone"), "Good morning everyone");
+    }
+    #[test]
+    fn transcript_stitching_handles_empty_chunks() {
+        assert_eq!(stitch_transcript("", "hello"), "hello");
+        assert_eq!(stitch_transcript("hello", ""), "hello");
     }
     #[test]
     fn preserves_mono_16khz_audio() {

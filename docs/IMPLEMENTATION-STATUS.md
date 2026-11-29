@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-29 (Push-to-Talk transcription UI batch)  
+**Audit date:** 2026-11-29 (bounded capture and chunked Whisper inference batch)  
 **Audited branch:** `main`  
-**Audited commit:** User-facing Push-to-Talk transcription batch on `main` — pending cross-platform CI validation  
+**Audited commit:** `085f365a0dee3cc289b8a7f06ca8292308e19935` — bounded capture baseline validated by Run #401; subsequent chunked-inference batch pending CI  
 **Latest verified cross-platform workflow:** Run #398 — Windows, Linux, and macOS passed; current Push-to-Talk UI batch awaits CI validation  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
@@ -19,7 +19,7 @@ This is a source-and-documentation audit, not a claim that the application has b
 
 midSunday is an advanced desktop prototype, not yet a release-ready personal companion. The repository already contains a real local llama.cpp server integration, persistent chat, user-managed memories and Awareness, selectable companion personas, five themes, hardware inventory/monitoring, model-file integrity checks, diagnostics, and encrypted local database backups.
 
-The largest user-visible gaps are the **end-to-end voice experience** (Whisper STT now compiles and has a native transcription command, but the model manager and user-facing capture/transcription flow are not connected), **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
+The largest user-visible gaps are the **remaining voice experience** (Push-to-Talk capture, Speech Model Manager, editable transcript workflow, and chunked local Whisper inference are connected, but Awareness, hands-free Voice Conversation, TTS, and physical validation remain pending), **safe PC control**, and a complete adaptive model recommendation experience. The largest release blockers are **physical-device validation**, **Urdu speech/model evaluation**, **restore crash/restart proof**, **third-party licence clearance**, and **release signing/update/distribution work**.
 
 No completion percentage is assigned. The old roadmap checkbox totals mix historical tasks, duplicated acceptance criteria, research tasks, and implementation tasks; they are not a reliable measure of product readiness.
 
@@ -157,3 +157,8 @@ Important limits: this is bounded chunk-by-chunk capture, not real-time streamin
 Push-to-Talk now supports selectable 15, 30, 60, 90, and 120-second capture windows, defaulting to 60 seconds. The native manager independently enforces the 120-second maximum. `CaptureBuffer` validates format, checked sample-count arithmetic, a 64 MiB raw Float32 sample ceiling, and fallible capacity reservation before appending each CPAL callback chunk. Capture remains memory-only; cancel, master privacy-off, Push-to-Talk disable, and the 60-second completed-audio expiry continue to discard temporary audio. The UI displays elapsed capture time and the selected automatic-stop limit.
 
 This is bounded chunk-by-chunk capture, not real-time streaming transcription: the current Whisper adapter still receives the complete finished recording. A non-blocking producer/consumer ring queue, segmented Whisper inference/transcript stitching, and physical memory/latency measurements remain future work. Hosted CI cannot validate real-time audio scheduling or 2-minute microphone sessions on hardware.
+
+
+## Chunked Whisper inference — implementation batch (2026-11-29)
+
+The Push-to-Talk transcription adapter now divides a completed mono 16 kHz recording into sequential 20-second Whisper windows with a 1-second overlap. A small word-overlap stitcher removes repeated boundary words, preserving the original token spelling/punctuation. Cancellation is checked before and after each window and by Whisper's abort callback; transcript output remains capped at 64 KiB. This is not live transcription: recording still completes before inference begins. The overlap heuristic requires evaluation on real English, Pakistani Urdu, and code-switched recordings. The non-blocking callback queue and physical-device validation remain open.

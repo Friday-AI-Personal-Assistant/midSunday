@@ -3042,3 +3042,16 @@ This is the first native STT engine connection, not a complete user-facing voice
 - [ ] Process long recordings in Whisper-safe segments with overlap and transcript stitching; Whisper currently receives the complete finished capture.
 - [ ] Validate peak memory and latency on 4 GB, 6 GB, 8 GB, 16 GB, and 32 GB machines.
 - [ ] Test 2-minute sessions, unplugged devices, OS privacy shutdown, and cancellation during capture/transcription on physical devices.
+
+
+### 2026-11-29 — Chunked Push-to-Talk transcription
+
+- [x] Process completed recordings through sequential 20-second local Whisper windows with a 1-second overlap.
+- [x] Add bounded word-overlap transcript stitching and preserve original transcript text.
+- [x] Check cancellation between windows and keep the existing bounded transcript output.
+- [ ] Evaluate stitching quality on consented English, Pakistani Urdu, Roman Urdu, and Urdu-English code-switching samples.
+- [ ] Replace the current callback-side mutex/allocation path with a bounded non-blocking audio producer/consumer queue; preserve immediate privacy-off and cancel semantics.
+- [ ] Benchmark memory, latency, and dropped/overflow behaviour on 4/6/8/16/32 GB hardware.
+- [ ] Validate actual microphone permission, capture timing, and device removal on Windows 10/11, Linux, and macOS.
+
+**Important:** Chunked Whisper inference happens after capture stops. It is not continuous/live transcription, and it does not change the separate 15–120-second Push-to-Talk recording choices. Awareness and hands-free Voice Conversation remain independent modes and are not implemented by this milestone.
