@@ -47,11 +47,6 @@ fn list_conversations(store: State<'_, ConversationStore>) -> Result<Vec<Convers
 }
 
 #[tauri::command]
-fn search_conversations(store: State<'_, ConversationStore>, query: String, limit: Option<usize>) -> Result<Vec<ConversationSummary>, String> {
-    store.search(&query, limit.unwrap_or(50))
-}
-
-#[tauri::command]
 fn create_conversation(store: State<'_, ConversationStore>, title: String) -> Result<ConversationSummary, String> {
     store.create(&title)
 }
@@ -981,7 +976,6 @@ pub fn run() {
             verify_local_model,
             audit_local_models,
             list_conversations,
-            search_conversations,
             create_conversation,
             get_conversation_messages,
             append_conversation_message,
