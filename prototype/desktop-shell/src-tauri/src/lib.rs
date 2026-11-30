@@ -1,5 +1,6 @@
 #[allow(dead_code)]
 mod pc_control;
+mod pc_control_settings;
 mod conversation_store;
 mod backup_encryption;
 mod companion_settings;
@@ -38,6 +39,8 @@ use conversation_store::{AwarenessHistoryEntry, AwarenessItem, AwarenessSettings
 use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
+use pc_control::{PcApprovalBroker};
+use pc_control_settings::{PcControlSettings, PcControlSettingsStore};
 use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
@@ -1021,6 +1024,23 @@ fn save_companion_settings(
 }
 
 #[tauri::command]
+fn get_pc_control_settings(store: State<'_, PcControlSettingsStore>) -> Result<PcControlSettings, String> {
+    store.get()
+}
+
+#[tauri::command]
+fn save_pc_control_settings(
+    store: State<'_, PcControlSettingsStore>,
+    broker: State<'_, PcApprovalBroker>,
+    value: PcControlSettings,
+) -> Result<PcControlSettings, String> {
+    let saved = store.save(value)?;
+    // Any permission edit invalidates every outstanding preview/approval.
+    broker.invalidate_all().map_err(|_| "PC-control approvals are unavailable; pending approvals were not retained.".to_owned())?;
+    Ok(saved)
+}
+
+#[tauri::command]
 fn get_runtime_status(manager: State<'_, RuntimeManager>) -> Result<RuntimeStatusSnapshot, String> {
     manager.snapshot()
 }
@@ -1193,11 +1213,14 @@ pub fn run() {
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let companions = CompanionSettingsStore::open(&data_dir.join("companion-settings.json"))
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            let pc_control_settings = PcControlSettingsStore::open(&data_dir.join("pc-control-settings.json"))
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             app.manage(store);
             app.manage(settings);
             app.manage(models);
             app.manage(speech_models);
             app.manage(companions);
+            app.manage(pc_control_settings);
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
@@ -1208,6 +1231,7 @@ pub fn run() {
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
         .manage(awareness_capture::AwarenessCaptureManager::default())
         .manage(MicrophoneModeCoordinator::default())
+        .manage(PcApprovalBroker::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
@@ -1300,6 +1324,8 @@ pub fn run() {
             save_engine_settings,
             get_companion_settings,
             save_companion_settings,
+            get_pc_control_settings,
+            save_pc_control_settings,
             get_runtime_status,
             get_runtime_process_memory,
             start_local_runtime,

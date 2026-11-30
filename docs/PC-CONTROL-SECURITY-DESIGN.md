@@ -156,3 +156,17 @@ Implemented in \`prototype/desktop-shell/src-tauri/src/pc_control.rs\`:
 - Unit tests for disabled/disallowed actions, explicit approval, expiry, replay, changed targets, revocation, cancellation, and invalidation.
 
 **Important boundary:** This is a native in-memory approval core only. It is not yet connected to settings persistence, a Tauri command, a frontend confirmation dialog, or any operating-system executor. No desktop action can execute. The opaque approval identifier must remain in the native UI flow and must never be exposed to the language model.
+
+
+## 13. Implementation progress — local PC-control permissions (2026-11-30)
+
+Implemented:
+
+- A versioned, device-local \`pc-control-settings.json\` file stores the master opt-in and per-action allow-list.
+- PC control is **off by default**, with no actions enabled until the user explicitly changes settings.
+- Settings are validated, size-bounded, and atomically replaced; malformed or oversized files fail closed rather than being silently overwritten.
+- Native Tauri commands read and save these settings.
+- Saving any permission change invalidates all outstanding approval records, so a preview created under earlier settings cannot remain pending.
+- Tests cover safe defaults, schema validation, duplicate permissions, broker permission conversion, persistence/reload, malformed files, and file-size/path limits.
+
+**Still not implemented:** A visible settings screen, the Tauri prepare/approve/consume action flow, OS action dispatch, or any desktop action execution. The model cannot change these settings or grant approval. The next integration step must continue to keep approval identifiers inside the native UI flow.

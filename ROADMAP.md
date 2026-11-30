@@ -3231,3 +3231,15 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Build the visible confirmation UI; keep approval identifiers inaccessible to the model.
 - [ ] Implement dedicated OS APIs for the first allow-listed actions only after the broker and UI are reviewed.
 - [ ] Complete physical testing on Windows, Linux, and macOS.
+
+
+### PC control — local permission settings (2026-11-30)
+
+- [x] Persist the master PC-control opt-in and per-action allow-list locally; default all permissions off.
+- [x] Add native get/save settings commands with schema, size, and atomic-write validation.
+- [x] Invalidate all outstanding approvals whenever permission settings are saved.
+- [x] Test defaults, invalid/duplicate permissions, persistence, malformed files, and size/path limits.
+- [ ] Add the user-facing PC-control settings screen and connect the UI to these commands.
+- [ ] Wire validated action preparation, explicit confirmation, and one-use consumption through narrowly scoped native commands.
+- [ ] Implement dedicated OS APIs for allow-listed actions only after the native approval flow and UI are reviewed.
+- [ ] Complete physical testing on Windows 10/11, Linux, and macOS.
