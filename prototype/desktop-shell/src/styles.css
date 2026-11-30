@@ -962,14 +962,14 @@ button:disabled { cursor: not-allowed; }
   border-radius: 16px;
   background: var(--surface-subtle);
 }
-.voice-home-panel { width: min(100%, 760px); margin: 24px auto 0; padding: 20px; text-align: left; }
+.voice-home-panel { width: 100%; margin: 0 auto 14px; padding: 14px 16px; text-align: left; }
 .voice-home-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .voice-home-heading h3 { margin: 5px 0 4px; color: var(--text-strong); font-size: 17px; }
 .voice-home-heading p, .voice-home-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .voice-privacy-status { flex: 0 0 auto; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 10px; }
 .voice-privacy-status.enabled { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 .voice-home-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 16px 0 12px; }
-.voice-mode-chip { display: flex; min-width: 0; min-height: 126px; flex-direction: column; align-items: flex-start; gap: 7px; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text-main); text-align: left; cursor: pointer; }
+.voice-mode-chip { display: flex; min-width: 0; min-height: 92px; flex-direction: column; align-items: flex-start; gap: 7px; padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text-main); text-align: left; cursor: pointer; }
 .voice-mode-chip:hover:not(:disabled), .voice-mode-chip.selected { border-color: var(--accent); background: var(--accent-soft); }
 .voice-mode-chip:disabled { opacity: .58; cursor: not-allowed; }
 .voice-mode-icon { color: var(--accent); font-size: 18px; }
@@ -998,7 +998,7 @@ button:disabled { cursor: not-allowed; }
 .voice-engine-notice p { margin: 5px 0 0; color: var(--soft); font-size: 11px; line-height: 1.6; }
 @media (max-width: 760px) {
   .voice-home-controls { grid-template-columns: 1fr; }
-  .voice-mode-chip { min-height: 88px; }
+  .voice-mode-chip { min-height: 76px; }
   .voice-home-heading { flex-direction: column; }
   .voice-privacy-card { align-items: flex-start; }
 }

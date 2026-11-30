@@ -3183,3 +3183,21 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Validate Urdu/English/code-switching quality, cancellation, model removal protection, CPU/RAM/latency, and real microphone behaviour on physical Windows 10/11, Linux, and macOS devices.
 
 **Scope boundary:** This is a one-segment STT integration foundation, not a complete hands-free conversation loop. After one completed segment, the microphone is closed while Whisper transcribes; the native status API exposes the transcript, but frontend transcript UI, AI reply generation, TTS playback, and automatic return to listening are not yet connected. Push-to-Talk remains separate and unchanged.
+
+
+## 2026-11-30 — Voice-mode integration and persistent Home controls
+
+- [x] Keep Awareness, Voice Conversation, and Push-to-Talk as independently permissioned modes behind the master microphone privacy gate.
+- [x] Serialize native microphone-mode startup and reject conflicting active capture modes.
+- [x] Add a separate Awareness CPAL stream with local VAD-only processing, transient 20 ms frames, speech activity counters, and explicit Start/Stop controls.
+- [x] Add Awareness Start/Stop controls to the Home voice panel; keep Awareness VAD-only with no transcription, recording retention, network transfer, or automatic memory creation.
+- [x] Add a complete explicitly started Voice Conversation cycle using bounded speech turns, local Whisper, the local chat pipeline, and installed operating-system speech output.
+- [x] Stop capture while local transcription, response generation, and speech playback run; resume capture for the next turn only while the Voice Conversation session remains active.
+- [x] Cancel active generation and speech playback when the user stops Voice Conversation or closes its privacy/mode gate.
+- [x] Keep Voice Conversation transcripts visible and editable; do not automatically add them to personal memory.
+- [x] Keep the Home voice-and-privacy panel visible after a conversation has messages so Awareness quick controls and voice permission states remain accessible.
+- [ ] Physically test microphone permissions, privacy shutdown, device switching, Bluetooth/headset changes, concurrent-mode races, interruption, and sustained sessions on Windows 10/11, Linux, and macOS.
+- [ ] Evaluate VAD false positives/missed speech and Whisper transcript quality with English, Pakistani Urdu, Roman Urdu, and code-switching.
+- [ ] Benchmark voice CPU/RAM use, model cold-start, turn latency, and long-session stability on representative 4/6/8/16/32 GB systems.
+
+**Important distinction:** Awareness is currently local voice-activity detection only. It does not transcribe ambient speech or learn from microphone audio. Voice Conversation is a separate, user-started two-way interaction. Passing hosted CI does not replace physical microphone testing.

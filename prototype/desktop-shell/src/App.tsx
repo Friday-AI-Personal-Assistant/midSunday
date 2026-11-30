@@ -2832,12 +2832,6 @@ export default function App() {
               <button className="icon-button" title="Start a new conversation" onClick={startNewChat}>＋</button>
             </div>
 
-            <div className="conversation-area">
-              {messages.length === 0 ? (
-                <div className="empty-state">
-                  <div className="orb-wrap"><div className="orb"><span>m</span></div><i className="orb-spark spark-one">✦</i><i className="orb-spark spark-two">✧</i></div>
-                  <h2>What’s on your mind?</h2>
-                  <p>Start with a thought, a question, or something you want to get done.</p>
                   <section className="voice-home-panel" aria-labelledby="voice-home-title">
                     <div className="voice-home-heading">
                       <div><span className="eyebrow">VOICE & PRIVACY</span><h3 id="voice-home-title">Choose how you speak</h3><p>Pick the interaction styles that suit you. You can choose one, several, or none.</p></div>
@@ -2869,6 +2863,14 @@ export default function App() {
                     <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Push-to-Talk and hands-free Voice Conversation are available in the conversation workspace. Awareness can now be started or stopped here without opening Settings." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
                     <button type="button" className="voice-settings-shortcut" onClick={() => setSection("settings")}>Manage voice and privacy settings <span aria-hidden="true">→</span></button>
                   </section>
+
+            <div className="conversation-area">
+              {messages.length === 0 ? (
+                <div className="empty-state">
+                  <div className="orb-wrap"><div className="orb"><span>m</span></div><i className="orb-spark spark-one">✦</i><i className="orb-spark spark-two">✧</i></div>
+                  <h2>What’s on your mind?</h2>
+                  <p>Start with a thought, a question, or something you want to get done.</p>
+
                   {runtimeStatus.status !== "ready" && <section className="setup-guide" aria-labelledby="setup-guide-title">
                     <div className="setup-guide-heading"><div><span className="eyebrow">FIRST STEPS</span><h3 id="setup-guide-title">Get your local companion ready</h3><p>midSunday runs models stored on your device. No account, cloud model, or automatic download is required.</p></div><span className="setup-guide-mark" aria-hidden="true">✦</span></div>
                     <div className="setup-guide-steps">
