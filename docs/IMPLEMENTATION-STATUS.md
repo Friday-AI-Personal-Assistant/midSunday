@@ -255,3 +255,8 @@ A bounded, device-independent audio framer now converts supported mono/stereo Fl
 ### Run #415 test correction — 2026-11-30
 
 The initial cross-platform run exposed two incorrect expected frame counts in the resampler tests, not a platform-specific failure. The 48 kHz test feeds 9,600 input samples (200 ms), which correctly produces 3,200 samples / 10 frames at 16 kHz. The 44.1 kHz test feeds 44,100 samples (one second), which correctly produces 16,000 samples / 50 frames. Corrected the assertions to verify both frame counts and total output sample counts; the resampler implementation was left unchanged because its output matched the input durations and target sample rate.
+
+
+### Run #417 — Voice Conversation audio pipeline coordinator
+
+Added a pure Rust coordinator that composes device-format framing, 20 ms mono 16 kHz VAD/segmentation, and the Voice Conversation session lifecycle. It accepts bounded caller-supplied audio blocks only while the session is Listening, transitions to Processing when a complete bounded speech segment is emitted, supports a response-ready/response-finished cycle back to Listening, and resets/discards partial audio when stopped or either privacy/mode gate closes. Tests cover a complete turn, repeated turns, gate shutdown, stop/reset, and invalid frame configuration. This is still not connected to CPAL or the UI and does not call Whisper/TTS, store audio, or use the network; a dedicated native microphone-stream owner and device tests remain future work.

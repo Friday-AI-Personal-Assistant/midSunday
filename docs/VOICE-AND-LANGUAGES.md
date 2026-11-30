@@ -233,3 +233,8 @@ This is not microphone integration yet: it does not open CPAL, call the VAD/segm
 A separate bounded framer converts mono or stereo Float32 microphone blocks from supported 8–48 kHz formats into mono 16 kHz, 20 ms PCM frames for the VAD and segmenter. Stereo is downmixed; other sample rates are linearly resampled with interpolation state preserved between callback blocks. Only the current partial 20 ms frame is retained. Invalid formats, oversized blocks, malformed interleaving, NaN/infinite values and out-of-range samples are rejected.
 
 The framer is not yet connected to CPAL or a live session. It does not activate the microphone or run transcription. Physical audio quality and timing still require validation.
+
+
+## 2026-11-30 — Voice Conversation audio pipeline coordinator
+
+A pure Rust coordinator now composes the 16 kHz/20 ms audio framer, VAD speech-turn segmenter, and Voice Conversation lifecycle. It accepts audio only in the Listening state, emits bounded completed turns and moves to Processing, then can return to Listening after a response cycle. Stop or either privacy/mode gate closing resets the framer and segmenter and discards partial audio. This coordinator is not yet connected to CPAL, the frontend, Whisper, or TTS; it does not persist or transmit audio. Physical microphone and end-to-end speech tests remain outstanding.
