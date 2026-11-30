@@ -135,3 +135,12 @@ Statuses: **Confirmed**, **Proposed**, **Under review**, **Superseded**.
 - **Trade-offs:** Tauri depends on WebView2 and its installation/update state. Fully offline first-time installation may require a larger bundled WebView2 installer. Electron remains a viable fallback with a bundled Chromium runtime and a mature ecosystem. Neither framework has been benchmarked with midSunday.
 - **Consequences:** Prototype measurements must cover installer/installed size, startup, idle and interactive memory, CPU, accessibility, Urdu/English rendering, offline launch, and WebView2 behaviour. Do not approve production packaging, updater, signing purchase, or framework lock until those tests and owner review are complete.
 - **Reference:** [Windows desktop framework evaluation](DESKTOP-FRAMEWORK-EVALUATION.md).
+
+
+## D-018 — Permissioned PC-control security boundary
+
+- **Date:** 2026-11-30
+- **Status:** Confirmed security requirement; implementation not started
+- **Decision:** midSunday must route every desktop action through a native, typed, allow-listed permission broker. Model output is untrusted and can propose an action but cannot approve it or invoke OS operations directly. Arbitrary shell, terminal, or script execution is prohibited. Assistant-proposed actions require preview and exact-action, short-lived approval according to risk tier.
+- **Rationale:** Desktop access creates a high-impact trust boundary. A narrow, testable action registry is safer than translating natural-language or model-generated text into system commands.
+- **Consequences:** Implement and test the broker before exposing OS actions. Follow [PC-CONTROL-SECURITY-DESIGN.md](PC-CONTROL-SECURITY-DESIGN.md); do not claim PC control is implemented until native execution, UI, automated tests, and physical platform validation exist.

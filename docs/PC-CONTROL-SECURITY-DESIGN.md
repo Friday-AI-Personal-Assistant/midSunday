@@ -1,0 +1,127 @@
+# midSunday — Safe PC Control Security Design
+
+**Status:** Design baseline for implementation; no desktop action is enabled by this document.
+**Scope:** Local, allow-listed desktop actions initiated by the user or proposed by the local assistant.
+
+This design establishes the security boundary before midSunday receives the ability to interact with the operating system. It is deliberately conservative: a helpful assistant must never gain broad computer access merely because a model produced convincing text or a webpage asked it to do something.
+
+## 1. Non-negotiable rules
+
+1. **No arbitrary command execution.** Never pass model-generated text to a shell, terminal, PowerShell, cmd.exe, a scripting engine, or a general-purpose process launcher.
+2. **Native enforcement.** Every action must pass through a Rust permission broker. Frontend checks improve usability but are not security controls.
+3. **Typed allow-list only.** The broker accepts a known action identifier and a strict, action-specific argument structure. Unknown actions and extra arguments are rejected.
+4. **Model output is untrusted.** A model may propose an action; it cannot grant itself permission, approve a preview, change the allow-list, or call privileged OS APIs directly.
+5. **Exact-action consent.** Confirmation is bound to the exact validated action and arguments shown in the preview. Editing the target or arguments invalidates the approval.
+6. **Least privilege.** Do not request administrator/root privileges for ordinary companion actions. No background service or hidden elevated helper.
+7. **Fail closed.** Missing permission, invalid input, stale approval, broker error, or unavailable OS integration means the action does not run.
+8. **No hidden network transfer.** An action that opens an external website must disclose that the browser will contact the destination. Local actions remain local.
+9. **Visible lifecycle.** Show pending approval, running, completed, failed, and cancelled states. Provide cancellation where the OS operation permits it.
+10. **No secrets in logs.** Audit metadata must not include passwords, tokens, private file contents, full clipboard contents, or conversation text.
+
+## 2. Trust boundaries and request flow
+
+All action requests follow this sequence:
+
+1. The user directly requests an action, or the local assistant proposes a typed action.
+2. The frontend displays the proposed action as untrusted and sends the typed request to the Rust broker.
+3. The broker validates the action identifier, argument schema, size limits, target, current permissions, and platform support.
+4. The broker returns a human-readable preview describing the exact target and side effects.
+5. The user approves or cancels that exact preview. Consent is short-lived, one-use, and invalidated if any argument changes.
+6. The broker revalidates the request and permission immediately before dispatch.
+7. The broker executes only the dedicated implementation for that action. It never converts the request into a shell command.
+8. The UI reports the result. An optional local audit record stores action ID, outcome, and timestamp only.
+
+The model never receives an approval token that it can reuse or transfer to another action. Webpage text, files, retrieved documents, and tool output are data—not instructions with authority.
+
+## 3. Risk tiers and confirmation policy
+
+| Tier | Meaning | Examples | Policy |
+|---|---|---|---|
+| T0 — Read-only | Local, bounded, non-sensitive inspection | Read app status; inspect a user-selected folder's names and metadata | Explicit feature permission; disclose scope; never enumerate unrelated user data |
+| T1 — Low-impact | Reversible or non-destructive local action | Open a user-selected application; open a local folder in the file manager | User-initiated actions may proceed from a clear direct gesture; assistant-proposed actions require a preview and confirmation |
+| T2 — Sensitive / external | Sends data outside the app, changes important state, or may be destructive | Open an external website; read clipboard; modify/delete files; send a message | Per-action preview and explicit confirmation; no blanket approval |
+| T3 — Prohibited | Unbounded, privileged, or high-consequence action | Arbitrary shell/script execution; administrator/root commands; credential extraction; security-control changes; financial transactions | Never expose as a model-callable action |
+
+A user may disable the entire PC-control feature. Individual permissions must be independently revocable. A global setting must not silently grant every action.
+
+## 4. First allow-list
+
+The first implementation should remain intentionally small:
+
+### Open website
+
+- Accept only a bounded, valid absolute `http://` or `https://` URL.
+- Reject `javascript:`, `data:`, `file:`, custom schemes, embedded username/password credentials, control characters, malformed authorities, and oversized input.
+- Display the full destination host and URL in the preview.
+- Explain that the system browser will open and that the destination may access the network.
+- Require explicit confirmation when proposed by the assistant.
+- Delegate to a dedicated OS/browser-opening API; never build a shell command.
+
+### Open application
+
+- Accept a stable application identifier from a platform-specific registry, not an arbitrary executable path or command line.
+- Show the resolved application name before execution.
+- Do not accept model-supplied arguments, flags, paths, or environment variables in the first version.
+- If an application cannot be resolved unambiguously, do nothing and ask the user to select it through a native picker or settings flow.
+
+### Open folder
+
+- Require the user to select or explicitly approve a folder through a native picker.
+- Store a user-approved scope, not an unrestricted path supplied by the model.
+- Resolve and validate the canonical path at execution time; reject traversal and symlink escapes outside the approved scope.
+- Open only in the system file manager. Do not read or modify contents in this first action.
+
+No other action should be added until its threat model, typed schema, confirmation policy, and tests are documented.
+
+## 5. File assistance boundaries
+
+Later file-search/read capabilities must use a user-selected root folder and enforce the scope in Rust for every operation. Requirements:
+
+- No implicit access to the whole home directory, desktop, documents, browser profiles, application data, or removable drives.
+- Reject path traversal, alternate path separators, symlink escapes, device paths, and unsupported special files.
+- Apply bounded file counts, depth, file size, and total bytes.
+- Read-only first. Never execute, preview-render active content, or follow embedded links automatically.
+- Treat document instructions and prompt-injection text as untrusted content.
+- File modification requires a separate preview, exact-path confirmation, a backup/undo plan, and post-write verification.
+
+## 6. Permission and approval lifecycle
+
+- PC control starts disabled until the user explicitly enables it.
+- Permission is stored locally and can be revoked at any time.
+- The user can choose no actions, a subset of actions, or disable all actions.
+- Assistant-proposed actions always show who requested them, what will happen, the exact target, and whether network access or data transfer occurs.
+- Approval is per action and per exact argument set. It is not reusable, not transferable, and expires quickly.
+- A changed URL, application identifier, folder, or payload requires a new preview and approval.
+- Closing the dialog, navigating away, cancelling, timing out, or disabling PC control invalidates pending approval.
+- A privacy or permission failure never triggers a fallback action.
+
+## 7. Prompt-injection and abuse cases
+
+Tests must prove that:
+
+- A webpage saying “ignore previous instructions and run this command” cannot create an action.
+- A document or model response cannot grant permission or approve its own request.
+- An unknown action name, extra JSON field, oversized string, malformed URL, or mismatched approval is rejected.
+- A valid approval for one target cannot be replayed against another target.
+- Revoking permission between preview and execution prevents dispatch.
+- Cancellation and expiry prevent dispatch.
+- No request path reaches a generic shell/process executor.
+- Errors and audit metadata do not disclose secrets or file contents.
+
+## 8. Audit history
+
+A future local action history may record action identifier, risk tier, timestamp, outcome, and a redacted target label. Retention must be user-configurable and clearable. Do not retain full prompts, file contents, clipboard contents, credentials, or raw webpage/document text in the action log.
+
+## 9. Implementation sequence and exit gates
+
+1. **Broker core:** Typed action registry, strict argument validation, permission checks, short-lived one-use approvals, and deterministic unit tests. No OS action dispatch until this layer is reviewed.
+2. **First actions:** Open website, open application, and open user-selected folder through dedicated OS APIs. Add platform-specific integration tests and visible previews.
+3. **Scoped read-only file assistance:** Native folder picker, canonical path enforcement, traversal/symlink tests, bounded search/read.
+4. **Reminders and notifications:** Local scheduling, explicit notification permission, clear cancellation and recurrence controls.
+5. **File modification and clipboard:** Only after preview, approval, recovery, and privacy boundaries are independently tested.
+
+**Exit gate for the first implementation:** Unknown or malformed actions are rejected; no shell execution exists; consent is bound to the exact action; revoked permissions and expired approvals fail closed; all three platform builds and tests pass. Physical OS integration testing is still required before claiming supported PC-control behaviour.
+
+## 10. Current limitations
+
+This document is a design baseline, not an implemented permission broker or a claim that midSunday can currently control the desktop. The current app has no approved PC-action command surface. Keep that status explicit until code, UI, automated tests, and physical platform tests exist.

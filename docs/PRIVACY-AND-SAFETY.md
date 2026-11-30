@@ -1,6 +1,6 @@
 # midSunday — Privacy, Security, and Safety Requirements
 
-**Status:** Mandatory product requirements; detailed threat model and implementation remain open.
+**Status:** Mandatory product requirements; the initial PC-control security design is documented in [PC-CONTROL-SECURITY-DESIGN.md](PC-CONTROL-SECURITY-DESIGN.md); implementation remains open.
 
 ## Privacy defaults
 - Local storage by default for conversations, memory, settings, and local activity.
@@ -41,6 +41,8 @@ Deletion must explain any backups or copies that remain until overwritten or exp
 - Show a preview where an action changes or sends user data.
 - Provide cancellation and recovery options where practical.
 - Web content and prompt injection must never be allowed to grant permissions.
+
+The detailed trust model, risk tiers, exact-action consent lifecycle, initial allow-list, file-scope rules, prompt-injection tests, and staged exit gates are specified in [PC-CONTROL-SECURITY-DESIGN.md](PC-CONTROL-SECURITY-DESIGN.md). This design does not enable any action.
 
 ## Cloud and BYOK
 - Optional cloud providers must be opt-in and off by default.
