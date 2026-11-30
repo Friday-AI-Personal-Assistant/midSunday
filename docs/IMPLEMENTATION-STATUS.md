@@ -272,3 +272,12 @@ The first cross-platform build found that the pipeline error enum already had a 
 Added a dedicated Rust worker boundary that owns the Voice Conversation audio pipeline on a background thread. It accepts only bounded audio blocks through a nonblocking, fixed-capacity queue, processes VAD/segmentation away from the caller, emits bounded pipeline events, pauses queued audio while a completed turn is being processed, and resumes after the response lifecycle returns to Listening. Queue/event overload or pipeline errors fail the worker closed; stop joins the worker and resets its pipeline. Tests cover complete-turn processing, response-cycle resumption, invalid block limits, startup state, and stop behaviour.
 
 **Scope and next integration:** this is not yet connected to CPAL or a Tauri command. The current `submit_block` copies each bounded block and is not suitable for direct use inside a real-time CPAL callback. The future microphone adapter must use preallocated reusable blocks and nonblocking handoff, stop capture immediately on worker failure/segment completion as appropriate, and enforce both native privacy gates. No transcription, TTS, persistence, or network transfer was added.
+
+
+## Local speech output — system-voice bridge
+
+**Status: Partial — explicit offline playback foundation implemented; physical validation pending.**
+
+Assistant messages now expose Speak and Stop speaking actions. The native backend delegates to installed operating-system voices (Windows System.Speech, macOS `say`, or Linux `espeak-ng` / `espeak`) and provides status polling and shutdown cleanup. Text is bounded and is not embedded in a shell command. No voice assets are downloaded and no remote speech service is used.
+
+This is not a neural TTS model and does not guarantee Urdu support or pronunciation. The user must explicitly request playback; automatic spoken replies are not enabled. Model/dataset/voice licence review, voice/language selection, automatic Voice Conversation response playback, microphone/TTS interruption coordination, and real-device testing remain outstanding.
