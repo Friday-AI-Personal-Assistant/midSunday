@@ -30,7 +30,8 @@ mod whisper_stt;
 mod speech_model_manager;
 mod speech_output;
 
-use tauri::{ipc::Channel, State};
+use tauri::{ipc::Channel, AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
 use serde::Deserialize;
 use runtime::{ConversationMessage, GenerationRequest, RuntimeConfig};
@@ -45,6 +46,9 @@ use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerificatio
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
+
+#[derive(Default)]
+struct PcControlActionGate(std::sync::Mutex<()>);
 
 #[derive(Clone, Default)]
 struct MicrophoneModeCoordinator { lock: std::sync::Arc<std::sync::Mutex<()>> }
@@ -1032,8 +1036,12 @@ fn get_pc_control_settings(store: State<'_, PcControlSettingsStore>) -> Result<P
 fn save_pc_control_settings(
     store: State<'_, PcControlSettingsStore>,
     broker: State<'_, PcApprovalBroker>,
+    gate: State<'_, PcControlActionGate>,
     value: PcControlSettings,
 ) -> Result<PcControlSettings, String> {
+    // Serialize permission changes with execution so a revocation cannot race
+    // between the final permission check and dispatch to the OS opener.
+    let _guard = gate.0.lock().map_err(|_| "PC-control execution is unavailable.".to_owned())?;
     let saved = store.save(value)?;
     // Any permission edit invalidates every outstanding preview/approval.
     broker.invalidate_all().map_err(|_| "PC-control approvals are unavailable; pending approvals were not retained.".to_owned())?;
@@ -1120,6 +1128,35 @@ fn cancel_pc_action(
 ) -> Result<bool, String> {
     validate_pc_approval_id(&approval_id)?;
     broker.cancel(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+}
+
+/// Consumes an explicitly approved website request and dispatches only that
+/// validated HTTP(S) URL to the operating-system default browser. The gate
+/// serializes this final permission check/dispatch with permission changes.
+#[tauri::command]
+fn execute_approved_pc_action(
+    app: AppHandle,
+    broker: State<'_, PcApprovalBroker>,
+    store: State<'_, PcControlSettingsStore>,
+    gate: State<'_, PcControlActionGate>,
+    approval_id: String,
+    request_json: String,
+) -> Result<PcActionPreview, String> {
+    validate_pc_approval_id(&approval_id)?;
+    let _guard = gate.0.lock().map_err(|_| "PC-control execution is unavailable.".to_owned())?;
+    let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+    let settings = store.get()?;
+    let consumed = broker.consume(&approval_id, &action, &settings.permissions())
+        .map_err(|error| pc_approval_error_message(error).to_owned())?;
+    let url = match consumed {
+        pc_control::ValidatedPcAction::OpenWebsite { url, .. } => url,
+        pc_control::ValidatedPcAction::OpenApplication { .. } | pc_control::ValidatedPcAction::OpenFolder { .. } => {
+            return Err("Only explicitly approved website actions can be executed in this build.".to_owned());
+        }
+    };
+    app.opener().open_url(url, None::<&str>)
+        .map_err(|error| format!("The default browser could not be opened: {error}"))?;
+    Ok(action.preview())
 }
 
 #[tauri::command]
@@ -1306,6 +1343,7 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![])))
         .manage(RuntimeManager::default())
         .manage(SystemMonitor::default())
@@ -1314,6 +1352,7 @@ pub fn run() {
         .manage(awareness_capture::AwarenessCaptureManager::default())
         .manage(MicrophoneModeCoordinator::default())
         .manage(PcApprovalBroker::default())
+        .manage(PcControlActionGate::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
@@ -1412,6 +1451,7 @@ pub fn run() {
             approve_pc_action,
             consume_pc_action,
             cancel_pc_action,
+            execute_approved_pc_action,
             get_runtime_status,
             get_runtime_process_memory,
             start_local_runtime,

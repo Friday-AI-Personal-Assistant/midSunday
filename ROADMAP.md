@@ -3244,5 +3244,6 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add a user-facing website-only test panel that displays the native-validated destination and network disclosure before confirmation.
 - [x] Keep the opaque approval identifier in transient component state only; cancel pending previews on unmount and never place approval data in chat/model context.
 - [x] Require a direct confirmation click, then consume the exact one-use approval and visibly report that no OS action was executed.
-- [ ] Implement dedicated OS APIs for allow-listed actions only after the native approval flow and UI are reviewed.
+- [x] Implement the first allow-listed OS action: open a validated HTTP(S) website in the default browser only after explicit one-use approval and a final permission recheck.
+- [ ] Add platform-specific application discovery/pickers and approved-folder selection/scope before enabling those actions.
 - [ ] Complete physical testing on Windows 10/11, Linux, and macOS.

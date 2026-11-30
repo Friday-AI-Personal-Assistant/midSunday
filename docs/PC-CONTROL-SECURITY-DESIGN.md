@@ -183,7 +183,7 @@ Implemented in `prototype/desktop-shell/src-tauri/src/lib.rs`:
 - Tauri command errors are mapped to bounded, user-readable messages.
 - The approval identifier is returned only to the frontend command caller. It must remain transient UI state and must never enter prompts, chat messages, model tool results, logs, or persisted conversation data.
 
-**Current boundary:** A user-facing website-only test panel now exercises native preview, explicit confirmation, and one-use consumption. The approval identifier remains transient UI state and is cancelled on panel unmount. The test panel intentionally reports that approval succeeded without opening the browser or contacting the destination. Application registry/native picker, approved-folder scope registry/native picker, and every OS action executor remain unimplemented. No PC action can execute in this build.
+**Current boundary:** A user-facing website flow now exercises native preview, explicit confirmation, one-use consumption, and dispatch of the validated HTTP(S) URL to the operating-system default browser. The approval identifier remains transient UI state and is cancelled on panel unmount. A native mutex gate serializes the final permission check/dispatch with permission edits, preventing a settings-revocation race during execution. midSunday itself does not fetch website content; the user's default browser may make network requests after launch. Application registry/native picker, approved-folder scope registry/native picker, and those action executors remain unimplemented.
 
 
 ## 15. Implementation progress — visible website approval test (2026-11-30)
@@ -197,3 +197,14 @@ Implemented in `prototype/desktop-shell/src/PcActionConfirmationPanel.tsx`:
 - Cancellation is explicit. Native expiry, saved-permission rechecks, exact-action matching, and one-use consumption remain authoritative.
 
 **Deliberate limitation:** This is an approval-flow test, not PC control execution. Even after confirmation, the website is not opened and no network request is made. Application and folder flows remain unavailable until their platform-specific application registry and user-selected folder-scope mechanisms are implemented. Physical testing on Windows 10/11, Linux, and macOS remains required.
+
+
+## 16. Implementation progress — approved website opening (2026-11-30)
+
+- Added the Tauri opener plugin as the dedicated cross-platform default-browser integration; no shell command, terminal, script, or arbitrary process is used.
+- Added `execute_approved_pc_action`, which validates the approval identifier and exact request, loads current saved permissions, consumes the one-use approved action, rejects every action except `OpenWebsite`, and passes only the validated HTTP(S) URL to the OS default browser.
+- Added a native action gate shared by permission saves and website execution. The gate is held across the final permission read, approval consumption, and OS dispatch, so a settings change cannot race between the final check and dispatch.
+- Updated the confirmation UI to clearly disclose that the browser may connect to the destination, and to call the execution command only after the separate direct confirmation click.
+- Application launching and folder opening remain unavailable. Their dedicated safe discovery/picker/scope systems must be implemented before execution is added.
+
+**Validation boundary:** CI can compile and test all three platform targets, but it cannot prove that a user's configured browser opens correctly on their physical desktop. Manual Windows 10/11, Linux, and macOS checks remain required. The browser, not midSunday, controls subsequent website network traffic.

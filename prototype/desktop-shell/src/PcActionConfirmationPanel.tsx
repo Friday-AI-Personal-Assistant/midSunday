@@ -70,7 +70,7 @@ export function PcActionConfirmationPanel() {
     setNotice("Recording your confirmation and rechecking the exact request…");
     try {
       await invoke("approve_pc_action", { approvalId: current.approvalId });
-      const consumed = await invoke<PcActionPreview>("consume_pc_action", {
+      const consumed = await invoke<PcActionPreview>("execute_approved_pc_action", {
         approvalId: current.approvalId,
         requestJson: current.requestJson,
       });
@@ -80,7 +80,7 @@ export function PcActionConfirmationPanel() {
       }
       setCompletedPreview(consumed);
       setPending(null);
-      setNotice("Approval verified and consumed. No website was opened: operating-system execution is not implemented yet.");
+      setNotice("Approved! The website was handed to your operating-system default browser.");
     } catch (error) {
       await invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
       setPending(null);
@@ -109,15 +109,15 @@ export function PcActionConfirmationPanel() {
     <section className="settings-section pc-action-confirmation" id="pc-action-confirmation">
       <div className="settings-section-title">
         <div>
-          <h2>PC action confirmation test</h2>
-          <p>Exercise the native preview, explicit-consent, and one-use approval flow without giving midSunday desktop access.</p>
+          <h2>Open a website</h2>
+          <p>Review the exact destination and explicitly approve before midSunday asks your operating system to open it in the default browser.</p>
         </div>
         <span className="settings-symbol" aria-hidden="true">✓</span>
       </div>
 
       <div className="pc-control-boundary">
-        <strong>Safe test mode — no operating-system actions</strong>
-        <p>This milestone tests website-request validation and confirmation only. Even after you approve, the request is consumed and reported; it will not launch your browser or contact the website. Application and folder requests remain unavailable until their native pickers and scope registries exist.</p>
+        <strong>Website access requires your confirmation</strong>
+        <p>After you approve, midSunday hands the validated HTTP(S) address to your operating system’s default browser. The browser may connect to the website. midSunday does not fetch the page itself. Application and folder actions remain unavailable until their dedicated native selection and scope controls are ready.</p>
       </div>
 
       <form className="pc-action-request-form" onSubmit={(event) => void preparePreview(event)}>
@@ -135,7 +135,7 @@ export function PcActionConfirmationPanel() {
           required
         />
         <button type="submit" className="primary-action" disabled={busy || Boolean(pending) || !websiteUrl.trim()}>
-          {busy && !pending ? "Preparing preview…" : "Prepare safe preview"}
+          {busy && !pending ? "Preparing preview…" : "Prepare website preview"}
         </button>
       </form>
 
@@ -151,9 +151,9 @@ export function PcActionConfirmationPanel() {
             <div><dt>Network</dt><dd>{pending.preview.usesNetwork ? "The destination may use the internet" : "No network access"}</dd></div>
             <div><dt>Approval window</dt><dd>About {pending.expiresInSeconds} seconds · one use only</dd></div>
           </dl>
-          <p className="pc-action-preview-warning">Confirming records your consent and consumes this exact preview. It still will not open the website in this build.</p>
+          <p className="pc-action-preview-warning">Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens the URL in your default browser.</p>
           <div className="pc-action-preview-actions">
-            <button type="button" className="primary-action" disabled={busy} onClick={() => void approvePreview()}>Approve this test request</button>
+            <button type="button" className="primary-action" disabled={busy} onClick={() => void approvePreview()}>Approve and open website</button>
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void cancelPreview()}>Cancel request</button>
           </div>
         </div>
@@ -163,7 +163,7 @@ export function PcActionConfirmationPanel() {
         <div className="pc-action-completed" role="status">
           <strong>Native approval check passed</strong>
           <p>{completedPreview.title}: {completedPreview.target}</p>
-          <small>Approval was one-use and consumed. No browser was opened and no network request was made.</small>
+          <small>The one-use approval was consumed. The operating system was asked to open this exact URL; your browser controls any subsequent network connection.</small>
         </div>
       )}
 
