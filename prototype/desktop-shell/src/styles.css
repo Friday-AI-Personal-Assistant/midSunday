@@ -1143,3 +1143,12 @@ button:disabled { cursor: not-allowed; }
 .pc-application-list li span { color: var(--text-strong); font-size: 11px; overflow-wrap: anywhere; }
 .pc-application-list li small { color: var(--muted); font-size: 10px; text-align: right; }
 @media (max-width: 620px) { .pc-application-catalog-heading { align-items: stretch; flex-direction: column; } .pc-application-catalog-heading button { width: 100%; } .pc-application-list li { align-items: flex-start; flex-direction: column; gap: 3px; } .pc-application-list li small { text-align: left; } }
+
+.pc-application-search-label { color: var(--text-strong); font-size: 11px; font-weight: 600; }
+.pc-application-search { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
+.pc-application-list li { flex-wrap: wrap; }
+.pc-application-list li button { flex: 0 0 auto; }
+.pc-application-selected { display: grid; gap: 5px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-raised, var(--surface)); }
+.pc-application-selected strong { color: var(--text-strong); font-size: 12px; }
+.pc-application-selected span, .pc-application-selected small { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
+.pc-application-selected button { justify-self: start; }

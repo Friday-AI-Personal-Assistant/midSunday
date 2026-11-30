@@ -3270,7 +3270,19 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Generate opaque, deterministic catalog IDs from canonical launcher locations; do not expose executable paths or command lines in the UI.
 - [x] Parse only safe display metadata. Linux `Exec` fields are deliberately ignored; Windows shortcut targets and arguments are not resolved.
 - [x] Add a Settings panel to refresh and inspect discovered application names and their source.
+- [x] Add searchable application filtering and session-only selection through a native resolver that verifies the current catalog entry and canonical location.
+- [x] Reject malformed, unknown, stale, or changed selections without exposing launcher paths or executing anything.
 - [ ] Implement platform-specific launching from a currently discovered, exact catalog entry; never accept executable paths, command lines, flags, or model-supplied launch arguments.
-- [ ] Add native picker/selection, stale-entry and replacement tests, permission/approval binding, and physical application-launch tests on Windows 10/11, Linux, and macOS.
+- [x] Add native selection validation and stale-entry tests.
+- [ ] Add permission/approval binding for a future launch action and physical application-launch tests on Windows 10/11, Linux, and macOS.
 
-**Current boundary:** Discovery is informational only. The application list cannot launch anything, and the existing `openApplication` action remains rejected by the native executor. Availability and completeness vary by operating system and desktop environment; CI does not prove the catalog matches a user's installed applications.
+**Current boundary:** Discovery and native-verified selection are informational only. Search and selection do not launch applications, create approvals, or grant PC Control permission. The existing `openApplication` action remains rejected by the native executor. Availability and completeness vary by operating system and desktop environment; CI does not prove the catalog matches a user's installed applications.
+
+
+### 2026-11-30 — Native-verified application selection
+
+- [x] Expose a native resolver that accepts only an ID from the latest in-memory application catalog and rechecks the canonical launcher location.
+- [x] Add a searchable application list and explicit session-only Select/Clear controls.
+- [x] Clear the selected application whenever the catalog is refreshed; reject mismatched or stale native resolver responses.
+- [x] Keep selection separate from PC Control permissions and one-use action approvals.
+- [ ] Design and implement safe, platform-specific application launching as a separate security milestone.

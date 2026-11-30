@@ -1101,6 +1101,16 @@ fn get_pc_application_catalog(
     catalog.snapshot()
 }
 
+/// Resolves a selection only against the latest catalog and rechecks its native location.
+/// This command is informational; it does not grant permission or launch the application.
+#[tauri::command]
+fn resolve_pc_application(
+    catalog: State<'_, PcApplicationCatalog>,
+    application_id: String,
+) -> Result<DiscoveredApplication, String> {
+    catalog.resolve_current(&application_id)
+}
+
 /// Registers the exact directory returned by the native folder picker.
 /// The scope is in-memory only and is replaced whenever the user selects another folder.
 #[tauri::command]
@@ -1506,6 +1516,7 @@ pub fn run() {
             save_pc_control_settings,
             refresh_pc_application_catalog,
             get_pc_application_catalog,
+            resolve_pc_application,
             register_pc_folder_scope,
             prepare_pc_action,
             approve_pc_action,

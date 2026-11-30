@@ -23,6 +23,8 @@ export function PcActionConfirmationPanel() {
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [folderScope, setFolderScope] = useState<RegisteredFolderScope | null>(null);
   const [applications, setApplications] = useState<DiscoveredApplication[]>([]);
+  const [applicationSearch, setApplicationSearch] = useState("");
+  const [selectedApplication, setSelectedApplication] = useState<DiscoveredApplication | null>(null);
   const [applicationsBusy, setApplicationsBusy] = useState(false);
   const [applicationsNotice, setApplicationsNotice] = useState("Application discovery has not been run yet.");
   const [pending, setPending] = useState<PendingApproval | null>(null);
@@ -97,6 +99,7 @@ export function PcActionConfirmationPanel() {
         throw new Error("The native application catalog returned invalid data.");
       }
       setApplications(found);
+      setSelectedApplication(null);
       setApplicationsNotice(found.length
         ? `Found ${found.length} application entries. This list is read-only; launching is not enabled.`
         : "No supported application entries were found on this platform.");
@@ -104,6 +107,22 @@ export function PcActionConfirmationPanel() {
       setApplicationsNotice(`Application discovery failed: ${errorMessage(error)}`);
     } finally {
       setApplicationsBusy(false);
+    }
+  }
+
+  async function selectApplication(application: DiscoveredApplication) {
+    if (applicationsBusy || busy || pending) return;
+    setApplicationsNotice(`Verifying "${application.name}" against the current native catalog…`);
+    try {
+      const resolved = await invoke<DiscoveredApplication>("resolve_pc_application", { applicationId: application.id });
+      if (!resolved || resolved.id !== application.id || resolved.name !== application.name || resolved.source !== application.source) {
+        throw new Error("The native resolver returned a different application entry.");
+      }
+      setSelectedApplication(resolved);
+      setApplicationsNotice(`Selected ${resolved.name} for this session. This is informational only; it does not launch the application or grant permission.`);
+    } catch (error) {
+      setSelectedApplication(null);
+      setApplicationsNotice(`Selection was rejected: ${errorMessage(error)} Refresh the list and try again.`);
     }
   }
 
@@ -154,6 +173,9 @@ export function PcActionConfirmationPanel() {
       setBusy(false);
     }
   }
+
+  const filteredApplications = applications.filter((application) =>
+    `${application.name} ${application.source}`.toLowerCase().includes(applicationSearch.trim().toLowerCase()));
 
   return (
     <section className="settings-section pc-action-confirmation" id="pc-action-confirmation">
@@ -208,14 +230,36 @@ export function PcActionConfirmationPanel() {
         </div>
         <p className="pc-control-notice" role="status">{applicationsNotice}</p>
         {applications.length > 0 && (
-          <ul className="pc-application-list">
-            {applications.map((application) => (
-              <li key={application.id}>
-                <span>{application.name}</span>
-                <small>{application.source}</small>
-              </li>
-            ))}
-          </ul>
+          <>
+            <label className="pc-application-search-label" htmlFor="pc-application-search">Search discovered applications</label>
+            <input id="pc-application-search" className="pc-application-search" type="search" value={applicationSearch}
+              onChange={(event) => setApplicationSearch(event.target.value)} placeholder="Search by application name or source" maxLength={160} />
+            {selectedApplication && (
+              <div className="pc-application-selected" role="status">
+                <strong>Selected for this session: {selectedApplication.name}</strong>
+                <span>{selectedApplication.source}</span>
+                <small>Selection only — no launch permission or PC action approval has been created.</small>
+                <button type="button" className="secondary-action" onClick={() => setSelectedApplication(null)}>Clear selection</button>
+              </div>
+            )}
+            {filteredApplications.length > 0 ? (
+              <ul className="pc-application-list">
+                {filteredApplications.map((application) => (
+                  <li key={application.id}>
+                    <span>{application.name}</span>
+                    <small>{application.source}</small>
+                    <button type="button" className="secondary-action" disabled={applicationsBusy || busy || Boolean(pending)}
+                      aria-pressed={selectedApplication?.id === application.id}
+                      onClick={() => void selectApplication(application)}>
+                      {selectedApplication?.id === application.id ? "Selected" : "Select"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="pc-control-notice">No applications match this search.</p>
+            )}
+          </>
         )}
         <p className="settings-footnote">Application launching remains disabled until platform-specific launch handling and its security tests are complete. Discovering an app does not grant permission to open it.</p>
       </div>
