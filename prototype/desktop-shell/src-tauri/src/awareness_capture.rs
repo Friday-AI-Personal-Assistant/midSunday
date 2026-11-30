@@ -98,7 +98,7 @@ where T: cpal::SizedSample+Copy+'static, F:Fn(T)->f32+Send+'static {
             if count==channels{
                 state.frame.push(sum/channels as f32);sum=0.0;count=0;
                 if state.frame.len()==state.vad.samples_per_frame(){
-                    let event=state.vad.process_frame(&state.frame);state.frame.clear();
+                    let event={ let Detector{vad,frame}= &mut *state; vad.process_frame(frame) };state.frame.clear();
                     match event{Ok(Some(VadEvent::SpeechStarted))=>{cb_speech.store(true,Ordering::Release);cb_starts.fetch_add(1,Ordering::Relaxed);},
                         Ok(Some(VadEvent::SpeechEnded))=>{cb_speech.store(false,Ordering::Release);cb_ends.fetch_add(1,Ordering::Relaxed);},
                         Ok(None)=>{},Err(_)=>{cb_failed.store(true,Ordering::Release);return}}
