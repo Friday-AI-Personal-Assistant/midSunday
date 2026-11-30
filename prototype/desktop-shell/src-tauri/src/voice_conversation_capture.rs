@@ -49,7 +49,13 @@ impl VoiceConversationCaptureManager {
         let mut g=self.inner.lock().map_err(|_|"Voice Conversation state is unavailable.".to_owned())?;
         if !g.privacy{return Err("Microphone privacy is disabled. Enable it before starting Voice Conversation.".into())}
         if !g.enabled{return Err("Voice Conversation is disabled in microphone settings.".into())}
-        if g.active.is_some(){return Err("A Voice Conversation microphone session is already active.".into())}
+        if let Some(active)=g.active.as_ref(){
+            let state=active.state.load(Ordering::Acquire);
+            if !is_restartable_state(state){
+                return Err("A Voice Conversation microphone session is still active. Stop it before starting another turn.".into());
+            }
+        }
+        if g.active.is_some(){stop_active(&mut g);}
         let model_lease=model_lease.ok_or_else(||"Select and verify a local speech model before starting Voice Conversation.".to_owned())?;
         let host=cpal::default_host();
         let device=match device_id {
@@ -166,9 +172,21 @@ fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<Atomic
     }
     worker.stop();release_resource(&stream_owner);if state.load(Ordering::Acquire)!=FAILED{state.store(IDLE,Ordering::Release)}
 }
+fn is_restartable_state(state:u8)->bool{
+    matches!(state,IDLE|FAILED|TRANSCRIBED|TRANSCRIPTION_FAILED)
+}
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn only_terminal_voice_turns_can_be_restarted(){
+  assert!(is_restartable_state(IDLE));
+  assert!(is_restartable_state(FAILED));
+  assert!(is_restartable_state(TRANSCRIBED));
+  assert!(is_restartable_state(TRANSCRIPTION_FAILED));
+  assert!(!is_restartable_state(LISTENING));
+  assert!(!is_restartable_state(PROCESSING));
+  assert!(!is_restartable_state(TRANSCRIBING));
+ }
  #[test]fn gates_default_closed_and_do_not_start_capture(){let m=VoiceConversationCaptureManager::default();assert_eq!(m.status().status,"idle");assert!(m.start(None,None,None).unwrap_err().contains("privacy is disabled"));m.set_gates(true,true).unwrap();assert_eq!(m.status().status,"idle");assert!(m.start(None,None,None).unwrap_err().contains("Select and verify a local speech model"));}
  #[test]fn completed_segment_is_converted_to_bounded_mono_whisper_input(){
   let audio=segment_to_audio_input(SpeechSegment{sample_rate_hz:16_000,samples:vec![0.1;320]}).unwrap();

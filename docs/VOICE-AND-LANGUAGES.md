@@ -257,3 +257,12 @@ This is a one-segment foundation, not a finished hands-free conversation. The mi
 Assistant messages now expose an explicit Speak action and Stop speaking control. The native adapter uses voices already installed on the host OS: Windows System.Speech, macOS `say`, or Linux `espeak-ng` / `espeak`. Playback can be interrupted and status is polled by the desktop UI. Text is bounded and is not interpolated into a shell command. The active process is stopped when the final native manager owner is dropped during shutdown.
 
 This is an offline system-voice bridge, not a bundled neural TTS model. Voice availability, language coverage, pronunciation and naturalness depend on the operating system and installed voices; Urdu quality is not guaranteed. No voice assets are downloaded, no cloud fallback is used, and replies are not spoken automatically. Neural TTS model selection, licensing review, voice/language selection, automatic Voice Conversation replies, microphone/TTS interruption coordination, and physical testing remain future work.
+
+
+## 2026-11-30 — Voice Conversation automatic local reply cycle
+
+Voice Conversation now advances through a hands-free turn: local Whisper transcription → existing local chat pipeline (including the selected personality and enabled memory/Awareness context) → local system-voice playback → microphone capture resumes for the next turn. This is activated only after the user explicitly starts Voice Conversation. The transcript remains visible in the UI and is not automatically saved as a personal memory.
+
+The native capture manager permits a new microphone session only after the previous turn reaches a terminal state; it tears down and joins the prior capture worker before opening the next stream. The UI explicitly stops both capture and speech playback when the user stops the session. If the local model is unavailable, generation is cancelled, or speech output fails, automatic continuation pauses rather than silently switching to a cloud service.
+
+The system-voice bridge still depends on voices installed by the operating system. It is not the planned neural TTS model, and Urdu pronunciation/voice availability is not guaranteed. Physical microphone, interruption, OS-permission and voice-quality tests are still required on Windows, Linux and macOS.

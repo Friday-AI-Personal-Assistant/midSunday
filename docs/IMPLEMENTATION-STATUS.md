@@ -281,3 +281,12 @@ Added a dedicated Rust worker boundary that owns the Voice Conversation audio pi
 Assistant messages now expose Speak and Stop speaking actions. The native backend delegates to installed operating-system voices (Windows System.Speech, macOS `say`, or Linux `espeak-ng` / `espeak`) and provides status polling and shutdown cleanup. Text is bounded and is not embedded in a shell command. No voice assets are downloaded and no remote speech service is used.
 
 This is not a neural TTS model and does not guarantee Urdu support or pronunciation. The user must explicitly request playback; automatic spoken replies are not enabled. Model/dataset/voice licence review, voice/language selection, automatic Voice Conversation response playback, microphone/TTS interruption coordination, and real-device testing remain outstanding.
+
+
+## Voice Conversation — automatic local reply cycle
+
+**Status: Implemented in code; cross-platform CI and physical validation pending.**
+
+A completed local transcript now enters the existing local AI chat pipeline automatically during an explicitly started Voice Conversation. The assistant reply is spoken with the installed local system voice, then the microphone is reopened for the next turn. User stop cancels an automatic generation if active and stops speech playback and capture. The native capture manager only replaces a previous session after it reaches a terminal state, and closes/joins its prior worker before restarting.
+
+No cloud fallback is used and transcripts are not automatically saved as personal memories. If the local AI is unavailable or TTS fails, the hands-free cycle pauses. This uses OS-installed voices, not a bundled neural TTS model; Urdu quality is not guaranteed. Physical tests remain outstanding.
