@@ -294,3 +294,7 @@ No cloud fallback is used and transcripts are not automatically saved as persona
 ### Voice Conversation privacy interruption and shutdown safety
 
 Disabling Voice Conversation or closing the master microphone gate invalidates pending microphone starts, cancels automatic local generation, stops speech playback, and shuts down capture. Native gate commands repeat the speech-stop safeguard. The final native capture-manager owner closes the CPAL stream and joins its bridge worker during application shutdown. Physical microphone permission, disconnect/reconnect, and shutdown-during-transcription tests remain outstanding on Windows, Linux, and macOS.
+
+### Voice Conversation audio-device recovery
+
+Stream/device errors, bounded audio-queue overload, and processing-worker failures now surface as terminal capture failures with distinct recovery guidance. The native bridge releases the microphone stream and stops processing; incomplete audio is discarded. The UI exits its active-session state, refreshes the available microphone list on request, and permits an explicit retry after the user reconnects or reselects a device. No failed turn is automatically resent or transcribed. Physical hot-unplug, OS permission revocation, Bluetooth switching, and queue-stress tests remain outstanding.

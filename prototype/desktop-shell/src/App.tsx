@@ -2042,10 +2042,16 @@ export default function App() {
       const inventory = await invoke<AudioDeviceInventory>("list_audio_input_devices");
       setAudioDevices(inventory.devices);
       if (selectedAudioDeviceId && !inventory.devices.some((device) => device.deviceId === selectedAudioDeviceId)) setSelectedAudioDeviceId("");
-      setSpeechCaptureNotice(inventory.devices.length
+      const message = inventory.devices.length
         ? `Found ${inventory.devices.length} microphone input device(s). Device discovery does not activate the microphone.`
-        : "No microphone input devices were found. Check the operating-system audio settings.");
-    } catch (error) { setSpeechCaptureNotice("Could not list microphone devices: " + String(error)); }
+        : "No microphone input devices were found. Connect a microphone or check the operating-system audio settings.";
+      setSpeechCaptureNotice(message);
+      setVoiceConversationNotice(message);
+    } catch (error) {
+      const message = "Could not list microphone devices: " + String(error);
+      setSpeechCaptureNotice(message);
+      setVoiceConversationNotice(message);
+    }
   }
 
   async function startSpeechCapture() {
@@ -2153,6 +2159,19 @@ export default function App() {
         .then((status) => {
           if (!active) return;
           setVoiceConversationStatus(status);
+          if (status.status === "failed" || status.status === "transcription_failed") {
+            // A native stream/worker/transcription failure is terminal. Stop treating
+            // the session as live so the user can refresh devices and retry cleanly.
+            voiceConversationSessionActiveRef.current = false;
+            voiceConversationAutoTurnPendingRef.current = false;
+            voiceConversationAutoTurnInProgressRef.current = false;
+            pendingVoiceTranscriptRef.current = null;
+            setVoiceConversationAutoState("idle");
+            setVoiceConversationNotice(status.transcriptionError
+              ? "Local transcription failed: " + status.transcriptionError + " The incomplete turn was discarded; refresh microphones and retry."
+              : (status.message ?? "Voice capture stopped. Refresh microphones and retry."));
+            return;
+          }
           if (status.transcript) {
             setVoiceConversationTranscriptDraft(status.transcript);
             if (status.status === "transcribed" && voiceConversationSessionActiveRef.current

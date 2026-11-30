@@ -272,3 +272,11 @@ The system-voice bridge still depends on voices installed by the operating syste
 Disabling Voice Conversation or closing the master microphone privacy gate now interrupts an active hands-free turn. The frontend invalidates microphone-start requests still in flight, cancels automatic local generation, stops speech playback, and requests capture shutdown. Native privacy and mode commands independently stop speech output as a second safety layer. A late microphone-start result is stopped rather than reviving a session after a privacy change.
 
 The final native capture-manager owner also closes the CPAL stream and joins its bridge worker during application shutdown. Queue overflow, stream errors, worker failure and transcription cancellation continue to fail closed; incomplete audio is discarded. These code-level protections do not replace physical tests of OS permission revocation, device disconnect/reconnect, shutdown during transcription, or real audio behaviour on Windows, Linux and macOS.
+
+## 2026-11-30 — Voice Conversation audio-device failure recovery
+
+Voice Conversation now preserves a terminal failed state when the CPAL stream reports an error or the bounded callback queue overflows. The native status distinguishes stream/device failure, queue overload, and processing-worker failure, and confirms that the incomplete turn was discarded. The bridge releases the microphone stream and stops its worker before exposing the failure as terminal.
+
+The desktop UI now clears its internal active-session/automatic-turn flags after a terminal capture or transcription failure. The user can refresh the microphone inventory, reselect a connected input (or system default), and explicitly start a fresh session. Device discovery does not open the microphone. A failed or incomplete turn is never automatically retried or sent to Whisper.
+
+This is deterministic failure-path coverage, not a guarantee that every OS reports hot-unplug or permission revocation identically. Physical unplug/reconnect, permission revocation while listening, Bluetooth/headset switching, and queue stress still require real-device testing on Windows, Linux, and macOS.

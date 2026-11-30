@@ -119,12 +119,16 @@ fn release_resource<T>(resource:&Arc<Mutex<Option<T>>>){
     let mut guard=resource.lock().unwrap_or_else(|poisoned|poisoned.into_inner());
     guard.take();
 }
+fn capture_failure_message(stream_error:bool,overflow:bool)->Option<&'static str>{
+    if stream_error {Some("Microphone stream error. Capture has stopped and incomplete audio was discarded. Reconnect or reselect the device, refresh microphones, then retry.")}
+    else if overflow {Some("Microphone audio queue overloaded. Capture has stopped and incomplete audio was discarded. Close other audio-heavy applications, then retry.")}
+    else {None}
+}
 fn snapshot(g:&Inner)->VoiceConversationCaptureStatus{
     if let Some(a)=&g.active{
-        let (status,msg)=if a.stream_error.load(Ordering::Acquire){("failed","Microphone stream error. Stop, reconnect or reselect the device, then retry.")}
-        else if a.overflow.load(Ordering::Acquire){("failed","Microphone queue overloaded. The session is stopping and incomplete audio is discarded.")}
+        let (status,msg)=if let Some(message)=capture_failure_message(a.stream_error.load(Ordering::Acquire),a.overflow.load(Ordering::Acquire)){("failed",message)}
         else if a.state.load(Ordering::Acquire)==PROCESSING{("processing","Speech segment detected; listening pauses until response processing is connected.")}
-        else if a.state.load(Ordering::Acquire)==FAILED{("failed","Voice processing stopped unexpectedly. Stop and retry.")}
+        else if a.state.load(Ordering::Acquire)==FAILED{("failed","Voice processing worker stopped unexpectedly. The incomplete turn was discarded. Refresh microphones and retry.")}
         else{("listening","Voice Conversation microphone is active.")};
         let (status,msg)=match a.state.load(Ordering::Acquire){
             TRANSCRIBING=>("transcribing","Speech detected. Transcribing locally with the selected Whisper model."),
@@ -178,7 +182,13 @@ fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<Atomic
         }}
         if !worker.is_running(){state.store(FAILED,Ordering::Release);break 'capture}
     }
-    worker.stop();release_resource(&stream_owner);if state.load(Ordering::Acquire)!=FAILED{state.store(IDLE,Ordering::Release)}
+    worker.stop();
+    release_resource(&stream_owner);
+    if stream_error.load(Ordering::Acquire)||overflow.load(Ordering::Acquire) {
+        state.store(FAILED,Ordering::Release);
+    } else if state.load(Ordering::Acquire)!=FAILED {
+        state.store(IDLE,Ordering::Release);
+    }
 }
 fn is_restartable_state(state:u8)->bool{
     matches!(state,IDLE|FAILED|TRANSCRIBED|TRANSCRIPTION_FAILED)
@@ -186,6 +196,11 @@ fn is_restartable_state(state:u8)->bool{
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn stream_and_queue_failures_have_distinct_recovery_guidance(){
+  assert!(capture_failure_message(true,false).unwrap().contains("Reconnect or reselect"));
+  assert!(capture_failure_message(false,true).unwrap().contains("queue overloaded"));
+  assert!(capture_failure_message(false,false).is_none());
+ }
  #[test]fn only_terminal_voice_turns_can_be_restarted(){
   assert!(is_restartable_state(IDLE));
   assert!(is_restartable_state(FAILED));
