@@ -8,7 +8,7 @@ const MAX_IDENTIFIER_BYTES: usize = 128;
 
 /// The only action families that may be proposed to the permission broker.
 /// This module validates requests only; it deliberately contains no OS executor.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PcActionKind {
     OpenWebsite,
@@ -272,6 +272,180 @@ fn valid_percent_escapes(value: &str) -> bool {
     true
 }
 
+
+// --- Native approval lifecycle ------------------------------------------------
+
+use rand::rngs::OsRng;
+use rand::RngCore;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+const APPROVAL_LIFETIME: Duration = Duration::from_secs(60);
+
+/// In-memory permissions supplied by the native settings layer. Persistence and
+/// frontend wiring are intentionally separate milestones.
+#[derive(Clone, Debug, Default)]
+pub struct PcControlPermissions {
+    pub enabled: bool,
+    pub allowed_actions: HashSet<PcActionKind>,
+}
+
+impl PcControlPermissions {
+    pub fn new(enabled: bool, allowed_actions: impl IntoIterator<Item = PcActionKind>) -> Self {
+        Self { enabled, allowed_actions: allowed_actions.into_iter().collect() }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreparedPcAction {
+    /// Opaque identifier for this one pending action. Keep it in the native UI
+    /// flow; never provide it to the language model.
+    pub approval_id: String,
+    pub preview: PcActionPreview,
+    pub expires_in_seconds: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PcApprovalError {
+    FeatureDisabled,
+    ActionNotPermitted,
+    ApprovalNotFound,
+    ApprovalExpired,
+    ApprovalNotGranted,
+    AlreadyApproved,
+    ActionMismatch,
+    BrokerUnavailable,
+}
+
+struct ApprovalRecord {
+    action: ValidatedPcAction,
+    expires_at: Instant,
+    approved: bool,
+}
+
+#[derive(Default)]
+struct ApprovalState {
+    pending: HashMap<String, ApprovalRecord>,
+}
+
+/// Native-only consent broker. It creates no OS side effects and deliberately
+/// exposes no generic executor. An approval is exact-action, short-lived,
+/// one-use, and rechecked against current permissions at consumption time.
+#[derive(Default)]
+pub struct PcApprovalBroker {
+    state: Mutex<ApprovalState>,
+}
+
+impl PcApprovalBroker {
+    pub fn prepare(
+        &self,
+        action: ValidatedPcAction,
+        permissions: &PcControlPermissions,
+    ) -> Result<PreparedPcAction, PcApprovalError> {
+        if !permissions.enabled {
+            return Err(PcApprovalError::FeatureDisabled);
+        }
+        if !permissions.allowed_actions.contains(&action.kind()) {
+            return Err(PcApprovalError::ActionNotPermitted);
+        }
+
+        let mut id_bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut id_bytes);
+        let approval_id = id_bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let expires_at = Instant::now() + APPROVAL_LIFETIME;
+        let mut state = self.state.lock().map_err(|_| PcApprovalError::BrokerUnavailable)?;
+        if state.pending.contains_key(&approval_id) {
+            return Err(PcApprovalError::BrokerUnavailable);
+        }
+        let preview = action.preview();
+        state.pending.insert(approval_id.clone(), ApprovalRecord {
+            action, expires_at, approved: false,
+        });
+        Ok(PreparedPcAction {
+            approval_id,
+            preview,
+            expires_in_seconds: APPROVAL_LIFETIME.as_secs(),
+        })
+    }
+
+    /// Called only after a direct user confirmation gesture in the native UI.
+    pub fn approve(&self, approval_id: &str) -> Result<(), PcApprovalError> {
+        let mut state = self.state.lock().map_err(|_| PcApprovalError::BrokerUnavailable)?;
+        let expired = {
+            let record = state.pending.get(approval_id).ok_or(PcApprovalError::ApprovalNotFound)?;
+            Instant::now() >= record.expires_at
+        };
+        if expired {
+            state.pending.remove(approval_id);
+            return Err(PcApprovalError::ApprovalExpired);
+        }
+        let record = state.pending.get_mut(approval_id).ok_or(PcApprovalError::ApprovalNotFound)?;
+        if record.approved {
+            return Err(PcApprovalError::AlreadyApproved);
+        }
+        record.approved = true;
+        Ok(())
+    }
+
+    /// Removes the record before checking it, so every consumption attempt
+    /// burns the token—even a mismatch, revoked permission, or failed attempt.
+    /// The returned value is validated data only; this method does not execute it.
+    pub fn consume(
+        &self,
+        approval_id: &str,
+        requested_action: &ValidatedPcAction,
+        current_permissions: &PcControlPermissions,
+    ) -> Result<ValidatedPcAction, PcApprovalError> {
+        let mut state = self.state.lock().map_err(|_| PcApprovalError::BrokerUnavailable)?;
+        let record = state.pending.remove(approval_id).ok_or(PcApprovalError::ApprovalNotFound)?;
+        if Instant::now() >= record.expires_at {
+            return Err(PcApprovalError::ApprovalExpired);
+        }
+        if !record.approved {
+            return Err(PcApprovalError::ApprovalNotGranted);
+        }
+        if &record.action != requested_action {
+            return Err(PcApprovalError::ActionMismatch);
+        }
+        if !current_permissions.enabled {
+            return Err(PcApprovalError::FeatureDisabled);
+        }
+        if !current_permissions.allowed_actions.contains(&record.action.kind()) {
+            return Err(PcApprovalError::ActionNotPermitted);
+        }
+        Ok(record.action)
+    }
+
+    pub fn cancel(&self, approval_id: &str) -> Result<bool, PcApprovalError> {
+        let mut state = self.state.lock().map_err(|_| PcApprovalError::BrokerUnavailable)?;
+        Ok(state.pending.remove(approval_id).is_some())
+    }
+
+    /// Called when the user disables PC control or clears pending consent.
+    pub fn invalidate_all(&self) -> Result<usize, PcApprovalError> {
+        let mut state = self.state.lock().map_err(|_| PcApprovalError::BrokerUnavailable)?;
+        let count = state.pending.len();
+        state.pending.clear();
+        Ok(count)
+    }
+
+    #[cfg(test)]
+    fn pending_count(&self) -> usize {
+        self.state.lock().unwrap().pending.len()
+    }
+}
+
+impl ValidatedPcAction {
+    fn kind(&self) -> PcActionKind {
+        match self {
+            Self::OpenWebsite { .. } => PcActionKind::OpenWebsite,
+            Self::OpenApplication { .. } => PcActionKind::OpenApplication,
+            Self::OpenFolder { .. } => PcActionKind::OpenFolder,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,4 +614,105 @@ mod tests {
             PcActionValidationError::InvalidWebsiteUrl
         );
     }
+
+    fn website_action(url: &str) -> ValidatedPcAction {
+        validate_request_json(&serde_json::json!({
+            "action": "openWebsite",
+            "arguments": { "url": url },
+        }).to_string()).unwrap()
+    }
+
+    fn website_permissions() -> PcControlPermissions {
+        PcControlPermissions::new(true, [PcActionKind::OpenWebsite])
+    }
+
+    #[test]
+    fn approval_requires_feature_and_action_permissions() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com");
+        assert_eq!(broker.prepare(action.clone(), &PcControlPermissions::default()).unwrap_err(), PcApprovalError::FeatureDisabled);
+        assert_eq!(broker.prepare(action.clone(), &PcControlPermissions::new(false, [PcActionKind::OpenWebsite])).unwrap_err(), PcApprovalError::FeatureDisabled);
+        assert_eq!(broker.prepare(action, &PcControlPermissions::new(true, [PcActionKind::OpenFolder])).unwrap_err(), PcApprovalError::ActionNotPermitted);
+    }
+
+    #[test]
+    fn preview_does_not_grant_approval() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com/path");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        assert_eq!(prepared.preview.action, PcActionKind::OpenWebsite);
+        assert_eq!(prepared.expires_in_seconds, 60);
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &website_permissions()).unwrap_err(), PcApprovalError::ApprovalNotGranted);
+        assert_eq!(broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn approved_action_can_be_consumed_only_once() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        assert_eq!(broker.approve(&prepared.approval_id).unwrap_err(), PcApprovalError::AlreadyApproved);
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &website_permissions()).unwrap(), action);
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &website_permissions()).unwrap_err(), PcApprovalError::ApprovalNotFound);
+    }
+
+    #[test]
+    fn approval_cannot_be_replayed_for_a_different_target() {
+        let broker = PcApprovalBroker::default();
+        let approved = website_action("https://example.com");
+        let changed = website_action("https://attacker.example");
+        let prepared = broker.prepare(approved, &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        assert_eq!(broker.consume(&prepared.approval_id, &changed, &website_permissions()).unwrap_err(), PcApprovalError::ActionMismatch);
+        assert_eq!(broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn master_and_action_permission_revocation_after_approval_fail_closed() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &PcControlPermissions::default()).unwrap_err(), PcApprovalError::FeatureDisabled);
+
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        let action_revoked = PcControlPermissions::new(true, [PcActionKind::OpenFolder]);
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &action_revoked).unwrap_err(), PcApprovalError::ActionNotPermitted);
+    }
+
+    #[test]
+    fn cancellation_and_global_invalidation_remove_pending_approvals() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com");
+        let first = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        let second = broker.prepare(action, &website_permissions()).unwrap();
+        assert!(broker.cancel(&first.approval_id).unwrap());
+        assert!(!broker.cancel(&first.approval_id).unwrap());
+        assert_eq!(broker.invalidate_all().unwrap(), 1);
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.approve(&second.approval_id).unwrap_err(), PcApprovalError::ApprovalNotFound);
+    }
+
+    #[test]
+    fn approval_expires_before_approval_or_consumption() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com");
+        let first = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        {
+            let mut state = broker.state.lock().unwrap();
+            state.pending.get_mut(&first.approval_id).unwrap().expires_at = Instant::now() - Duration::from_secs(1);
+        }
+        assert_eq!(broker.approve(&first.approval_id).unwrap_err(), PcApprovalError::ApprovalExpired);
+
+        let second = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&second.approval_id).unwrap();
+        {
+            let mut state = broker.state.lock().unwrap();
+            state.pending.get_mut(&second.approval_id).unwrap().expires_at = Instant::now() - Duration::from_secs(1);
+        }
+        assert_eq!(broker.consume(&second.approval_id, &action, &website_permissions()).unwrap_err(), PcApprovalError::ApprovalExpired);
+    }
+
 }

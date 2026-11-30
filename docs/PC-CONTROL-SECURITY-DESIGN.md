@@ -138,4 +138,21 @@ Implemented in `prototype/desktop-shell/src-tauri/src/pc_control.rs`:
 - Risk-tier metadata and display-only previews that explicitly mark website actions as network-using.
 - Unit tests for accepted inputs and malformed, oversized, or injection-shaped requests.
 
-**Not implemented:** Permission persistence, feature-level opt-in, action-specific permission checks, approval IDs, expiry, one-use approval consumption, revocation/revalidation, Tauri command exposure, OS action dispatch, or UI. The validator is intentionally not callable by the frontend yet. No PC action can execute.
+**Still not implemented:** Permission persistence, Tauri command exposure, OS action dispatch, or UI. The validator is intentionally not callable by the frontend yet. No PC action can execute.
+
+
+## 12. Implementation progress — native approval lifecycle (2026-11-30)
+
+Implemented in \`prototype/desktop-shell/src-tauri/src/pc_control.rs\`:
+
+- In-memory native permission model with a master PC-control gate and per-action allow-list.
+- Cryptographically random 256-bit approval identifiers generated from the operating-system RNG.
+- A 60-second approval lifetime.
+- Separate prepare and approve steps, so creating a preview never grants consent.
+- Exact validated-action binding; changing a URL or other argument invalidates the approval.
+- One-use consumption that burns the approval even when the request mismatches, permission was revoked, or approval was not granted.
+- Current master and per-action permissions are rechecked at consumption time.
+- Explicit cancellation and global invalidation for disabling PC control.
+- Unit tests for disabled/disallowed actions, explicit approval, expiry, replay, changed targets, revocation, cancellation, and invalidation.
+
+**Important boundary:** This is a native in-memory approval core only. It is not yet connected to settings persistence, a Tauri command, a frontend confirmation dialog, or any operating-system executor. No desktop action can execute. The opaque approval identifier must remain in the native UI flow and must never be exposed to the language model.

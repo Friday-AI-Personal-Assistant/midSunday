@@ -3218,3 +3218,16 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Keep Awareness Start/Stop separate and preserve its VAD-only behaviour.
 - [ ] Physically verify that the Home master-gate shutdown immediately stops all capture streams and speech playback on Windows 10/11, Linux, and macOS, including during transcription, generation, and playback.
 - [ ] Test privacy-gate IPC failures and confirm the UI remains locked until native synchronization succeeds.
+
+
+### PC control — native approval lifecycle (2026-11-30)
+
+- [x] Add an in-memory Rust permission gate with master and per-action permissions.
+- [x] Add cryptographically random, 60-second, exact-action approval records.
+- [x] Require a separate explicit approval step; preview creation alone grants nothing.
+- [x] Enforce one-use consumption, expiry, cancellation, global invalidation, and permission rechecks.
+- [x] Add tests for replay, changed targets, disabled/disallowed actions, revocation, expiry, and cancellation.
+- [ ] Persist user permissions locally and connect the native broker to a narrowly scoped Tauri command.
+- [ ] Build the visible confirmation UI; keep approval identifiers inaccessible to the model.
+- [ ] Implement dedicated OS APIs for the first allow-listed actions only after the broker and UI are reviewed.
+- [ ] Complete physical testing on Windows, Linux, and macOS.
