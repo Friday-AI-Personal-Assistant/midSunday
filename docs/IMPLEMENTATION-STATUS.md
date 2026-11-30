@@ -260,3 +260,8 @@ The initial cross-platform run exposed two incorrect expected frame counts in th
 ### Run #417 — Voice Conversation audio pipeline coordinator
 
 Added a pure Rust coordinator that composes device-format framing, 20 ms mono 16 kHz VAD/segmentation, and the Voice Conversation session lifecycle. It accepts bounded caller-supplied audio blocks only while the session is Listening, transitions to Processing when a complete bounded speech segment is emitted, supports a response-ready/response-finished cycle back to Listening, and resets/discards partial audio when stopped or either privacy/mode gate closes. Tests cover a complete turn, repeated turns, gate shutdown, stop/reset, and invalid frame configuration. This is still not connected to CPAL or the UI and does not call Whisper/TTS, store audio, or use the network; a dedicated native microphone-stream owner and device tests remain future work.
+
+
+### Run #417 compile correction — 2026-11-30
+
+The first cross-platform build found that the pipeline error enum already had a `Session` variant but lacked a `From<VoiceConversationSessionError>` conversion. Added that explicit conversion so lifecycle errors from begin/listening/response transitions are preserved as pipeline session errors. Added a regression test confirming that the master microphone privacy gate and Voice Conversation mode gate failures remain distinguishable. No audio processing behaviour or privacy policy was relaxed.

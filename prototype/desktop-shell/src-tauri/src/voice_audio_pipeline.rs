@@ -32,6 +32,9 @@ impl From<AudioFramerError> for VoiceAudioPipelineError {
 impl From<SegmenterError> for VoiceAudioPipelineError {
     fn from(value: SegmenterError) -> Self { Self::Segmenter(value) }
 }
+impl From<VoiceConversationSessionError> for VoiceAudioPipelineError {
+    fn from(value: VoiceConversationSessionError) -> Self { Self::Session(value) }
+}
 
 pub struct VoiceConversationAudioPipeline {
     framer: VoiceConversationAudioFramer,
@@ -151,6 +154,24 @@ mod tests {
         pipeline.begin(true, true).unwrap();
         pipeline.microphone_started().unwrap();
         pipeline
+    }
+
+    #[test]
+    fn session_gate_errors_are_preserved_by_pipeline_error() {
+        let mut pipeline = VoiceConversationAudioPipeline::new(16_000, 1, config(), 3, 10).unwrap();
+        assert_eq!(
+            pipeline.begin(false, true),
+            Err(VoiceAudioPipelineError::Session(
+                VoiceConversationSessionError::MicrophonePrivacyDisabled
+            ))
+        );
+        assert_eq!(
+            pipeline.begin(true, false),
+            Err(VoiceAudioPipelineError::Session(
+                VoiceConversationSessionError::ModeDisabled
+            ))
+        );
+        assert_eq!(pipeline.state(), VoiceConversationState::Idle);
     }
 
     #[test]
