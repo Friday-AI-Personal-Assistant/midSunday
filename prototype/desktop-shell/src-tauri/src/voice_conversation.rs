@@ -178,7 +178,9 @@ mod tests {
         match result {
             VoiceConversationEvent::SegmentReady(segment) => {
                 assert_eq!(segment.sample_rate_hz, 16_000);
-                assert_eq!(segment.samples.len(), 4 * 320);
+                // Four pre-roll frames (including the frame that confirms speech), plus
+                // one subsequent voiced frame; the two trailing silence frames are removed.
+                assert_eq!(segment.samples.len(), 5 * 320);
                 assert_eq!(segment.samples[0], 0.0);
             }
             other => panic!("unexpected event: {other:?}"),
