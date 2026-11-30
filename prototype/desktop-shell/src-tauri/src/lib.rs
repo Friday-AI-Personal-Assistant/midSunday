@@ -20,6 +20,7 @@ mod voice_activity;
 mod voice_audio_framer;
 mod voice_audio_pipeline;
 mod voice_audio_worker;
+mod voice_conversation_capture;
 mod voice_conversation;
 mod whisper_stt;
 mod speech_model_manager;
@@ -64,19 +65,41 @@ async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventor
 #[tauri::command]
 fn set_microphone_privacy_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
+    voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    manager.set_privacy_enabled(enabled)
+    let result = manager.set_privacy_enabled(enabled)?;
+    voice_capture.set_gates(enabled, manager.voice_conversation_is_enabled()?)?;
+    Ok(result)
 }
 
 #[tauri::command]
 fn set_voice_mode_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
+    voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
     mode: String,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    manager.set_voice_mode_enabled(&mode, enabled)
+    let result = manager.set_voice_mode_enabled(&mode, enabled)?;
+    voice_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.voice_conversation_is_enabled()?)?;
+    Ok(result)
 }
+
+#[tauri::command]
+async fn start_voice_conversation_capture(
+    manager: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    device_id: Option<String>,
+) -> Result<voice_conversation_capture::VoiceConversationCaptureStatus, String> {
+    let manager=manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||manager.start(device_id)).await
+        .map_err(|e|format!("Voice Conversation start worker failed: {e}"))?
+}
+#[tauri::command]
+fn stop_voice_conversation_capture(manager:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>)
+ -> Result<voice_conversation_capture::VoiceConversationCaptureStatus,String>{manager.stop()}
+#[tauri::command]
+fn get_voice_conversation_capture_status(manager:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>)
+ -> voice_conversation_capture::VoiceConversationCaptureStatus{manager.status()}
 
 #[tauri::command]
 async fn start_audio_capture(
@@ -1092,6 +1115,7 @@ pub fn run() {
         .manage(RuntimeManager::default())
         .manage(SystemMonitor::default())
         .manage(audio_capture::AudioCaptureManager::default())
+        .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
             get_diagnostics_snapshot,
@@ -1111,6 +1135,9 @@ pub fn run() {
             stop_audio_capture,
             cancel_audio_capture,
             get_audio_capture_status,
+            start_voice_conversation_capture,
+            stop_voice_conversation_capture,
+            get_voice_conversation_capture_status,
             transcribe_completed_audio,
             get_speech_model_catalog,
             get_speech_model_download_status,

@@ -387,6 +387,16 @@ impl AudioCaptureManager {
         Ok(Some((completed.audio, Arc::clone(&self.transcription_cancel))))
     }
 
+    pub fn microphone_privacy_is_enabled(&self) -> Result<bool, String> {
+        self.inner.lock().map(|inner| inner.privacy_enabled)
+            .map_err(|_| "Audio capture state is unavailable.".to_owned())
+    }
+
+    pub fn voice_conversation_is_enabled(&self) -> Result<bool, String> {
+        self.inner.lock().map(|inner| inner.voice_conversation_enabled)
+            .map_err(|_| "Audio capture state is unavailable.".to_owned())
+    }
+
     fn current_session_id(&self) -> Result<u64, String> {
         self.inner.lock()
             .map_err(|_| "Audio capture state is unavailable.".to_owned())?
