@@ -397,6 +397,11 @@ impl AudioCaptureManager {
             .map_err(|_| "Audio capture state is unavailable.".to_owned())
     }
 
+    pub fn awareness_is_enabled(&self) -> Result<bool, String> {
+        self.inner.lock().map(|inner| inner.awareness_enabled)
+            .map_err(|_| "Audio capture state is unavailable.".to_owned())
+    }
+
     fn current_session_id(&self) -> Result<u64, String> {
         self.inner.lock()
             .map_err(|_| "Audio capture state is unavailable.".to_owned())?

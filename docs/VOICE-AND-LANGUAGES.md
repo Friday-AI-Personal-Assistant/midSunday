@@ -288,3 +288,12 @@ The CPAL stream-error callback now retains a short diagnostic detail and include
 ### Run #434 failure and correction
 
 The first diagnostics commit exposed two compile-time integration issues: CPAL 0.15 supplies a one-argument stream-error callback, and the status snapshot must use owned `String` values consistently across all status branches. Both are corrected. The callback's platform error text remains bounded and sanitized before presentation.
+
+
+## 2026-11-30 — Awareness local voice-activity capture foundation
+
+Awareness now has a separate native CPAL microphone session and an explicit Start/Stop control in Settings. Starting requires both the master microphone privacy gate and the independently enabled Awareness mode. The native manager stops capture when either gate is closed. The start command refuses to begin while Push-to-Talk or Voice Conversation is already reported active.
+
+The first listening stage runs the existing energy-based VAD locally on transient 20 ms mono frames. It reports speech-start/end counts and current speech activity. Audio samples are discarded after each frame; no raw recording is retained, transcribed, written to disk, sent over a network, or automatically converted into memories. A stream failure becomes a visible terminal status and requires explicit restart.
+
+This is an Awareness capture/VAD foundation only. It does not yet interpret speech, create awareness suggestions, or learn from ambient audio. VAD thresholds and false-positive/missed-speech behaviour require physical testing with background noise, English, Pakistani Urdu and code-switching. OS permission revocation, unplug/reconnect, Bluetooth switching and concurrent-mode race testing remain outstanding on Windows, Linux and macOS.

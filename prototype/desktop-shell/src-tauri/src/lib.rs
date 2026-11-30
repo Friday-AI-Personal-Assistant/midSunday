@@ -21,6 +21,7 @@ mod voice_audio_framer;
 mod voice_audio_pipeline;
 mod voice_audio_worker;
 mod voice_conversation_capture;
+mod awareness_capture;
 mod voice_conversation;
 mod whisper_stt;
 mod speech_model_manager;
@@ -67,11 +68,13 @@ async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventor
 fn set_microphone_privacy_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    awareness_capture: State<'_, awareness_capture::AwarenessCaptureManager>,
     speech_output: State<'_, speech_output::SpeechOutputManager>,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
     let result = manager.set_privacy_enabled(enabled)?;
     voice_capture.set_gates(enabled, manager.voice_conversation_is_enabled()?)?;
+    awareness_capture.set_gates(enabled, manager.awareness_is_enabled()?)?;
     if !enabled { let _ = speech_output.stop(); }
     Ok(result)
 }
@@ -80,15 +83,28 @@ fn set_microphone_privacy_enabled(
 fn set_voice_mode_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    awareness_capture: State<'_, awareness_capture::AwarenessCaptureManager>,
     speech_output: State<'_, speech_output::SpeechOutputManager>,
     mode: String,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
     let result = manager.set_voice_mode_enabled(&mode, enabled)?;
     voice_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.voice_conversation_is_enabled()?)?;
+    awareness_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.awareness_is_enabled()?)?;
     if mode == "voiceConversation" && !enabled { let _ = speech_output.stop(); }
     Ok(result)
 }
+
+#[tauri::command]
+async fn start_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>,audio_capture:State<'_,audio_capture::AudioCaptureManager>,voice_capture:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>,device_id:Option<String>)->Result<awareness_capture::AwarenessCaptureStatus,String>{
+ if audio_capture.status().status=="listening"{return Err("Push-to-Talk is already using the microphone. Stop it before starting Awareness.".into())}
+ if matches!(voice_capture.status().status.as_str(),"listening"|"processing"|"transcribing"){return Err("Voice Conversation is already using the microphone. Stop it before starting Awareness.".into())}
+ let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.start(device_id)).await.map_err(|e|format!("Awareness start worker failed: {e}"))?
+}
+#[tauri::command]
+fn stop_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>)->Result<awareness_capture::AwarenessCaptureStatus,String>{manager.stop()}
+#[tauri::command]
+fn get_awareness_capture_status(manager:State<'_,awareness_capture::AwarenessCaptureManager>)->awareness_capture::AwarenessCaptureStatus{manager.status()}
 
 #[tauri::command]
 async fn start_voice_conversation_capture(
@@ -1136,6 +1152,7 @@ pub fn run() {
         .manage(SystemMonitor::default())
         .manage(audio_capture::AudioCaptureManager::default())
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
+        .manage(awareness_capture::AwarenessCaptureManager::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
@@ -1159,6 +1176,9 @@ pub fn run() {
             start_voice_conversation_capture,
             stop_voice_conversation_capture,
             get_voice_conversation_capture_status,
+            start_awareness_capture,
+            stop_awareness_capture,
+            get_awareness_capture_status,
             start_speech_output,
             stop_speech_output,
             get_speech_output_status,

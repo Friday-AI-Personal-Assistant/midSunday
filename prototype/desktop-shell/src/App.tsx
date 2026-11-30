@@ -278,6 +278,7 @@ function buildBoundedHistory(messages: Message[], contextTokens: number, maxOutp
   return { messages: selected.reverse(), estimatedTokens, budgetTokens, contextTokens: safeContext };
 }
 
+type AwarenessCaptureStatus = { status:string; speechActive:boolean; speechStarts:number; speechEnds:number; sampleRateHz:number|null; channels:number|null; message:string|null };
 type VoiceModePreferences = {
   microphonePrivacyEnabled: boolean;
   awarenessEnabled: boolean;
@@ -459,6 +460,9 @@ export default function App() {
   const [speechCaptureBusy, setSpeechCaptureBusy] = useState(false);
   const [speechTranscriptionBusy, setSpeechTranscriptionBusy] = useState(false);
   const [speechCaptureNotice, setSpeechCaptureNotice] = useState("");
+  const [awarenessCaptureStatus, setAwarenessCaptureStatus] = useState<AwarenessCaptureStatus | null>(null);
+  const [awarenessCaptureBusy, setAwarenessCaptureBusy] = useState(false);
+  const [awarenessCaptureNotice, setAwarenessCaptureNotice] = useState("Awareness is stopped. Microphone capture is inactive.");
   const [voiceConversationStatus, setVoiceConversationStatus] = useState<VoiceConversationCaptureStatus | null>(null);
   const [voiceConversationTranscriptDraft, setVoiceConversationTranscriptDraft] = useState("");
   const [voiceConversationBusy, setVoiceConversationBusy] = useState(false);
@@ -2092,6 +2096,18 @@ export default function App() {
     finally { setSpeechCaptureBusy(false); }
   }
 
+  async function startAwarenessCapture(){
+    if(awarenessCaptureBusy||!nativePrivacyGateReady||!voicePreferences.microphonePrivacyEnabled||!voicePreferences.awarenessEnabled){setAwarenessCaptureNotice("Enable the master microphone privacy gate and Awareness mode in Settings first.");return;}
+    if(voiceConversationStatus&&["listening","processing","transcribing"].includes(voiceConversationStatus.status)){setAwarenessCaptureNotice("Stop Voice Conversation before starting Awareness; only one voice mode may use the microphone at a time.");return;}
+    setAwarenessCaptureBusy(true);setAwarenessCaptureNotice("Requesting microphone access for local Awareness…");
+    try{const status=await invoke<AwarenessCaptureStatus>("start_awareness_capture",{deviceId:selectedAudioDeviceId||null});setAwarenessCaptureStatus(status);setAwarenessCaptureNotice(status.message??"Awareness started.");}
+    catch(error){setAwarenessCaptureNotice("Could not start Awareness: "+String(error));try{setAwarenessCaptureStatus(await invoke<AwarenessCaptureStatus>("get_awareness_capture_status"));}catch{/* Keep the start error visible. */}}
+    finally{setAwarenessCaptureBusy(false);}
+  }
+  async function stopAwarenessCapture(){setAwarenessCaptureBusy(true);try{const status=await invoke<AwarenessCaptureStatus>("stop_awareness_capture");setAwarenessCaptureStatus(status);setAwarenessCaptureNotice(status.message??"Awareness stopped.");}catch(error){setAwarenessCaptureNotice("Could not stop Awareness cleanly: "+String(error));}finally{setAwarenessCaptureBusy(false);}}
+  useEffect(()=>{let active=true;invoke<AwarenessCaptureStatus>("get_awareness_capture_status").then(status=>{if(active)setAwarenessCaptureStatus(status);}).catch(()=>{if(active)setAwarenessCaptureNotice("Awareness status is unavailable.");});return()=>{active=false;};},[]);
+  useEffect(()=>{if(awarenessCaptureStatus?.status!=="listening")return;let active=true;let inFlight=false;const refresh=()=>{if(inFlight)return;inFlight=true;invoke<AwarenessCaptureStatus>("get_awareness_capture_status").then(status=>{if(!active)return;setAwarenessCaptureStatus(status);setAwarenessCaptureNotice(status.message??"Awareness status updated.");}).catch(error=>{if(active)setAwarenessCaptureNotice("Could not refresh Awareness status: "+String(error));}).finally(()=>{inFlight=false;});};const timer=window.setInterval(refresh,500);return()=>{active=false;window.clearInterval(timer);};},[awarenessCaptureStatus?.status]);
+
   async function startVoiceConversation() {
     if (voiceConversationBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled) {
       setVoiceConversationNotice("Enable the master microphone privacy gate and Voice Conversation in Settings first.");
@@ -2944,10 +2960,11 @@ export default function App() {
               {!nativePrivacyGateReady && privacyGateNotice.startsWith("Could not synchronize") && <button type="button" className="secondary-button" onClick={() => { void synchronizeNativePrivacyGate(voicePreferences.microphonePrivacyEnabled, false); }}>Retry privacy synchronization</button>}
               <div className="voice-mode-settings-list">
                 <div className="setting-row"><div><strong>Awareness</strong><p>Optional ambient voice awareness. It must never run while disabled, and enabling this preference does not start microphone capture.</p></div><button type="button" role="switch" aria-label="Enable Awareness voice mode" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}><i /></button></div>
+                <div className="awareness-capture-card"><div className="awareness-capture-heading"><strong>Awareness microphone session</strong><span className={awarenessCaptureStatus?.status==="listening"?"awareness-live-indicator is-live":"awareness-live-indicator"}>{awarenessCaptureStatus?.status==="listening"?"Listening":awarenessCaptureStatus?.status==="failed"?"Needs attention":"Stopped"}</span></div><p>Start only when you want Awareness active. It detects speech activity locally; it does not transcribe, save recordings, or create memories. Stop it at any time.</p><div className="awareness-capture-actions"><button type="button" className="primary-action" onClick={()=>void startAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status==="listening"||!nativePrivacyGateReady||!voicePreferences.microphonePrivacyEnabled||!voicePreferences.awarenessEnabled}>Start Awareness</button><button type="button" className="secondary-button" onClick={()=>void stopAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status!=="listening"}>Stop Awareness</button></div><p className="awareness-capture-status" role="status">{awarenessCaptureNotice}</p>{awarenessCaptureStatus?.status==="listening"&&<small>Speech activity events: {awarenessCaptureStatus.speechStarts} detected · {awarenessCaptureStatus.speechEnds} ended</small>}</div>
                 <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}><i /></button></div>
                 <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}><i /></button></div>
               </div>
-              <div className="voice-engine-notice" role="status"><strong>Voice Conversation and Push-to-Talk are connected.</strong><p>The chat workspace supports deliberate Push-to-Talk capture and hands-free Voice Conversation with local Whisper transcription, local AI replies, and installed system-voice playback. Awareness remains a preference only. The operating system may request microphone permission when you start a session; no mode can bypass the master privacy gate.</p></div>
+              <div className="voice-engine-notice" role="status"><strong>Voice Conversation and Push-to-Talk are connected.</strong><p>The chat workspace supports Push-to-Talk and hands-free Voice Conversation. Awareness now has a separate explicit local VAD listening session; it does not yet transcribe speech or create memories. The operating system may request microphone permission when you start a session; no mode can bypass the master privacy gate.</p></div>
               <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>
             </section>
             <section className="settings-section appearance-section">
