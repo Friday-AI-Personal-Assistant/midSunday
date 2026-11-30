@@ -69,6 +69,7 @@ type SpeechModelCatalogSnapshot = { storageDirectory: string; selectedModelId: s
 type SpeechModelDownloadStatus = { status: string; modelId: string | null; downloadedBytes: number; totalBytes: number; percent: number; detail: string };
 type SpeechModelVerification = { valid: boolean; status: string; detail: string };
 type AudioCaptureStatus = { status: string; sessionId: number | null; sampleCount: number; sampleRateHz: number | null; channels: number | null; audioReady: boolean; message: string | null };
+type VoiceConversationCaptureStatus = { status: string; sampleRateHz: number | null; channels: number | null; completedSegments: number; message: string | null; transcriptionStatus: string; transcript: string | null; transcriptionError: string | null };
 type AudioInputDevice = { deviceId: string | null; name: string; isDefault: boolean };
 type AudioDeviceInventory = { status: string; devices: AudioInputDevice[]; audioCaptured: boolean };
 type SpeechTranscription = { text: string; languageHint: string | null; engine: string; sampleRateHz: number; inputDurationMs: number };
@@ -450,6 +451,10 @@ export default function App() {
   const [speechCaptureBusy, setSpeechCaptureBusy] = useState(false);
   const [speechTranscriptionBusy, setSpeechTranscriptionBusy] = useState(false);
   const [speechCaptureNotice, setSpeechCaptureNotice] = useState("");
+  const [voiceConversationStatus, setVoiceConversationStatus] = useState<VoiceConversationCaptureStatus | null>(null);
+  const [voiceConversationTranscriptDraft, setVoiceConversationTranscriptDraft] = useState("");
+  const [voiceConversationBusy, setVoiceConversationBusy] = useState(false);
+  const [voiceConversationNotice, setVoiceConversationNotice] = useState("");
   const [verifyingModelId, setVerifyingModelId] = useState<string | null>(null);
   const [modelMetadata, setModelMetadata] = useState<Record<string, GgufMetadata>>({});
   const [inspectingModelId, setInspectingModelId] = useState<string | null>(null);
@@ -1962,6 +1967,67 @@ export default function App() {
     finally { setSpeechCaptureBusy(false); }
   }
 
+  async function startVoiceConversation() {
+    if (voiceConversationBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled) {
+      setVoiceConversationNotice("Enable the master microphone privacy gate and Voice Conversation in Settings first.");
+      return;
+    }
+    if (!speechModelCatalog?.selectedModelId) {
+      setVoiceConversationNotice("Select an installed Whisper model in Settings → Speech Model Manager first.");
+      return;
+    }
+    setVoiceConversationBusy(true);
+    setVoiceConversationTranscriptDraft("");
+    setVoiceConversationNotice("Requesting microphone access for Voice Conversation…");
+    try {
+      const status = await invoke<VoiceConversationCaptureStatus>("start_voice_conversation_capture", {
+        deviceId: selectedAudioDeviceId || null,
+        languageHint: speechLanguage === "auto" ? null : speechLanguage,
+      });
+      setVoiceConversationStatus(status);
+      setVoiceConversationNotice(status.message ?? "Voice Conversation microphone started.");
+    } catch (error) {
+      setVoiceConversationNotice("Could not start Voice Conversation: " + String(error));
+      try { setVoiceConversationStatus(await invoke<VoiceConversationCaptureStatus>("get_voice_conversation_capture_status")); } catch { /* Keep the start error visible. */ }
+    } finally { setVoiceConversationBusy(false); }
+  }
+
+  async function stopVoiceConversation() {
+    setVoiceConversationBusy(true);
+    try {
+      const status = await invoke<VoiceConversationCaptureStatus>("stop_voice_conversation_capture");
+      setVoiceConversationStatus(status);
+      setVoiceConversationNotice("Voice Conversation stopped. Any transcript already shown remains available for review.");
+    } catch (error) { setVoiceConversationNotice("Could not stop Voice Conversation: " + String(error)); }
+    finally { setVoiceConversationBusy(false); }
+  }
+
+  useEffect(() => {
+    const activeStatuses = ["listening", "processing", "transcribing"];
+    if (!voiceConversationStatus || !activeStatuses.includes(voiceConversationStatus.status)) return;
+    let active = true;
+    let inFlight = false;
+    const refresh = () => {
+      if (inFlight) return;
+      inFlight = true;
+      invoke<VoiceConversationCaptureStatus>("get_voice_conversation_capture_status")
+        .then((status) => {
+          if (!active) return;
+          setVoiceConversationStatus(status);
+          if (status.transcript) {
+            setVoiceConversationTranscriptDraft(status.transcript);
+            setVoiceConversationNotice("Local transcription complete. Review the recognised words before adding them to your message.");
+          } else if (status.transcriptionError) {
+            setVoiceConversationNotice("Local transcription failed: " + status.transcriptionError);
+          } else if (status.message) setVoiceConversationNotice(status.message);
+        })
+        .catch((error) => { if (active) setVoiceConversationNotice("Could not refresh Voice Conversation status: " + String(error)); })
+        .finally(() => { inFlight = false; });
+    };
+    const timer = window.setInterval(refresh, 350);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [voiceConversationStatus?.status]);
+
   async function transcribeSpeechCapture() {
     if (speechTranscriptionBusy || !audioCaptureStatus?.audioReady) return;
     if (!speechModelCatalog?.selectedModelId) {
@@ -2630,6 +2696,21 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <section className="ptt-workspace" aria-labelledby="voice-conversation-title">
+              <div className="ptt-workspace-heading"><div><span className="eyebrow">HANDS-FREE LOCAL VOICE</span><h3 id="voice-conversation-title">Voice Conversation</h3><p>Speak naturally without repeated button presses. Speech is recognised locally; the transcript is shown for review and is not automatically saved to memory.</p></div><span className={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "ptt-live-indicator active" : voiceConversationStatus?.status === "failed" || voiceConversationStatus?.status === "transcription_failed" ? "ptt-live-indicator failed" : "ptt-live-indicator"}><i />{["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "Microphone active" : voiceConversationStatus?.status === "transcribed" ? "Transcript ready" : "Mic idle"}</span></div>
+              <div className="ptt-controls">
+                <label className="ptt-field"><span>Microphone</span><select value={selectedAudioDeviceId} onChange={(event) => setSelectedAudioDeviceId(event.target.value)} disabled={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") || voiceConversationBusy}><option value="">System default microphone</option>{audioDevices.map((device, index) => <option key={device.deviceId ?? `${device.name}-${index}`} value={device.deviceId ?? ""} disabled={!device.deviceId}>{device.name}{device.isDefault ? " (default)" : ""}</option>)}</select></label>
+                <label className="ptt-field"><span>Recognition language</span><select value={speechLanguage} onChange={(event) => setSpeechLanguage(event.target.value as "auto" | "en" | "ur")}><option value="auto">Automatic detection</option><option value="en">English</option><option value="ur">Urdu</option></select></label>
+                <div className="ptt-action-row">
+                  {["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? <button type="button" className="ptt-stop-button" onClick={() => void stopVoiceConversation()} disabled={voiceConversationBusy}>Stop Voice Conversation</button> : <button type="button" className="primary-action" onClick={() => void startVoiceConversation()} disabled={voiceConversationBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled || !speechModelCatalog?.selectedModelId}>{voiceConversationBusy ? "Starting…" : "Start Voice Conversation"}</button>}
+                  <button type="button" className="secondary-action" onClick={() => void refreshAudioDevices()} disabled={voiceConversationBusy || ["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "")}>Refresh microphones</button>
+                </div>
+              </div>
+              <p className="ptt-helper" role={voiceConversationStatus?.status === "failed" || voiceConversationStatus?.status === "transcription_failed" ? "alert" : "status"}>{voiceConversationNotice || (!voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled ? "Enable the master microphone gate and Voice Conversation in Settings first. No microphone opens until you press Start Voice Conversation." : !speechModelCatalog?.selectedModelId ? "Choose and install a Whisper model in Settings → Speech Model Manager before starting." : "Voice Conversation captures only after your explicit start action. Audio is processed locally and discarded after transcription.")}</p>
+              {voiceConversationStatus?.completedSegments ? <p className="ptt-recording-meta">Completed speech segments: {voiceConversationStatus.completedSegments} · {voiceConversationStatus.sampleRateHz ?? "—"} Hz · {voiceConversationStatus.channels ?? "—"} channel(s)</p> : null}
+              {voiceConversationTranscriptDraft && <div className="ptt-transcript"><div className="ptt-transcript-heading"><strong>Review Voice Conversation transcript</strong><span>Local Whisper · not saved automatically</span></div><textarea aria-label="Edit Voice Conversation transcript before using it" value={voiceConversationTranscriptDraft} onChange={(event) => setVoiceConversationTranscriptDraft(event.target.value)} rows={4} maxLength={65536} placeholder="Recognised words will appear here…" /><div className="ptt-transcript-actions"><button type="button" className="primary-action" onClick={() => { setDraft((current) => current.trim() ? `${current.trim()}\n${voiceConversationTranscriptDraft.trim()}` : voiceConversationTranscriptDraft.trim()); setVoiceConversationNotice("Edited transcript added to your message draft. Review it before sending."); }}>Use in message draft</button><button type="button" className="secondary-action" onClick={() => setVoiceConversationTranscriptDraft("")}>Clear transcript</button></div></div>}
+            </section>
 
             <section className="ptt-workspace" aria-labelledby="ptt-title">
               <div className="ptt-workspace-heading"><div><span className="eyebrow">LOCAL VOICE INPUT</span><h3 id="ptt-title">Speak to midSunday</h3><p>Short, deliberate microphone sessions. Audio stays in memory and is processed by the local Whisper engine.</p></div><span className={audioCaptureStatus?.status === "listening" ? "ptt-live-indicator active" : audioCaptureStatus?.status === "failed" ? "ptt-live-indicator failed" : "ptt-live-indicator"}><i />{audioCaptureStatus?.status === "listening" ? "Microphone active" : audioCaptureStatus?.status === "failed" ? "Capture failed" : "Mic idle"}</span></div>
