@@ -3239,7 +3239,7 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add native get/save settings commands with schema, size, and atomic-write validation.
 - [x] Invalidate all outstanding approvals whenever permission settings are saved.
 - [x] Test defaults, invalid/duplicate permissions, persistence, malformed files, and size/path limits.
-- [ ] Add the user-facing PC-control settings screen and connect the UI to these commands.
+- [x] Add the user-facing PC-control settings screen with a master opt-in, three independent action permissions, explicit save, safe loading/retry, and clear non-execution boundaries.
 - [ ] Wire validated action preparation, explicit confirmation, and one-use consumption through narrowly scoped native commands.
 - [ ] Implement dedicated OS APIs for allow-listed actions only after the native approval flow and UI are reviewed.
 - [ ] Complete physical testing on Windows 10/11, Linux, and macOS.
