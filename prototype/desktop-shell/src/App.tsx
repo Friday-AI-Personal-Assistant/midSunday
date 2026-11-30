@@ -332,6 +332,8 @@ export default function App() {
   const personality = companionSettings.selectedPersonality;
   const customPersonality = companionSettings.customInstructions;
   const [draft, setDraft] = useState("");
+  const chatFormRef = useRef<HTMLFormElement>(null);
+  const pendingVoiceTranscriptRef = useRef<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
   const [contextUsageNotice, setContextUsageNotice] = useState("");
@@ -1468,7 +1470,9 @@ export default function App() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const text = draft.trim();
+    const pendingVoiceTranscript = pendingVoiceTranscriptRef.current;
+    pendingVoiceTranscriptRef.current = null;
+    const text = (pendingVoiceTranscript ?? draft).trim();
     if (!text || isGenerating) return;
     if (runtimeStatus.status !== "ready") {
       setRuntimeError("Start a local model from Settings before sending a message.");
@@ -2709,7 +2713,7 @@ export default function App() {
               </div>
               <p className="ptt-helper" role={voiceConversationStatus?.status === "failed" || voiceConversationStatus?.status === "transcription_failed" ? "alert" : "status"}>{voiceConversationNotice || (!voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled ? "Enable the master microphone gate and Voice Conversation in Settings first. No microphone opens until you press Start Voice Conversation." : !speechModelCatalog?.selectedModelId ? "Choose and install a Whisper model in Settings → Speech Model Manager before starting." : "Voice Conversation captures only after your explicit start action. Audio is processed locally and discarded after transcription.")}</p>
               {voiceConversationStatus?.completedSegments ? <p className="ptt-recording-meta">Completed speech segments: {voiceConversationStatus.completedSegments} · {voiceConversationStatus.sampleRateHz ?? "—"} Hz · {voiceConversationStatus.channels ?? "—"} channel(s)</p> : null}
-              {voiceConversationTranscriptDraft && <div className="ptt-transcript"><div className="ptt-transcript-heading"><strong>Review Voice Conversation transcript</strong><span>Local Whisper · not saved automatically</span></div><textarea aria-label="Edit Voice Conversation transcript before using it" value={voiceConversationTranscriptDraft} onChange={(event) => setVoiceConversationTranscriptDraft(event.target.value)} rows={4} maxLength={65536} placeholder="Recognised words will appear here…" /><div className="ptt-transcript-actions"><button type="button" className="primary-action" onClick={() => { setDraft((current) => current.trim() ? `${current.trim()}\n${voiceConversationTranscriptDraft.trim()}` : voiceConversationTranscriptDraft.trim()); setVoiceConversationNotice("Edited transcript added to your message draft. Review it before sending."); }}>Use in message draft</button><button type="button" className="secondary-action" onClick={() => setVoiceConversationTranscriptDraft("")}>Clear transcript</button></div></div>}
+              {voiceConversationTranscriptDraft && <div className="ptt-transcript"><div className="ptt-transcript-heading"><strong>Review Voice Conversation transcript</strong><span>Local Whisper · not saved automatically</span></div><textarea aria-label="Edit Voice Conversation transcript before using it" value={voiceConversationTranscriptDraft} onChange={(event) => setVoiceConversationTranscriptDraft(event.target.value)} rows={4} maxLength={65536} placeholder="Recognised words will appear here…" /><div className="ptt-transcript-actions"><button type="button" className="primary-action" onClick={() => { setDraft((current) => current.trim() ? `${current.trim()}\n${voiceConversationTranscriptDraft.trim()}` : voiceConversationTranscriptDraft.trim()); setVoiceConversationNotice("Edited transcript added to your message draft. Review it before sending."); }}>Use in message draft</button><button type="button" className="primary-action" disabled={isGenerating || runtimeStatus.status !== "ready" || !voiceConversationTranscriptDraft.trim()} onClick={() => { if (isGenerating || runtimeStatus.status !== "ready") { setVoiceConversationNotice("Start the local AI model and finish any current response before sending this transcript."); return; } const form = chatFormRef.current; if (!form) { setVoiceConversationNotice("The message composer is unavailable. You can still add the transcript to the draft."); return; } pendingVoiceTranscriptRef.current = voiceConversationTranscriptDraft.trim(); form.requestSubmit(); setVoiceConversationTranscriptDraft(""); setVoiceConversationNotice("Reviewed transcript sent to the local AI response engine."); }}>Send transcript to AI</button><button type="button" className="secondary-action" onClick={() => setVoiceConversationTranscriptDraft("")}>Clear transcript</button></div></div>}
             </section>
 
             <section className="ptt-workspace" aria-labelledby="ptt-title">
@@ -2732,7 +2736,7 @@ export default function App() {
             </section>
 
             <div className="composer-wrap">
-              <form className="composer" onSubmit={sendMessage}>
+              <form ref={chatFormRef} className="composer" onSubmit={sendMessage}>
                 <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message your companion…" rows={2} aria-label="Message your companion" />
                 <div className="composer-tools"><div className="composer-hint"><span>↵</span> to send <span className="hint-divider">·</span> Shift + ↵ for a new line</div><div className="composer-actions">{isGenerating ? <button className="stop-button" type="button" onClick={cancelGeneration}>Stop generating</button> : <><button className="voice-settings-shortcut" type="button" title="Manage voice preferences" onClick={() => setSection("settings")}>◖ Voice settings</button><button className="send-button" type="submit" disabled={!draft.trim() || runtimeStatus.status !== "ready"} aria-label="Send message">↑</button></>}</div></div>
               </form>
