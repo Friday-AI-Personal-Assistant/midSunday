@@ -2,6 +2,7 @@
 mod pc_control;
 mod pc_control_settings;
 mod pc_folder_scopes;
+mod pc_application_catalog;
 mod conversation_store;
 mod backup_encryption;
 mod companion_settings;
@@ -44,6 +45,7 @@ use companion_settings::{CompanionSettings, CompanionSettingsStore};
 use pc_control::{validate_request_json, PcActionPreview, PcActionValidationError, PcApprovalBroker, PcApprovalError, PreparedPcAction};
 use pc_control_settings::{PcControlSettings, PcControlSettingsStore};
 use pc_folder_scopes::{PcFolderScopeRegistry, RegisteredFolderScope};
+use pc_application_catalog::{PcApplicationCatalog, DiscoveredApplication};
 use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
@@ -1082,6 +1084,23 @@ fn pc_action_validation_message(error: PcActionValidationError) -> &'static str 
     }
 }
 
+
+/// Refreshes a bounded, read-only list of applications exposed by the OS application menu.
+/// It never reads executable command lines or launches any discovered item.
+#[tauri::command]
+fn refresh_pc_application_catalog(
+    catalog: State<'_, PcApplicationCatalog>,
+) -> Result<Vec<DiscoveredApplication>, String> {
+    catalog.refresh()
+}
+
+#[tauri::command]
+fn get_pc_application_catalog(
+    catalog: State<'_, PcApplicationCatalog>,
+) -> Result<Vec<DiscoveredApplication>, String> {
+    catalog.snapshot()
+}
+
 /// Registers the exact directory returned by the native folder picker.
 /// The scope is in-memory only and is replaced whenever the user selects another folder.
 #[tauri::command]
@@ -1389,6 +1408,7 @@ pub fn run() {
         .manage(MicrophoneModeCoordinator::default())
         .manage(PcApprovalBroker::default())
         .manage(PcFolderScopeRegistry::default())
+        .manage(PcApplicationCatalog::default())
         .manage(PcControlActionGate::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
@@ -1484,6 +1504,8 @@ pub fn run() {
             save_companion_settings,
             get_pc_control_settings,
             save_pc_control_settings,
+            refresh_pc_application_catalog,
+            get_pc_application_catalog,
             register_pc_folder_scope,
             prepare_pc_action,
             approve_pc_action,

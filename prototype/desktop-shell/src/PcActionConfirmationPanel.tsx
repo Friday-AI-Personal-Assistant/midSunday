@@ -13,6 +13,7 @@ type PcActionPreview = {
 type PreparedPcAction = { approvalId: string; preview: PcActionPreview; expiresInSeconds: number };
 type PendingApproval = PreparedPcAction & { requestJson: string };
 type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
+type DiscoveredApplication = { id: string; name: string; source: string };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -21,6 +22,9 @@ function errorMessage(error: unknown): string {
 export function PcActionConfirmationPanel() {
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [folderScope, setFolderScope] = useState<RegisteredFolderScope | null>(null);
+  const [applications, setApplications] = useState<DiscoveredApplication[]>([]);
+  const [applicationsBusy, setApplicationsBusy] = useState(false);
+  const [applicationsNotice, setApplicationsNotice] = useState("Application discovery has not been run yet.");
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("Website opening and user-selected folder opening require their individual PC Control permissions.");
@@ -77,6 +81,29 @@ export function PcActionConfirmationPanel() {
       setNotice(`The folder was not selected: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+
+  async function refreshApplications() {
+    if (applicationsBusy) return;
+    setApplicationsBusy(true);
+    setApplicationsNotice("Checking the operating-system application menu…");
+    try {
+      const found = await invoke<DiscoveredApplication[]>("refresh_pc_application_catalog");
+      if (!Array.isArray(found) || found.length > 300 || found.some((item) =>
+        !item || typeof item.id !== "string" || !/^app-[a-f0-9]{32}$/.test(item.id) ||
+        typeof item.name !== "string" || typeof item.source !== "string")) {
+        throw new Error("The native application catalog returned invalid data.");
+      }
+      setApplications(found);
+      setApplicationsNotice(found.length
+        ? `Found ${found.length} application entries. This list is read-only; launching is not enabled.`
+        : "No supported application entries were found on this platform.");
+    } catch (error) {
+      setApplicationsNotice(`Application discovery failed: ${errorMessage(error)}`);
+    } finally {
+      setApplicationsBusy(false);
     }
   }
 
@@ -166,6 +193,31 @@ export function PcActionConfirmationPanel() {
             Prepare folder preview
           </button>
         </div>
+      </div>
+
+
+      <div className="pc-application-catalog">
+        <div className="pc-application-catalog-heading">
+          <div>
+            <strong>Installed application discovery</strong>
+            <p>Read-only discovery from the operating-system application menu. midSunday does not inspect executable arguments, run applications, or change system settings.</p>
+          </div>
+          <button type="button" className="secondary-action" disabled={applicationsBusy || busy || Boolean(pending)} onClick={() => void refreshApplications()}>
+            {applicationsBusy ? "Scanning…" : "Refresh application list"}
+          </button>
+        </div>
+        <p className="pc-control-notice" role="status">{applicationsNotice}</p>
+        {applications.length > 0 && (
+          <ul className="pc-application-list">
+            {applications.map((application) => (
+              <li key={application.id}>
+                <span>{application.name}</span>
+                <small>{application.source}</small>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="settings-footnote">Application launching remains disabled until platform-specific launch handling and its security tests are complete. Discovering an app does not grant permission to open it.</p>
       </div>
 
       {pending && (

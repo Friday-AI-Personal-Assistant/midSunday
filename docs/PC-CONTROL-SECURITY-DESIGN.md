@@ -221,3 +221,16 @@ Implemented in `prototype/desktop-shell/src/PcActionConfirmationPanel.tsx`:
 - Tests cover successful directory registration/resolution, rejection of regular files and malformed/unregistered IDs, and replacement of an earlier selection.
 
 **Remaining boundary:** Application launching and broader file assistance remain disabled. CI is not a substitute for physical file-manager testing on Windows 10/11, Linux, and macOS.
+
+
+## 18. Implementation progress — read-only application discovery (2026-11-30)
+
+A native `PcApplicationCatalog` now performs bounded, user-triggered discovery of common application-menu entries:
+
+- Linux: visible `.desktop` entries from standard system, local-user, and Flatpak application-menu directories. Only `Type`, `Name`, `Hidden`, and `NoDisplay` metadata are considered; the `Exec` field is never read or run.
+- macOS: immediate `.app` bundles in the standard Applications directories.
+- Windows: Start Menu `.lnk` shortcut names, with bounded directory depth. Shortcut targets and arguments are not resolved.
+- The catalog is capped at 300 entries. It retains canonical launcher locations in native memory and returns opaque deterministic IDs, display names, and source labels only.
+- A Settings panel exposes an explicit refresh action and a read-only list. It does not expose a launch button or silently grant the Open applications permission.
+
+**Security boundary:** This milestone is discovery only. The current native executor still rejects `OpenApplication`. No executable, shortcut target, shell, command line, or application argument is launched. Platform-specific launch handling must resolve an exact current catalog ID, show the resolved application in the preview, bind it to the one-use approval, and revalidate it immediately before dispatch. Physical OS validation remains required.

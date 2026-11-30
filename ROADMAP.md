@@ -3261,3 +3261,16 @@ This framer is device-independent and does not access the microphone or activate
 - Application launching remains disabled pending a separate safe application registry and platform discovery design.
 
 **Validation boundary:** Cross-platform CI verifies compilation and tests only. Manual Windows 10/11, Linux, and macOS file-manager checks remain required.
+
+
+### 2026-11-30 — Read-only installed-application discovery
+
+- [x] Add a native application catalog with bounded discovery of common OS application-menu entries: Linux `.desktop` launchers, macOS `.app` bundles, and Windows Start Menu `.lnk` shortcuts.
+- [x] Keep discovery user-triggered and read-only; cap the catalog at 300 entries and bound Linux desktop-entry metadata reads.
+- [x] Generate opaque, deterministic catalog IDs from canonical launcher locations; do not expose executable paths or command lines in the UI.
+- [x] Parse only safe display metadata. Linux `Exec` fields are deliberately ignored; Windows shortcut targets and arguments are not resolved.
+- [x] Add a Settings panel to refresh and inspect discovered application names and their source.
+- [ ] Implement platform-specific launching from a currently discovered, exact catalog entry; never accept executable paths, command lines, flags, or model-supplied launch arguments.
+- [ ] Add native picker/selection, stale-entry and replacement tests, permission/approval binding, and physical application-launch tests on Windows 10/11, Linux, and macOS.
+
+**Current boundary:** Discovery is informational only. The application list cannot launch anything, and the existing `openApplication` action remains rejected by the native executor. Availability and completeness vary by operating system and desktop environment; CI does not prove the catalog matches a user's installed applications.

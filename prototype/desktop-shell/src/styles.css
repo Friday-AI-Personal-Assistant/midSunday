@@ -1131,3 +1131,15 @@ button:disabled { cursor: not-allowed; }
 .pc-folder-picker p { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
 .pc-folder-picker .pc-action-preview-actions { justify-content: flex-start; }
 @media (max-width: 620px) { .pc-folder-picker .pc-action-preview-actions { align-items: stretch; flex-direction: column; } .pc-folder-picker .pc-action-preview-actions button { width: 100%; } }
+
+
+/* Read-only installed-application discovery; no launch controls are exposed. */
+.pc-application-catalog { display: grid; gap: 10px; margin-top: 16px; padding: 14px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pc-application-catalog-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.pc-application-catalog-heading strong { color: var(--text-strong); font-size: 12px; }
+.pc-application-catalog-heading p { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; max-width: 620px; }
+.pc-application-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.pc-application-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.pc-application-list li span { color: var(--text-strong); font-size: 11px; overflow-wrap: anywhere; }
+.pc-application-list li small { color: var(--muted); font-size: 10px; text-align: right; }
+@media (max-width: 620px) { .pc-application-catalog-heading { align-items: stretch; flex-direction: column; } .pc-application-catalog-heading button { width: 100%; } .pc-application-list li { align-items: flex-start; flex-direction: column; gap: 3px; } .pc-application-list li small { text-align: left; } }
