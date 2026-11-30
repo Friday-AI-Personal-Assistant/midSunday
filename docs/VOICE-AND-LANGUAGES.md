@@ -219,3 +219,10 @@ This primitive is not connected to CPAL or Whisper yet. It does not activate the
 A separate native segmenter now consumes fixed-duration PCM frames alongside the VAD primitive. It keeps a short, bounded pre-roll to preserve word beginnings while speech is confirmed, then accumulates only the current speech turn. Once the configured trailing-silence window is reached, it emits a bounded segment for a future local STT adapter. Each segment has a configurable hard maximum of up to 60 seconds; overlong turns are discarded and the detector resets. Frame validation, checked capacity arithmetic, fallible buffer reservations, and deterministic tests cover the segmentation boundary.
 
 This module is not connected to a microphone or transcription engine yet. It does not retain audio between sessions, write audio to disk, send audio over the network, or enable Awareness. The next integration must create a separate, explicitly started Voice Conversation stream guarded by both the master microphone privacy gate and the Voice Conversation mode preference. Push-to-Talk's 15–120-second recording workflow remains independent and unchanged.
+
+
+## Voice Conversation session lifecycle foundation — 2026-11-30
+
+A dedicated state machine now describes the future hands-free session separately from Push-to-Talk. It has explicit Starting, Listening, Processing, Responding, Failed and Idle states, rejects out-of-order events, permits retry after failure, and returns to Idle when either the master microphone privacy gate or Voice Conversation preference closes. Audio may be accepted only in the Listening state.
+
+This is not microphone integration yet: it does not open CPAL, call the VAD/segmenter, run Whisper, generate replies, or play TTS. The native capture owner must perform the actual teardown before acknowledging stop or privacy shutdown. Physical permission and device tests remain required.

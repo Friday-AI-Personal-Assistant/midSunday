@@ -229,3 +229,10 @@ A standalone, deterministic energy-based voice activity detector now provides th
 - [ ] Physically validate microphone behaviour and false-positive/missed-speech rates across supported desktop platforms.
 
 **Scope:** This is a bounded PCM speech-turn segmenter, not a working hands-free conversation. It does not open a microphone, call Whisper, generate speech, persist audio, or activate Awareness. Push-to-Talk remains unchanged.
+
+
+## Voice Conversation session lifecycle foundation — 2026-11-30
+
+A dedicated Rust state machine now defines the lifecycle for hands-free Voice Conversation independently from Push-to-Talk: Idle → Starting → Listening → Processing → Responding → Listening, with explicit failure and stop handling. Starting requires both the master microphone privacy gate and the Voice Conversation preference. Closing either gate forces the session back to Idle; out-of-order events are rejected; stop is idempotent; a failed session can be deliberately retried.
+
+This is lifecycle logic only. It does not open a CPAL microphone stream, invoke VAD/segmentation, transcribe speech, generate or play audio, or activate Awareness. The next integration must connect each transition to a real native operation and ensure capture is torn down before reporting the session stopped. Hosted CI validates the state machine's tests, not OS microphone behaviour.

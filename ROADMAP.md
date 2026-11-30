@@ -3125,3 +3125,17 @@ This is a VAD algorithm foundation only. It does not enable hands-free Voice Con
 ## 2026-11-30 — Voice Conversation segmentation foundation
 
 The VAD foundation from Run #411 is now followed by a separate bounded PCM speech-turn segmenter. It preserves a short pre-roll, detects speech boundaries using the VAD hangover, emits completed speech segments, and discards turns that exceed the configured maximum (up to 60 seconds). Automated tests cover pre-roll, isolated noise, end-of-turn silence, overlong-turn discard, reset, and invalid samples. This is still a processing primitive: no continuous microphone capture, Whisper streaming, TTS playback, or Awareness activation has been added. The next milestone is a separate explicit Voice Conversation capture/session lifecycle behind the native master privacy and mode gates.
+
+
+### 2026-11-30 — Voice Conversation session lifecycle foundation
+
+- [x] Define a dedicated hands-free session state machine, separate from Push-to-Talk.
+- [x] Require both the master microphone privacy gate and Voice Conversation preference before beginning.
+- [x] Model Starting, Listening, Processing, Responding, Failed and Idle states with strict transition validation.
+- [x] Force the session to Idle when either privacy gate closes; make stop idempotent and permit explicit retry after failure.
+- [x] Add deterministic tests for gate enforcement, full multi-turn transitions, invalid event ordering, privacy shutdown, and retry.
+- [ ] Connect lifecycle transitions to a dedicated native CPAL microphone stream and the bounded VAD/segmenter.
+- [ ] Connect local STT, response generation, interruption and licensed TTS playback.
+- [ ] Validate actual microphone permission, stop latency, device failure and audio teardown on physical Windows, Linux and macOS systems.
+
+This is a lifecycle state-machine foundation only; no microphone capture or working hands-free conversation is enabled by this change.

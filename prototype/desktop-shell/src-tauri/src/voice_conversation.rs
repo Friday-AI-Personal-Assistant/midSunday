@@ -150,6 +150,119 @@ impl VoiceConversationSegmenter {
     }
 }
 
+/// Explicit lifecycle for the independent hands-free Voice Conversation mode.
+///
+/// This state machine is deliberately separate from Push-to-Talk. It does not
+/// open a microphone or run speech engines; the future capture/session owner
+/// must call these transitions only after the corresponding native operation
+/// has succeeded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceConversationState {
+    Idle,
+    Starting,
+    Listening,
+    Processing,
+    Responding,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceConversationSessionError {
+    MicrophonePrivacyDisabled,
+    ModeDisabled,
+    InvalidTransition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceConversationSession {
+    state: VoiceConversationState,
+}
+
+impl Default for VoiceConversationSession {
+    fn default() -> Self {
+        Self { state: VoiceConversationState::Idle }
+    }
+}
+
+impl VoiceConversationSession {
+    pub fn state(&self) -> VoiceConversationState { self.state }
+
+    /// Begin only after both independent user-controlled gates are open.
+    pub fn begin(
+        &mut self,
+        microphone_privacy_enabled: bool,
+        voice_conversation_enabled: bool,
+    ) -> Result<(), VoiceConversationSessionError> {
+        if !microphone_privacy_enabled {
+            return Err(VoiceConversationSessionError::MicrophonePrivacyDisabled);
+        }
+        if !voice_conversation_enabled {
+            return Err(VoiceConversationSessionError::ModeDisabled);
+        }
+        if !matches!(self.state, VoiceConversationState::Idle | VoiceConversationState::Failed) {
+            return Err(VoiceConversationSessionError::InvalidTransition);
+        }
+        self.state = VoiceConversationState::Starting;
+        Ok(())
+    }
+
+    /// Called only after the dedicated Voice Conversation microphone stream starts.
+    pub fn microphone_started(&mut self) -> Result<(), VoiceConversationSessionError> {
+        self.transition(VoiceConversationState::Starting, VoiceConversationState::Listening)
+    }
+
+    /// Called when the bounded segmenter emits a complete speech turn.
+    pub fn speech_segment_ready(&mut self) -> Result<(), VoiceConversationSessionError> {
+        self.transition(VoiceConversationState::Listening, VoiceConversationState::Processing)
+    }
+
+    /// Called after local recognition and response generation are ready for playback.
+    pub fn response_ready(&mut self) -> Result<(), VoiceConversationSessionError> {
+        self.transition(VoiceConversationState::Processing, VoiceConversationState::Responding)
+    }
+
+    /// Return to listening after playback completes.
+    pub fn response_finished(&mut self) -> Result<(), VoiceConversationSessionError> {
+        self.transition(VoiceConversationState::Responding, VoiceConversationState::Listening)
+    }
+
+    /// Stop is intentionally idempotent so privacy shutdown and UI stop can race safely.
+    pub fn stop(&mut self) {
+        self.state = VoiceConversationState::Idle;
+    }
+
+    pub fn fail(&mut self) -> Result<(), VoiceConversationSessionError> {
+        if self.state == VoiceConversationState::Idle {
+            return Err(VoiceConversationSessionError::InvalidTransition);
+        }
+        self.state = VoiceConversationState::Failed;
+        Ok(())
+    }
+
+    /// The native owner must invoke this when either permission gate closes.
+    pub fn enforce_gates(&mut self, microphone_privacy_enabled: bool, mode_enabled: bool) {
+        if !microphone_privacy_enabled || !mode_enabled {
+            self.stop();
+        }
+    }
+
+    pub fn accepts_audio(&self) -> bool {
+        self.state == VoiceConversationState::Listening
+    }
+
+    fn transition(
+        &mut self,
+        expected: VoiceConversationState,
+        next: VoiceConversationState,
+    ) -> Result<(), VoiceConversationSessionError> {
+        if self.state != expected {
+            return Err(VoiceConversationSessionError::InvalidTransition);
+        }
+        self.state = next;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +276,85 @@ mod tests {
     }
 
     fn frame(value: f32) -> Vec<f32> { vec![value; 320] }
+
+    #[test]
+    fn voice_conversation_session_requires_both_privacy_gates() {
+        let mut session = VoiceConversationSession::default();
+        assert_eq!(
+            session.begin(false, true),
+            Err(VoiceConversationSessionError::MicrophonePrivacyDisabled)
+        );
+        assert_eq!(
+            session.begin(true, false),
+            Err(VoiceConversationSessionError::ModeDisabled)
+        );
+        assert_eq!(session.state(), VoiceConversationState::Idle);
+        assert!(!session.accepts_audio());
+    }
+
+    #[test]
+    fn voice_conversation_session_follows_a_complete_multi_turn_lifecycle() {
+        let mut session = VoiceConversationSession::default();
+        session.begin(true, true).unwrap();
+        assert_eq!(session.state(), VoiceConversationState::Starting);
+        assert!(!session.accepts_audio());
+        session.microphone_started().unwrap();
+        assert!(session.accepts_audio());
+        session.speech_segment_ready().unwrap();
+        assert!(!session.accepts_audio());
+        session.response_ready().unwrap();
+        session.response_finished().unwrap();
+        assert!(session.accepts_audio());
+        session.stop();
+        assert_eq!(session.state(), VoiceConversationState::Idle);
+    }
+
+    #[test]
+    fn voice_conversation_session_rejects_out_of_order_events() {
+        let mut session = VoiceConversationSession::default();
+        assert_eq!(
+            session.speech_segment_ready(),
+            Err(VoiceConversationSessionError::InvalidTransition)
+        );
+        session.begin(true, true).unwrap();
+        assert_eq!(
+            session.response_ready(),
+            Err(VoiceConversationSessionError::InvalidTransition)
+        );
+        assert_eq!(
+            session.begin(true, true),
+            Err(VoiceConversationSessionError::InvalidTransition)
+        );
+    }
+
+    #[test]
+    fn closing_either_voice_gate_stops_the_session_immediately() {
+        let mut session = VoiceConversationSession::default();
+        session.begin(true, true).unwrap();
+        session.microphone_started().unwrap();
+        session.enforce_gates(false, true);
+        assert_eq!(session.state(), VoiceConversationState::Idle);
+        assert!(!session.accepts_audio());
+
+        session.begin(true, true).unwrap();
+        session.microphone_started().unwrap();
+        session.enforce_gates(true, false);
+        assert_eq!(session.state(), VoiceConversationState::Idle);
+    }
+
+    #[test]
+    fn voice_conversation_session_can_retry_after_failure_and_stop_is_idempotent() {
+        let mut session = VoiceConversationSession::default();
+        session.begin(true, true).unwrap();
+        session.fail().unwrap();
+        assert_eq!(session.state(), VoiceConversationState::Failed);
+        session.begin(true, true).unwrap();
+        session.microphone_started().unwrap();
+        session.stop();
+        session.stop();
+        assert_eq!(session.state(), VoiceConversationState::Idle);
+        assert_eq!(session.fail(), Err(VoiceConversationSessionError::InvalidTransition));
+    }
 
     #[test]
     fn preserves_short_pre_roll_and_emits_a_segment_after_trailing_silence() {
