@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 
+type PcActionKind = "openWebsite" | "openFolder";
 type PcActionPreview = {
   action: "openWebsite" | "openApplication" | "openFolder";
   title: string;
@@ -8,14 +10,9 @@ type PcActionPreview = {
   riskTier: "t1" | "t2";
   usesNetwork: boolean;
 };
-
-type PreparedPcAction = {
-  approvalId: string;
-  preview: PcActionPreview;
-  expiresInSeconds: number;
-};
-
+type PreparedPcAction = { approvalId: string; preview: PcActionPreview; expiresInSeconds: number };
 type PendingApproval = PreparedPcAction & { requestJson: string };
+type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -23,44 +20,69 @@ function errorMessage(error: unknown): string {
 
 export function PcActionConfirmationPanel() {
   const [websiteUrl, setWebsiteUrl] = useState("");
+  const [folderScope, setFolderScope] = useState<RegisteredFolderScope | null>(null);
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("This test flow is available only when Open websites is enabled and saved in PC Control permissions.");
+  const [notice, setNotice] = useState("Website opening and user-selected folder opening require their individual PC Control permissions.");
   const [completedPreview, setCompletedPreview] = useState<PcActionPreview | null>(null);
   const pendingRef = useRef<PendingApproval | null>(null);
 
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
-
+  useEffect(() => { pendingRef.current = pending; }, [pending]);
   useEffect(() => () => {
     const current = pendingRef.current;
     if (current) void invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
   }, []);
 
-  async function preparePreview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function prepareRequest(requestJson: string, expectedAction: PcActionKind) {
     if (busy || pending) return;
-    const url = websiteUrl.trim();
-    if (!url) return;
     setBusy(true);
     setCompletedPreview(null);
-    setNotice("Checking the website request against your saved native permissions…");
-    const requestJson = JSON.stringify({ action: "openWebsite", arguments: { url } });
+    setNotice("Checking the request against your saved native permissions…");
     try {
       const prepared = await invoke<PreparedPcAction>("prepare_pc_action", { requestJson });
       if (!prepared || typeof prepared.approvalId !== "string" || !/^[a-f0-9]{64}$/.test(prepared.approvalId) ||
-          !prepared.preview || prepared.preview.action !== "openWebsite" ||
+          !prepared.preview || prepared.preview.action !== expectedAction ||
           typeof prepared.preview.target !== "string" || typeof prepared.preview.usesNetwork !== "boolean") {
         throw new Error("The native approval service returned an invalid preview.");
       }
       setPending({ ...prepared, requestJson });
-      setNotice(`Review this exact destination. The preview expires in about ${prepared.expiresInSeconds} seconds.`);
+      setNotice(`Review this exact target. The preview expires in about ${prepared.expiresInSeconds} seconds.`);
     } catch (error) {
       setNotice(`Could not prepare this request: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function prepareWebsite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const url = websiteUrl.trim();
+    if (url) await prepareRequest(JSON.stringify({ action: "openWebsite", arguments: { url } }), "openWebsite");
+  }
+
+  async function chooseFolder() {
+    if (busy || pending) return;
+    try {
+      const selected = await open({ directory: true, multiple: false, title: "Choose a folder to open" });
+      if (typeof selected !== "string") return;
+      setBusy(true);
+      setNotice("Registering the exact folder selected in the native picker…");
+      const registered = await invoke<RegisteredFolderScope>("register_pc_folder_scope", { selectedPath: selected });
+      if (!registered || !/^[a-f0-9]{64}$/.test(registered.scopeId) || typeof registered.path !== "string") {
+        throw new Error("The native folder-scope service returned an invalid selection.");
+      }
+      setFolderScope(registered);
+      setNotice("Folder selected for this app session only. It will need to be selected again after restarting midSunday.");
+    } catch (error) {
+      setNotice(`The folder was not selected: ${errorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function prepareFolder() {
+    if (!folderScope) return;
+    await prepareRequest(JSON.stringify({ action: "openFolder", arguments: { scopeId: folderScope.scopeId } }), "openFolder");
   }
 
   async function approvePreview() {
@@ -71,16 +93,17 @@ export function PcActionConfirmationPanel() {
     try {
       await invoke("approve_pc_action", { approvalId: current.approvalId });
       const consumed = await invoke<PcActionPreview>("execute_approved_pc_action", {
-        approvalId: current.approvalId,
-        requestJson: current.requestJson,
+        approvalId: current.approvalId, requestJson: current.requestJson,
       });
       if (!consumed || consumed.action !== current.preview.action || consumed.target !== current.preview.target ||
           consumed.usesNetwork !== current.preview.usesNetwork) {
         throw new Error("The native confirmation result did not match the displayed preview.");
       }
-      setCompletedPreview(consumed);
+      setCompletedPreview({ ...consumed, target: current.preview.target });
       setPending(null);
-      setNotice("Approved! The website was handed to your operating-system default browser.");
+      setNotice(consumed.action === "openFolder"
+        ? "Approved! The selected folder was handed to your operating-system file manager."
+        : "Approved! The website was handed to your operating-system default browser.");
     } catch (error) {
       await invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
       setPending(null);
@@ -96,7 +119,7 @@ export function PcActionConfirmationPanel() {
     setBusy(true);
     try {
       await invoke("cancel_pc_action", { approvalId: current.approvalId });
-      setNotice("The pending website preview was cancelled.");
+      setNotice("The pending PC-action preview was cancelled.");
     } catch (error) {
       setNotice(`The preview could not be confirmed as cancelled: ${errorMessage(error)}. It will expire automatically.`);
     } finally {
@@ -109,35 +132,41 @@ export function PcActionConfirmationPanel() {
     <section className="settings-section pc-action-confirmation" id="pc-action-confirmation">
       <div className="settings-section-title">
         <div>
-          <h2>Open a website</h2>
-          <p>Review the exact destination and explicitly approve before midSunday asks your operating system to open it in the default browser.</p>
+          <h2>Open websites and selected folders</h2>
+          <p>Each action requires its own saved permission, exact preview, and separate confirmation.</p>
         </div>
         <span className="settings-symbol" aria-hidden="true">✓</span>
       </div>
 
       <div className="pc-control-boundary">
-        <strong>Website access requires your confirmation</strong>
-        <p>After you approve, midSunday hands the validated HTTP(S) address to your operating system’s default browser. The browser may connect to the website. midSunday does not fetch the page itself. Application and folder actions remain unavailable until their dedicated native selection and scope controls are ready.</p>
+        <strong>Only the exact selected folder can be opened</strong>
+        <p>Choose a folder through the operating-system picker. midSunday keeps that one canonical folder scope in memory for this session, rechecks it before opening, and sends only that folder to the system file manager. It does not read, search, or modify folder contents. The scope is cleared when the app closes.</p>
       </div>
 
-      <form className="pc-action-request-form" onSubmit={(event) => void preparePreview(event)}>
+      <form className="pc-action-request-form" onSubmit={(event) => void prepareWebsite(event)}>
         <label htmlFor="pc-action-website-url">Website address to preview</label>
-        <input
-          id="pc-action-website-url"
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          maxLength={2048}
-          placeholder="https://example.com"
-          value={websiteUrl}
-          disabled={busy || Boolean(pending)}
-          onChange={(event) => setWebsiteUrl(event.target.value)}
-          required
-        />
+        <input id="pc-action-website-url" type="url" inputMode="url" autoComplete="off" maxLength={2048}
+          placeholder="https://example.com" value={websiteUrl} disabled={busy || Boolean(pending)}
+          onChange={(event) => setWebsiteUrl(event.target.value)} required />
         <button type="submit" className="primary-action" disabled={busy || Boolean(pending) || !websiteUrl.trim()}>
-          {busy && !pending ? "Preparing preview…" : "Prepare website preview"}
+          Prepare website preview
         </button>
       </form>
+
+      <div className="pc-folder-picker">
+        <div>
+          <strong>Choose a folder</strong>
+          <p>{folderScope ? folderScope.path : "No folder selected for this session."}</p>
+        </div>
+        <div className="pc-action-preview-actions">
+          <button type="button" className="secondary-action" disabled={busy || Boolean(pending)} onClick={() => void chooseFolder()}>
+            {folderScope ? "Choose a different folder" : "Select folder"}
+          </button>
+          <button type="button" className="primary-action" disabled={busy || Boolean(pending) || !folderScope} onClick={() => void prepareFolder()}>
+            Prepare folder preview
+          </button>
+        </div>
+      </div>
 
       {pending && (
         <div className="pc-action-preview" aria-labelledby="pc-action-preview-title">
@@ -147,13 +176,15 @@ export function PcActionConfirmationPanel() {
           </div>
           <dl>
             <div><dt>Action</dt><dd>{pending.preview.title}</dd></div>
-            <div><dt>Exact destination</dt><dd>{pending.preview.target}</dd></div>
+            <div><dt>Exact target</dt><dd>{pending.preview.target}</dd></div>
             <div><dt>Network</dt><dd>{pending.preview.usesNetwork ? "The destination may use the internet" : "No network access"}</dd></div>
             <div><dt>Approval window</dt><dd>About {pending.expiresInSeconds} seconds · one use only</dd></div>
           </dl>
-          <p className="pc-action-preview-warning">Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens the URL in your default browser.</p>
+          <p className="pc-action-preview-warning">Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens only the displayed website or selected folder.</p>
           <div className="pc-action-preview-actions">
-            <button type="button" className="primary-action" disabled={busy} onClick={() => void approvePreview()}>Approve and open website</button>
+            <button type="button" className="primary-action" disabled={busy} onClick={() => void approvePreview()}>
+              {pending.preview.action === "openFolder" ? "Approve and open folder" : "Approve and open website"}
+            </button>
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void cancelPreview()}>Cancel request</button>
           </div>
         </div>
@@ -163,10 +194,9 @@ export function PcActionConfirmationPanel() {
         <div className="pc-action-completed" role="status">
           <strong>Native approval check passed</strong>
           <p>{completedPreview.title}: {completedPreview.target}</p>
-          <small>The one-use approval was consumed. The operating system was asked to open this exact URL; your browser controls any subsequent network connection.</small>
+          <small>The one-use approval was consumed and the exact approved target was handed to the operating system. Website navigation may access the internet; opening a folder does not read its contents.</small>
         </div>
       )}
-
       <p className="pc-control-notice" role="status" aria-live="polite">{notice}</p>
     </section>
   );

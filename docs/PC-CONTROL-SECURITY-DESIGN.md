@@ -208,3 +208,16 @@ Implemented in `prototype/desktop-shell/src/PcActionConfirmationPanel.tsx`:
 - Application launching and folder opening remain unavailable. Their dedicated safe discovery/picker/scope systems must be implemented before execution is added.
 
 **Validation boundary:** CI can compile and test all three platform targets, but it cannot prove that a user's configured browser opens correctly on their physical desktop. Manual Windows 10/11, Linux, and macOS checks remain required. The browser, not midSunday, controls subsequent website network traffic.
+
+
+## 17. Implementation progress — user-selected folder opening (2026-11-30)
+
+- The Settings test panel now uses the native folder picker. The selected path is passed to a native registration command and canonicalized before it is accepted.
+- The native registry retains exactly one folder scope in memory, identified by a cryptographically random opaque ID. Selecting another folder replaces the previous scope; restarting the app clears it.
+- Preparing an open-folder request resolves the opaque ID in Rust and places the canonical path—not the ID—in the visible approval preview.
+- Execution serializes with permission changes, consumes the exact one-use approval, resolves the same scope again, confirms that it remains the same existing directory, and opens only that directory through the OS default file manager.
+- There is no recursive access, file read, search, modification, upload, path concatenation, or arbitrary subpath support in this action.
+- A folder is not remembered after restart. Users must select it again, and the action still requires the independent Open selected folders permission plus an explicit confirmation.
+- Tests cover successful directory registration/resolution, rejection of regular files and malformed/unregistered IDs, and replacement of an earlier selection.
+
+**Remaining boundary:** Application launching and broader file assistance remain disabled. CI is not a substitute for physical file-manager testing on Windows 10/11, Linux, and macOS.

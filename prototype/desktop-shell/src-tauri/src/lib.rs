@@ -1,6 +1,6 @@
 #[allow(dead_code)]
 mod pc_control;
-mod pc_control_settings;
+mod pc_control_settings;\nmod pc_folder_scopes;
 mod conversation_store;
 mod backup_encryption;
 mod companion_settings;
@@ -41,7 +41,7 @@ use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
 use pc_control::{validate_request_json, PcActionPreview, PcActionValidationError, PcApprovalBroker, PcApprovalError, PreparedPcAction};
-use pc_control_settings::{PcControlSettings, PcControlSettingsStore};
+use pc_control_settings::{PcControlSettings, PcControlSettingsStore};\nuse pc_folder_scopes::{PcFolderScopeRegistry, RegisteredFolderScope};
 use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
@@ -1080,17 +1080,42 @@ fn pc_action_validation_message(error: PcActionValidationError) -> &'static str 
     }
 }
 
+/// Registers the exact directory returned by the native folder picker.
+/// The scope is in-memory only and is replaced whenever the user selects another folder.
+#[tauri::command]
+fn register_pc_folder_scope(
+    store: State<'_, PcControlSettingsStore>,
+    folder_scopes: State<'_, PcFolderScopeRegistry>,
+    selected_path: String,
+) -> Result<RegisteredFolderScope, String> {
+    let settings = store.get()?;
+    if !settings.enabled || !settings.allowed_actions.contains(&pc_control::PcActionKind::OpenFolder) {
+        return Err("Enable Open selected folders in PC Control permissions first.".to_owned());
+    }
+    folder_scopes.register_selected(&selected_path)
+}
+
 /// Prepares a display-only preview. The returned approval identifier belongs
 /// only to the native UI flow and must never be added to model context.
 #[tauri::command]
 fn prepare_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
+    folder_scopes: State<'_, PcFolderScopeRegistry>,
     request_json: String,
 ) -> Result<PreparedPcAction, String> {
     let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+    let folder_target = match &action {
+        pc_control::ValidatedPcAction::OpenFolder { scope_id } => Some(folder_scopes.resolve(scope_id)?.to_string_lossy().into_owned()),
+        _ => None,
+    };
     let settings = store.get()?;
-    broker.prepare(action, &settings.permissions()).map_err(|error| pc_approval_error_message(error).to_owned())
+    let mut prepared = broker.prepare(action, &settings.permissions())
+        .map_err(|error| pc_approval_error_message(error).to_owned())?;
+    if let Some(path) = folder_target {
+        prepared.preview.target = path;
+    }
+    Ok(prepared)
 }
 
 /// Records consent only. This command has no OS side effects.
@@ -1148,15 +1173,22 @@ fn execute_approved_pc_action(
     let settings = store.get()?;
     let consumed = broker.consume(&approval_id, &action, &settings.permissions())
         .map_err(|error| pc_approval_error_message(error).to_owned())?;
-    let url = match consumed {
-        pc_control::ValidatedPcAction::OpenWebsite { url, .. } => url,
-        pc_control::ValidatedPcAction::OpenApplication { .. } | pc_control::ValidatedPcAction::OpenFolder { .. } => {
-            return Err("Only explicitly approved website actions can be executed in this build.".to_owned());
+    let preview = consumed.preview();
+    match consumed {
+        pc_control::ValidatedPcAction::OpenWebsite { url, .. } => {
+            app.opener().open_url(url, None::<&str>)
+                .map_err(|error| format!("The default browser could not be opened: {error}"))?;
         }
-    };
-    app.opener().open_url(url, None::<&str>)
-        .map_err(|error| format!("The default browser could not be opened: {error}"))?;
-    Ok(action.preview())
+        pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
+            let path = folder_scopes.resolve(&scope_id)?;
+            app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>)
+                .map_err(|error| format!("The selected folder could not be opened: {error}"))?;
+        }
+        pc_control::ValidatedPcAction::OpenApplication { .. } => {
+            return Err("Application launching is not available until its safe application registry is implemented.".to_owned());
+        }
+    }
+    Ok(preview)
 }
 
 #[tauri::command]
@@ -1351,7 +1383,7 @@ pub fn run() {
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
         .manage(awareness_capture::AwarenessCaptureManager::default())
         .manage(MicrophoneModeCoordinator::default())
-        .manage(PcApprovalBroker::default())
+        .manage(PcApprovalBroker::default())\n        .manage(PcFolderScopeRegistry::default())
         .manage(PcControlActionGate::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
@@ -1447,7 +1479,7 @@ pub fn run() {
             save_companion_settings,
             get_pc_control_settings,
             save_pc_control_settings,
-            prepare_pc_action,
+            register_pc_folder_scope,\n            prepare_pc_action,
             approve_pc_action,
             consume_pc_action,
             cancel_pc_action,

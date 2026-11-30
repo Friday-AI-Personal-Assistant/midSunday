@@ -1,0 +1,108 @@
+//! Session-only scopes for folders explicitly selected by the user.
+use rand::rngs::OsRng;
+use rand::RngCore;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+#[derive(Clone, Debug)]
+struct FolderScope {
+    id: String,
+    canonical_path: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredFolderScope {
+    pub scope_id: String,
+    pub path: String,
+    pub display_name: String,
+}
+
+/// Keeps exactly one user-selected folder scope in memory. It is intentionally
+/// not persisted, so a restart requires the user to select the folder again.
+#[derive(Default)]
+pub struct PcFolderScopeRegistry {
+    selected: Mutex<Option<FolderScope>>,
+}
+
+impl PcFolderScopeRegistry {
+    pub fn register_selected(&self, selected_path: &str) -> Result<RegisteredFolderScope, String> {
+        if selected_path.is_empty() || selected_path.len() > 4096 || selected_path.contains('\0') {
+            return Err("Choose a valid folder path.".to_owned());
+        }
+        let canonical_path = std::fs::canonicalize(selected_path)
+            .map_err(|_| "The selected folder is no longer available.".to_owned())?;
+        if !canonical_path.is_dir() {
+            return Err("The selected location is not a folder.".to_owned());
+        }
+        let path = canonical_path.to_string_lossy().into_owned();
+        if path.len() > 4096 {
+            return Err("The selected folder path is too long.".to_owned());
+        }
+        let display_name = canonical_path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| path.clone());
+        let mut bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut bytes);
+        let id = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let scope = FolderScope { id: id.clone(), canonical_path };
+        *self.selected.lock().map_err(|_| "Folder selection is unavailable.".to_owned())? = Some(scope);
+        Ok(RegisteredFolderScope { scope_id: id, path, display_name })
+    }
+
+    pub fn resolve(&self, scope_id: &str) -> Result<PathBuf, String> {
+        if scope_id.len() != 64 || !scope_id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return Err("The selected folder scope is invalid.".to_owned());
+        }
+        let selected = self.selected.lock().map_err(|_| "Folder selection is unavailable.".to_owned())?;
+        let scope = selected.as_ref().filter(|scope| scope.id == scope_id)
+            .ok_or_else(|| "This folder selection is no longer available. Select it again.".to_owned())?;
+        let current = std::fs::canonicalize(&scope.canonical_path)
+            .map_err(|_| "The selected folder is no longer available. Select it again.".to_owned())?;
+        if current != scope.canonical_path || !current.is_dir() {
+            return Err("The selected folder changed and is no longer approved. Select it again.".to_owned());
+        }
+        Ok(current)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("midsunday-folder-scope-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn registers_and_resolves_only_the_exact_selected_directory() {
+        let path = temp_dir();
+        let registry = PcFolderScopeRegistry::default();
+        let registered = registry.register_selected(path.to_str().unwrap()).unwrap();
+        assert_eq!(registry.resolve(&registered.scope_id).unwrap(), std::fs::canonicalize(&path).unwrap());
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn rejects_files_and_unregistered_or_replaced_scope_ids() {
+        let path = temp_dir();
+        let file = path.join("note.txt");
+        std::fs::write(&file, "not opened").unwrap();
+        let registry = PcFolderScopeRegistry::default();
+        assert!(registry.register_selected(file.to_str().unwrap()).is_err());
+        let registered = registry.register_selected(path.to_str().unwrap()).unwrap();
+        assert!(registry.resolve(&"0".repeat(64)).is_err());
+        let replacement = temp_dir();
+        let other = registry.register_selected(replacement.to_str().unwrap()).unwrap();
+        assert!(registry.resolve(&registered.scope_id).is_err());
+        assert!(registry.resolve(&other.scope_id).is_ok());
+        let _ = std::fs::remove_dir_all(path);
+        let _ = std::fs::remove_dir_all(replacement);
+    }
+}

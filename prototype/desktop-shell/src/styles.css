@@ -1124,3 +1124,10 @@ button:disabled { cursor: not-allowed; }
 .pc-action-completed { border-color: var(--accent-border); }
 .pc-action-completed small { display: block; color: var(--muted); font-size: 10px; line-height: 1.55; }
 @media (max-width: 620px) { .pc-action-request-form .primary-action { width: 100%; } .pc-action-preview-actions { align-items: stretch; flex-direction: column; } .pc-action-preview-actions button { width: 100%; } .pc-action-preview dl > div { grid-template-columns: 1fr; gap: 3px; } }
+
+/* User-selected, session-only folder opening */
+.pc-folder-picker { display: grid; gap: 12px; margin-top: 16px; padding: 14px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pc-folder-picker strong { color: var(--text-strong); font-size: 12px; }
+.pc-folder-picker p { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+.pc-folder-picker .pc-action-preview-actions { justify-content: flex-start; }
+@media (max-width: 620px) { .pc-folder-picker .pc-action-preview-actions { align-items: stretch; flex-direction: column; } .pc-folder-picker .pc-action-preview-actions button { width: 100%; } }

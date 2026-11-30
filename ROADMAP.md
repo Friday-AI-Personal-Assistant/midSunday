@@ -3247,3 +3247,17 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Implement the first allow-listed OS action: open a validated HTTP(S) website in the default browser only after explicit one-use approval and a final permission recheck.
 - [ ] Add platform-specific application discovery/pickers and approved-folder selection/scope before enabling those actions.
 - [ ] Complete physical testing on Windows 10/11, Linux, and macOS.
+
+
+### 2026-11-30 — Native selected-folder opening
+
+- Added a native operating-system folder picker to the Settings PC-action test panel.
+- Added a session-only native folder-scope registry. It retains exactly one canonical directory selected by the user, replaces the previous selection when another folder is chosen, and clears automatically when midSunday exits.
+- Folder preparation resolves the opaque scope ID natively and displays the exact canonical path in the approval preview.
+- Folder execution rechecks the scope and directory immediately before dispatch, then uses the dedicated Tauri opener API to hand the exact directory to the OS file manager.
+- No folder contents are read, searched, modified, uploaded, or enumerated. No arbitrary paths, subpaths, shell commands, or application launch requests are accepted by this executor.
+- The folder permission remains off by default and requires a separate exact-action, one-use approval.
+- Added native tests for directory-only registration, opaque scope validation, and replacing an earlier selected scope.
+- Application launching remains disabled pending a separate safe application registry and platform discovery design.
+
+**Validation boundary:** Cross-platform CI verifies compilation and tests only. Manual Windows 10/11, Linux, and macOS file-manager checks remain required.
