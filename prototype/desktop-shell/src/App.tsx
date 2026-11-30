@@ -335,6 +335,10 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const chatFormRef = useRef<HTMLFormElement>(null);
   const pendingVoiceTranscriptRef = useRef<string | null>(null);
+  const voiceConversationSessionActiveRef = useRef(false);
+  const voiceConversationAutoTurnPendingRef = useRef(false);
+  const voiceConversationAutoTurnInProgressRef = useRef(false);
+  const [voiceConversationAutoState, setVoiceConversationAutoState] = useState<"idle" | "responding" | "speaking" | "resuming">("idle");
   const [messages, setMessages] = useState<Message[]>([]);
   const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
   const [contextUsageNotice, setContextUsageNotice] = useState("");
@@ -1515,14 +1519,24 @@ export default function App() {
     event.preventDefault();
     const pendingVoiceTranscript = pendingVoiceTranscriptRef.current;
     pendingVoiceTranscriptRef.current = null;
+    const autoVoiceTurn = voiceConversationAutoTurnPendingRef.current;
+    voiceConversationAutoTurnPendingRef.current = false;
+    const rejectAutoVoiceTurn = () => {
+      if (autoVoiceTurn) {
+        voiceConversationAutoTurnInProgressRef.current = false;
+        setVoiceConversationAutoState("idle");
+      }
+    };
     const text = (pendingVoiceTranscript ?? draft).trim();
-    if (!text || isGenerating) return;
+    if (!text || isGenerating) { rejectAutoVoiceTurn(); return; }
     if (runtimeStatus.status !== "ready") {
+      rejectAutoVoiceTurn();
       setRuntimeError("Start a local model from Settings before sending a message.");
       return;
     }
 
     if (new TextEncoder().encode(text).byteLength > MAX_PROMPT_BYTES) {
+      rejectAutoVoiceTurn();
       setRuntimeError("That message is too large. Please keep each message under 32 KB.");
       return;
     }
@@ -1533,6 +1547,7 @@ export default function App() {
       try {
         awarenessContext = await invoke<string>("get_relevant_awareness_context", { query: text });
       } catch (error) {
+        rejectAutoVoiceTurn();
         setRuntimeError("Could not retrieve local Awareness context: " + String(error));
         return;
       }
@@ -1541,6 +1556,7 @@ export default function App() {
       ? buildCompanionSystemPrompt("profile", selectedProfile.instructions, selectedProfile.name, memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext)
       : buildCompanionSystemPrompt(personality, customPersonality, "", memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext);
     if (new TextEncoder().encode(systemPrompt).byteLength > MAX_SYSTEM_PROMPT_BYTES) {
+      rejectAutoVoiceTurn();
       setRuntimeError("The companion instructions and saved memory are too large together. Shorten custom style notes or disable/remove some saved memories.");
       return;
     }
@@ -1564,9 +1580,11 @@ export default function App() {
       await invoke<void>("append_conversation_message", { conversationId, role: "user", content: text });
       setConversations(await invoke<ConversationSummary[]>("list_conversations"));
     } catch (error) {
+      rejectAutoVoiceTurn();
       setRuntimeError(`Could not save this conversation locally: ${String(error)}`);
       return;
     }
+    if (autoVoiceTurn) voiceConversationAutoTurnInProgressRef.current = true;
     const userId = Date.now();
     const assistantId = userId + 1;
     setMessages((current) => [
@@ -1580,6 +1598,7 @@ export default function App() {
     setIsGenerating(true);
 
     let responseText = "";
+    let generationSucceeded = false;
     const channel = new Channel<string>();
     channel.onmessage = (delta) => {
       responseText += delta;
@@ -1600,6 +1619,7 @@ export default function App() {
         onDelta: channel,
       });
       setGenerationMemoryReport(memoryReport);
+      generationSucceeded = true;
     } catch (error) {
       const detail = String(error);
       setMessages((current) => current.map((message) =>
@@ -1619,7 +1639,56 @@ export default function App() {
         setRuntimeError(`The reply appeared, but could not be saved: ${String(error)}`);
       }
       setIsGenerating(false);
+      if (autoVoiceTurn) {
+        if (generationSucceeded && responseText.trim() && voiceConversationSessionActiveRef.current) {
+          await speakVoiceConversationReply(responseText);
+        } else {
+          voiceConversationAutoTurnInProgressRef.current = false;
+          setVoiceConversationAutoState("idle");
+        }
+      }
     }
+  }
+
+  async function speakVoiceConversationReply(text: string) {
+    if (!voiceConversationSessionActiveRef.current || !text.trim()) {
+      voiceConversationAutoTurnInProgressRef.current = false;
+      setVoiceConversationAutoState("idle");
+      return;
+    }
+    setVoiceConversationAutoState("speaking");
+    setVoiceConversationNotice("Local AI reply ready. Speaking with the installed offline system voice…");
+    setSpeechOutputBusy(true);
+    let playbackFinished = false;
+    try {
+      const started = await invoke<SpeechOutputStatus>("start_speech_output", { text });
+      setSpeechOutputStatus(started);
+      if (started.status !== "speaking") throw new Error(started.detail || "The system voice did not start.");
+      while (voiceConversationSessionActiveRef.current) {
+        await new Promise((resolve) => window.setTimeout(resolve, 300));
+        const status = await invoke<SpeechOutputStatus>("get_speech_output_status");
+        setSpeechOutputStatus(status);
+        if (status.status !== "speaking") {
+          if (status.status === "failed") throw new Error(status.detail);
+          playbackFinished = true;
+          break;
+        }
+      }
+    } catch (error) {
+      setVoiceConversationNotice("Automatic speech playback failed: " + String(error) + ". Voice Conversation is paused; you can retry or use the Speak button.");
+    } finally {
+      setSpeechOutputBusy(false);
+      voiceConversationAutoTurnInProgressRef.current = false;
+    }
+    if (!voiceConversationSessionActiveRef.current) return;
+    if (!playbackFinished) {
+      voiceConversationSessionActiveRef.current = false;
+      setVoiceConversationAutoState("idle");
+      return;
+    }
+    setVoiceConversationAutoState("resuming");
+    setVoiceConversationNotice("Reply finished. Listening for your next turn…");
+    await startVoiceConversation();
   }
 
   function invalidateLocalSetupCheck() {
@@ -2031,21 +2100,33 @@ export default function App() {
         deviceId: selectedAudioDeviceId || null,
         languageHint: speechLanguage === "auto" ? null : speechLanguage,
       });
+      voiceConversationSessionActiveRef.current = true;
       setVoiceConversationStatus(status);
+      setVoiceConversationAutoState("idle");
       setVoiceConversationNotice(status.message ?? "Voice Conversation microphone started.");
     } catch (error) {
+      voiceConversationSessionActiveRef.current = false;
+      setVoiceConversationAutoState("idle");
       setVoiceConversationNotice("Could not start Voice Conversation: " + String(error));
       try { setVoiceConversationStatus(await invoke<VoiceConversationCaptureStatus>("get_voice_conversation_capture_status")); } catch { /* Keep the start error visible. */ }
     } finally { setVoiceConversationBusy(false); }
   }
 
   async function stopVoiceConversation() {
+    voiceConversationSessionActiveRef.current = false;
+    voiceConversationAutoTurnPendingRef.current = false;
+    if (voiceConversationAutoTurnInProgressRef.current) void cancelGeneration();
+    voiceConversationAutoTurnInProgressRef.current = false;
+    setVoiceConversationAutoState("idle");
     setVoiceConversationBusy(true);
     try {
-      const status = await invoke<VoiceConversationCaptureStatus>("stop_voice_conversation_capture");
+      const [, status] = await Promise.all([
+        invoke<SpeechOutputStatus>("stop_speech_output").then(setSpeechOutputStatus),
+        invoke<VoiceConversationCaptureStatus>("stop_voice_conversation_capture"),
+      ]);
       setVoiceConversationStatus(status);
       setVoiceConversationNotice("Voice Conversation stopped. Any transcript already shown remains available for review.");
-    } catch (error) { setVoiceConversationNotice("Could not stop Voice Conversation: " + String(error)); }
+    } catch (error) { setVoiceConversationNotice("Could not stop Voice Conversation cleanly: " + String(error)); }
     finally { setVoiceConversationBusy(false); }
   }
 
@@ -2063,7 +2144,22 @@ export default function App() {
           setVoiceConversationStatus(status);
           if (status.transcript) {
             setVoiceConversationTranscriptDraft(status.transcript);
-            setVoiceConversationNotice("Local transcription complete. Review the recognised words before adding them to your message.");
+            if (status.status === "transcribed" && voiceConversationSessionActiveRef.current
+              && !voiceConversationAutoTurnPendingRef.current && !voiceConversationAutoTurnInProgressRef.current) {
+              if (runtimeStatus.status !== "ready" || isGenerating) {
+                setVoiceConversationNotice("Speech was recognised locally. Start the local AI model or finish the current reply, then use the transcript manually.");
+              } else if (chatFormRef.current) {
+                voiceConversationAutoTurnPendingRef.current = true;
+                setVoiceConversationAutoState("responding");
+                pendingVoiceTranscriptRef.current = status.transcript.trim();
+                setVoiceConversationNotice("Speech recognised. Sending it to the local AI for a reply…");
+                chatFormRef.current.requestSubmit();
+              } else {
+                setVoiceConversationNotice("Speech recognised locally, but the chat composer is unavailable. Use the transcript manually.");
+              }
+            } else if (status.status !== "transcribed") {
+              setVoiceConversationNotice("Speech detected. Transcribing locally with the selected Whisper model.");
+            }
           } else if (status.transcriptionError) {
             setVoiceConversationNotice("Local transcription failed: " + status.transcriptionError);
           } else if (status.message) setVoiceConversationNotice(status.message);
@@ -2746,12 +2842,12 @@ export default function App() {
 
             <section className="ptt-workspace" aria-labelledby="voice-conversation-title">
               <div className="ptt-notice" role="status"><strong>Speech output:</strong> {speechOutputStatus.detail} <span>Uses an installed operating-system voice locally; no cloud service or voice-model download is used.</span>{speechOutputStatus.status === "speaking" && <button type="button" className="conversation-action" onClick={() => void stopSpeechOutput()} disabled={speechOutputBusy}>Stop playback</button>}</div>
-              <div className="ptt-workspace-heading"><div><span className="eyebrow">HANDS-FREE LOCAL VOICE</span><h3 id="voice-conversation-title">Voice Conversation</h3><p>Speak naturally without repeated button presses. Speech is recognised locally; the transcript is shown for review and is not automatically saved to memory.</p></div><span className={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "ptt-live-indicator active" : voiceConversationStatus?.status === "failed" || voiceConversationStatus?.status === "transcription_failed" ? "ptt-live-indicator failed" : "ptt-live-indicator"}><i />{["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "Microphone active" : voiceConversationStatus?.status === "transcribed" ? "Transcript ready" : "Mic idle"}</span></div>
+              <div className="ptt-workspace-heading"><div><span className="eyebrow">HANDS-FREE LOCAL VOICE</span><h3 id="voice-conversation-title">Voice Conversation</h3><p>Speak naturally without repeated button presses. Speech is transcribed locally, sent to your selected local AI, and the reply is spoken using an installed system voice before listening resumes. Transcripts are not automatically saved to memory.</p></div><span className={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "ptt-live-indicator active" : voiceConversationStatus?.status === "failed" || voiceConversationStatus?.status === "transcription_failed" ? "ptt-live-indicator failed" : "ptt-live-indicator"}><i />{["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "Microphone active" : voiceConversationStatus?.status === "transcribed" ? "Transcript ready" : "Mic idle"}</span></div>
               <div className="ptt-controls">
                 <label className="ptt-field"><span>Microphone</span><select value={selectedAudioDeviceId} onChange={(event) => setSelectedAudioDeviceId(event.target.value)} disabled={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") || voiceConversationBusy}><option value="">System default microphone</option>{audioDevices.map((device, index) => <option key={device.deviceId ?? `${device.name}-${index}`} value={device.deviceId ?? ""} disabled={!device.deviceId}>{device.name}{device.isDefault ? " (default)" : ""}</option>)}</select></label>
                 <label className="ptt-field"><span>Recognition language</span><select value={speechLanguage} onChange={(event) => setSpeechLanguage(event.target.value as "auto" | "en" | "ur")}><option value="auto">Automatic detection</option><option value="en">English</option><option value="ur">Urdu</option></select></label>
                 <div className="ptt-action-row">
-                  {["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? <button type="button" className="ptt-stop-button" onClick={() => void stopVoiceConversation()} disabled={voiceConversationBusy}>Stop Voice Conversation</button> : <button type="button" className="primary-action" onClick={() => void startVoiceConversation()} disabled={voiceConversationBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled || !speechModelCatalog?.selectedModelId}>{voiceConversationBusy ? "Starting…" : "Start Voice Conversation"}</button>}
+                  {["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") || voiceConversationAutoState !== "idle" ? <button type="button" className="ptt-stop-button" onClick={() => void stopVoiceConversation()} disabled={voiceConversationBusy}>Stop Voice Conversation</button> : <button type="button" className="primary-action" onClick={() => void startVoiceConversation()} disabled={voiceConversationBusy || isGenerating || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled || !speechModelCatalog?.selectedModelId}>{voiceConversationBusy ? "Starting…" : "Start Voice Conversation"}</button>}
                   <button type="button" className="secondary-action" onClick={() => void refreshAudioDevices()} disabled={voiceConversationBusy || ["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "")}>Refresh microphones</button>
                 </div>
               </div>
