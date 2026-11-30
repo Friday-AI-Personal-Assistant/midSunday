@@ -16,6 +16,7 @@ mod restore_transaction;
 mod speech;
 mod audio_devices;
 mod audio_capture;
+mod voice_activity;
 mod whisper_stt;
 mod speech_model_manager;
 

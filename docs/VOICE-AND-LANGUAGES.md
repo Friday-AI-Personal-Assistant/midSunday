@@ -205,3 +205,10 @@ Run #407 exposed a test expectation error in the model-lease failure path: a mod
 The Speech Model Manager stores an incomplete model download in a private partial file in the selected model folder. Cancelling or losing the connection preserves the downloaded prefix. Retry re-hashes that prefix and uses an HTTP Range request when the pinned upstream server supports it; the response's byte-range start and total are checked before any append. If the server returns a full response instead, the partial is truncated and the transfer restarts safely. The final full file must match the catalogue size and SHA-256 before installation. A partial file is never listed as an installed model or made available to transcription.
 
 This is best-effort resume: an upstream server or intermediary that does not honour Range causes a safe restart from zero. Real network interruption/retry behaviour still needs physical validation.
+
+
+## Voice Activity Detection foundation — Run #411
+
+The Rust core now includes a standalone energy-based VAD primitive for a future hands-free Voice Conversation pipeline. Its default frame size is 20 ms at 16 kHz, with separate RMS thresholds for speech start and stop, a configurable consecutive-frame requirement, and a trailing-silence hangover. It validates normalized Float32 samples and fixed frame lengths, emits speech-start/end edge events, and retains no audio data.
+
+This primitive is not connected to CPAL or Whisper yet. It does not activate the microphone, perform streaming transcription, or produce spoken replies. The initial fixed RMS thresholds can be affected by microphone gain and background noise; real English, Pakistani Urdu, and Urdu-English samples must be used to tune sensitivity and false-trigger behaviour before treating it as production-ready.

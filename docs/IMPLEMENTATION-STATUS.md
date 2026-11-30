@@ -196,3 +196,21 @@ The Speech Model Manager now keeps a bounded partial file in its selected local 
 - [ ] Verify real Hugging Face range responses, interrupted network recovery, cancellation/retry, and low-disk behaviour on physical Windows 10/11, Linux, and macOS.
 
 Resume depends on upstream HTTP byte-range support. If the server ignores the Range request, the client safely restarts the download; progress is not guaranteed to resume across every mirror or proxy. The partial file remains local and is never treated as an installed or usable model.
+
+
+## Voice Conversation groundwork — deterministic VAD core (Run #411)
+
+A standalone, deterministic energy-based voice activity detector now provides the first building block for hands-free conversation. It consumes fixed-duration PCM frames supplied by a future capture pipeline, validates frame size and sample range, uses separate speech-start/stop thresholds (hysteresis), requires consecutive speech frames before opening an utterance, and waits for a configurable trailing-silence interval before ending one. The detector retains no audio and does not access a microphone, filesystem, database, or network.
+
+- [x] Add a configurable 20 ms default frame detector with bounded supported sample rates and validated thresholds.
+- [x] Require consecutive speech frames before emitting SpeechStarted.
+- [x] Use separate start/stop thresholds and a trailing-silence hangover to reduce threshold chatter.
+- [x] Reject malformed frame lengths, NaN/infinite samples, and samples outside normalized Float32 range.
+- [x] Provide reset and state inspection without retaining audio frames.
+- [x] Add deterministic unit tests for start, noise rejection, trailing silence, hysteresis, invalid input, reset, and invalid configuration.
+- [ ] Integrate the detector with a separate Voice Conversation capture pipeline; do not reuse the 15–120-second Push-to-Talk recording lifecycle.
+- [ ] Add bounded pre-roll/utterance buffering, streaming local STT, interruption handling, and visible session stop controls.
+- [ ] Add local TTS playback only after model, dataset, runtime, and voice licensing plus CPU/RAM/latency evaluation.
+- [ ] Verify false-trigger/missed-speech behaviour with real microphones, background noise, English, Pakistani Urdu, and code-switching on physical devices.
+
+**Important limitation:** This is VAD logic only. It does not start microphone capture, create a Voice Conversation session, transcribe speech, speak replies, or enable Awareness. Static energy thresholds are a baseline, not a production noise-robust model; thresholds and frame behaviour require real-device tuning.

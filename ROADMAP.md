@@ -3108,3 +3108,15 @@ The lease is an application-level safety mechanism. It does not prevent the user
 - [ ] Validate free-space readings and low-disk behaviour on physical Windows 10/11, Linux, and macOS volumes.
 
 This is a preflight, not a reservation of disk blocks: another process can consume free space after the check, and the filesystem can still report a later write failure. The manager handles those write failures without registering or installing an unverified model. Downloads remain explicit and user-confirmed; no automatic download or resume behaviour is added.
+
+
+### 2026-11-30 — Voice Conversation VAD foundation (Run #411)
+
+- [x] Add a separate Rust energy-based VAD primitive; keep it independent from the bounded Push-to-Talk recording path.
+- [x] Add frame-length/sample validation, start/stop hysteresis, minimum speech-frame confirmation, and trailing-silence hangover.
+- [x] Add deterministic unit tests for normal speech edges, isolated noise, hysteresis, invalid samples/frames, reset, and invalid configuration.
+- [ ] Integrate VAD with a dedicated bounded hands-free Voice Conversation capture/session pipeline.
+- [ ] Add local streaming STT, user-visible turn state, cancellation/interruption, and TTS playback after licensing and benchmark approval.
+- [ ] Validate false positives, missed speech, and language/acoustic behaviour on physical microphones.
+
+This is a VAD algorithm foundation only. It does not enable hands-free Voice Conversation or Awareness and does not capture or retain audio.
