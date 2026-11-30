@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-30 (Safe PC-control security design baseline milestone)  
+**Audit date:** 2026-11-30 (Typed PC-action validation foundation milestone)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow at audit time:** Run #442 — Windows, Linux, and macOS passed  
+**Latest verified cross-platform workflow at audit time:** Run #443 — Windows, Linux, and macOS passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -40,7 +40,7 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 | Urdu and multilingual voice | **Pipeline hooks present; quality validation required** | Whisper language hint supports automatic detection, English, and Urdu selection; Pakistani Urdu/Roman Urdu and code-switching remain target evaluation cases; system-voice output uses OS-installed voices | No validated Pakistani Urdu accuracy, Roman Urdu performance, or guaranteed Urdu TTS voice; native-speaker evaluation and CPU/RAM/latency benchmarks remain required |
 | Hardware inventory | **Partial — substantial implementation** | CPU/RAM/storage inventory, CPU instruction-set probes, GPU adapter detection, Windows DXGI budgets, platform-specific GPU telemetry and live system monitor | Validate readings against real machines and vendor tools; macOS live GPU telemetry has limitations |
 | Adaptive performance / model recommendations | **Partial / not complete** | Conservative RAM/CPU starting-mode assessment; GGUF memory evidence, tensor storage, context/KV cache and runtime memory reports | No benchmark-backed model recommendation engine, no automatic safe workload adaptation, no 4/6/8/16/32 GB performance proof |
-| Safe PC control | **Design baseline documented; implementation not started** | Dedicated security design defines typed allow-list, native permission broker, exact-action consent, risk tiers, prompt-injection boundaries, and staged first actions | No action registry, approval broker, OS action executor, or user-facing PC-control workflow exists; physical platform testing will be required |
+| Safe PC control | **Typed request validation implemented; broker not started** | Rust action enum and strict per-action JSON schemas for website/application/approved-folder requests; bounded input validation, conservative URL checks, risk-tier metadata, display-only previews, and unit tests | No permission store, approval lifecycle, Tauri command, OS executor, or user-facing PC-control workflow; no action can run; physical platform testing remains required |
 | Online search / web features | **Not started** | Product requirements identify internet-dependent features as optional | No search integration found in the app |
 | Local database backup | **Complete (prototype)** | SQLite snapshot, integrity/foreign-key/manifest verification, encrypted .msbackup using Argon2id + XChaCha20-Poly1305, encrypted verification and read-only restore-impact preview | Real-device large-database, low-space and interruption tests; backups exclude model files and separate JSON settings |
 | Encrypted database restore | **Partial — backend transaction exists, unavailable to users** | Private guarded transaction orchestration, source staging, runtime/database coordination, encrypted pre-restore safety archive, destination verification and rollback primitives; persistent recovery marker path | Restore is not exposed as a Tauri command or UI action; crash/restart boundary tests and physical Windows/Linux/macOS validation remain mandatory. Keep restore disabled |
@@ -322,3 +322,10 @@ A separate native CPAL session now provides explicitly started/stopped Awareness
 A dedicated [PC-control security design](PC-CONTROL-SECURITY-DESIGN.md) now defines the trust boundaries and implementation gates before any desktop action is enabled. The design requires a native Rust permission broker, typed allow-listed actions, strict argument validation, exact-action short-lived one-use consent, permission revalidation immediately before dispatch, and visible previews/results. Arbitrary shell/terminal/script execution is prohibited. The first proposed actions are open website, open application, and open a user-selected folder through dedicated OS APIs; scoped read-only file assistance comes later. Prompt-injection and approval-replay regression cases are specified.
 
 **Important:** This is documentation only. No PC-control action, broker, or OS executor has been implemented. The feature remains unavailable until the staged implementation and physical platform tests pass.
+
+
+## Typed PC-action validation foundation — 2026-11-30
+
+Added `src-tauri/src/pc_control.rs` with a closed action enum (`openWebsite`, `openApplication`, `openFolder`), strict unknown-field rejection at request and action-argument levels, bounded request/URL/identifier sizes, conservative HTTP(S) URL validation (including credential, scheme, host, port, control-character, backslash, and percent-escape checks), risk-tier metadata, and display-only preview data. The module contains no OS executor and is not exposed as a Tauri command. Unit tests cover valid inputs, malformed/hostile URLs, unknown actions/fields, path/command injection attempts, and size limits.
+
+**Security boundary remains closed:** This layer does not create permissions, approvals, tokens, persistent settings, or dispatch actions. Application IDs and folder scope IDs are identifiers only; resolution to installed applications and user-picked canonical folders is a later separately reviewed milestone.

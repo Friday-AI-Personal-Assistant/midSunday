@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+mod pc_control;
 mod conversation_store;
 mod backup_encryption;
 mod companion_settings;

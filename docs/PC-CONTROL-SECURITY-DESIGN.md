@@ -125,3 +125,17 @@ A future local action history may record action identifier, risk tier, timestamp
 ## 10. Current limitations
 
 This document is a design baseline, not an implemented permission broker or a claim that midSunday can currently control the desktop. The current app has no approved PC-action command surface. Keep that status explicit until code, UI, automated tests, and physical platform tests exist.
+
+
+## 11. Implementation progress — typed validation foundation (2026-11-30)
+
+Implemented in `prototype/desktop-shell/src-tauri/src/pc_control.rs`:
+
+- Closed Rust action enum for `openWebsite`, `openApplication`, and `openFolder`.
+- Strict request and action-argument deserialization; unknown fields and unknown action names are rejected.
+- Bounded request, URL, and identifier sizes.
+- Conservative HTTP(S) URL validation, including scheme, authority, host, port, credentials, control characters, whitespace, backslashes, and percent-escape checks.
+- Risk-tier metadata and display-only previews that explicitly mark website actions as network-using.
+- Unit tests for accepted inputs and malformed, oversized, or injection-shaped requests.
+
+**Not implemented:** Permission persistence, feature-level opt-in, action-specific permission checks, approval IDs, expiry, one-use approval consumption, revocation/revalidation, Tauri command exposure, OS action dispatch, or UI. The validator is intentionally not callable by the frontend yet. No PC action can execute.
