@@ -20,6 +20,7 @@ pub struct DiscoveredApplication {
 struct ApplicationRecord {
     public: DiscoveredApplication,
     locator: PathBuf,
+    fingerprint: [u8; 32],
 }
 
 #[derive(Default)]
@@ -61,6 +62,11 @@ impl PcApplicationCatalog {
         if !is_supported_current_entry(&current, &metadata, &record.public.name) {
             return Err("That application entry changed type or metadata after discovery. Refresh the list and select it again.".to_owned());
         }
+        let fingerprint = fingerprint_application_entry(&current)
+            .ok_or_else(|| "That application entry could not be safely rechecked. Refresh the list and select it again.".to_owned())?;
+        if fingerprint != record.fingerprint {
+            return Err("That application entry's contents changed after discovery. Refresh the list and select it again.".to_owned());
+        }
         Ok(record.public.clone())
     }
 }
@@ -101,12 +107,55 @@ fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expecte
     }
 }
 
+/// Fingerprints bounded native launcher metadata. This detects stale or replaced
+/// entries; it does not prove that an application's executable is trustworthy.
+fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let bytes = {
+        use std::io::Read;
+        let metadata = std::fs::metadata(path).ok()?;
+        if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
+            return None;
+        }
+        let file = std::fs::File::open(path).ok()?;
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take(MAX_METADATA_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MAX_METADATA_BYTES {
+            return None;
+        }
+        bytes
+    };
+    #[cfg(target_os = "macos")]
+    let bytes = {
+        let info_path = path.join("Contents").join("Info.plist");
+        let metadata = std::fs::metadata(&info_path).ok()?;
+        if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
+            return None;
+        }
+        std::fs::read(info_path).ok()?
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = path;
+        return None;
+    }
+
+    let mut hasher = Sha256::new();
+    #[cfg(target_os = "macos")]
+    hasher.update(b"midsunday-app-bundle-metadata-v1\0");
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    hasher.update(b"midsunday-launcher-file-v1\0");
+    hasher.update(&bytes);
+    Some(hasher.finalize().into())
+}
+
 fn make_record(locator: PathBuf, name: String, source: &str) -> Option<ApplicationRecord> {
     let name = name.trim();
     if name.is_empty() || name.len() > 160 || name.chars().any(char::is_control) {
         return None;
     }
     let canonical = std::fs::canonicalize(&locator).ok()?;
+    let fingerprint = fingerprint_application_entry(&canonical)?;
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
     let digest = hasher.finalize();
@@ -114,6 +163,7 @@ fn make_record(locator: PathBuf, name: String, source: &str) -> Option<Applicati
     Some(ApplicationRecord {
         public: DiscoveredApplication { id, name: name.to_owned(), source: source.to_owned() },
         locator: canonical,
+        fingerprint,
     })
 }
 
@@ -275,18 +325,21 @@ mod tests {
             name: "Example App".to_owned(),
             source: "Test catalog".to_owned(),
         };
+        let fingerprint = super::fingerprint_application_entry(&canonical).unwrap();
         let catalog = PcApplicationCatalog {
-            records: Mutex::new(vec![ApplicationRecord { public: public.clone(), locator: canonical }]),
+            records: Mutex::new(vec![ApplicationRecord { public: public.clone(), locator: canonical, fingerprint }]),
         };
         assert_eq!(catalog.resolve_current(&public.id).unwrap().name, "Example App");
         assert!(catalog.resolve_current("app-../etc/passwd").is_err());
         assert!(catalog.resolve_current(&format!("app-{}", "b".repeat(32))).is_err());
 
         #[cfg(target_os = "linux")]
-        {
-            std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Different App\nExec=ignored\n").unwrap();
-            assert!(catalog.resolve_current(&public.id).is_err());
-        }
+        std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Example App\nExec=changed-command\n").unwrap();
+        #[cfg(target_os = "windows")]
+        std::fs::write(&path, "replacement shortcut fixture").unwrap();
+        #[cfg(target_os = "macos")]
+        std::fs::write(path.join("Contents/Info.plist"), "replacement bundle metadata").unwrap();
+        assert!(catalog.resolve_current(&public.id).unwrap_err().contains("contents changed"));
 
         #[cfg(target_os = "macos")]
         std::fs::remove_dir_all(&path).unwrap();
