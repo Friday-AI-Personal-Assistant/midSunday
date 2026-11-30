@@ -43,10 +43,25 @@ impl PcApplicationCatalog {
         Ok(records.iter().map(|record| record.public.clone()).collect())
     }
 
-    #[allow(dead_code)]
-    pub fn contains_current_id(&self, id: &str) -> Result<bool, String> {
+    /// Resolves an ID from the latest catalog snapshot and rechecks its canonical location.
+    pub fn resolve_current(&self, id: &str) -> Result<DiscoveredApplication, String> {
+        if id.len() != 36 || !id.starts_with("app-") || !id[4..].bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("The selected application identifier is invalid.".to_owned());
+        }
         let records = self.records.lock().map_err(|_| "Application catalog is unavailable.".to_owned())?;
-        Ok(records.iter().any(|record| record.public.id == id && record.locator.exists()))
+        let record = records.iter().find(|record| record.public.id == id)
+            .ok_or_else(|| "That application is no longer in the current catalog. Refresh the list and select it again.".to_owned())?;
+        let current = std::fs::canonicalize(&record.locator)
+            .map_err(|_| "That application entry is no longer available. Refresh the list and select it again.".to_owned())?;
+        if current != record.locator {
+            return Err("That application entry changed after discovery. Refresh the list and select it again.".to_owned());
+        }
+        let metadata = std::fs::metadata(&current)
+            .map_err(|_| "That application entry is no longer available.".to_owned())?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return Err("The selected application entry is not a supported file or application bundle.".to_owned());
+        }
+        Ok(record.public.clone())
     }
 }
 
@@ -195,5 +210,26 @@ mod tests {
         assert!(parse_linux_desktop_entry("[Desktop Entry]\nType=Application\nName=Hidden\nHidden=true\n").is_none());
         assert!(parse_linux_desktop_entry("[Desktop Entry]\nType=Application\nName=Hidden\nNoDisplay=true\n").is_none());
         assert!(parse_linux_desktop_entry("[Other]\nType=Application\nName=Wrong\n").is_none());
+    }
+    #[test]
+    fn selection_requires_a_current_catalog_entry_and_rechecks_its_location() {
+        use super::{ApplicationRecord, DiscoveredApplication, PcApplicationCatalog};
+        use std::sync::Mutex;
+        let path = std::env::temp_dir().join(format!("midsunday-app-catalog-{}-selection", std::process::id()));
+        std::fs::write(&path, "launcher metadata").unwrap();
+        let canonical = std::fs::canonicalize(&path).unwrap();
+        let public = DiscoveredApplication {
+            id: format!("app-{}", "a".repeat(32)),
+            name: "Example App".to_owned(),
+            source: "Test catalog".to_owned(),
+        };
+        let catalog = PcApplicationCatalog {
+            records: Mutex::new(vec![ApplicationRecord { public: public.clone(), locator: canonical }]),
+        };
+        assert_eq!(catalog.resolve_current(&public.id).unwrap().name, "Example App");
+        assert!(catalog.resolve_current("app-../etc/passwd").is_err());
+        assert!(catalog.resolve_current(&format!("app-{}", "b".repeat(32))).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(catalog.resolve_current(&public.id).is_err());
     }
 }
