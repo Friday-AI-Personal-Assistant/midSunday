@@ -31,7 +31,7 @@ pub struct VoiceConversationCaptureStatus {
 struct Active {
     stream:Arc<Mutex<Option<cpal::Stream>>>, bridge:Option<JoinHandle<()>>, stop:Arc<AtomicBool>,
     state:Arc<AtomicU8>, segments:Arc<AtomicU64>, transcript:Arc<Mutex<Option<String>>>, transcription_error:Arc<Mutex<Option<String>>>, overflow:Arc<AtomicBool>,
-    stream_error:Arc<AtomicBool>, rate:u32, channels:u8,
+    stream_error:Arc<AtomicBool>, stream_error_detail:Arc<Mutex<Option<String>>>, rate:u32, channels:u8,
 }
 #[derive(Default)]
 struct Inner { privacy:bool, enabled:bool, active:Option<Active>, error:Option<String> }
@@ -83,12 +83,12 @@ impl VoiceConversationCaptureManager {
         let worker=VoiceAudioWorker::spawn(pipeline).map_err(|e|format!("Voice processing worker failed: {e:?}"))?;
         let(qtx,qrx)=sync_channel::<Vec<f32>>(POOL); let(ftx,frx)=sync_channel::<Vec<f32>>(POOL);
         for _ in 0..POOL { ftx.send(Vec::with_capacity(MAX_SAMPLES)).map_err(|_|"Could not prepare microphone buffer pool.".to_owned())?; }
-        let overflow=Arc::new(AtomicBool::new(false)); let stream_error=Arc::new(AtomicBool::new(false));
-        let ov=overflow.clone(); let se=stream_error.clone();
+        let overflow=Arc::new(AtomicBool::new(false)); let stream_error=Arc::new(AtomicBool::new(false)); let stream_error_detail=Arc::new(Mutex::new(None));
+        let ov=overflow.clone();
         let stream=match sample_format {
-            cpal::SampleFormat::F32=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();device.build_input_stream::<f32,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().copied(),d.len(),&ov),move |_|se.store(true,Ordering::Release),None)}
-            cpal::SampleFormat::I16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();device.build_input_stream::<i16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|*v as f32/32768.0),d.len(),&ov),move |_|se.store(true,Ordering::Release),None)}
-            cpal::SampleFormat::U16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();device.build_input_stream::<u16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|(*v as f32-32768.0)/32768.0),d.len(),&ov),move |_|se.store(true,Ordering::Release),None)}
+            cpal::SampleFormat::F32=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<f32,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().copied(),d.len(),&ov),move |_,error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
+            cpal::SampleFormat::I16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<i16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|*v as f32/32768.0),d.len(),&ov),move |_,error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
+            cpal::SampleFormat::U16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<u16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|(*v as f32-32768.0)/32768.0),d.len(),&ov),move |_,error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
             other=>return Err(format!("Unsupported microphone sample format: {other:?}")),
         }.map_err(|e|format!("Could not open Voice Conversation microphone: {e}"))?;
         let stream_owner=Arc::new(Mutex::new(Some(stream)));
@@ -103,7 +103,7 @@ impl VoiceConversationCaptureManager {
             match guard.as_ref(){Some(stream)=>stream.play().map_err(|e|e.to_string()),None=>Err("Microphone stream closed before playback started.".to_owned())}
         };
         if let Err(e)=play_result{stop.store(true,Ordering::Release);release_resource(&stream_owner);let _=bridge.join();return Err(format!("Microphone could not start; check OS privacy permissions: {e}"))}
-        g.error=None;g.active=Some(Active{stream:stream_owner,bridge:Some(bridge),stop,state,segments,transcript,transcription_error,overflow,stream_error,rate,channels});
+        g.error=None;g.active=Some(Active{stream:stream_owner,bridge:Some(bridge),stop,state,segments,transcript,transcription_error,overflow,stream_error,stream_error_detail,rate,channels});
         Ok(snapshot(&g))
     }
     pub fn stop(&self)->Result<VoiceConversationCaptureStatus,String>{
@@ -119,14 +119,23 @@ fn release_resource<T>(resource:&Arc<Mutex<Option<T>>>){
     let mut guard=resource.lock().unwrap_or_else(|poisoned|poisoned.into_inner());
     guard.take();
 }
-fn capture_failure_message(stream_error:bool,overflow:bool)->Option<&'static str>{
-    if stream_error {Some("Microphone stream error. Capture has stopped and incomplete audio was discarded. Reconnect or reselect the device, refresh microphones, then retry.")}
-    else if overflow {Some("Microphone audio queue overloaded. Capture has stopped and incomplete audio was discarded. Close other audio-heavy applications, then retry.")}
+fn capture_failure_message(stream_error:bool,overflow:bool,detail:Option<String>)->Option<String>{
+    if stream_error {
+        let detail=detail.map(|value|sanitize_stream_error(&value)).filter(|value|!value.is_empty());
+        Some(match detail {
+            Some(detail)=>format!("Microphone stream error: {detail}. Capture stopped and incomplete audio was discarded. Check OS microphone permissions, reconnect or reselect the device, refresh microphones, then retry."),
+            None=>"Microphone stream error. Capture stopped and incomplete audio was discarded. Check OS microphone permissions, reconnect or reselect the device, refresh microphones, then retry.".to_owned(),
+        })
+    } else if overflow {Some("Microphone audio queue overloaded. Capture stopped and incomplete audio was discarded. Close other audio-heavy applications, then retry.".to_owned())}
     else {None}
+}
+fn sanitize_stream_error(detail:&str)->String{
+    detail.chars().filter(|character|!character.is_control()).take(240).collect::<String>().trim().to_owned()
 }
 fn snapshot(g:&Inner)->VoiceConversationCaptureStatus{
     if let Some(a)=&g.active{
-        let (status,msg)=if let Some(message)=capture_failure_message(a.stream_error.load(Ordering::Acquire),a.overflow.load(Ordering::Acquire)){("failed",message)}
+        let stream_error_detail=a.stream_error_detail.lock().unwrap_or_else(|p|p.into_inner()).clone();
+        let (status,msg)=if let Some(message)=capture_failure_message(a.stream_error.load(Ordering::Acquire),a.overflow.load(Ordering::Acquire),stream_error_detail.clone()){("failed",message)}
         else if a.state.load(Ordering::Acquire)==PROCESSING{("processing","Speech segment detected; listening pauses until response processing is connected.")}
         else if a.state.load(Ordering::Acquire)==FAILED{("failed","Voice processing worker stopped unexpectedly. The incomplete turn was discarded. Refresh microphones and retry.")}
         else{("listening","Voice Conversation microphone is active.")};
@@ -139,7 +148,7 @@ fn snapshot(g:&Inner)->VoiceConversationCaptureStatus{
         let transcript=a.transcript.lock().unwrap_or_else(|p|p.into_inner()).clone();
         let transcription_error=a.transcription_error.lock().unwrap_or_else(|p|p.into_inner()).clone();
         let transcription_status=match a.state.load(Ordering::Acquire){TRANSCRIBING=>"running",TRANSCRIBED=>"completed",TRANSCRIPTION_FAILED=>"failed",_=>"not_started"};
-        return VoiceConversationCaptureStatus{status:status.into(),sample_rate_hz:Some(a.rate),channels:Some(a.channels),completed_segments:a.segments.load(Ordering::Acquire),message:Some(msg.into()),transcription_status:transcription_status.into(),transcript,transcription_error}
+        return VoiceConversationCaptureStatus{status:status.into(),sample_rate_hz:Some(a.rate),channels:Some(a.channels),completed_segments:a.segments.load(Ordering::Acquire),message:Some(msg),transcription_status:transcription_status.into(),transcript,transcription_error}
     }
     let msg=if !g.privacy{"Microphone privacy is disabled. No microphone stream is active."}else if !g.enabled{"Voice Conversation is disabled. No microphone stream is active."}else{"Voice Conversation is stopped. Start it explicitly when ready."};
     VoiceConversationCaptureStatus{status:"idle".into(),sample_rate_hz:None,channels:None,completed_segments:0,message:Some(g.error.clone().unwrap_or_else(||msg.into())),transcription_status:"not_started".into(),transcript:None,transcription_error:None}
@@ -197,9 +206,14 @@ fn is_restartable_state(state:u8)->bool{
 mod tests{
  use super::*;
  #[test]fn stream_and_queue_failures_have_distinct_recovery_guidance(){
-  assert!(capture_failure_message(true,false).unwrap().contains("Reconnect or reselect"));
-  assert!(capture_failure_message(false,true).unwrap().contains("queue overloaded"));
-  assert!(capture_failure_message(false,false).is_none());
+  assert!(capture_failure_message(true,false,None).unwrap().contains("Check OS microphone permissions"));
+  assert!(capture_failure_message(true,false,Some("device disconnected".into())).unwrap().contains("device disconnected"));
+  assert!(capture_failure_message(false,true,None).unwrap().contains("queue overloaded"));
+  assert!(capture_failure_message(false,false,None).is_none());
+ }
+ #[test]fn stream_error_details_are_bounded_and_control_characters_removed(){
+  assert_eq!(sanitize_stream_error("device\nfailed\u{0007}"),"devicefailed");
+  assert_eq!(sanitize_stream_error(&"x".repeat(500)).len(),240);
  }
  #[test]fn only_terminal_voice_turns_can_be_restarted(){
   assert!(is_restartable_state(IDLE));

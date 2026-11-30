@@ -280,3 +280,6 @@ Voice Conversation now preserves a terminal failed state when the CPAL stream re
 The desktop UI now clears its internal active-session/automatic-turn flags after a terminal capture or transcription failure. The user can refresh the microphone inventory, reselect a connected input (or system default), and explicitly start a fresh session. Device discovery does not open the microphone. A failed or incomplete turn is never automatically retried or sent to Whisper.
 
 This is deterministic failure-path coverage, not a guarantee that every OS reports hot-unplug or permission revocation identically. Physical unplug/reconnect, permission revocation while listening, Bluetooth/headset switching, and queue stress still require real-device testing on Windows, Linux, and macOS.
+
+
+The CPAL stream-error callback now retains a short diagnostic detail and includes it in the terminal Voice Conversation status. The detail is limited to 240 characters and control characters are removed before display. Recovery guidance also reminds users to check operating-system microphone permissions. Platform error text is diagnostic evidence, not a definitive permission classification: users must still refresh/reselect and explicitly restart. No automatic restart or incomplete-turn replay is performed.
