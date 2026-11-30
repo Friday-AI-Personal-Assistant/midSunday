@@ -243,3 +243,10 @@ A pure Rust coordinator now composes the 16 kHz/20 ms audio framer, VAD speech-t
 ## 2026-11-30 — Bounded Voice Conversation processing worker
 
 A dedicated native worker now owns the Voice Conversation framing/VAD/segmentation pipeline off the caller thread. Its command and event queues have fixed capacities; audio blocks are size-checked and submitted without waiting. Once a speech segment is emitted, already-queued audio is discarded until the response cycle returns the session to Listening. Queue overload, event-queue overload, and pipeline errors stop/reset the worker rather than silently continuing with incomplete audio. The worker is a processing boundary only: it is not wired to CPAL or the UI, and its copying submit method must not be called directly from a real-time microphone callback. A future CPAL owner needs preallocated reusable blocks and native gate/stream teardown integration.
+
+
+## 2026-11-30 — Voice Conversation local Whisper segment integration
+
+Completed Voice Conversation speech segments now pass to the existing local Whisper adapter. Starting a session requires an installed selected speech model; the model manager's RAII lease protects that file throughout inference. The capture bridge converts the segment into validated 16 kHz mono Float32 audio, accepts an optional language hint (for example ur-PK), and invokes the existing CPU-first Whisper path. When a segment is complete, the CPAL microphone stream is released before inference begins. The session stop/privacy cancellation token is passed to Whisper. The native status command exposes transcription progress, the resulting text, or an error.
+
+This is a one-segment foundation, not a finished hands-free conversation. The microphone stays closed after the segment; frontend transcript review/edit UI, local AI response generation, TTS, interruption, and safe return to listening remain unimplemented. No audio or transcript is written to disk, and there is no cloud fallback. Urdu support at the engine interface does not establish Pakistani Urdu accuracy; native-speaker evaluation and real-device performance testing remain required.

@@ -5,6 +5,9 @@
 use crate::voice_activity::VadConfig;
 use crate::voice_audio_pipeline::{VoiceAudioPipelineEvent, VoiceConversationAudioPipeline};
 use crate::voice_audio_worker::{VoiceAudioWorker, VoiceAudioWorkerEvent};
+use crate::speech::{AudioFormat, AudioInput, AudioSampleFormat};
+use crate::speech_model_manager::SpeechModelLease;
+use crate::voice_conversation::SpeechSegment;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
 use std::str::FromStr;
@@ -16,17 +19,18 @@ use std::time::Duration;
 
 const POOL: usize = 8;
 const MAX_SAMPLES: usize = 16_384;
-const IDLE:u8=0; const LISTENING:u8=1; const PROCESSING:u8=2; const FAILED:u8=3;
+const IDLE:u8=0; const LISTENING:u8=1; const PROCESSING:u8=2; const FAILED:u8=3; const TRANSCRIBING:u8=4; const TRANSCRIBED:u8=5; const TRANSCRIPTION_FAILED:u8=6;
 
 #[derive(Clone,Debug,Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct VoiceConversationCaptureStatus {
     pub status:String, pub sample_rate_hz:Option<u32>, pub channels:Option<u8>,
     pub completed_segments:u64, pub message:Option<String>,
+    pub transcription_status:String, pub transcript:Option<String>, pub transcription_error:Option<String>,
 }
 struct Active {
     stream:Arc<Mutex<Option<cpal::Stream>>>, bridge:Option<JoinHandle<()>>, stop:Arc<AtomicBool>,
-    state:Arc<AtomicU8>, segments:Arc<AtomicU64>, overflow:Arc<AtomicBool>,
+    state:Arc<AtomicU8>, segments:Arc<AtomicU64>, transcript:Arc<Mutex<Option<String>>>, transcription_error:Arc<Mutex<Option<String>>>, overflow:Arc<AtomicBool>,
     stream_error:Arc<AtomicBool>, rate:u32, channels:u8,
 }
 #[derive(Default)]
@@ -41,7 +45,7 @@ impl VoiceConversationCaptureManager {
         if !privacy||!enabled { stop_active(&mut g); g.error=None; }
         Ok(snapshot(&g))
     }
-    pub fn start(&self,device_id:Option<String>)->Result<VoiceConversationCaptureStatus,String>{
+    pub fn start(&self,device_id:Option<String>,model_lease:SpeechModelLease,language_hint:Option<String>)->Result<VoiceConversationCaptureStatus,String>{
         let mut g=self.inner.lock().map_err(|_|"Voice Conversation state is unavailable.".to_owned())?;
         if !g.privacy{return Err("Microphone privacy is disabled. Enable it before starting Voice Conversation.".into())}
         if !g.enabled{return Err("Voice Conversation is disabled in microphone settings.".into())}
@@ -74,16 +78,17 @@ impl VoiceConversationCaptureManager {
         }.map_err(|e|format!("Could not open Voice Conversation microphone: {e}"))?;
         let stream_owner=Arc::new(Mutex::new(Some(stream)));
         let state=Arc::new(AtomicU8::new(LISTENING)); let segments=Arc::new(AtomicU64::new(0)); let stop=Arc::new(AtomicBool::new(false));
-        let (bs,bg,bseg,bov,bse,bstream)=(state.clone(),stop.clone(),segments.clone(),overflow.clone(),stream_error.clone(),stream_owner.clone());
+        let transcript=Arc::new(Mutex::new(None)); let transcription_error=Arc::new(Mutex::new(None));
+        let (bs,bg,bseg,bov,bse,bstream,btranscript,berror)=(state.clone(),stop.clone(),segments.clone(),overflow.clone(),stream_error.clone(),stream_owner.clone(),transcript.clone(),transcription_error.clone());
         let bridge=thread::Builder::new().name("midsunday-voice-capture".into()).spawn(move||{
-            bridge_loop(qrx,worker,bg,bs,bseg,bov,bse,bstream);
+            bridge_loop(qrx,worker,bg,bs,bseg,bov,bse,bstream,model_lease,language_hint,btranscript,berror);
         }).map_err(|e|format!("Could not start microphone bridge: {e}"))?;
         let play_result={
             let guard=stream_owner.lock().map_err(|_|"Microphone stream ownership is unavailable.".to_owned())?;
             match guard.as_ref(){Some(stream)=>stream.play().map_err(|e|e.to_string()),None=>Err("Microphone stream closed before playback started.".to_owned())}
         };
         if let Err(e)=play_result{stop.store(true,Ordering::Release);release_resource(&stream_owner);let _=bridge.join();return Err(format!("Microphone could not start; check OS privacy permissions: {e}"))}
-        g.error=None;g.active=Some(Active{stream:stream_owner,bridge:Some(bridge),stop,state,segments,overflow,stream_error,rate,channels});
+        g.error=None;g.active=Some(Active{stream:stream_owner,bridge:Some(bridge),stop,state,segments,transcript,transcription_error,overflow,stream_error,rate,channels});
         Ok(snapshot(&g))
     }
     pub fn stop(&self)->Result<VoiceConversationCaptureStatus,String>{
@@ -91,7 +96,7 @@ impl VoiceConversationCaptureManager {
         stop_active(&mut g);g.error=None;Ok(snapshot(&g))
     }
     pub fn status(&self)->VoiceConversationCaptureStatus{
-        self.inner.lock().map(|g|snapshot(&g)).unwrap_or(VoiceConversationCaptureStatus{status:"unavailable".into(),sample_rate_hz:None,channels:None,completed_segments:0,message:Some("Voice Conversation state is unavailable.".into())})
+        self.inner.lock().map(|g|snapshot(&g)).unwrap_or(VoiceConversationCaptureStatus{status:"unavailable".into(),sample_rate_hz:None,channels:None,completed_segments:0,message:Some("Voice Conversation state is unavailable.".into()),transcription_status:"not_started".into(),transcript:None,transcription_error:None})
     }
 }
 fn stop_active(g:&mut Inner){if let Some(mut a)=g.active.take(){a.stop.store(true,Ordering::Release);release_resource(&a.stream);if let Some(j)=a.bridge.take(){let _=j.join();}}}
@@ -106,10 +111,19 @@ fn snapshot(g:&Inner)->VoiceConversationCaptureStatus{
         else if a.state.load(Ordering::Acquire)==PROCESSING{("processing","Speech segment detected; listening pauses until response processing is connected.")}
         else if a.state.load(Ordering::Acquire)==FAILED{("failed","Voice processing stopped unexpectedly. Stop and retry.")}
         else{("listening","Voice Conversation microphone is active.")};
-        return VoiceConversationCaptureStatus{status:status.into(),sample_rate_hz:Some(a.rate),channels:Some(a.channels),completed_segments:a.segments.load(Ordering::Acquire),message:Some(msg.into())}
+        let (status,msg)=match a.state.load(Ordering::Acquire){
+            TRANSCRIBING=>("transcribing","Speech detected. Transcribing locally with the selected Whisper model."),
+            TRANSCRIBED=>("transcribed","Speech was transcribed locally. AI reply generation and listening resumption are not connected yet."),
+            TRANSCRIPTION_FAILED=>("transcription_failed","Local transcription failed. No audio was saved; stop the session and retry."),
+            _=>(status,msg),
+        };
+        let transcript=a.transcript.lock().unwrap_or_else(|p|p.into_inner()).clone();
+        let transcription_error=a.transcription_error.lock().unwrap_or_else(|p|p.into_inner()).clone();
+        let transcription_status=match a.state.load(Ordering::Acquire){TRANSCRIBING=>"running",TRANSCRIBED=>"completed",TRANSCRIPTION_FAILED=>"failed",_=>"not_started"};
+        return VoiceConversationCaptureStatus{status:status.into(),sample_rate_hz:Some(a.rate),channels:Some(a.channels),completed_segments:a.segments.load(Ordering::Acquire),message:Some(msg.into()),transcription_status:transcription_status.into(),transcript,transcription_error}
     }
     let msg=if !g.privacy{"Microphone privacy is disabled. No microphone stream is active."}else if !g.enabled{"Voice Conversation is disabled. No microphone stream is active."}else{"Voice Conversation is stopped. Start it explicitly when ready."};
-    VoiceConversationCaptureStatus{status:"idle".into(),sample_rate_hz:None,channels:None,completed_segments:0,message:Some(g.error.clone().unwrap_or_else(||msg.into()))}
+    VoiceConversationCaptureStatus{status:"idle".into(),sample_rate_hz:None,channels:None,completed_segments:0,message:Some(g.error.clone().unwrap_or_else(||msg.into())),transcription_status:"not_started".into(),transcript:None,transcription_error:None}
 }
 fn callback(rx:&Receiver<Vec<f32>>,free:&SyncSender<Vec<f32>>,queue:&SyncSender<Vec<f32>>,samples:impl Iterator<Item=f32>,len:usize,overflow:&AtomicBool){
     let Ok(mut b)=rx.try_recv()else{overflow.store(true,Ordering::Release);return};
@@ -117,7 +131,14 @@ fn callback(rx:&Receiver<Vec<f32>>,free:&SyncSender<Vec<f32>>,queue:&SyncSender<
     b.clear();b.extend(samples);
     if let Err(e)=queue.try_send(b){let mut b=match e{TrySendError::Full(v)|TrySendError::Disconnected(v)=>v};b.clear();let _=free.try_send(b);overflow.store(true,Ordering::Release);}
 }
-fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>){
+fn segment_to_audio_input(segment:SpeechSegment)->Result<AudioInput,String>{
+    if segment.sample_rate_hz!=16_000{return Err("Voice Conversation produced an unexpected sample rate for Whisper.".into())}
+    let audio=AudioInput{format:AudioFormat{sample_rate_hz:segment.sample_rate_hz,channels:1,sample_format:AudioSampleFormat::Float32},samples:segment.samples,max_duration_seconds:60};
+    audio.validate().map_err(|error|format!("Voice Conversation speech segment is invalid: {error:?}"))?;
+    Ok(audio)
+}
+
+fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>),model_lease:SpeechModelLease,language_hint:Option<String>,transcript:Arc<Mutex<Option<String>>>,transcription_error:Arc<Mutex<Option<String>>>{
     'capture: loop{
         if stop.load(Ordering::Acquire)||overflow.load(Ordering::Acquire)||stream_error.load(Ordering::Acquire){break}
         match rx.recv_timeout(Duration::from_millis(20)){
@@ -126,7 +147,16 @@ fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<Atomic
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>break,
         }
         loop{match worker.try_recv_event(){
-            Ok(Some(VoiceAudioWorkerEvent::Pipeline(VoiceAudioPipelineEvent::SegmentReady(_))))=>{segments.fetch_add(1,Ordering::AcqRel);state.store(PROCESSING,Ordering::Release);}
+            Ok(Some(VoiceAudioWorkerEvent::Pipeline(VoiceAudioPipelineEvent::SegmentReady(segment))))=>{
+                segments.fetch_add(1,Ordering::AcqRel);
+                state.store(TRANSCRIBING,Ordering::Release);
+                release_resource(&stream_owner);
+                match segment_to_audio_input(segment).and_then(|audio|crate::whisper_stt::transcribe(&model_lease.file_path,audio,language_hint.as_deref(),Arc::clone(&stop))){
+                    Ok(result)=>{*transcript.lock().unwrap_or_else(|p|p.into_inner())=Some(result.text);state.store(TRANSCRIBED,Ordering::Release);}
+                    Err(error)=>{*transcription_error.lock().unwrap_or_else(|p|p.into_inner())=Some(error);state.store(TRANSCRIPTION_FAILED,Ordering::Release);}
+                }
+                break 'capture;
+            }
             Ok(Some(VoiceAudioWorkerEvent::Failed(_)))=>{state.store(FAILED,Ordering::Release);break 'capture},
             Ok(Some(VoiceAudioWorkerEvent::Stopped))=>{state.store(IDLE,Ordering::Release);break 'capture},
             Ok(Some(_))=>{},Ok(None)=>break,Err(_)=>{state.store(FAILED,Ordering::Release);break 'capture}
@@ -139,6 +169,15 @@ fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<Atomic
 mod tests{
  use super::*;
  #[test]fn gates_default_closed_and_do_not_start_capture(){let m=VoiceConversationCaptureManager::default();assert_eq!(m.status().status,"idle");assert!(m.start(None).unwrap_err().contains("privacy is disabled"));m.set_gates(true,true).unwrap();assert_eq!(m.status().status,"idle");}
+ #[test]fn completed_segment_is_converted_to_bounded_mono_whisper_input(){
+  let audio=segment_to_audio_input(SpeechSegment{sample_rate_hz:16_000,samples:vec![0.1;320]}).unwrap();
+  assert_eq!(audio.format.sample_rate_hz,16_000);assert_eq!(audio.format.channels,1);
+  assert_eq!(audio.format.sample_format,AudioSampleFormat::Float32);assert_eq!(audio.samples.len(),320);
+  assert_eq!(audio.max_duration_seconds,60);
+ }
+ #[test]fn rejects_unexpected_segment_sample_rate(){
+  assert!(segment_to_audio_input(SpeechSegment{sample_rate_hz:44_100,samples:vec![0.1;320]}).is_err());
+ }
  #[test]fn callback_uses_preallocated_blocks_and_fails_closed_on_oversize(){let(qtx,qrx)=sync_channel(POOL);let(ftx,frx)=sync_channel(POOL);ftx.send(Vec::with_capacity(4)).unwrap();let failed=AtomicBool::new(false);callback(&frx,&ftx,&qtx,[0.1;5].into_iter(),5,&failed);assert!(failed.load(Ordering::Acquire));assert!(qrx.try_recv().is_err());}
 
  #[test]fn release_resource_drops_owned_resource_immediately(){

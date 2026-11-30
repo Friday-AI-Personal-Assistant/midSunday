@@ -88,11 +88,15 @@ fn set_voice_mode_enabled(
 #[tauri::command]
 async fn start_voice_conversation_capture(
     manager: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    speech_models: State<'_, SpeechModelManager>,
     device_id: Option<String>,
+    language_hint: Option<String>,
 ) -> Result<voice_conversation_capture::VoiceConversationCaptureStatus, String> {
-    let manager=manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move||manager.start(device_id)).await
-        .map_err(|e|format!("Voice Conversation start worker failed: {e}"))?
+    let manager=manager.inner().clone();let speech_models=speech_models.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        let model_lease=speech_models.acquire_selected_model()?;
+        manager.start(device_id,model_lease,language_hint)
+    }).await.map_err(|e|format!("Voice Conversation start worker failed: {e}"))?
 }
 #[tauri::command]
 fn stop_voice_conversation_capture(manager:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>)

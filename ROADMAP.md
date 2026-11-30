@@ -3163,6 +3163,23 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Recover a poisoned stream-owner mutex during teardown rather than leaving a live stream behind.
 - [x] Add a deterministic resource-drop regression test for the shared stream-owner teardown primitive.
 - [ ] Physically validate teardown latency, device unplug/reconnect, OS permission revocation, and privacy-off races on Windows 10/11, Linux, and macOS.
-- [ ] Connect completed speech segments to local Whisper transcription, then connect response generation, TTS playback, interruption, and listening resumption.
+- [x] Connect completed bounded speech segments to the explicitly selected local Whisper model; hold a model-use lease, close the microphone stream before inference, support an optional language hint such as ur-PK, and expose transcript/error state through the native capture-status command.
+- [ ] Add the user-facing transcript display and editable review flow; connect response generation, TTS playback, interruption, and safe listening resumption.
 
 **Safety boundary:** CI can verify the native ownership and teardown logic, but cannot prove real-device driver behaviour or OS permission handling. A failed session remains visibly failed until the user stops it; the CPAL stream itself is released by the capture bridge on detected capture/worker failures. No raw audio is written to disk or sent to a cloud service.
+
+
+### 2026-11-30 — Voice Conversation segment-to-local-Whisper integration
+
+- [x] Require an installed, explicitly selected Speech Model Manager model before starting Voice Conversation capture; reserve it with the existing model-use lease so it cannot be removed during inference.
+- [x] Convert each completed bounded speech segment into the validated 16 kHz mono Float32 Whisper input contract.
+- [x] Transcribe the segment with the existing CPU-first local Whisper adapter; accept optional language hints such as ur-PK, with automatic detection when omitted.
+- [x] Release the CPAL microphone stream immediately after a completed speech segment, before running inference.
+- [x] Use the session stop/privacy cancellation token to abort Whisper work; do not persist audio or transcripts to disk or use cloud fallback.
+- [x] Expose transcription status, transcript text, and failure detail through the native Voice Conversation status command.
+- [ ] Add the user-facing transcript display/edit/review flow and connect the transcript to local AI response generation.
+- [ ] Add licensed local TTS, interruption/cancellation, and deliberate listening resumption after a response.
+- [ ] Reuse a loaded Whisper context across turns only after profiling model-load latency and memory on representative hardware.
+- [ ] Validate Urdu/English/code-switching quality, cancellation, model removal protection, CPU/RAM/latency, and real microphone behaviour on physical Windows 10/11, Linux, and macOS devices.
+
+**Scope boundary:** This is a one-segment STT integration foundation, not a complete hands-free conversation loop. After one completed segment, the microphone is closed while Whisper transcribes; the native status API exposes the transcript, but frontend transcript UI, AI reply generation, TTS playback, and automatic return to listening are not yet connected. Push-to-Talk remains separate and unchanged.
