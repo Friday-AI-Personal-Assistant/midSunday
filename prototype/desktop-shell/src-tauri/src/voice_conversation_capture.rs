@@ -86,9 +86,9 @@ impl VoiceConversationCaptureManager {
         let overflow=Arc::new(AtomicBool::new(false)); let stream_error=Arc::new(AtomicBool::new(false)); let stream_error_detail=Arc::new(Mutex::new(None));
         let ov=overflow.clone();
         let stream=match sample_format {
-            cpal::SampleFormat::F32=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<f32,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().copied(),d.len(),&ov),move |_,error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
-            cpal::SampleFormat::I16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<i16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|*v as f32/32768.0),d.len(),&ov),move |_,error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
-            cpal::SampleFormat::U16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<u16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|(*v as f32-32768.0)/32768.0),d.len(),&ov),move |_,error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
+            cpal::SampleFormat::F32=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<f32,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().copied(),d.len(),&ov),move |error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
+            cpal::SampleFormat::I16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<i16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|*v as f32/32768.0),d.len(),&ov),move |error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
+            cpal::SampleFormat::U16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();let failed=stream_error.clone();let detail=stream_error_detail.clone();device.build_input_stream::<u16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|(*v as f32-32768.0)/32768.0),d.len(),&ov),move |error|{failed.store(true,Ordering::Release);*detail.lock().unwrap_or_else(|p|p.into_inner())=Some(error.to_string());},None)}
             other=>return Err(format!("Unsupported microphone sample format: {other:?}")),
         }.map_err(|e|format!("Could not open Voice Conversation microphone: {e}"))?;
         let stream_owner=Arc::new(Mutex::new(Some(stream)));
@@ -136,13 +136,13 @@ fn snapshot(g:&Inner)->VoiceConversationCaptureStatus{
     if let Some(a)=&g.active{
         let stream_error_detail=a.stream_error_detail.lock().unwrap_or_else(|p|p.into_inner()).clone();
         let (status,msg)=if let Some(message)=capture_failure_message(a.stream_error.load(Ordering::Acquire),a.overflow.load(Ordering::Acquire),stream_error_detail.clone()){("failed",message)}
-        else if a.state.load(Ordering::Acquire)==PROCESSING{("processing","Speech segment detected; listening pauses until response processing is connected.")}
-        else if a.state.load(Ordering::Acquire)==FAILED{("failed","Voice processing worker stopped unexpectedly. The incomplete turn was discarded. Refresh microphones and retry.")}
-        else{("listening","Voice Conversation microphone is active.")};
+        else if a.state.load(Ordering::Acquire)==PROCESSING{("processing","Speech segment detected; listening pauses until response processing is connected.".to_owned())}
+        else if a.state.load(Ordering::Acquire)==FAILED{("failed","Voice processing worker stopped unexpectedly. The incomplete turn was discarded. Refresh microphones and retry.".to_owned())}
+        else{("listening","Voice Conversation microphone is active.".to_owned())};
         let (status,msg)=match a.state.load(Ordering::Acquire){
-            TRANSCRIBING=>("transcribing","Speech detected. Transcribing locally with the selected Whisper model."),
-            TRANSCRIBED=>("transcribed","Speech was transcribed locally. AI reply generation and listening resumption are not connected yet."),
-            TRANSCRIPTION_FAILED=>("transcription_failed","Local transcription failed. No audio was saved; stop the session and retry."),
+            TRANSCRIBING=>("transcribing","Speech detected. Transcribing locally with the selected Whisper model.".to_owned()),
+            TRANSCRIBED=>("transcribed","Speech was transcribed locally. AI reply generation and listening resumption are not connected yet.".to_owned()),
+            TRANSCRIPTION_FAILED=>("transcription_failed","Local transcription failed. No audio was saved; stop the session and retry.".to_owned()),
             _=>(status,msg),
         };
         let transcript=a.transcript.lock().unwrap_or_else(|p|p.into_inner()).clone();

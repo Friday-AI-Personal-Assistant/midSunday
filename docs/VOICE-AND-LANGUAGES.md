@@ -283,3 +283,8 @@ This is deterministic failure-path coverage, not a guarantee that every OS repor
 
 
 The CPAL stream-error callback now retains a short diagnostic detail and includes it in the terminal Voice Conversation status. The detail is limited to 240 characters and control characters are removed before display. Recovery guidance also reminds users to check operating-system microphone permissions. Platform error text is diagnostic evidence, not a definitive permission classification: users must still refresh/reselect and explicitly restart. No automatic restart or incomplete-turn replay is performed.
+
+
+### Run #434 failure and correction
+
+The first diagnostics commit exposed two compile-time integration issues: CPAL 0.15 supplies a one-argument stream-error callback, and the status snapshot must use owned `String` values consistently across all status branches. Both are corrected. The callback's platform error text remains bounded and sanitized before presentation.
