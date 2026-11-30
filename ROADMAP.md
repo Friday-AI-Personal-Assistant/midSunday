@@ -3272,6 +3272,7 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add a Settings panel to refresh and inspect discovered application names and their source.
 - [x] Add searchable application filtering and session-only selection through a native resolver that verifies the current catalog entry and canonical location.
 - [x] Reject malformed, unknown, stale, or changed selections without exposing launcher paths or executing anything.
+- [x] Revalidate the native launcher type at selection time: Linux desktop-entry metadata must still match the discovered name, Windows entries must remain `.lnk` files, and macOS entries must remain `.app` bundles with `Contents/Info.plist`.
 - [ ] Implement platform-specific launching from a currently discovered, exact catalog entry; never accept executable paths, command lines, flags, or model-supplied launch arguments.
 - [x] Add native selection validation and stale-entry tests.
 - [ ] Add permission/approval binding for a future launch action and physical application-launch tests on Windows 10/11, Linux, and macOS.

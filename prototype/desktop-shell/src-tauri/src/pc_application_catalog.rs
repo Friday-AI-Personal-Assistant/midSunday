@@ -58,10 +58,46 @@ impl PcApplicationCatalog {
         }
         let metadata = std::fs::metadata(&current)
             .map_err(|_| "That application entry is no longer available.".to_owned())?;
-        if !metadata.is_file() && !metadata.is_dir() {
-            return Err("The selected application entry is not a supported file or application bundle.".to_owned());
+        if !is_supported_current_entry(&current, &metadata, &record.public.name) {
+            return Err("That application entry changed type or metadata after discovery. Refresh the list and select it again.".to_owned());
         }
         Ok(record.public.clone())
+    }
+}
+
+fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expected_name: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if !metadata.is_file()
+            || path.extension().and_then(|value| value.to_str()) != Some("desktop")
+            || metadata.len() > MAX_METADATA_BYTES
+        {
+            return false;
+        }
+        return std::fs::read_to_string(path)
+            .ok()
+            .and_then(|contents| parse_linux_desktop_entry(&contents))
+            .as_deref() == Some(expected_name);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = expected_name;
+        return metadata.is_file()
+            && path.extension().and_then(|value| value.to_str())
+                .map(|extension| extension.eq_ignore_ascii_case("lnk"))
+                .unwrap_or(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = expected_name;
+        return metadata.is_dir()
+            && path.extension().and_then(|value| value.to_str()) == Some("app")
+            && path.join("Contents").join("Info.plist").is_file();
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (path, metadata, expected_name);
+        false
     }
 }
 
@@ -212,11 +248,27 @@ mod tests {
         assert!(parse_linux_desktop_entry("[Other]\nType=Application\nName=Wrong\n").is_none());
     }
     #[test]
-    fn selection_requires_a_current_catalog_entry_and_rechecks_its_location() {
+    fn selection_requires_a_current_catalog_entry_and_rechecks_its_native_type() {
         use super::{ApplicationRecord, DiscoveredApplication, PcApplicationCatalog};
         use std::sync::Mutex;
-        let path = std::env::temp_dir().join(format!("midsunday-app-catalog-{}-selection", std::process::id()));
-        std::fs::write(&path, "launcher metadata").unwrap();
+
+        #[cfg(target_os = "macos")]
+        let path = std::env::temp_dir().join(format!("midsunday-app-catalog-{}-selection.app", std::process::id()));
+        #[cfg(target_os = "linux")]
+        let path = std::env::temp_dir().join(format!("midsunday-app-catalog-{}-selection.desktop", std::process::id()));
+        #[cfg(target_os = "windows")]
+        let path = std::env::temp_dir().join(format!("midsunday-app-catalog-{}-selection.lnk", std::process::id()));
+
+        #[cfg(target_os = "macos")]
+        {
+            std::fs::create_dir_all(path.join("Contents")).unwrap();
+            std::fs::write(path.join("Contents/Info.plist"), "test bundle metadata").unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        std::fs::write(&path, "[Desktop Entry]\\nType=Application\\nName=Example App\\nExec=ignored\\n").unwrap();
+        #[cfg(target_os = "windows")]
+        std::fs::write(&path, "shortcut fixture").unwrap();
+
         let canonical = std::fs::canonicalize(&path).unwrap();
         let public = DiscoveredApplication {
             id: format!("app-{}", "a".repeat(32)),
@@ -229,6 +281,16 @@ mod tests {
         assert_eq!(catalog.resolve_current(&public.id).unwrap().name, "Example App");
         assert!(catalog.resolve_current("app-../etc/passwd").is_err());
         assert!(catalog.resolve_current(&format!("app-{}", "b".repeat(32))).is_err());
+
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::write(&path, "[Desktop Entry]\\nType=Application\\nName=Different App\\nExec=ignored\\n").unwrap();
+            assert!(catalog.resolve_current(&public.id).is_err());
+        }
+
+        #[cfg(target_os = "macos")]
+        std::fs::remove_dir_all(&path).unwrap();
+        #[cfg(not(target_os = "macos"))]
         std::fs::remove_file(&path).unwrap();
         assert!(catalog.resolve_current(&public.id).is_err());
     }
