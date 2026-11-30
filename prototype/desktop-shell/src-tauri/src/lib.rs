@@ -1164,6 +1164,7 @@ fn execute_approved_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
     gate: State<'_, PcControlActionGate>,
+    folder_scopes: State<'_, PcFolderScopeRegistry>,
     approval_id: String,
     request_json: String,
 ) -> Result<PcActionPreview, String> {
@@ -1173,7 +1174,7 @@ fn execute_approved_pc_action(
     let settings = store.get()?;
     let consumed = broker.consume(&approval_id, &action, &settings.permissions())
         .map_err(|error| pc_approval_error_message(error).to_owned())?;
-    let preview = consumed.preview();
+    let mut preview = consumed.preview();
     match consumed {
         pc_control::ValidatedPcAction::OpenWebsite { url, .. } => {
             app.opener().open_url(url, None::<&str>)
@@ -1181,6 +1182,7 @@ fn execute_approved_pc_action(
         }
         pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
             let path = folder_scopes.resolve(&scope_id)?;
+            preview.target = path.to_string_lossy().into_owned();
             app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>)
                 .map_err(|error| format!("The selected folder could not be opened: {error}"))?;
         }
