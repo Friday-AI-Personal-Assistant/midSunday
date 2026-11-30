@@ -3240,6 +3240,6 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Invalidate all outstanding approvals whenever permission settings are saved.
 - [x] Test defaults, invalid/duplicate permissions, persistence, malformed files, and size/path limits.
 - [x] Add the user-facing PC-control settings screen with a master opt-in, three independent action permissions, explicit save, safe loading/retry, and clear non-execution boundaries.
-- [ ] Wire validated action preparation, explicit confirmation, and one-use consumption through narrowly scoped native commands.
+- [x] Wire strict action preparation, separate approval, exact-request one-use consumption, and cancellation through narrowly scoped native Tauri commands; consumed results are display data only and cannot execute OS actions.
 - [ ] Implement dedicated OS APIs for allow-listed actions only after the native approval flow and UI are reviewed.
 - [ ] Complete physical testing on Windows 10/11, Linux, and macOS.

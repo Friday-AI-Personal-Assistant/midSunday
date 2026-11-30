@@ -297,7 +297,8 @@ impl PcControlPermissions {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PreparedPcAction {
     /// Opaque identifier for this one pending action. Keep it in the native UI
     /// flow; never provide it to the language model.

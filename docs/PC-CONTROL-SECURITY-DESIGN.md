@@ -124,7 +124,7 @@ A future local action history may record action identifier, risk tier, timestamp
 
 ## 10. Current limitations
 
-This document is a design baseline, not an implemented permission broker or a claim that midSunday can currently control the desktop. The current app has no approved PC-action command surface. Keep that status explicit until code, UI, automated tests, and physical platform tests exist.
+The native permission broker, local permission settings, user-facing permission screen, and Tauri prepare/approve/consume/cancel command bridge are implemented. The consume command returns validated preview data only. There is still no operating-system action executor, no model-callable PC-action tool, and no claim that midSunday can currently control the desktop. Physical platform testing remains outstanding.
 
 
 ## 11. Implementation progress — typed validation foundation (2026-11-30)
@@ -138,7 +138,7 @@ Implemented in `prototype/desktop-shell/src-tauri/src/pc_control.rs`:
 - Risk-tier metadata and display-only previews that explicitly mark website actions as network-using.
 - Unit tests for accepted inputs and malformed, oversized, or injection-shaped requests.
 
-**Still not implemented:** Permission persistence, Tauri command exposure, OS action dispatch, or UI. The validator is intentionally not callable by the frontend yet. No PC action can execute.
+**At this stage:** Permission persistence, a settings screen, and a Tauri approval command bridge have since been implemented in later milestones. This validation layer still has no OS action dispatch. No PC action can execute.
 
 
 ## 12. Implementation progress — native approval lifecycle (2026-11-30)
@@ -155,7 +155,7 @@ Implemented in \`prototype/desktop-shell/src-tauri/src/pc_control.rs\`:
 - Explicit cancellation and global invalidation for disabling PC control.
 - Unit tests for disabled/disallowed actions, explicit approval, expiry, replay, changed targets, revocation, cancellation, and invalidation.
 
-**Important boundary:** This is a native in-memory approval core only. It is not yet connected to settings persistence, a Tauri command, a frontend confirmation dialog, or any operating-system executor. No desktop action can execute. The opaque approval identifier must remain in the native UI flow and must never be exposed to the language model.
+**Important boundary:** The native approval core is now connected to local settings and narrowly scoped Tauri commands for prepare, approve, consume, and cancel. The approval identifier is returned only to the frontend native-UI flow and must never be added to model context. Consuming an approval returns validated preview data only; no operating-system action is executed.
 
 
 ## 13. Implementation progress — local PC-control permissions (2026-11-30)
@@ -170,3 +170,17 @@ Implemented:
 - Tests cover safe defaults, schema validation, duplicate permissions, broker permission conversion, persistence/reload, malformed files, and file-size/path limits.
 
 **Still not implemented:** A visible settings screen, the Tauri prepare/approve/consume action flow, OS action dispatch, or any desktop action execution. The model cannot change these settings or grant approval. The next integration step must continue to keep approval identifiers inside the native UI flow.
+
+
+## 14. Implementation progress — native PC-action command bridge (2026-11-30)
+
+Implemented in `prototype/desktop-shell/src-tauri/src/lib.rs`:
+
+- `prepare_pc_action` strictly validates the typed request, checks the current saved master/per-action permissions, and creates a short-lived display-only preview.
+- `approve_pc_action` records a separate explicit confirmation for that opaque, one-use preview.
+- `consume_pc_action` revalidates the submitted exact request and current permissions, burns the approval token, and returns validated preview data only.
+- `cancel_pc_action` removes a pending preview; malformed approval identifiers are rejected before broker access.
+- Tauri command errors are mapped to bounded, user-readable messages.
+- The approval identifier is returned only to the frontend command caller. It must remain transient UI state and must never enter prompts, chat messages, model tool results, logs, or persisted conversation data.
+
+**Still not implemented:** A confirmation dialog connected to a user-facing action request flow, application registry/native picker, approved-folder scope registry/native picker, or any OS action executor. Consuming a token does not open anything. No PC action can execute until a later reviewed OS-integration milestone.

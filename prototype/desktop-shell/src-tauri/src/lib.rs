@@ -39,7 +39,7 @@ use conversation_store::{AwarenessHistoryEntry, AwarenessItem, AwarenessSettings
 use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
-use pc_control::{PcApprovalBroker};
+use pc_control::{validate_request_json, PcActionPreview, PcActionValidationError, PcApprovalBroker, PcApprovalError, PreparedPcAction};
 use pc_control_settings::{PcControlSettings, PcControlSettingsStore};
 use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
@@ -1040,6 +1040,88 @@ fn save_pc_control_settings(
     Ok(saved)
 }
 
+fn validate_pc_approval_id(approval_id: &str) -> Result<(), String> {
+    if approval_id.len() != 64
+        || !approval_id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("The PC-action approval identifier is invalid.".to_owned());
+    }
+    Ok(())
+}
+
+fn pc_approval_error_message(error: PcApprovalError) -> &'static str {
+    match error {
+        PcApprovalError::FeatureDisabled => "PC Control is disabled. Enable it in Settings first.",
+        PcApprovalError::ActionNotPermitted => "This PC action is not enabled in Settings.",
+        PcApprovalError::ApprovalNotFound => "This PC-action approval is no longer available.",
+        PcApprovalError::ApprovalExpired => "This PC-action preview has expired. Prepare it again.",
+        PcApprovalError::ApprovalNotGranted => "The PC action has not been explicitly approved.",
+        PcApprovalError::AlreadyApproved => "This PC-action preview has already been approved.",
+        PcApprovalError::ActionMismatch => "The requested action differs from the approved preview.",
+        PcApprovalError::BrokerUnavailable => "The native PC-action approval service is unavailable.",
+    }
+}
+
+fn pc_action_validation_message(error: PcActionValidationError) -> &'static str {
+    match error {
+        PcActionValidationError::InvalidRequest => "The PC-action request is malformed or too large.",
+        PcActionValidationError::InvalidArguments => "The PC-action arguments are invalid.",
+        PcActionValidationError::InvalidWebsiteUrl => "Only valid HTTP or HTTPS website addresses are allowed.",
+        PcActionValidationError::InvalidApplicationId => "The application identifier is invalid.",
+        PcActionValidationError::InvalidFolderScope => "The approved-folder scope identifier is invalid.",
+    }
+}
+
+/// Prepares a display-only preview. The returned approval identifier belongs
+/// only to the native UI flow and must never be added to model context.
+#[tauri::command]
+fn prepare_pc_action(
+    broker: State<'_, PcApprovalBroker>,
+    store: State<'_, PcControlSettingsStore>,
+    request_json: String,
+) -> Result<PreparedPcAction, String> {
+    let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+    let settings = store.get()?;
+    broker.prepare(action, &settings.permissions()).map_err(|error| pc_approval_error_message(error).to_owned())
+}
+
+/// Records consent only. This command has no OS side effects.
+#[tauri::command]
+fn approve_pc_action(
+    broker: State<'_, PcApprovalBroker>,
+    approval_id: String,
+) -> Result<(), String> {
+    validate_pc_approval_id(&approval_id)?;
+    broker.approve(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+}
+
+/// Burns a one-use approval and returns validated display data only.
+/// It deliberately does not launch applications, open folders, or open URLs.
+#[tauri::command]
+fn consume_pc_action(
+    broker: State<'_, PcApprovalBroker>,
+    store: State<'_, PcControlSettingsStore>,
+    approval_id: String,
+    request_json: String,
+) -> Result<PcActionPreview, String> {
+    validate_pc_approval_id(&approval_id)?;
+    let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+    let settings = store.get()?;
+    let consumed = broker.consume(&approval_id, &action, &settings.permissions())
+        .map_err(|error| pc_approval_error_message(error).to_owned())?;
+    Ok(consumed.preview())
+}
+
+/// Cancels a pending preview. A missing/already-consumed identifier is harmless.
+#[tauri::command]
+fn cancel_pc_action(
+    broker: State<'_, PcApprovalBroker>,
+    approval_id: String,
+) -> Result<bool, String> {
+    validate_pc_approval_id(&approval_id)?;
+    broker.cancel(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+}
+
 #[tauri::command]
 fn get_runtime_status(manager: State<'_, RuntimeManager>) -> Result<RuntimeStatusSnapshot, String> {
     manager.snapshot()
@@ -1326,6 +1408,10 @@ pub fn run() {
             save_companion_settings,
             get_pc_control_settings,
             save_pc_control_settings,
+            prepare_pc_action,
+            approve_pc_action,
+            consume_pc_action,
+            cancel_pc_action,
             get_runtime_status,
             get_runtime_process_memory,
             start_local_runtime,
