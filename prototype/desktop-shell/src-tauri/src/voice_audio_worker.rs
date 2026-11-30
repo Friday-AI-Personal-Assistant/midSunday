@@ -122,6 +122,7 @@ impl VoiceAudioWorker {
     }
 
     fn fail_closed(&self, _reason: VoiceAudioWorkerFailure) {
+        self.status.store(FAILED, Ordering::Release);
         self.cancel.store(true, Ordering::Release);
     }
 
@@ -166,10 +167,14 @@ fn worker_loop(
     cancel: Arc<AtomicBool>,
 ) {
     while let Ok(command) = command_rx.recv() {
-        if cancel.load(Ordering::Acquire) || matches!(command, Command::Stop) {
+        if cancel.load(Ordering::Acquire) || matches!(&command, &Command::Stop) {
             pipeline.stop();
-            status.store(STOPPED, Ordering::Release);
-            let _ = event_tx.try_send(VoiceAudioWorkerEvent::Stopped);
+            if status.load(Ordering::Acquire) == FAILED {
+                let _ = event_tx.try_send(VoiceAudioWorkerEvent::Failed(VoiceAudioWorkerFailure::QueueOverloaded));
+            } else {
+                status.store(STOPPED, Ordering::Release);
+                let _ = event_tx.try_send(VoiceAudioWorkerEvent::Stopped);
+            }
             return;
         }
         let result = match command {
