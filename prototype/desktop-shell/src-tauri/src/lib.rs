@@ -95,7 +95,7 @@ async fn start_voice_conversation_capture(
     let manager=manager.inner().clone();let speech_models=speech_models.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
         let model_lease=speech_models.acquire_selected_model()?;
-        manager.start(device_id,model_lease,language_hint)
+        manager.start(device_id,Some(model_lease),language_hint)
     }).await.map_err(|e|format!("Voice Conversation start worker failed: {e}"))?
 }
 #[tauri::command]

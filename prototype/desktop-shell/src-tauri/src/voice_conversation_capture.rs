@@ -45,11 +45,12 @@ impl VoiceConversationCaptureManager {
         if !privacy||!enabled { stop_active(&mut g); g.error=None; }
         Ok(snapshot(&g))
     }
-    pub fn start(&self,device_id:Option<String>,model_lease:SpeechModelLease,language_hint:Option<String>)->Result<VoiceConversationCaptureStatus,String>{
+    pub fn start(&self,device_id:Option<String>,model_lease:Option<SpeechModelLease>,language_hint:Option<String>)->Result<VoiceConversationCaptureStatus,String>{
         let mut g=self.inner.lock().map_err(|_|"Voice Conversation state is unavailable.".to_owned())?;
         if !g.privacy{return Err("Microphone privacy is disabled. Enable it before starting Voice Conversation.".into())}
         if !g.enabled{return Err("Voice Conversation is disabled in microphone settings.".into())}
         if g.active.is_some(){return Err("A Voice Conversation microphone session is already active.".into())}
+        let model_lease=model_lease.ok_or_else(||"Select and verify a local speech model before starting Voice Conversation.".to_owned())?;
         let host=cpal::default_host();
         let device=match device_id {
             Some(id)=>{let parsed=cpal::DeviceId::from_str(&id).map_err(|_|"Invalid microphone identifier. Refresh the device list.".to_owned())?;
@@ -138,7 +139,7 @@ fn segment_to_audio_input(segment:SpeechSegment)->Result<AudioInput,String>{
     Ok(audio)
 }
 
-fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>),model_lease:SpeechModelLease,language_hint:Option<String>,transcript:Arc<Mutex<Option<String>>>,transcription_error:Arc<Mutex<Option<String>>>{
+fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>,model_lease:SpeechModelLease,language_hint:Option<String>,transcript:Arc<Mutex<Option<String>>>,transcription_error:Arc<Mutex<Option<String>>>{
     'capture: loop{
         if stop.load(Ordering::Acquire)||overflow.load(Ordering::Acquire)||stream_error.load(Ordering::Acquire){break}
         match rx.recv_timeout(Duration::from_millis(20)){
@@ -168,7 +169,7 @@ fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<Atomic
 #[cfg(test)]
 mod tests{
  use super::*;
- #[test]fn gates_default_closed_and_do_not_start_capture(){let m=VoiceConversationCaptureManager::default();assert_eq!(m.status().status,"idle");assert!(m.start(None).unwrap_err().contains("privacy is disabled"));m.set_gates(true,true).unwrap();assert_eq!(m.status().status,"idle");}
+ #[test]fn gates_default_closed_and_do_not_start_capture(){let m=VoiceConversationCaptureManager::default();assert_eq!(m.status().status,"idle");assert!(m.start(None,None,None).unwrap_err().contains("privacy is disabled"));m.set_gates(true,true).unwrap();assert_eq!(m.status().status,"idle");assert!(m.start(None,None,None).unwrap_err().contains("Select and verify a local speech model"));}
  #[test]fn completed_segment_is_converted_to_bounded_mono_whisper_input(){
   let audio=segment_to_audio_input(SpeechSegment{sample_rate_hz:16_000,samples:vec![0.1;320]}).unwrap();
   assert_eq!(audio.format.sample_rate_hz,16_000);assert_eq!(audio.format.channels,1);
