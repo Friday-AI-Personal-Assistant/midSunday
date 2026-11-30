@@ -266,3 +266,9 @@ Voice Conversation now advances through a hands-free turn: local Whisper transcr
 The native capture manager permits a new microphone session only after the previous turn reaches a terminal state; it tears down and joins the prior capture worker before opening the next stream. The UI explicitly stops both capture and speech playback when the user stops the session. If the local model is unavailable, generation is cancelled, or speech output fails, automatic continuation pauses rather than silently switching to a cloud service.
 
 The system-voice bridge still depends on voices installed by the operating system. It is not the planned neural TTS model, and Urdu pronunciation/voice availability is not guaranteed. Physical microphone, interruption, OS-permission and voice-quality tests are still required on Windows, Linux and macOS.
+
+## 2026-11-30 — Voice Conversation privacy interruption and shutdown safety
+
+Disabling Voice Conversation or closing the master microphone privacy gate now interrupts an active hands-free turn. The frontend invalidates microphone-start requests still in flight, cancels automatic local generation, stops speech playback, and requests capture shutdown. Native privacy and mode commands independently stop speech output as a second safety layer. A late microphone-start result is stopped rather than reviving a session after a privacy change.
+
+The final native capture-manager owner also closes the CPAL stream and joins its bridge worker during application shutdown. Queue overflow, stream errors, worker failure and transcription cancellation continue to fail closed; incomplete audio is discarded. These code-level protections do not replace physical tests of OS permission revocation, device disconnect/reconnect, shutdown during transcription, or real audio behaviour on Windows, Linux and macOS.

@@ -290,3 +290,7 @@ This is not a neural TTS model and does not guarantee Urdu support or pronunciat
 A completed local transcript now enters the existing local AI chat pipeline automatically during an explicitly started Voice Conversation. The assistant reply is spoken with the installed local system voice, then the microphone is reopened for the next turn. User stop cancels an automatic generation if active and stops speech playback and capture. The native capture manager only replaces a previous session after it reaches a terminal state, and closes/joins its prior worker before restarting.
 
 No cloud fallback is used and transcripts are not automatically saved as personal memories. If the local AI is unavailable or TTS fails, the hands-free cycle pauses. This uses OS-installed voices, not a bundled neural TTS model; Urdu quality is not guaranteed. Physical tests remain outstanding.
+
+### Voice Conversation privacy interruption and shutdown safety
+
+Disabling Voice Conversation or closing the master microphone gate invalidates pending microphone starts, cancels automatic local generation, stops speech playback, and shuts down capture. Native gate commands repeat the speech-stop safeguard. The final native capture-manager owner closes the CPAL stream and joins its bridge worker during application shutdown. Physical microphone permission, disconnect/reconnect, and shutdown-during-transcription tests remain outstanding on Windows, Linux, and macOS.

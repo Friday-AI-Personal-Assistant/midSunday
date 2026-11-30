@@ -67,10 +67,12 @@ async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventor
 fn set_microphone_privacy_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    speech_output: State<'_, speech_output::SpeechOutputManager>,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
     let result = manager.set_privacy_enabled(enabled)?;
     voice_capture.set_gates(enabled, manager.voice_conversation_is_enabled()?)?;
+    if !enabled { let _ = speech_output.stop(); }
     Ok(result)
 }
 
@@ -78,11 +80,13 @@ fn set_microphone_privacy_enabled(
 fn set_voice_mode_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    speech_output: State<'_, speech_output::SpeechOutputManager>,
     mode: String,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
     let result = manager.set_voice_mode_enabled(&mode, enabled)?;
     voice_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.voice_conversation_is_enabled()?)?;
+    if mode == "voiceConversation" && !enabled { let _ = speech_output.stop(); }
     Ok(result)
 }
 

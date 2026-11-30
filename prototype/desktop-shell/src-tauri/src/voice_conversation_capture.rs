@@ -38,6 +38,14 @@ struct Inner { privacy:bool, enabled:bool, active:Option<Active>, error:Option<S
 #[derive(Clone,Default)]
 pub struct VoiceConversationCaptureManager { inner:Arc<Mutex<Inner>> }
 
+impl Drop for VoiceConversationCaptureManager {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.inner) == 1 {
+            if let Ok(mut guard) = self.inner.lock() { stop_active(&mut guard); }
+        }
+    }
+}
+
 impl VoiceConversationCaptureManager {
     pub fn set_gates(&self,privacy:bool,enabled:bool)->Result<VoiceConversationCaptureStatus,String>{
         let mut g=self.inner.lock().map_err(|_|"Voice Conversation state is unavailable.".to_owned())?;

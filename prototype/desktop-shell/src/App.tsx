@@ -336,6 +336,7 @@ export default function App() {
   const chatFormRef = useRef<HTMLFormElement>(null);
   const pendingVoiceTranscriptRef = useRef<string | null>(null);
   const voiceConversationSessionActiveRef = useRef(false);
+  const voiceConversationStartSequenceRef = useRef(0);
   const voiceConversationAutoTurnPendingRef = useRef(false);
   const voiceConversationAutoTurnInProgressRef = useRef(false);
   const [voiceConversationAutoState, setVoiceConversationAutoState] = useState<"idle" | "responding" | "speaking" | "resuming">("idle");
@@ -577,6 +578,7 @@ export default function App() {
   // changes only after native acknowledgement, so a disabled mode cannot be
   // re-enabled by a stale UI state or shortcut.
   const updateNativeVoiceMode = useCallback(async (mode: "awareness" | "voiceConversation" | "pushToTalk", enabled: boolean) => {
+    if (mode === "voiceConversation" && !enabled) await stopVoiceConversation();
     try {
       await invoke("set_voice_mode_enabled", { mode, enabled });
       const preferenceKey = mode === "awareness" ? "awarenessEnabled" : mode === "voiceConversation" ? "voiceConversationEnabled" : "pushToTalkEnabled";
@@ -593,6 +595,7 @@ export default function App() {
   // controls again. A failed IPC leaves every voice-mode control locked and
   // exposes a retry action; the UI never assumes the change succeeded.
   const synchronizeNativePrivacyGate = useCallback(async (enabled: boolean, savePreference: boolean) => {
+    if (!enabled) await stopVoiceConversation();
     setNativePrivacyGateReady(false);
     setPrivacyGateNotice(enabled
       ? "Enabling the microphone privacy gate…"
@@ -2092,6 +2095,7 @@ export default function App() {
       setVoiceConversationNotice("Select an installed Whisper model in Settings → Speech Model Manager first.");
       return;
     }
+    const startSequence = ++voiceConversationStartSequenceRef.current;
     setVoiceConversationBusy(true);
     setVoiceConversationTranscriptDraft("");
     setVoiceConversationNotice("Requesting microphone access for Voice Conversation…");
@@ -2100,6 +2104,12 @@ export default function App() {
         deviceId: selectedAudioDeviceId || null,
         languageHint: speechLanguage === "auto" ? null : speechLanguage,
       });
+      if (startSequence !== voiceConversationStartSequenceRef.current) {
+        const stopped = await invoke<VoiceConversationCaptureStatus>("stop_voice_conversation_capture");
+        setVoiceConversationStatus(stopped);
+        setVoiceConversationNotice("Voice Conversation start was cancelled because its privacy settings changed.");
+        return;
+      }
       voiceConversationSessionActiveRef.current = true;
       setVoiceConversationStatus(status);
       setVoiceConversationAutoState("idle");
@@ -2113,6 +2123,7 @@ export default function App() {
   }
 
   async function stopVoiceConversation() {
+    voiceConversationStartSequenceRef.current += 1;
     voiceConversationSessionActiveRef.current = false;
     voiceConversationAutoTurnPendingRef.current = false;
     if (voiceConversationAutoTurnInProgressRef.current) void cancelGeneration();
@@ -2917,7 +2928,7 @@ export default function App() {
                 <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}><i /></button></div>
                 <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}><i /></button></div>
               </div>
-              <div className="voice-engine-notice" role="status"><strong>Push-to-Talk is connected; other voice modes are not yet active.</strong><p>The chat workspace now provides deliberate microphone capture, local Whisper transcription, and an editable transcript. Awareness and hands-free Voice Conversation remain preferences only. The operating system may request microphone permission when you press Start speaking; no mode can bypass the master privacy gate.</p></div>
+              <div className="voice-engine-notice" role="status"><strong>Voice Conversation and Push-to-Talk are connected.</strong><p>The chat workspace supports deliberate Push-to-Talk capture and hands-free Voice Conversation with local Whisper transcription, local AI replies, and installed system-voice playback. Awareness remains a preference only. The operating system may request microphone permission when you start a session; no mode can bypass the master privacy gate.</p></div>
               <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>
             </section>
             <section className="settings-section appearance-section">
