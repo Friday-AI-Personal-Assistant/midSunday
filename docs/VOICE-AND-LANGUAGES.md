@@ -238,3 +238,8 @@ The framer is not yet connected to CPAL or a live session. It does not activate 
 ## 2026-11-30 — Voice Conversation audio pipeline coordinator
 
 A pure Rust coordinator now composes the 16 kHz/20 ms audio framer, VAD speech-turn segmenter, and Voice Conversation lifecycle. It accepts audio only in the Listening state, emits bounded completed turns and moves to Processing, then can return to Listening after a response cycle. Stop or either privacy/mode gate closing resets the framer and segmenter and discards partial audio. This coordinator is not yet connected to CPAL, the frontend, Whisper, or TTS; it does not persist or transmit audio. Physical microphone and end-to-end speech tests remain outstanding.
+
+
+## 2026-11-30 — Bounded Voice Conversation processing worker
+
+A dedicated native worker now owns the Voice Conversation framing/VAD/segmentation pipeline off the caller thread. Its command and event queues have fixed capacities; audio blocks are size-checked and submitted without waiting. Once a speech segment is emitted, already-queued audio is discarded until the response cycle returns the session to Listening. Queue overload, event-queue overload, and pipeline errors stop/reset the worker rather than silently continuing with incomplete audio. The worker is a processing boundary only: it is not wired to CPAL or the UI, and its copying submit method must not be called directly from a real-time microphone callback. A future CPAL owner needs preallocated reusable blocks and native gate/stream teardown integration.

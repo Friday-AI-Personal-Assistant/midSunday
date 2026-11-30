@@ -265,3 +265,10 @@ Added a pure Rust coordinator that composes device-format framing, 20 ms mono 16
 ### Run #417 compile correction — 2026-11-30
 
 The first cross-platform build found that the pipeline error enum already had a `Session` variant but lacked a `From<VoiceConversationSessionError>` conversion. Added that explicit conversion so lifecycle errors from begin/listening/response transitions are preserved as pipeline session errors. Added a regression test confirming that the master microphone privacy gate and Voice Conversation mode gate failures remain distinguishable. No audio processing behaviour or privacy policy was relaxed.
+
+
+### Run #419 — bounded Voice Conversation processing worker
+
+Added a dedicated Rust worker boundary that owns the Voice Conversation audio pipeline on a background thread. It accepts only bounded audio blocks through a nonblocking, fixed-capacity queue, processes VAD/segmentation away from the caller, emits bounded pipeline events, pauses queued audio while a completed turn is being processed, and resumes after the response lifecycle returns to Listening. Queue/event overload or pipeline errors fail the worker closed; stop joins the worker and resets its pipeline. Tests cover complete-turn processing, response-cycle resumption, invalid block limits, startup state, and stop behaviour.
+
+**Scope and next integration:** this is not yet connected to CPAL or a Tauri command. The current `submit_block` copies each bounded block and is not suitable for direct use inside a real-time CPAL callback. The future microphone adapter must use preallocated reusable blocks and nonblocking handoff, stop capture immediately on worker failure/segment completion as appropriate, and enforce both native privacy gates. No transcription, TTS, persistence, or network transfer was added.
