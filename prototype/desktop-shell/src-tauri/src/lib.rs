@@ -41,6 +41,45 @@ use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus
 use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
 
+#[derive(Clone, Default)]
+struct MicrophoneModeCoordinator { lock: std::sync::Arc<std::sync::Mutex<()>> }
+
+fn microphone_mode_conflict(requested: &str, ptt: &str, voice: &str, awareness: &str) -> Option<&'static str> {
+    let ptt_active = ptt == "listening";
+    let voice_active = matches!(voice, "listening" | "processing" | "transcribing");
+    let awareness_active = awareness == "listening";
+    match requested {
+        "awareness" if ptt_active => Some("Push-to-Talk is already using the microphone. Stop it before starting Awareness."),
+        "awareness" if voice_active => Some("Voice Conversation is already using the microphone. Stop it before starting Awareness."),
+        "voiceConversation" if ptt_active => Some("Push-to-Talk is already using the microphone. Stop it before starting Voice Conversation."),
+        "voiceConversation" if awareness_active => Some("Awareness is already listening. Stop it before starting Voice Conversation."),
+        "pushToTalk" if voice_active => Some("Voice Conversation is already using the microphone. Stop it before starting Push-to-Talk."),
+        "pushToTalk" if awareness_active => Some("Awareness is already listening. Stop it before starting Push-to-Talk."),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod microphone_mode_coordinator_tests {
+    use super::microphone_mode_conflict;
+    #[test]
+    fn every_microphone_mode_rejects_each_other_active_mode() {
+        assert!(microphone_mode_conflict("awareness", "listening", "idle", "idle").is_some());
+        assert!(microphone_mode_conflict("awareness", "idle", "processing", "idle").is_some());
+        assert!(microphone_mode_conflict("voiceConversation", "listening", "idle", "idle").is_some());
+        assert!(microphone_mode_conflict("voiceConversation", "idle", "idle", "listening").is_some());
+        assert!(microphone_mode_conflict("pushToTalk", "idle", "transcribing", "idle").is_some());
+        assert!(microphone_mode_conflict("pushToTalk", "idle", "idle", "listening").is_some());
+    }
+    #[test]
+    fn idle_and_terminal_modes_do_not_block_another_mode() {
+        for status in ["idle", "failed", "transcribed", "transcription_failed"] {
+            assert!(microphone_mode_conflict("pushToTalk", "idle", status, "idle").is_none());
+            assert!(microphone_mode_conflict("voiceConversation", "idle", "idle", status).is_none());
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AwarenessAnalysisCandidate { content: String, category: String, knowledge_type: String, confidence: f64, source_message_id: i64 }
@@ -96,10 +135,12 @@ fn set_voice_mode_enabled(
 }
 
 #[tauri::command]
-async fn start_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>,audio_capture:State<'_,audio_capture::AudioCaptureManager>,voice_capture:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>,device_id:Option<String>)->Result<awareness_capture::AwarenessCaptureStatus,String>{
- if audio_capture.status().status=="listening"{return Err("Push-to-Talk is already using the microphone. Stop it before starting Awareness.".into())}
- if matches!(voice_capture.status().status.as_str(),"listening"|"processing"|"transcribing"){return Err("Voice Conversation is already using the microphone. Stop it before starting Awareness.".into())}
- let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.start(device_id)).await.map_err(|e|format!("Awareness start worker failed: {e}"))?
+async fn start_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>,audio_capture:State<'_,audio_capture::AudioCaptureManager>,voice_capture:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>,coordinator:State<'_,MicrophoneModeCoordinator>,device_id:Option<String>)->Result<awareness_capture::AwarenessCaptureStatus,String>{
+ let manager=manager.inner().clone();let audio=audio_capture.inner().clone();let voice=voice_capture.inner().clone();let lock=coordinator.lock.clone();
+ tauri::async_runtime::spawn_blocking(move||{let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
+  if let Some(message)=microphone_mode_conflict("awareness",&audio.status().status,&voice.status().status,&manager.status().status){return Err(message.to_owned())}
+  manager.start(device_id)
+ }).await.map_err(|e|format!("Awareness start worker failed: {e}"))?
 }
 #[tauri::command]
 fn stop_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>)->Result<awareness_capture::AwarenessCaptureStatus,String>{manager.stop()}
@@ -110,11 +151,17 @@ fn get_awareness_capture_status(manager:State<'_,awareness_capture::AwarenessCap
 async fn start_voice_conversation_capture(
     manager: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
     speech_models: State<'_, SpeechModelManager>,
+    audio_capture: State<'_, audio_capture::AudioCaptureManager>,
+    awareness_capture: State<'_, awareness_capture::AwarenessCaptureManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
     device_id: Option<String>,
     language_hint: Option<String>,
 ) -> Result<voice_conversation_capture::VoiceConversationCaptureStatus, String> {
     let manager=manager.inner().clone();let speech_models=speech_models.inner().clone();
+    let audio=audio_capture.inner().clone();let awareness=awareness_capture.inner().clone();let lock=coordinator.lock.clone();
     tauri::async_runtime::spawn_blocking(move||{
+        let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
+        if let Some(message)=microphone_mode_conflict("voiceConversation",&audio.status().status,"idle",&awareness.status().status){return Err(message.to_owned())}
         let model_lease=speech_models.acquire_selected_model()?;
         manager.start(device_id,Some(model_lease),language_hint)
     }).await.map_err(|e|format!("Voice Conversation start worker failed: {e}"))?
@@ -129,11 +176,16 @@ fn get_voice_conversation_capture_status(manager:State<'_,voice_conversation_cap
 #[tauri::command]
 async fn start_audio_capture(
     manager: State<'_, audio_capture::AudioCaptureManager>,
+    voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    awareness_capture: State<'_, awareness_capture::AwarenessCaptureManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
     device_id: Option<String>,
     max_duration_seconds: Option<u16>,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    let manager = manager.inner().clone();
+    let manager = manager.inner().clone();let voice=voice_capture.inner().clone();let awareness=awareness_capture.inner().clone();let lock=coordinator.lock.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
+        if let Some(message)=microphone_mode_conflict("pushToTalk","idle",&voice.status().status,&awareness.status().status){return Err(message.to_owned())}
         manager.start(device_id, max_duration_seconds.unwrap_or(audio_capture::MAX_CAPTURE_SECONDS))
     })
     .await
@@ -1153,6 +1205,7 @@ pub fn run() {
         .manage(audio_capture::AudioCaptureManager::default())
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
         .manage(awareness_capture::AwarenessCaptureManager::default())
+        .manage(MicrophoneModeCoordinator::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
