@@ -84,7 +84,7 @@ fn build<T,F>(
     device:&cpal::Device, config:cpal::StreamConfig, detector:Arc<Mutex<Detector>>, failed:Arc<AtomicBool>,
     detail:Arc<Mutex<Option<String>>>, speech:Arc<AtomicBool>, starts:Arc<AtomicU64>, ends:Arc<AtomicU64>,
     channels:u8, convert:F
-)->Result<cpal::Stream,cpal::BuildStreamError>
+ )->Result<cpal::Stream,String>
 where T: cpal::SizedSample+Copy+'static, F:Fn(T)->f32+Send+'static {
     let state=detector; let cb_failed=failed.clone(); let cb_speech=speech; let cb_starts=starts; let cb_ends=ends;
     device.build_input_stream::<T,_,_>(config,move|data,_|{
@@ -108,7 +108,7 @@ where T: cpal::SizedSample+Copy+'static, F:Fn(T)->f32+Send+'static {
     },move|error|{
         if let Ok(mut d)=detail.lock(){*d=Some(error.to_string());}
         failed.store(true,Ordering::Release);
-    },None)
+    },None).map_err(|error|error.to_string())
 }
 fn sanitize(s:&str)->String{s.chars().filter(|c|!c.is_control()).take(240).collect::<String>().trim().to_owned()}
 fn snapshot(g:&Inner)->AwarenessCaptureStatus{
