@@ -332,7 +332,11 @@ mod tests {
             "https://example.com/\\evil",
             "https://example.com/%GG",
         ] {
-            let raw = request("openWebsite", &format!(r#"{{"url":"{url}"}}"#));
+            let raw = serde_json::json!({
+                "action": "openWebsite",
+                "arguments": { "url": url },
+            })
+            .to_string();
             assert_eq!(
                 validate_request_json(&raw).unwrap_err(),
                 PcActionValidationError::InvalidWebsiteUrl
