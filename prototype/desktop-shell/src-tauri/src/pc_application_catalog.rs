@@ -265,7 +265,7 @@ mod tests {
             std::fs::write(path.join("Contents/Info.plist"), "test bundle metadata").unwrap();
         }
         #[cfg(target_os = "linux")]
-        std::fs::write(&path, "[Desktop Entry]\\nType=Application\nName=Example App\nExec=ignored\n").unwrap();
+        std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Example App\nExec=ignored\n").unwrap();
         #[cfg(target_os = "windows")]
         std::fs::write(&path, "shortcut fixture").unwrap();
 
@@ -284,7 +284,7 @@ mod tests {
 
         #[cfg(target_os = "linux")]
         {
-            std::fs::write(&path, "[Desktop Entry]\\nType=Application\nName=Different App\nExec=ignored\n").unwrap();
+            std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Different App\nExec=ignored\n").unwrap();
             assert!(catalog.resolve_current(&public.id).is_err());
         }
 
