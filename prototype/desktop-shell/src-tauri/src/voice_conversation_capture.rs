@@ -139,7 +139,7 @@ fn segment_to_audio_input(segment:SpeechSegment)->Result<AudioInput,String>{
     Ok(audio)
 }
 
-fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>,model_lease:SpeechModelLease,language_hint:Option<String>,transcript:Arc<Mutex<Option<String>>>,transcription_error:Arc<Mutex<Option<String>>>{
+fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>,model_lease:SpeechModelLease,language_hint:Option<String>,transcript:Arc<Mutex<Option<String>>>,transcription_error:Arc<Mutex<Option<String>>>){
     'capture: loop{
         if stop.load(Ordering::Acquire)||overflow.load(Ordering::Acquire)||stream_error.load(Ordering::Acquire){break}
         match rx.recv_timeout(Duration::from_millis(20)){
