@@ -70,6 +70,7 @@ type SpeechModelDownloadStatus = { status: string; modelId: string | null; downl
 type SpeechModelVerification = { valid: boolean; status: string; detail: string };
 type AudioCaptureStatus = { status: string; sessionId: number | null; sampleCount: number; sampleRateHz: number | null; channels: number | null; audioReady: boolean; message: string | null };
 type VoiceConversationCaptureStatus = { status: string; sampleRateHz: number | null; channels: number | null; completedSegments: number; message: string | null; transcriptionStatus: string; transcript: string | null; transcriptionError: string | null };
+type SpeechOutputStatus = { status: string; detail: string };
 type AudioInputDevice = { deviceId: string | null; name: string; isDefault: boolean };
 type AudioDeviceInventory = { status: string; devices: AudioInputDevice[]; audioCaptured: boolean };
 type SpeechTranscription = { text: string; languageHint: string | null; engine: string; sampleRateHz: number; inputDurationMs: number };
@@ -457,6 +458,9 @@ export default function App() {
   const [voiceConversationTranscriptDraft, setVoiceConversationTranscriptDraft] = useState("");
   const [voiceConversationBusy, setVoiceConversationBusy] = useState(false);
   const [voiceConversationNotice, setVoiceConversationNotice] = useState("");
+  const [speechOutputStatus, setSpeechOutputStatus] = useState<SpeechOutputStatus>({ status: "idle", detail: "Speech output is idle." });
+  const [speechOutputBusy, setSpeechOutputBusy] = useState(false);
+  const [speechOutputMessageId, setSpeechOutputMessageId] = useState<number | null>(null);
   const [verifyingModelId, setVerifyingModelId] = useState<string | null>(null);
   const [modelMetadata, setModelMetadata] = useState<Record<string, GgufMetadata>>({});
   const [inspectingModelId, setInspectingModelId] = useState<string | null>(null);
@@ -1289,6 +1293,45 @@ export default function App() {
   }
 
 
+  async function speakMessage(message: Message) {
+    if (message.role !== "assistant" || !message.text.trim() || speechOutputBusy) return;
+    setSpeechOutputBusy(true);
+    setSpeechOutputMessageId(message.id);
+    try {
+      const status = await invoke<SpeechOutputStatus>("start_speech_output", { text: message.text });
+      setSpeechOutputStatus(status);
+      if (status.status !== "speaking") setSpeechOutputMessageId(null);
+    } catch (error) {
+      setSpeechOutputStatus({ status: "failed", detail: String(error) });
+      setSpeechOutputMessageId(null);
+    } finally { setSpeechOutputBusy(false); }
+  }
+
+  async function stopSpeechOutput() {
+    setSpeechOutputBusy(true);
+    try {
+      setSpeechOutputStatus(await invoke<SpeechOutputStatus>("stop_speech_output"));
+      setSpeechOutputMessageId(null);
+    } catch (error) {
+      setSpeechOutputStatus({ status: "failed", detail: "Could not stop speech playback: " + String(error) });
+    } finally { setSpeechOutputBusy(false); }
+  }
+
+  useEffect(() => {
+    if (speechOutputStatus.status !== "speaking") return;
+    let active = true;
+    const refresh = () => {
+      invoke<SpeechOutputStatus>("get_speech_output_status").then((status) => {
+        if (!active) return;
+        setSpeechOutputStatus(status);
+        if (status.status !== "speaking") setSpeechOutputMessageId(null);
+      }).catch((error) => {
+        if (active) { setSpeechOutputStatus({ status: "failed", detail: "Speech playback status unavailable: " + String(error) }); setSpeechOutputMessageId(null); }
+      });
+    };
+    const timer = window.setInterval(refresh, 350);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [speechOutputStatus.status]);
   async function copyMessage(message: Message) {
     try {
       await navigator.clipboard.writeText(message.text);
@@ -2694,7 +2737,7 @@ export default function App() {
                   {messages.map((message) => (
                     <div className={`message-row ${message.role === "user" ? "user-message" : "assistant-message"}`} key={message.id}>
                       <div className="message-avatar">{message.role === "user" ? "Y" : "m"}</div>
-                      <div className="message-content"><div className="message-bubble">{message.text || (isGenerating && message.role === "assistant" ? "Thinking…" : "")}</div><div className="message-actions"><button type="button" className="conversation-action" onClick={() => void copyMessage(message)} disabled={!message.text.trim()}>{copiedMessageId === message.id ? "Copied" : "Copy"}</button><button type="button" className="conversation-action" onClick={() => quoteMessage(message)} disabled={!message.text.trim()}>Use in draft</button></div></div>
+                      <div className="message-content"><div className="message-bubble">{message.text || (isGenerating && message.role === "assistant" ? "Thinking…" : "")}</div><div className="message-actions"><button type="button" className="conversation-action" onClick={() => void copyMessage(message)} disabled={!message.text.trim()}>{copiedMessageId === message.id ? "Copied" : "Copy"}</button><button type="button" className="conversation-action" onClick={() => quoteMessage(message)} disabled={!message.text.trim()}>Use in draft</button>{message.role === "assistant" && <button type="button" className="conversation-action" onClick={() => speechOutputMessageId === message.id && speechOutputStatus.status === "speaking" ? void stopSpeechOutput() : void speakMessage(message)} disabled={!message.text.trim() || speechOutputBusy}>{speechOutputMessageId === message.id && speechOutputStatus.status === "speaking" ? "Stop speaking" : speechOutputBusy && speechOutputMessageId === message.id ? "Starting…" : "Speak"}</button>}</div></div>
                     </div>
                   ))}
                 </div>
@@ -2702,6 +2745,7 @@ export default function App() {
             </div>
 
             <section className="ptt-workspace" aria-labelledby="voice-conversation-title">
+              <div className="ptt-notice" role="status"><strong>Speech output:</strong> {speechOutputStatus.detail} <span>Uses an installed operating-system voice locally; no cloud service or voice-model download is used.</span>{speechOutputStatus.status === "speaking" && <button type="button" className="conversation-action" onClick={() => void stopSpeechOutput()} disabled={speechOutputBusy}>Stop playback</button>}</div>
               <div className="ptt-workspace-heading"><div><span className="eyebrow">HANDS-FREE LOCAL VOICE</span><h3 id="voice-conversation-title">Voice Conversation</h3><p>Speak naturally without repeated button presses. Speech is recognised locally; the transcript is shown for review and is not automatically saved to memory.</p></div><span className={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "ptt-live-indicator active" : voiceConversationStatus?.status === "failed" || voiceConversationStatus?.status === "transcription_failed" ? "ptt-live-indicator failed" : "ptt-live-indicator"}><i />{["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") ? "Microphone active" : voiceConversationStatus?.status === "transcribed" ? "Transcript ready" : "Mic idle"}</span></div>
               <div className="ptt-controls">
                 <label className="ptt-field"><span>Microphone</span><select value={selectedAudioDeviceId} onChange={(event) => setSelectedAudioDeviceId(event.target.value)} disabled={["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") || voiceConversationBusy}><option value="">System default microphone</option>{audioDevices.map((device, index) => <option key={device.deviceId ?? `${device.name}-${index}`} value={device.deviceId ?? ""} disabled={!device.deviceId}>{device.name}{device.isDefault ? " (default)" : ""}</option>)}</select></label>

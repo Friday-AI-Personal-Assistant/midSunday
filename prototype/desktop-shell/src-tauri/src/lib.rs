@@ -24,6 +24,7 @@ mod voice_conversation_capture;
 mod voice_conversation;
 mod whisper_stt;
 mod speech_model_manager;
+mod speech_output;
 
 use tauri::{ipc::Channel, State};
 use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
@@ -887,6 +888,17 @@ async fn preview_encrypted_database_restore(
 }
 
 #[tauri::command]
+async fn start_speech_output(manager: State<'_, speech_output::SpeechOutputManager>, text: String) -> Result<speech_output::SpeechOutputStatus, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.start(&text)).await.map_err(|error| format!("Speech-output worker failed: {error}"))?
+}
+
+#[tauri::command]
+fn stop_speech_output(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<speech_output::SpeechOutputStatus, String> { manager.stop() }
+
+#[tauri::command]
+fn get_speech_output_status(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<speech_output::SpeechOutputStatus, String> { manager.status() }
+#[tauri::command]
 fn get_app_status() -> &'static str {
     "The midSunday Rust core is running. The desktop shell is connected."
 }
@@ -1120,6 +1132,7 @@ pub fn run() {
         .manage(SystemMonitor::default())
         .manage(audio_capture::AudioCaptureManager::default())
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
+        .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
             get_diagnostics_snapshot,
@@ -1142,6 +1155,9 @@ pub fn run() {
             start_voice_conversation_capture,
             stop_voice_conversation_capture,
             get_voice_conversation_capture_status,
+            start_speech_output,
+            stop_speech_output,
+            get_speech_output_status,
             transcribe_completed_audio,
             get_speech_model_catalog,
             get_speech_model_download_status,
