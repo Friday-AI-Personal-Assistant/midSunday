@@ -1,6 +1,7 @@
 #[allow(dead_code)]
 mod pc_control;
-mod pc_control_settings;\nmod pc_folder_scopes;
+mod pc_control_settings;
+mod pc_folder_scopes;
 mod conversation_store;
 mod backup_encryption;
 mod companion_settings;
@@ -41,7 +42,8 @@ use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
 use pc_control::{validate_request_json, PcActionPreview, PcActionValidationError, PcApprovalBroker, PcApprovalError, PreparedPcAction};
-use pc_control_settings::{PcControlSettings, PcControlSettingsStore};\nuse pc_folder_scopes::{PcFolderScopeRegistry, RegisteredFolderScope};
+use pc_control_settings::{PcControlSettings, PcControlSettingsStore};
+use pc_folder_scopes::{PcFolderScopeRegistry, RegisteredFolderScope};
 use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerification};
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
@@ -1385,7 +1387,8 @@ pub fn run() {
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
         .manage(awareness_capture::AwarenessCaptureManager::default())
         .manage(MicrophoneModeCoordinator::default())
-        .manage(PcApprovalBroker::default())\n        .manage(PcFolderScopeRegistry::default())
+        .manage(PcApprovalBroker::default())
+        .manage(PcFolderScopeRegistry::default())
         .manage(PcControlActionGate::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
@@ -1481,7 +1484,8 @@ pub fn run() {
             save_companion_settings,
             get_pc_control_settings,
             save_pc_control_settings,
-            register_pc_folder_scope,\n            prepare_pc_action,
+            register_pc_folder_scope,
+            prepare_pc_action,
             approve_pc_action,
             consume_pc_action,
             cancel_pc_action,
