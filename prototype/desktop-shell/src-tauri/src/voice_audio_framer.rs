@@ -183,8 +183,8 @@ mod tests {
         for _ in 0..3 {
             frames.extend(framer.push_interleaved(&block(0.2, 3200)).unwrap());
         }
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].len(), VOICE_FRAME_SAMPLES);
+        assert_eq!(frames.len(), 10); // 9,600 samples at 48 kHz represent 200 ms.
+        assert_eq!(frames.iter().map(Vec::len).sum::<usize>(), 3_200);
         assert_eq!(framer.pending_samples(), 0);
     }
 
@@ -195,7 +195,8 @@ mod tests {
         for _ in 0..10 {
             total_frames += framer.push_interleaved(&block(0.05, 4410)).unwrap().len();
         }
-        assert_eq!(total_frames, 5);
+        assert_eq!(total_frames, 50); // 44,100 samples represent exactly one second.
+        assert_eq!(total_frames * VOICE_FRAME_SAMPLES, 16_000);
         assert_eq!(framer.pending_samples(), 0);
     }
 
