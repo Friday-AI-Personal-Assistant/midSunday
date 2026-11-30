@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { PcControlSettingsPanel } from "./PcControlSettings";
+import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
@@ -2977,6 +2978,7 @@ export default function App() {
           <div className="page-content settings-page">
             <p className="eyebrow">YOUR CONTROL CENTRE</p><h1>Settings.</h1><p className="page-lead">Clear controls. No surprises.</p>
             <PcControlSettingsPanel />
+            <PcActionConfirmationPanel />
             <section className="settings-section voice-settings-section" id="voice-settings">
               <div className="settings-section-title"><div><h2>Voice & microphone privacy</h2><p>Choose independently how midSunday may use voice. Every option starts off on a new installation.</p></div><span className="settings-symbol">◖</span></div>
               <div className="voice-privacy-card">

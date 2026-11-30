@@ -3241,5 +3241,8 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Test defaults, invalid/duplicate permissions, persistence, malformed files, and size/path limits.
 - [x] Add the user-facing PC-control settings screen with a master opt-in, three independent action permissions, explicit save, safe loading/retry, and clear non-execution boundaries.
 - [x] Wire strict action preparation, separate approval, exact-request one-use consumption, and cancellation through narrowly scoped native Tauri commands; consumed results are display data only and cannot execute OS actions.
+- [x] Add a user-facing website-only test panel that displays the native-validated destination and network disclosure before confirmation.
+- [x] Keep the opaque approval identifier in transient component state only; cancel pending previews on unmount and never place approval data in chat/model context.
+- [x] Require a direct confirmation click, then consume the exact one-use approval and visibly report that no OS action was executed.
 - [ ] Implement dedicated OS APIs for allow-listed actions only after the native approval flow and UI are reviewed.
 - [ ] Complete physical testing on Windows 10/11, Linux, and macOS.

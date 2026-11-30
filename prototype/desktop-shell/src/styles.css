@@ -1103,3 +1103,24 @@ button:disabled { cursor: not-allowed; }
   .pc-control-save-row { align-items: stretch; flex-direction: column; }
   .pc-control-save-row .primary-action { width: 100%; }
 }
+
+
+/* User-visible, non-executing PC-action approval test flow */
+.pc-action-confirmation { scroll-margin-top: 24px; }
+.pc-action-request-form { display: grid; gap: 9px; max-width: 620px; }
+.pc-action-request-form label { color: var(--text-strong); font-size: 11px; font-weight: 650; }
+.pc-action-request-form input { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text-strong); font: inherit; font-size: 12px; }
+.pc-action-request-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pc-action-request-form .primary-action { justify-self: start; }
+.pc-action-preview, .pc-action-completed { margin-top: 14px; padding: 14px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pc-action-preview-heading, .pc-action-preview-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.pc-action-preview-heading strong, .pc-action-completed strong { color: var(--text-strong); font-size: 12px; }
+.pc-action-risk { padding: 4px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--text-strong); font-size: 10px; font-weight: 700; }
+.pc-action-preview dl { display: grid; gap: 9px; margin: 14px 0; }
+.pc-action-preview dl > div { display: grid; grid-template-columns: minmax(95px, 130px) minmax(0, 1fr); gap: 10px; }
+.pc-action-preview dt { color: var(--muted); font-size: 10px; }
+.pc-action-preview dd { min-width: 0; margin: 0; color: var(--text-strong); font-size: 11px; overflow-wrap: anywhere; }
+.pc-action-preview-warning, .pc-action-completed p { margin: 10px 0; color: var(--soft); font-size: 11px; line-height: 1.6; }
+.pc-action-completed { border-color: var(--accent-border); }
+.pc-action-completed small { display: block; color: var(--muted); font-size: 10px; line-height: 1.55; }
+@media (max-width: 620px) { .pc-action-request-form .primary-action { width: 100%; } .pc-action-preview-actions { align-items: stretch; flex-direction: column; } .pc-action-preview-actions button { width: 100%; } .pc-action-preview dl > div { grid-template-columns: 1fr; gap: 3px; } }

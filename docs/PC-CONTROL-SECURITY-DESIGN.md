@@ -183,4 +183,17 @@ Implemented in `prototype/desktop-shell/src-tauri/src/lib.rs`:
 - Tauri command errors are mapped to bounded, user-readable messages.
 - The approval identifier is returned only to the frontend command caller. It must remain transient UI state and must never enter prompts, chat messages, model tool results, logs, or persisted conversation data.
 
-**Still not implemented:** A confirmation dialog connected to a user-facing action request flow, application registry/native picker, approved-folder scope registry/native picker, or any OS action executor. Consuming a token does not open anything. No PC action can execute until a later reviewed OS-integration milestone.
+**Current boundary:** A user-facing website-only test panel now exercises native preview, explicit confirmation, and one-use consumption. The approval identifier remains transient UI state and is cancelled on panel unmount. The test panel intentionally reports that approval succeeded without opening the browser or contacting the destination. Application registry/native picker, approved-folder scope registry/native picker, and every OS action executor remain unimplemented. No PC action can execute in this build.
+
+
+## 15. Implementation progress — visible website approval test (2026-11-30)
+
+Implemented in `prototype/desktop-shell/src/PcActionConfirmationPanel.tsx`:
+
+- A Settings-only test panel accepts a website address directly from the user and asks the native broker to validate and prepare it.
+- The panel displays the exact native preview target, risk tier, network disclosure, and short approval window before asking for confirmation.
+- The opaque approval identifier exists only in transient React component state. It is not included in chat messages, model prompts, model tools, logs, or persistent storage; a pending preview is cancelled when the panel unmounts.
+- The confirmation button is a separate direct user gesture. The frontend then calls native approve and exact-request consume commands; the returned preview is checked against what was displayed.
+- Cancellation is explicit. Native expiry, saved-permission rechecks, exact-action matching, and one-use consumption remain authoritative.
+
+**Deliberate limitation:** This is an approval-flow test, not PC control execution. Even after confirmation, the website is not opened and no network request is made. Application and folder flows remain unavailable until their platform-specific application registry and user-selected folder-scope mechanisms are implemented. Physical testing on Windows 10/11, Linux, and macOS remains required.
