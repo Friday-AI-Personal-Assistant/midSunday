@@ -2854,7 +2854,19 @@ export default function App() {
                         <span className="voice-mode-icon">⌁</span><strong>Push-to-Talk</strong><small>Speak only when you deliberately start</small><span className="voice-mode-state">{voicePreferences.pushToTalkEnabled ? "Preferred" : "Off"}</span>
                       </button>
                     </div>
-                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Push-to-Talk capture and local Whisper transcription are available below the conversation. Awareness and hands-free Voice Conversation are still separate future milestones." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
+                    <div className="voice-home-awareness" aria-label="Awareness quick control">
+                      <div className="voice-home-awareness-copy">
+                        <strong>{awarenessCaptureStatus?.status === "listening" ? "Awareness is listening" : awarenessCaptureStatus?.status === "failed" ? "Awareness stopped after an error" : "Awareness is stopped"}</strong>
+                        <span>{awarenessCaptureStatus?.status === "listening" ? `Local speech activity: ${awarenessCaptureStatus.speechStarts} detected · ${awarenessCaptureStatus.speechEnds} ended. No transcript or recording is saved.` : "Start a separate local VAD session when you want ambient speech activity detection. It does not transcribe or create memories."}</span>
+                      </div>
+                      <div className="voice-home-awareness-actions">
+                        {awarenessCaptureStatus?.status === "listening"
+                          ? <button type="button" className="ptt-stop-button" onClick={() => void stopAwarenessCapture()} disabled={awarenessCaptureBusy}>Stop Awareness</button>
+                          : <button type="button" className="primary-action" onClick={() => void startAwarenessCapture()} disabled={awarenessCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.awarenessEnabled}>Start Awareness</button>}
+                      </div>
+                      <p className="voice-home-awareness-feedback" role="status" aria-live="polite">{awarenessCaptureNotice || awarenessCaptureStatus?.message || (!voicePreferences.awarenessEnabled ? "Enable Awareness above before starting a session." : !voicePreferences.microphonePrivacyEnabled ? "The master microphone privacy gate is off." : "Microphone capture begins only after you press Start Awareness.")}</p>
+                    </div>
+                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Push-to-Talk and hands-free Voice Conversation are available in the conversation workspace. Awareness can now be started or stopped here without opening Settings." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
                     <button type="button" className="voice-settings-shortcut" onClick={() => setSection("settings")}>Manage voice and privacy settings <span aria-hidden="true">→</span></button>
                   </section>
                   {runtimeStatus.status !== "ready" && <section className="setup-guide" aria-labelledby="setup-guide-title">

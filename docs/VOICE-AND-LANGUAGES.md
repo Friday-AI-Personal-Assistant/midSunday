@@ -1,6 +1,6 @@
 # midSunday — Voice and Language Requirements
 
-**Status:** A user-facing Push-to-Talk → local Whisper → editable transcript workflow is connected, with bounded 15–120-second capture (60-second default) and chunked Whisper inference with overlap-based transcript stitching. Physical-device permission/language-quality validation, Awareness, and hands-free Voice Conversation remain pending.
+**Status (2026-11-30):** Push-to-Talk capture, local Whisper transcription, editable transcript review, and hands-free Voice Conversation capture/orchestration with local system-voice playback are implemented in the prototype. Awareness has an independent native VAD capture session with explicit start/stop controls on both Home and Settings; it detects speech activity locally but does not transcribe, retain recordings, or create memories. All three modes are independently permission-gated and native startup is serialized to prevent simultaneous microphone sessions. Physical-device permission/device tests, interruption and sustained-session validation, and English/Pakistani Urdu quality benchmarks remain outstanding.
 
 ## Language priorities
 1. English.
@@ -37,6 +37,8 @@ A TTS runtime licence does not automatically grant rights to redistribute every 
 - Awareness, Voice Conversation, and Push-to-Talk preferences are independently enforced by the native manager. The current capture start command is specifically Push-to-Talk and rejects requests unless both the master gate and Push-to-Talk preference are enabled.
 - Closing the gate immediately drops active capture and completed in-memory audio; capture requests fail while it is off.
 - The app starts with the master gate and every individual mode locked. Saved mode permissions are synchronized with the native manager first, then the master gate; UI controls remain unavailable if synchronization fails.
+- Awareness has a dedicated native CPAL/VAD session. It starts only after an explicit Home or Settings action and only when the master privacy gate and Awareness permission are both enabled. The UI shows live speech-start/end counts and an immediate stop control; no transcript, recording, or memory is produced.
+- Native startup for Awareness, Voice Conversation, and Push-to-Talk is serialized by a shared coordinator. Each start command checks the other active capture modes and rejects conflicts with a clear explanation.
 - Show a clear microphone-active indicator before any future capture mode begins.
 - Obtain operating-system microphone permission only as a consequence of an explicit user action that starts capture.
 - Allow users to stop playback and interrupt speech.

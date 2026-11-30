@@ -355,7 +355,7 @@ Use semantic tokens (for example, primary, primary-strong, accent, surface, elev
 ### Approved voice experience and control model
 
 **A. Awareness — optional ambient speech awareness**
-- [ ] Add a prominent Awareness on/off control to the main home page; users must not need to visit Settings for routine toggling.
+- [x] Add a prominent Awareness quick control to the main home page; users can start and stop an explicit local VAD session without visiting Settings. The separate Settings switch still controls whether the mode is permitted.
 - [ ] Add a global, configurable keyboard shortcut to turn Awareness on/off, with a visible state change and accessible feedback. Proposed default: Ctrl + Shift + A, subject to cross-platform shortcut-conflict testing.
 - [ ] When enabled, use local voice-activity detection (VAD) to detect speech before invoking heavier local recognition. Do not continuously run a large speech model when silence is detected.
 - [ ] Process eligible speech locally and use the existing user-controlled Awareness learning/review system; do not assume every sound or every spoken sentence should become a saved memory.

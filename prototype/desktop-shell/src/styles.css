@@ -977,6 +977,14 @@ button:disabled { cursor: not-allowed; }
 .voice-mode-chip small { color: var(--muted); font-size: 10px; line-height: 1.45; }
 .voice-mode-state { margin-top: auto; color: var(--accent); font-size: 10px; font-weight: 700; }
 .voice-home-note { margin: 0 0 10px; }
+.voice-home-awareness { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 16px; align-items: center; margin: 0 0 12px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.voice-home-awareness-copy { display: grid; gap: 4px; min-width: 0; }
+.voice-home-awareness-copy strong { color: var(--text-strong); font-size: 12px; }
+.voice-home-awareness-copy span, .voice-home-awareness-feedback { color: var(--muted); font-size: 11px; line-height: 1.55; }
+.voice-home-awareness-feedback { grid-column: 1 / -1; margin: 0; }
+.voice-home-awareness-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.voice-home-awareness-actions button { white-space: nowrap; }
+@media (max-width: 560px) { .voice-home-awareness { grid-template-columns: 1fr; } .voice-home-awareness-actions { justify-content: flex-start; } }
 .voice-settings-shortcut { display: inline-flex; align-items: center; gap: 7px; padding: 7px 0; border: 0; background: transparent; color: var(--accent); font-size: 11px; font-weight: 700; cursor: pointer; }
 .voice-settings-shortcut:hover { text-decoration: underline; }
 .voice-privacy-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px; }
