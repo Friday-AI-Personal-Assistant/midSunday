@@ -25,7 +25,7 @@ pub struct VoiceConversationCaptureStatus {
     pub completed_segments:u64, pub message:Option<String>,
 }
 struct Active {
-    stream:cpal::Stream, bridge:Option<JoinHandle<()>>, stop:Arc<AtomicBool>,
+    stream:Arc<Mutex<Option<cpal::Stream>>>, bridge:Option<JoinHandle<()>>, stop:Arc<AtomicBool>,
     state:Arc<AtomicU8>, segments:Arc<AtomicU64>, overflow:Arc<AtomicBool>,
     stream_error:Arc<AtomicBool>, rate:u32, channels:u8,
 }
@@ -72,13 +72,18 @@ impl VoiceConversationCaptureManager {
             cpal::SampleFormat::U16=>{let rx=frx;let tx=ftx.clone();let q=qtx.clone();device.build_input_stream::<u16,_,_>(config,move|d,_|callback(&rx,&tx,&q,d.iter().map(|v|(*v as f32-32768.0)/32768.0),d.len(),&ov),move |_|se.store(true,Ordering::Release),None)}
             other=>return Err(format!("Unsupported microphone sample format: {other:?}")),
         }.map_err(|e|format!("Could not open Voice Conversation microphone: {e}"))?;
+        let stream_owner=Arc::new(Mutex::new(Some(stream)));
         let state=Arc::new(AtomicU8::new(LISTENING)); let segments=Arc::new(AtomicU64::new(0)); let stop=Arc::new(AtomicBool::new(false));
-        let (bs,bg,bseg,bov,bse)=(state.clone(),stop.clone(),segments.clone(),overflow.clone(),stream_error.clone());
+        let (bs,bg,bseg,bov,bse,bstream)=(state.clone(),stop.clone(),segments.clone(),overflow.clone(),stream_error.clone(),stream_owner.clone());
         let bridge=thread::Builder::new().name("midsunday-voice-capture".into()).spawn(move||{
-            bridge_loop(qrx,worker,bg,bs,bseg,bov,bse);
+            bridge_loop(qrx,worker,bg,bs,bseg,bov,bse,bstream);
         }).map_err(|e|format!("Could not start microphone bridge: {e}"))?;
-        if let Err(e)=stream.play(){stop.store(true,Ordering::Release);drop(stream);let _=bridge.join();return Err(format!("Microphone could not start; check OS privacy permissions: {e}"))}
-        g.error=None;g.active=Some(Active{stream,bridge:Some(bridge),stop,state,segments,overflow,stream_error,rate,channels});
+        let play_result={
+            let guard=stream_owner.lock().map_err(|_|"Microphone stream ownership is unavailable.".to_owned())?;
+            match guard.as_ref(){Some(stream)=>stream.play().map_err(|e|e.to_string()),None=>Err("Microphone stream closed before playback started.".to_owned())}
+        };
+        if let Err(e)=play_result{stop.store(true,Ordering::Release);release_resource(&stream_owner);let _=bridge.join();return Err(format!("Microphone could not start; check OS privacy permissions: {e}"))}
+        g.error=None;g.active=Some(Active{stream:stream_owner,bridge:Some(bridge),stop,state,segments,overflow,stream_error,rate,channels});
         Ok(snapshot(&g))
     }
     pub fn stop(&self)->Result<VoiceConversationCaptureStatus,String>{
@@ -89,7 +94,11 @@ impl VoiceConversationCaptureManager {
         self.inner.lock().map(|g|snapshot(&g)).unwrap_or(VoiceConversationCaptureStatus{status:"unavailable".into(),sample_rate_hz:None,channels:None,completed_segments:0,message:Some("Voice Conversation state is unavailable.".into())})
     }
 }
-fn stop_active(g:&mut Inner){if let Some(mut a)=g.active.take(){a.stop.store(true,Ordering::Release);drop(a.stream);if let Some(j)=a.bridge.take(){let _=j.join();}}}
+fn stop_active(g:&mut Inner){if let Some(mut a)=g.active.take(){a.stop.store(true,Ordering::Release);release_resource(&a.stream);if let Some(j)=a.bridge.take(){let _=j.join();}}}
+fn release_resource<T>(resource:&Arc<Mutex<Option<T>>>){
+    let mut guard=resource.lock().unwrap_or_else(|poisoned|poisoned.into_inner());
+    guard.take();
+}
 fn snapshot(g:&Inner)->VoiceConversationCaptureStatus{
     if let Some(a)=&g.active{
         let (status,msg)=if a.stream_error.load(Ordering::Acquire){("failed","Microphone stream error. Stop, reconnect or reselect the device, then retry.")}
@@ -108,28 +117,38 @@ fn callback(rx:&Receiver<Vec<f32>>,free:&SyncSender<Vec<f32>>,queue:&SyncSender<
     b.clear();b.extend(samples);
     if let Err(e)=queue.try_send(b){let mut b=match e{TrySendError::Full(v)|TrySendError::Disconnected(v)=>v};b.clear();let _=free.try_send(b);overflow.store(true,Ordering::Release);}
 }
-fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>){
-    loop{
+fn bridge_loop(rx:Receiver<Vec<f32>>,mut worker:VoiceAudioWorker,stop:Arc<AtomicBool>,state:Arc<AtomicU8>,segments:Arc<AtomicU64>,overflow:Arc<AtomicBool>,stream_error:Arc<AtomicBool>,stream_owner:Arc<Mutex<Option<cpal::Stream>>>){
+    'capture: loop{
         if stop.load(Ordering::Acquire)||overflow.load(Ordering::Acquire)||stream_error.load(Ordering::Acquire){break}
         match rx.recv_timeout(Duration::from_millis(20)){
-            Ok(block)=>if worker.submit_block(&block).is_err(){state.store(FAILED,Ordering::Release);break},
+            Ok(block)=>if worker.submit_block(&block).is_err(){state.store(FAILED,Ordering::Release);break 'capture},
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>break,
         }
         loop{match worker.try_recv_event(){
             Ok(Some(VoiceAudioWorkerEvent::Pipeline(VoiceAudioPipelineEvent::SegmentReady(_))))=>{segments.fetch_add(1,Ordering::AcqRel);state.store(PROCESSING,Ordering::Release);}
-            Ok(Some(VoiceAudioWorkerEvent::Failed(_)))=>{state.store(FAILED,Ordering::Release);return},
-            Ok(Some(VoiceAudioWorkerEvent::Stopped))=>{state.store(IDLE,Ordering::Release);return},
-            Ok(Some(_))=>{},Ok(None)=>break,Err(_)=>{state.store(FAILED,Ordering::Release);return}
+            Ok(Some(VoiceAudioWorkerEvent::Failed(_)))=>{state.store(FAILED,Ordering::Release);break 'capture},
+            Ok(Some(VoiceAudioWorkerEvent::Stopped))=>{state.store(IDLE,Ordering::Release);break 'capture},
+            Ok(Some(_))=>{},Ok(None)=>break,Err(_)=>{state.store(FAILED,Ordering::Release);break 'capture}
         }}
-        if !worker.is_running(){state.store(FAILED,Ordering::Release);break}
+        if !worker.is_running(){state.store(FAILED,Ordering::Release);break 'capture}
     }
-    worker.stop();if state.load(Ordering::Acquire)!=FAILED{state.store(IDLE,Ordering::Release)}
+    worker.stop();release_resource(&stream_owner);if state.load(Ordering::Acquire)!=FAILED{state.store(IDLE,Ordering::Release)}
 }
 #[cfg(test)]
 mod tests{
  use super::*;
  #[test]fn gates_default_closed_and_do_not_start_capture(){let m=VoiceConversationCaptureManager::default();assert_eq!(m.status().status,"idle");assert!(m.start(None).unwrap_err().contains("privacy is disabled"));m.set_gates(true,true).unwrap();assert_eq!(m.status().status,"idle");}
  #[test]fn callback_uses_preallocated_blocks_and_fails_closed_on_oversize(){let(qtx,qrx)=sync_channel(POOL);let(ftx,frx)=sync_channel(POOL);ftx.send(Vec::with_capacity(4)).unwrap();let failed=AtomicBool::new(false);callback(&frx,&ftx,&qtx,[0.1;5].into_iter(),5,&failed);assert!(failed.load(Ordering::Acquire));assert!(qrx.try_recv().is_err());}
+
+ #[test]fn release_resource_drops_owned_resource_immediately(){
+  struct DropFlag(Arc<AtomicBool>);
+  impl Drop for DropFlag{fn drop(&mut self){self.0.store(true,Ordering::Release);}}
+  let dropped=Arc::new(AtomicBool::new(false));
+  let owned=Arc::new(Mutex::new(Some(DropFlag(dropped.clone()))));
+  release_resource(&owned);
+  assert!(dropped.load(Ordering::Acquire));
+  assert!(owned.lock().unwrap().is_none());
+ }
  #[test]fn callback_hands_off_samples_without_allocating_a_new_block(){let(qtx,qrx)=sync_channel(POOL);let(ftx,frx)=sync_channel(POOL);ftx.send(Vec::with_capacity(8)).unwrap();let failed=AtomicBool::new(false);callback(&frx,&ftx,&qtx,[0.1,-0.2].into_iter(),2,&failed);assert_eq!(qrx.try_recv().unwrap(),vec![0.1,-0.2]);assert!(!failed.load(Ordering::Acquire));}
 }

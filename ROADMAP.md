@@ -3153,3 +3153,16 @@ This is a lifecycle state-machine foundation only; no microphone capture or work
 - [ ] Validate real microphone timing, resampling quality and language/acoustic performance on physical systems.
 
 This framer is device-independent and does not access the microphone or activate a voice mode.
+
+
+### 2026-11-30 — Voice Conversation microphone error teardown (next safety milestone)
+
+- [x] Give the native capture bridge shared ownership of the live CPAL stream handle so the capture supervisor can release the device independently of the UI stop command.
+- [x] On callback queue overflow, missing reusable buffers, oversized callback blocks, CPAL stream errors, worker submission failures, worker failure events, or unexpected worker termination, stop the worker and drop the microphone stream.
+- [x] Keep normal stop and either privacy/mode gate closure able to drop the stream immediately and join the bridge safely.
+- [x] Recover a poisoned stream-owner mutex during teardown rather than leaving a live stream behind.
+- [x] Add a deterministic resource-drop regression test for the shared stream-owner teardown primitive.
+- [ ] Physically validate teardown latency, device unplug/reconnect, OS permission revocation, and privacy-off races on Windows 10/11, Linux, and macOS.
+- [ ] Connect completed speech segments to local Whisper transcription, then connect response generation, TTS playback, interruption, and listening resumption.
+
+**Safety boundary:** CI can verify the native ownership and teardown logic, but cannot prove real-device driver behaviour or OS permission handling. A failed session remains visibly failed until the user stops it; the CPAL stream itself is released by the capture bridge on detected capture/worker failures. No raw audio is written to disk or sent to a cloud service.
