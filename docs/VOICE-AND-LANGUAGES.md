@@ -226,3 +226,10 @@ This module is not connected to a microphone or transcription engine yet. It doe
 A dedicated state machine now describes the future hands-free session separately from Push-to-Talk. It has explicit Starting, Listening, Processing, Responding, Failed and Idle states, rejects out-of-order events, permits retry after failure, and returns to Idle when either the master microphone privacy gate or Voice Conversation preference closes. Audio may be accepted only in the Listening state.
 
 This is not microphone integration yet: it does not open CPAL, call the VAD/segmenter, run Whisper, generate replies, or play TTS. The native capture owner must perform the actual teardown before acknowledging stop or privacy shutdown. Physical permission and device tests remain required.
+
+
+## Voice Conversation audio framing and format conversion
+
+A separate bounded framer converts mono or stereo Float32 microphone blocks from supported 8–48 kHz formats into mono 16 kHz, 20 ms PCM frames for the VAD and segmenter. Stereo is downmixed; other sample rates are linearly resampled with interpolation state preserved between callback blocks. Only the current partial 20 ms frame is retained. Invalid formats, oversized blocks, malformed interleaving, NaN/infinite values and out-of-range samples are rejected.
+
+The framer is not yet connected to CPAL or a live session. It does not activate the microphone or run transcription. Physical audio quality and timing still require validation.

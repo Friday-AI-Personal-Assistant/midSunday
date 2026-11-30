@@ -3139,3 +3139,17 @@ The VAD foundation from Run #411 is now followed by a separate bounded PCM speec
 - [ ] Validate actual microphone permission, stop latency, device failure and audio teardown on physical Windows, Linux and macOS systems.
 
 This is a lifecycle state-machine foundation only; no microphone capture or working hands-free conversation is enabled by this change.
+
+
+### 2026-11-30 — Voice Conversation audio framing foundation
+
+- [x] Add a bounded streaming framer for supported 8–48 kHz mono/stereo Float32 device samples.
+- [x] Downmix stereo and resample to mono 16 kHz for the VAD/Whisper pipeline.
+- [x] Emit exact 20 ms (320-sample) frames while preserving state across arbitrary callback boundaries.
+- [x] Bound callback block size and validate sample values, channel layout, arithmetic, and allocations.
+- [x] Add deterministic tests for 16 kHz, 44.1 kHz, 48 kHz, stereo, split blocks, partial frames, reset and malformed input.
+- [ ] Connect framed samples to the dedicated Voice Conversation microphone stream, VAD, and bounded segmenter.
+- [ ] Add local streaming/turn-based STT and response playback only after capture/session safety is integrated.
+- [ ] Validate real microphone timing, resampling quality and language/acoustic performance on physical systems.
+
+This framer is device-independent and does not access the microphone or activate a voice mode.

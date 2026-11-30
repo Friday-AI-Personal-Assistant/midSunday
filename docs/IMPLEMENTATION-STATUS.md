@@ -236,3 +236,17 @@ A standalone, deterministic energy-based voice activity detector now provides th
 A dedicated Rust state machine now defines the lifecycle for hands-free Voice Conversation independently from Push-to-Talk: Idle → Starting → Listening → Processing → Responding → Listening, with explicit failure and stop handling. Starting requires both the master microphone privacy gate and the Voice Conversation preference. Closing either gate forces the session back to Idle; out-of-order events are rejected; stop is idempotent; a failed session can be deliberately retried.
 
 This is lifecycle logic only. It does not open a CPAL microphone stream, invoke VAD/segmentation, transcribe speech, generate or play audio, or activate Awareness. The next integration must connect each transition to a real native operation and ensure capture is torn down before reporting the session stopped. Hosted CI validates the state machine's tests, not OS microphone behaviour.
+
+
+## Voice Conversation audio framing and format conversion — 2026-11-30
+
+A bounded, device-independent audio framer now converts supported mono/stereo Float32 input (8–48 kHz) into mono 16 kHz frames of exactly 20 ms (320 samples). It downmixes stereo, linearly resamples while preserving interpolation state across arbitrary device callback boundaries, retains only an incomplete 20 ms frame, and rejects malformed, oversized, non-finite, or out-of-range input. Session reset discards any partial frame.
+
+- [x] Add streaming 8–48 kHz mono/stereo input validation and bounded block handling.
+- [x] Downmix stereo and resample to the 16 kHz Whisper/VAD input rate.
+- [x] Emit exact 20 ms frames across split callback boundaries without block-boundary drift.
+- [x] Add deterministic tests for common sample rates, downmixing, partial frames, reset, and invalid input.
+- [ ] Connect the framer to a dedicated Voice Conversation CPAL stream and feed frames into VAD/segmenter.
+- [ ] Validate resampling quality, microphone noise, and timing on physical Windows, Linux, and macOS devices.
+
+**Scope:** This is a pure audio-format/framing layer. It does not open the microphone, activate Voice Conversation, retain full recordings, call Whisper, or affect Push-to-Talk/Awareness.
