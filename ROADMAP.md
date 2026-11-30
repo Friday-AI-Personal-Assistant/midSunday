@@ -3201,3 +3201,14 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Benchmark voice CPU/RAM use, model cold-start, turn latency, and long-session stability on representative 4/6/8/16/32 GB systems.
 
 **Important distinction:** Awareness is currently local voice-activity detection only. It does not transcribe ambient speech or learn from microphone audio. Voice Conversation is a separate, user-started two-way interaction. Passing hosted CI does not replace physical microphone testing.
+
+
+## 2026-11-30 — Home microphone privacy quick shutdown
+
+- [x] Expose the master microphone privacy gate in the persistent Home voice panel.
+- [x] Let users close the master gate from Home without navigating to Settings; the native privacy manager remains authoritative.
+- [x] Make clear that enabling the master gate does not start any microphone mode.
+- [x] Show active Voice Conversation and Push-to-Talk state in the Home panel and provide direct Stop controls; Push-to-Talk also offers Cancel to discard its temporary audio buffer.
+- [x] Keep Awareness Start/Stop separate and preserve its VAD-only behaviour.
+- [ ] Physically verify that the Home master-gate shutdown immediately stops all capture streams and speech playback on Windows 10/11, Linux, and macOS, including during transcription, generation, and playback.
+- [ ] Test privacy-gate IPC failures and confirm the UI remains locked until native synchronization succeeds.

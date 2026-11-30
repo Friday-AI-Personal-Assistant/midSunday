@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-11-30 (Voice Conversation integration, Awareness capture, and persistent Home voice controls milestone)  
+**Audit date:** 2026-11-30 (Home microphone privacy quick shutdown and active-session controls milestone)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow at audit time:** Run #440 — Windows, Linux, and macOS passed  
+**Latest verified cross-platform workflow at audit time:** Run #441 — Windows, Linux, and macOS passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -306,3 +306,12 @@ Stream/device errors, bounded audio-queue overload, and processing-worker failur
 ### Awareness local voice-activity capture foundation
 
 A separate native CPAL session now provides explicitly started/stopped Awareness listening. The master microphone privacy gate and Awareness mode preference are enforced natively; closing either stops capture. Awareness cannot start while Push-to-Talk or Voice Conversation is reported active. Local energy-based VAD analyses transient 20 ms mono frames and reports speech activity without retaining audio, transcribing, writing files, networking, or creating memories. Stream errors stop the session and require explicit user restart. Ambient speech understanding and automatic learning are not implemented; thresholds and real-device behaviour still require physical validation.
+
+
+### Home microphone safety controls (implemented in code; physical validation pending)
+
+- The persistent Home voice panel exposes the master microphone privacy gate as a switch. Closing it invokes the native privacy manager, which blocks the three microphone modes and stops speech output; the UI waits for native acknowledgement and remains locked if synchronization fails.
+- Enabling the master gate only permits separately enabled modes to be started by their explicit user actions. It does not start capture.
+- The Home panel exposes Stop for active Voice Conversation and Push-to-Talk sessions. Push-to-Talk also exposes Cancel so its temporary audio buffer can be discarded.
+- Awareness retains its separate explicit Start/Stop control and VAD-only processing; its microphone activity is still independently stopped by the master gate.
+- Hosted CI cannot establish that physical devices stop instantly under every OS/device/permission condition. Validate microphone shutdown, speech-output interruption, unplug/reconnect, and privacy IPC failure recovery on real Windows, Linux, and macOS systems.

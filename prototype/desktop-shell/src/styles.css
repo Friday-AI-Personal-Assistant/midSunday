@@ -1030,3 +1030,37 @@ button:disabled { cursor: not-allowed; }
 @media (max-width: 760px) { .ptt-workspace { padding: 15px; } .ptt-workspace-heading { flex-direction: column; } .ptt-controls { grid-template-columns: 1fr; } .ptt-action-row { grid-column: 1; } }
 
 .awareness-capture-card{margin:14px 0 18px;padding:15px;border:1px solid var(--border);border-radius:13px;background:var(--surface)}.awareness-capture-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--text-strong);font-size:13px}.awareness-live-indicator{padding:4px 8px;border-radius:999px;background:var(--surface-muted,var(--surface));color:var(--muted);font-size:10px;font-weight:700}.awareness-live-indicator.is-live{background:rgba(22,163,74,.10);color:#15803d}.awareness-capture-card>p{margin:9px 0;color:var(--soft);font-size:11px;line-height:1.6}.awareness-capture-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.awareness-capture-status{overflow-wrap:anywhere}.awareness-capture-card small{color:var(--muted);font-size:10px}
+
+
+/* Persistent Home microphone privacy and active-session controls */
+.voice-privacy-status {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font: inherit;
+  cursor: pointer;
+}
+.voice-privacy-status:disabled { opacity: .6; cursor: not-allowed; }
+.voice-home-session-controls {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.voice-home-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.voice-home-session-row > span { display: grid; gap: 3px; min-width: 0; }
+.voice-home-session-row strong { color: var(--text-strong); font-size: 11px; }
+.voice-home-session-row small { color: var(--muted); font-size: 10px; }
+.voice-home-session-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 620px) {
+  .voice-home-session-row { align-items: flex-start; flex-direction: column; }
+  .voice-home-session-actions { width: 100%; }
+}

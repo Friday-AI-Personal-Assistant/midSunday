@@ -2835,7 +2835,7 @@ export default function App() {
                   <section className="voice-home-panel" aria-labelledby="voice-home-title">
                     <div className="voice-home-heading">
                       <div><span className="eyebrow">VOICE & PRIVACY</span><h3 id="voice-home-title">Choose how you speak</h3><p>Pick the interaction styles that suit you. You can choose one, several, or none.</p></div>
-                      <span className={voicePreferences.microphonePrivacyEnabled ? "voice-privacy-status enabled" : "voice-privacy-status"}>{voicePreferences.microphonePrivacyEnabled ? "Privacy gate on" : "Microphone blocked"}</span>
+                      <button type="button" role="switch" aria-checked={voicePreferences.microphonePrivacyEnabled} aria-label={voicePreferences.microphonePrivacyEnabled ? "Turn off the master microphone privacy gate" : "Turn on the master microphone privacy gate"} className={voicePreferences.microphonePrivacyEnabled ? "voice-privacy-status enabled" : "voice-privacy-status"} disabled={!nativePrivacyGateReady} onClick={() => void synchronizeNativePrivacyGate(!voicePreferences.microphonePrivacyEnabled, true)}>{voicePreferences.microphonePrivacyEnabled ? "Microphone gate on · Block all" : "Microphone blocked · Enable gate"}</button>
                     </div>
                     <div className="voice-home-controls">
                       <button type="button" role="switch" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}>
@@ -2860,7 +2860,18 @@ export default function App() {
                       </div>
                       <p className="voice-home-awareness-feedback" role="status" aria-live="polite">{awarenessCaptureNotice || awarenessCaptureStatus?.message || (!voicePreferences.awarenessEnabled ? "Enable Awareness above before starting a session." : !voicePreferences.microphonePrivacyEnabled ? "The master microphone privacy gate is off." : "Microphone capture begins only after you press Start Awareness.")}</p>
                     </div>
-                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "Your voice-mode permissions are saved on this device. Push-to-Talk and hands-free Voice Conversation are available in the conversation workspace. Awareness can now be started or stopped here without opening Settings." : "The microphone privacy gate is off. All voice modes remain blocked until you enable it in Settings."}</p>
+                    <div className="voice-home-session-controls" aria-label="Active microphone sessions">
+                      {["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") || voiceConversationAutoState !== "idle"
+                        ? <div className="voice-home-session-row"><span><strong>Voice Conversation</strong><small>{voiceConversationStatus?.status === "listening" ? "Listening" : voiceConversationStatus?.status === "transcribing" ? "Transcribing locally" : voiceConversationAutoState === "speaking" ? "Speaking reply" : "Processing turn"}</small></span><button type="button" className="ptt-stop-button" onClick={() => void stopVoiceConversation()} disabled={voiceConversationBusy}>Stop Voice Conversation</button></div>
+                        : null}
+                      {audioCaptureStatus?.status === "listening"
+                        ? <div className="voice-home-session-row"><span><strong>Push-to-Talk</strong><small>Microphone active · {((audioCaptureStatus.sampleCount ?? 0) / ((audioCaptureStatus.sampleRateHz ?? 1) * (audioCaptureStatus.channels ?? 1))).toFixed(1)}s captured</small></span><div className="voice-home-session-actions"><button type="button" className="ptt-stop-button" onClick={() => void stopSpeechCapture()} disabled={speechCaptureBusy}>Stop</button><button type="button" className="secondary-action" onClick={() => void cancelSpeechCapture()} disabled={speechCaptureBusy}>Cancel</button></div></div>
+                        : null}
+                      {awarenessCaptureStatus?.status !== "listening" && !["listening", "processing", "transcribing"].includes(voiceConversationStatus?.status ?? "") && voiceConversationAutoState === "idle" && audioCaptureStatus?.status !== "listening"
+                        ? <p className="voice-home-note">No microphone session is currently active.</p>
+                        : null}
+                    </div>
+                    <p className="voice-home-note">{voicePreferences.microphonePrivacyEnabled ? "The master gate permits only individually enabled modes. It does not start capture. Use Block all for an immediate privacy shutdown." : "The master microphone privacy gate is off. All voice modes are blocked; enabling it still will not start a microphone session."}</p>
                     <button type="button" className="voice-settings-shortcut" onClick={() => setSection("settings")}>Manage voice and privacy settings <span aria-hidden="true">→</span></button>
                   </section>
 
