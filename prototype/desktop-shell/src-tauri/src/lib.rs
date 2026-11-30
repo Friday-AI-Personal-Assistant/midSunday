@@ -17,6 +17,7 @@ mod speech;
 mod audio_devices;
 mod audio_capture;
 mod voice_activity;
+mod voice_conversation;
 mod whisper_stt;
 mod speech_model_manager;
 

@@ -5,7 +5,7 @@
 > **Roadmap version:** 0.1  
 > **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-11-29  
+> **Last updated:** 2026-11-30  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
@@ -3120,3 +3120,8 @@ This is a preflight, not a reservation of disk blocks: another process can consu
 - [ ] Validate false positives, missed speech, and language/acoustic behaviour on physical microphones.
 
 This is a VAD algorithm foundation only. It does not enable hands-free Voice Conversation or Awareness and does not capture or retain audio.
+
+
+## 2026-11-30 — Voice Conversation segmentation foundation
+
+The VAD foundation from Run #411 is now followed by a separate bounded PCM speech-turn segmenter. It preserves a short pre-roll, detects speech boundaries using the VAD hangover, emits completed speech segments, and discards turns that exceed the configured maximum (up to 60 seconds). Automated tests cover pre-roll, isolated noise, end-of-turn silence, overlong-turn discard, reset, and invalid samples. This is still a processing primitive: no continuous microphone capture, Whisper streaming, TTS playback, or Awareness activation has been added. The next milestone is a separate explicit Voice Conversation capture/session lifecycle behind the native master privacy and mode gates.

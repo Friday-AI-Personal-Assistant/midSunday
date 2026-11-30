@@ -212,3 +212,10 @@ This is best-effort resume: an upstream server or intermediary that does not hon
 The Rust core now includes a standalone energy-based VAD primitive for a future hands-free Voice Conversation pipeline. Its default frame size is 20 ms at 16 kHz, with separate RMS thresholds for speech start and stop, a configurable consecutive-frame requirement, and a trailing-silence hangover. It validates normalized Float32 samples and fixed frame lengths, emits speech-start/end edge events, and retains no audio data.
 
 This primitive is not connected to CPAL or Whisper yet. It does not activate the microphone, perform streaming transcription, or produce spoken replies. The initial fixed RMS thresholds can be affected by microphone gain and background noise; real English, Pakistani Urdu, and Urdu-English samples must be used to tune sensitivity and false-trigger behaviour before treating it as production-ready.
+
+
+## 2026-11-30 — Voice Conversation speech-turn segmentation foundation
+
+A separate native segmenter now consumes fixed-duration PCM frames alongside the VAD primitive. It keeps a short, bounded pre-roll to preserve word beginnings while speech is confirmed, then accumulates only the current speech turn. Once the configured trailing-silence window is reached, it emits a bounded segment for a future local STT adapter. Each segment has a configurable hard maximum of up to 60 seconds; overlong turns are discarded and the detector resets. Frame validation, checked capacity arithmetic, fallible buffer reservations, and deterministic tests cover the segmentation boundary.
+
+This module is not connected to a microphone or transcription engine yet. It does not retain audio between sessions, write audio to disk, send audio over the network, or enable Awareness. The next integration must create a separate, explicitly started Voice Conversation stream guarded by both the master microphone privacy gate and the Voice Conversation mode preference. Push-to-Talk's 15–120-second recording workflow remains independent and unchanged.
