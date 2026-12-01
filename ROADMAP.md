@@ -578,6 +578,8 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 
 **Exit gate:** The release meets its published requirements and has a repeatable build, installation, and support process.
 
+- [x] Test the actual restore transaction's interruption boundary immediately after safety-archive publication and before recovery-marker/live-database mutation; verify retained archive, unchanged live database, and abandoned plaintext workspace cleanup. Remaining crash boundaries and physical-device validation are still required.
+
 ## Phase 14 — Post-launch expansion
 
 **Goal:** Expand carefully without undermining the offline-first product.

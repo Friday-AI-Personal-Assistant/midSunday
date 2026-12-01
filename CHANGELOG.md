@@ -665,3 +665,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Fixed the #511 Unix workspace-permission failure by explicitly restricting both plaintext and encrypted restore temporary directories to owner-only mode 0700 before writing any snapshot or archive data.
 - Restore now fails closed if either permission restriction cannot be applied; it no longer relies on process umask or temporary-directory defaults.
 - Kept the interruption test asserting both abandoned workspaces are 0700. Orphan cleanup and Windows ACL/physical-device validation remain outstanding.
+
+## 2026-12-01 — Batch #515
+- Added an end-to-end child-process interruption test for the actual restore transaction immediately after its verified encrypted pre-restore safety archive is published and before recovery-marker creation or live-database mutation.
+- Verified the published archive remains decryptable, the original live database survives reopening unchanged, no recovery marker is created at this boundary, and startup cleanup removes only the abandoned app-owned plaintext workspace.
+- Added a test-only pause hook; production restore behaviour and encryption format are unchanged. The separately staged encrypted temporary archive still has its own cleanup policy. Restore remains unavailable pending remaining transaction-boundary and physical-device validation.
