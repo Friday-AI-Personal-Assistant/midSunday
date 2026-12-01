@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a persistent restore-in-progress startup block before the first live SQLite change. The marker is cleared only after the requested database or verified rollback is confirmed; startup remains blocked if the process exits mid-transaction. Legacy rollback-failure markers remain recognized, and regression tests cover marker lifecycle and rollback recovery. Restore remains unavailable pending further crash-boundary and physical-device validation.
+
 - Expanded private encrypted-restore transaction regression coverage: wrong passwords, truncated encrypted sources, and live database-lock contention must fail without publishing a safety archive or changing original conversation/message data. Strengthened the successful restore test to verify exact restored message content. Restore remains unavailable pending crash/restart and physical-device validation.
 
 ## Unreleased

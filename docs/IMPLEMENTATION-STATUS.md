@@ -82,8 +82,8 @@ No completion percentage is assigned. The old roadmap checkbox totals mix histor
 
 ### Backup and restore
 - The settings UI currently offers local backup, encrypted backup, verification and a read-only restore preview. It explicitly says actual restore is unavailable.
-- A private backend restore transaction has recently been added, but it is not wired into the Tauri command list or UI.
-- Do not expose restore until process-termination/restart tests prove safe outcomes at every critical transaction boundary and physical validation is complete.
+- A private backend restore transaction now writes a persistent startup-block marker before its first live-database change and clears it only after the requested restore or verified rollback completes.
+- Child-process tests cover interrupted SQLite copying and fresh-process marker interpretation. Further crash-boundary, power-loss, and physical-device validation remain required; restore is not wired into the Tauri command list or UI.
 
 ### Automated test footprint
 The audited Rust source contains approximately **292** unit-test annotations across the main backend modules (including conversation storage, GGUF parsing, hardware detection, runtime, model catalog, encryption and restore safety). The workflow runs the Rust library tests plus the frontend TypeScript/Vite build and native packaging on all three hosted operating systems. This count is a source inventory, not a substitute for reviewing test quality or executing on physical devices.

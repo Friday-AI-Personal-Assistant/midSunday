@@ -158,6 +158,7 @@ mod tests {
         ).unwrap();
 
         assert!(safety.is_file());
+        crate::recovery_state::ensure_database_not_blocked(root.path()).unwrap();
         let restored = live.list().unwrap();
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].title, "Restored conversation");

@@ -374,13 +374,65 @@ impl RestoreDatabaseGuard<'_> {
         rollback_candidate: &VerifiedRestoreCandidate,
         recovery_state: &RecoveryState,
     ) -> Result<(), String> {
-        self.copy_from_candidate_with_operations_and_recovery(
+        self.copy_from_candidate_with_recovery_lifecycle(
             candidate,
             rollback_candidate,
             |guard, source| guard.copy_from_candidate(source),
             |guard, expected| guard.verify_current_matches(expected),
             || recovery_state.mark_required(),
+            || recovery_state.clear_after_verified_restore(),
         )
+    }
+
+    /// Executes a restore under a persistent startup block. The marker is
+    /// created before the first live-database write and removed only after the
+    /// requested candidate or verified rollback candidate is confirmed.
+    pub(crate) fn copy_from_candidate_with_recovery_lifecycle<C, V, M, CLEAR>(
+        &mut self,
+        candidate: &VerifiedRestoreCandidate,
+        rollback_candidate: &VerifiedRestoreCandidate,
+        mut copy: C,
+        mut verify: V,
+        mut mark_recovery_required: M,
+        mut clear_recovery_required: CLEAR,
+    ) -> Result<(), String>
+    where
+        C: FnMut(&mut Self, &VerifiedRestoreCandidate) -> Result<(), String>,
+        V: FnMut(&Self, &VerifiedRestoreCandidate) -> Result<(), String>,
+        M: FnMut() -> Result<(), String>,
+        CLEAR: FnMut() -> Result<(), String>,
+    {
+        mark_recovery_required().map_err(|error| format!(
+            "Restore was not started because the persistent recovery block could not be saved: {error}"
+        ))?;
+
+        let restore_result = copy(self, candidate)
+            .and_then(|_| verify(self, candidate));
+        match restore_result {
+            Ok(()) => {
+                clear_recovery_required().map_err(|error| format!(
+                    "The requested database candidate was verified, but the recovery block could not be safely cleared: {error}"
+                ))?;
+                Ok(())
+            }
+            Err(restore_error) => {
+                let rollback_result = copy(self, rollback_candidate)
+                    .and_then(|_| verify(self, rollback_candidate));
+                match rollback_result {
+                    Ok(()) => {
+                        clear_recovery_required().map_err(|error| format!(
+                            "The requested database candidate failed ({restore_error}); the original database was restored and verified, but the recovery block could not be safely cleared: {error}"
+                        ))?;
+                        Err(format!(
+                            "The requested database candidate could not be applied and verified ({restore_error}); the pre-restore database candidate was successfully restored and verified."
+                        ))
+                    }
+                    Err(rollback_error) => Err(format!(
+                        "CRITICAL: the requested database candidate could not be applied and verified ({restore_error}), and automatic rollback could not be verified ({rollback_error}). The persistent recovery block remains in place. Keep the encrypted pre-restore safety archive and do not continue using this database; recovery is required."
+                    )),
+                }
+            }
+        }
     }
 
     /// Internal verification seam permits deterministic failure-injection tests.
@@ -3787,6 +3839,103 @@ mod tests {
         let messages = recovered.messages(conversations[0].id).unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "This exact message must survive the process crash.");
+    }
+
+
+    #[test]
+    fn restore_recovery_block_is_present_before_copy_and_cleared_after_verification() {
+        use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source_store = ConversationStore::open(&directory.path().join("source-live.sqlite3")).unwrap();
+        let source_conversation = source_store.create("Requested restore").unwrap();
+        source_store.append(source_conversation.id, "user", "Requested restored message").unwrap();
+        let source_backup = directory.path().join("source.sqlite3");
+        source_store.backup_to(&source_backup).unwrap();
+        let source_candidate = ConversationStore::prepare_verified_restore_candidate(&source_backup).unwrap();
+
+        let target_store = ConversationStore::open(&directory.path().join("target-live.sqlite3")).unwrap();
+        let original_conversation = target_store.create("Original database").unwrap();
+        target_store.append(original_conversation.id, "user", "Original message").unwrap();
+        let rollback_backup = directory.path().join("rollback.sqlite3");
+        target_store.backup_to(&rollback_backup).unwrap();
+        let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&rollback_backup).unwrap();
+
+        let app_data_dir = directory.path().join("app-data");
+        let state = RecoveryState::in_data_dir(&app_data_dir);
+        let mut guard = target_store.try_acquire_restore_lock().unwrap();
+        let copy_calls = Cell::new(0usize);
+        guard.copy_from_candidate_with_recovery_lifecycle(
+            &source_candidate,
+            &rollback_candidate,
+            |current, candidate| {
+                assert!(ensure_database_not_blocked(&app_data_dir).is_err(),
+                    "normal startup must be blocked before the first database copy");
+                copy_calls.set(copy_calls.get() + 1);
+                current.copy_from_candidate(candidate)
+            },
+            |current, expected| current.verify_current_matches(expected),
+            || state.mark_required(),
+            || state.clear_after_verified_restore(),
+        ).unwrap();
+
+        assert_eq!(copy_calls.get(), 1);
+        assert!(ensure_database_not_blocked(&app_data_dir).is_ok());
+        let restored = target_store.list().unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].title, "Requested restore");
+        assert_eq!(target_store.messages(restored[0].id).unwrap()[0].content, "Requested restored message");
+    }
+
+    #[test]
+    fn failed_restore_with_verified_rollback_clears_recovery_block() {
+        use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source_store = ConversationStore::open(&directory.path().join("source-live.sqlite3")).unwrap();
+        let source_conversation = source_store.create("Requested restore").unwrap();
+        source_store.append(source_conversation.id, "user", "Requested message").unwrap();
+        let source_backup = directory.path().join("source.sqlite3");
+        source_store.backup_to(&source_backup).unwrap();
+        let source_candidate = ConversationStore::prepare_verified_restore_candidate(&source_backup).unwrap();
+
+        let target_store = ConversationStore::open(&directory.path().join("target-live.sqlite3")).unwrap();
+        let original_conversation = target_store.create("Original database").unwrap();
+        target_store.append(original_conversation.id, "user", "Original message").unwrap();
+        let rollback_backup = directory.path().join("rollback.sqlite3");
+        target_store.backup_to(&rollback_backup).unwrap();
+        let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&rollback_backup).unwrap();
+
+        let app_data_dir = directory.path().join("app-data");
+        let state = RecoveryState::in_data_dir(&app_data_dir);
+        let mut guard = target_store.try_acquire_restore_lock().unwrap();
+        let copy_calls = Cell::new(0usize);
+        let error = guard.copy_from_candidate_with_recovery_lifecycle(
+            &source_candidate,
+            &rollback_candidate,
+            |current, candidate| {
+                let call = copy_calls.get();
+                copy_calls.set(call + 1);
+                if call == 0 {
+                    assert!(ensure_database_not_blocked(&app_data_dir).is_err());
+                    Err("injected requested-candidate copy failure".to_owned())
+                } else {
+                    current.copy_from_candidate(candidate)
+                }
+            },
+            |current, expected| current.verify_current_matches(expected),
+            || state.mark_required(),
+            || state.clear_after_verified_restore(),
+        ).unwrap_err();
+
+        assert!(error.contains("original database candidate was successfully restored and verified"));
+        assert!(ensure_database_not_blocked(&app_data_dir).is_ok());
+        let restored = target_store.list().unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].title, "Original database");
+        assert_eq!(target_store.messages(restored[0].id).unwrap()[0].content, "Original message");
     }
 
 }

@@ -161,6 +161,14 @@ The child-process regression probe now accepts an explicit test-only expected ou
 This is process-boundary validation of startup-marker interpretation only. It does not simulate power loss, validate SQLite journal recovery, clear a marker, expose a recovery UI, or enable restore. Those remain separate safety gates.
 
 
+## 21. Persistent restore-in-progress startup block (Batch #497)
+
+The private restore transaction now creates the persistent recovery marker after the encrypted pre-restore safety archive has been published and immediately before the first live-database write. Normal application startup checks this marker before opening SQLite and therefore remains blocked if the process exits unexpectedly during the copy or verification phase.
+
+The marker is cleared only after the requested candidate has been verified, or after a failed request has been rolled back and the original candidate has been verified. If marker creation fails, the live database is not changed. If marker removal cannot be confirmed, the transaction reports a critical recovery condition rather than claiming a clean completion. Existing legacy rollback-failure markers remain recognized.
+
+Regression coverage verifies that the marker is present before the copy callback runs, successful restore clears it after exact verification, and a failed restore with verified rollback clears it only after the original database is confirmed. Separate child-process tests cover marker interpretation after restart. This is stronger fail-closed process-restart protection, not power-loss testing or physical-device validation. Restore remains unavailable.
+
 ## 19. Restore preflight failure-path regression coverage
 
 The private encrypted restore transaction now has explicit regression coverage for three additional refusal paths: an incorrect archive password, a truncated encrypted source, and contention on the live database mutex. Each test confirms that no pre-restore safety archive is published and that the original live conversation title and message content remain unchanged. The successful transaction test also checks the restored conversation and message contents rather than relying only on aggregate counts.

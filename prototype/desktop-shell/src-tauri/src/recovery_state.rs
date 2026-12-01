@@ -9,7 +9,8 @@ use std::{
 const MARKER_FILE: &str = "midsunday-database-recovery-required.json";
 const MARKER_VERSION: u32 = 1;
 const MAX_MARKER_BYTES: u64 = 256;
-const RECOVERY_REASON: &str = "restore_rollback_unverified";
+const RECOVERY_REASON: &str = "restore_interrupted_or_rollback_unverified";
+const LEGACY_RECOVERY_REASON: &str = "restore_rollback_unverified";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -73,6 +74,25 @@ impl RecoveryState {
         Ok(())
     }
 
+    /// Removes the persistent restore block only after the live database has
+    /// been verified as either the requested candidate or the pre-restore
+    /// rollback candidate. A missing, damaged, or unsupported marker is never
+    /// silently removed.
+    pub(crate) fn clear_after_verified_restore(&self) -> Result<(), String> {
+        self.validate_existing_marker()?;
+        fs::remove_file(&self.marker_path)
+            .map_err(|_| "The verified database is ready, but the persistent recovery marker could not be removed. Normal startup must remain blocked until recovery is confirmed.".to_owned())?;
+
+        // Make the marker removal durable on Unix before reporting success.
+        #[cfg(unix)]
+        if let Some(parent) = self.marker_path.parent() {
+            File::open(parent)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|_| "The recovery marker was removed, but its directory update could not be confirmed durable. Keep the encrypted safety archive and do not assume normal startup is safe.".to_owned())?;
+        }
+        Ok(())
+    }
+
     fn validate_existing_marker(&self) -> Result<(), String> {
         let metadata = fs::symlink_metadata(&self.marker_path)
             .map_err(|_| "A database recovery marker exists but could not be inspected. Preserve the encrypted safety archive and do not continue using this database.".to_owned())?;
@@ -95,7 +115,7 @@ impl RecoveryState {
         let marker: RecoveryMarker = serde_json::from_slice(&encoded)
             .map_err(|_| "A database recovery marker is damaged, incomplete, or contains unsupported fields. Preserve the encrypted safety archive; normal database startup is blocked.".to_owned())?;
         if marker.format_version != MARKER_VERSION
-            || marker.reason_code != RECOVERY_REASON
+            || (marker.reason_code != RECOVERY_REASON && marker.reason_code != LEGACY_RECOVERY_REASON)
             || marker.created_at == 0
         {
             return Err("A database recovery marker has an unsupported or invalid format. Preserve the encrypted safety archive; normal database startup is blocked.".to_owned());
@@ -105,7 +125,7 @@ impl RecoveryState {
 
     fn ensure_required(&self) -> Result<(), String> {
         self.validate_existing_marker()?;
-        Err("Database recovery is required because a previous restore could not verify rollback. Preserve the encrypted pre-restore safety archive. midSunday has not opened the database; do not delete the recovery marker or continue using this database.".to_owned())
+        Err("Database recovery is required because a previous restore may have been interrupted or rollback could not be verified. Preserve the encrypted pre-restore safety archive. midSunday has not opened the database; do not delete the recovery marker or continue using this database.".to_owned())
     }
 }
 
@@ -320,7 +340,7 @@ mod tests {
     fn unsupported_marker_version_fails_closed() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(MARKER_FILE);
-        fs::write(&path, br#"{"formatVersion":99,"reasonCode":"restore_rollback_unverified","createdAt":1}"#).unwrap();
+        fs::write(&path, br#"{"formatVersion":99,"reasonCode":"unsupported_reason","createdAt":1}"#).unwrap();
         let error = ensure_database_not_blocked(directory.path()).unwrap_err();
         assert!(error.contains("unsupported or invalid format"));
     }
@@ -375,6 +395,35 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         RecoveryState::in_data_dir(directory.path()).mark_required().unwrap();
         assert_fresh_process_result(directory.path(), "recovery is required");
+    }
+
+    #[test]
+    fn verified_restore_can_clear_marker_and_allow_a_fresh_process() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        state.mark_required().unwrap();
+        assert!(ensure_database_not_blocked(directory.path()).unwrap_err().contains("recovery is required"));
+
+        state.clear_after_verified_restore().unwrap();
+
+        assert!(!directory.path().join(MARKER_FILE).exists());
+        ensure_database_not_blocked(directory.path()).unwrap();
+        assert_fresh_process_result(directory.path(), "allow");
+    }
+
+    #[test]
+    fn recovery_marker_clear_refuses_to_remove_damaged_marker() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(MARKER_FILE);
+        let damaged = br#"{ "formatVersion": 1"#;
+        fs::write(&path, damaged).unwrap();
+
+        let error = RecoveryState::in_data_dir(directory.path())
+            .clear_after_verified_restore()
+            .unwrap_err();
+
+        assert!(error.contains("damaged, incomplete, or contains unsupported fields"));
+        assert_eq!(fs::read(path).unwrap(), damaged);
     }
 
     #[test]
