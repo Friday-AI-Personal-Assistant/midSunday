@@ -49,7 +49,9 @@ pub fn launch(path: &Path) -> Result<(), String> {
             SW_SHOWNORMAL,
         )
     };
-    map_shell_execute_result(result.0)
+    // HINSTANCE is pointer-shaped in the windows crate; preserve its signed
+    // ShellExecuteW return value so documented error values (<= 32) are handled.
+    map_shell_execute_result(result.0 as isize)
 }
 
 #[cfg(target_os = "windows")]
