@@ -133,7 +133,26 @@ jobs:
       - name: Package midSunday for this platform
         working-directory: prototype/desktop-shell
         shell: bash
-        run: npx tauri build ${{ matrix.bundle_args }}
+        run: |
+          # Tauri downloads a checksum-verified GStreamer asset while creating
+          # Linux packages. A transient GitHub/CDN response can be incomplete
+          # or inconsistent; retry only this exact integrity-check failure.
+          for attempt in 1 2 3; do
+            log_file="$RUNNER_TEMP/midsunday-tauri-build-$attempt.log"
+            if npx tauri build ${{ matrix.bundle_args }} 2>&1 | tee "$log_file"; then
+              exit 0
+            fi
+            build_status=${PIPESTATUS[0]}
+            if ! grep -Fq "hash mismatch of downloaded file" "$log_file"; then
+              exit "$build_status"
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Tauri asset checksum mismatch persisted after 3 attempts." >&2
+              exit "$build_status"
+            fi
+            echo "Tauri asset checksum mismatch; retrying verified download (attempt $((attempt + 1))/3)." >&2
+            sleep 5
+          done
 
       - name: Upload this platform's installer (manual runs only)
         if: always() && github.event_name == 'workflow_dispatch'
