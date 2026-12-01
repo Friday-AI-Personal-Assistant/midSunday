@@ -9,7 +9,6 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use std::fs::File;
 use std::io;
-use std::path::Path;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_DEPTH: usize = 4;
@@ -226,7 +225,7 @@ mod tests {
 
     #[test]
     fn opens_regular_file_read_only_through_directory_capability() {
-        use std::io::Read;
+        use std::io::{Read, Write};
         let root = temp_dir();
         std::fs::create_dir_all(root.join("notes")).unwrap();
         std::fs::write(root.join("notes/readme.txt"), b"safe preview").unwrap();
