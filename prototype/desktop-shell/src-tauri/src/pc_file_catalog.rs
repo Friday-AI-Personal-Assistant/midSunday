@@ -15,7 +15,7 @@ const MAX_ENTRIES: usize = 500;
 const MAX_QUERY_BYTES: usize = 256;
 const MAX_RELATIVE_PATH_BYTES: usize = 2048;
 const MAX_TEXT_PREVIEW_BYTES: usize = 64 * 1024;
-const TEXT_PREVIEW_EXTENSIONS: &[&str] = &[\"txt\", \"md\", \"csv\", \"json\", \"yaml\", \"yml\", \"toml\", \"ini\", \"log\", \"rs\", \"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"html\", \"css\", \"xml\", \"sql\", \"diff\", \"conf\"];
+const TEXT_PREVIEW_EXTENSIONS: &[&str] = &["txt", "md", "csv", "json", "yaml", "yml", "toml", "ini", "log", "rs", "py", "js", "jsx", "ts", "tsx", "html", "css", "xml", "sql", "diff", "conf"];
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -180,7 +180,7 @@ fn is_allowed_text_preview_path(path: &Path) -> bool {
 
 fn contains_binary_controls(bytes: &[u8]) -> bool {
     bytes.iter().any(|byte| {
-        (*byte < 0x20 && !matches!(*byte, b'\\t' | b'\\n' | b'\\r')) || *byte == 0x7f
+        (*byte < 0x20 && !matches!(*byte, b'\t' | b'\n' | b'\r')) || *byte == 0x7f
     })
 }
 
