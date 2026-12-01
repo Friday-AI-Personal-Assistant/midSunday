@@ -3,6 +3,7 @@ mod pc_control;
 mod pc_control_settings;
 mod pc_folder_scopes;
 mod pc_file_catalog;
+mod pc_file_preview_budget;
 mod pc_application_catalog;
 mod pc_application_launcher;
 mod conversation_store;
@@ -1125,8 +1126,9 @@ fn register_pc_folder_scope(
     selected_path: String,
 ) -> Result<RegisteredFolderScope, String> {
     let settings = store.get()?;
-    if !settings.enabled || (!settings.allowed_actions.contains(&pc_control::PcActionKind::OpenFolder) && !settings.file_discovery_enabled) {
-        return Err("Enable Open selected folders or File discovery in PC Control permissions first.".to_owned());
+    if !settings.enabled || (!settings.allowed_actions.contains(&pc_control::PcActionKind::OpenFolder)
+        && !settings.file_discovery_enabled && !settings.file_preview_enabled) {
+        return Err("Enable Open selected folders, File discovery, or File preview in PC Control permissions first.".to_owned());
     }
     folder_scopes.register_selected(&selected_path)
 }
@@ -1155,6 +1157,30 @@ async fn search_pc_files(
     .await
     .map_err(|error| format!("File-discovery worker failed: {error}"))?
 }
+/// Manually previews one text file from the active selected-folder capability.
+/// Requires the separate File preview opt-in and enforces a process-session byte budget.
+#[tauri::command]
+async fn preview_pc_file(
+    store: State<'_, PcControlSettingsStore>,
+    folder_scopes: State<'_, PcFolderScopeRegistry>,
+    budget: State<'_, pc_file_preview_budget::PcFilePreviewBudget>,
+    scope_id: String,
+    relative_path: String,
+) -> Result<pc_file_preview_budget::PcFilePreviewResult, String> {
+    let settings = store.get()?;
+    if !settings.enabled || !settings.file_preview_enabled {
+        return Err("Enable File preview in PC Control permissions first.".to_owned());
+    }
+    let directory = folder_scopes.resolve_directory(&scope_id)?;
+    let budget = budget.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        budget.preview(&directory, &relative_path)
+            .map_err(|error| format!("File preview could not complete: {error:?}"))
+    })
+    .await
+    .map_err(|error| format!("File-preview worker failed: {error}"))?
+}
+
 /// Prepares a display-only preview. The returned approval identifier belongs
 /// only to the native UI flow and must never be added to model context.
 #[tauri::command]
@@ -1457,6 +1483,7 @@ pub fn run() {
         .manage(MicrophoneModeCoordinator::default())
         .manage(PcApprovalBroker::default())
         .manage(PcFolderScopeRegistry::default())
+        .manage(pc_file_preview_budget::PcFilePreviewBudget::default())
         .manage(PcApplicationCatalog::default())
         .manage(PcControlActionGate::default())
         .manage(speech_output::SpeechOutputManager::default())
@@ -1559,6 +1586,7 @@ pub fn run() {
             resolve_pc_application,
             register_pc_folder_scope,
             search_pc_files,
+            preview_pc_file,
             prepare_pc_action,
             approve_pc_action,
             consume_pc_action,

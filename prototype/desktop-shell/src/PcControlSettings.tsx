@@ -7,6 +7,7 @@ type PcControlSettings = {
   enabled: boolean;
   allowedActions: PcActionKind[];
   fileDiscoveryEnabled: boolean;
+  filePreviewEnabled: boolean;
 };
 
 const DEFAULT_SETTINGS: PcControlSettings = {
@@ -14,6 +15,7 @@ const DEFAULT_SETTINGS: PcControlSettings = {
   enabled: false,
   allowedActions: [],
   fileDiscoveryEnabled: false,
+  filePreviewEnabled: false,
 };
 
 const ACTIONS: {
@@ -45,14 +47,15 @@ const ACTIONS: {
 function normalizeSettings(value: PcControlSettings): PcControlSettings {
   if (!value || typeof value !== "object" || value.schemaVersion !== 1 ||
       typeof value.enabled !== "boolean" || !Array.isArray(value.allowedActions) ||
-      (value.fileDiscoveryEnabled !== undefined && typeof value.fileDiscoveryEnabled !== "boolean")) {
+      (value.fileDiscoveryEnabled !== undefined && typeof value.fileDiscoveryEnabled !== "boolean") ||
+      (value.filePreviewEnabled !== undefined && typeof value.filePreviewEnabled !== "boolean")) {
     throw new Error("The saved PC Control settings have an unsupported format.");
   }
   const allowed = new Set<PcActionKind>(["openWebsite", "openApplication", "openFolder"]);
   const actions = value.allowedActions.filter(
     (action): action is PcActionKind => typeof action === "string" && allowed.has(action as PcActionKind),
   );
-  return { schemaVersion: 1, enabled: value.enabled, allowedActions: [...new Set(actions)], fileDiscoveryEnabled: value.fileDiscoveryEnabled === true };
+  return { schemaVersion: 1, enabled: value.enabled, allowedActions: [...new Set(actions)], fileDiscoveryEnabled: value.fileDiscoveryEnabled === true, filePreviewEnabled: value.filePreviewEnabled === true };
 }
 
 export function PcControlSettingsPanel() {
@@ -165,6 +168,17 @@ export function PcControlSettingsPanel() {
               aria-checked={settings.fileDiscoveryEnabled} disabled={!settings.enabled || saving}
               className={settings.fileDiscoveryEnabled ? "toggle on" : "toggle"}
               onClick={() => setSettings((current) => ({ ...current, fileDiscoveryEnabled: !current.fileDiscoveryEnabled }))}><i /></button>
+          </div>
+          <div className={settings.enabled ? "pc-control-action" : "pc-control-action disabled"}>
+            <div className="pc-control-action-copy">
+              <strong>File preview (manual, selected folder only)</strong>
+              <p>Allow you to open a text-only preview of an individual file after selecting it. Each file is limited to 64 KiB and all previews together are capped at 256 KiB per app session.</p>
+              <small>Only approved text extensions are supported. Previewed text stays in the app UI; it is not sent to the AI, saved, uploaded, or executed. You must select a folder again after restarting midSunday.</small>
+            </div>
+            <button type="button" role="switch" aria-label="Allow manual text file preview"
+              aria-checked={settings.filePreviewEnabled} disabled={!settings.enabled || saving}
+              className={settings.filePreviewEnabled ? "toggle on" : "toggle"}
+              onClick={() => setSettings((current) => ({ ...current, filePreviewEnabled: !current.filePreviewEnabled }))}><i /></button>
           </div>
           <div className="pc-control-action-list">
             {ACTIONS.map((action) => {

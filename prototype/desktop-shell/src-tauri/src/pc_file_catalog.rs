@@ -192,20 +192,34 @@ pub fn read_text_preview_nofollow(
     root: &Dir,
     relative_path: &str,
 ) -> Result<PcFileTextPreview, PcFileSearchError> {
+    read_text_preview_nofollow_limited(root, relative_path, MAX_TEXT_PREVIEW_BYTES)
+}
+
+/// Reads no more than the caller's remaining aggregate budget, while retaining
+/// the hard per-file cap and all extension, UTF-8, binary, and no-follow checks.
+pub fn read_text_preview_nofollow_limited(
+    root: &Dir,
+    relative_path: &str,
+    byte_limit: usize,
+) -> Result<PcFileTextPreview, PcFileSearchError> {
     let relative = validate_relative_path(relative_path)?;
     if !is_allowed_text_preview_path(&relative) {
         return Err(PcFileSearchError::InvalidRelativePath);
     }
+    let limit = byte_limit.min(MAX_TEXT_PREVIEW_BYTES);
+    if limit == 0 {
+        return Err(PcFileSearchError::Unavailable);
+    }
     let file = open_readonly_nofollow(root, relative_path)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(MAX_TEXT_PREVIEW_BYTES + 1)
+    bytes.try_reserve_exact(limit + 1)
         .map_err(|_| PcFileSearchError::Unavailable)?;
-    file.take((MAX_TEXT_PREVIEW_BYTES + 1) as u64)
+    file.take((limit + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| PcFileSearchError::Unavailable)?;
 
-    let truncated = bytes.len() > MAX_TEXT_PREVIEW_BYTES;
-    let mut preview_len = bytes.len().min(MAX_TEXT_PREVIEW_BYTES);
+    let truncated = bytes.len() > limit;
+    let mut preview_len = bytes.len().min(limit);
     if let Err(error) = std::str::from_utf8(&bytes[..preview_len]) {
         // Only an incomplete multibyte character exactly at the byte boundary
         // may be trimmed. Invalid UTF-8 anywhere earlier is rejected.

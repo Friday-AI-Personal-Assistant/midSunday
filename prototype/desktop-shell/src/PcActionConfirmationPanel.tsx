@@ -15,6 +15,7 @@ type PendingApproval = PreparedPcAction & { requestJson: string };
 type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
 type PcFileEntry = { relativePath: string; name: string; kind: "file" | "folder"; sizeBytes: number | null };
 type PcFileSearchResult = { entries: PcFileEntry[]; truncated: boolean; scannedEntries: number };
+type PcFilePreviewResult = { content: string; bytesRead: number; truncated: boolean; sessionBytesUsed: number; sessionBytesLimit: number };
 type DiscoveredApplication = { id: string; name: string; source: string };
 
 function errorMessage(error: unknown): string {
@@ -27,6 +28,9 @@ export function PcActionConfirmationPanel() {
   const [fileSearchQuery, setFileSearchQuery] = useState("");
   const [fileSearchResult, setFileSearchResult] = useState<PcFileSearchResult | null>(null);
   const [fileSearchBusy, setFileSearchBusy] = useState(false);
+  const [filePreview, setFilePreview] = useState<{ path: string; result: PcFilePreviewResult } | null>(null);
+  const [filePreviewBusyPath, setFilePreviewBusyPath] = useState<string | null>(null);
+  const [filePreviewNotice, setFilePreviewNotice] = useState("File preview is off until you enable its separate permission in PC Control settings.");
   const [fileSearchNotice, setFileSearchNotice] = useState("File discovery is off until you enable its separate permission in PC Control settings.");
   const [applications, setApplications] = useState<DiscoveredApplication[]>([]);
   const [applicationSearch, setApplicationSearch] = useState("");
@@ -85,6 +89,8 @@ export function PcActionConfirmationPanel() {
       }
       setFolderScope(registered);
       setFileSearchResult(null);
+      setFilePreview(null);
+      setFilePreviewNotice("Folder selected. File preview requires its separate permission in PC Control settings.");
       setFileSearchNotice("Folder selected. Search is available only if File discovery is enabled in PC Control permissions.");
       setNotice("Folder selected for this app session only. It will need to be selected again after restarting midSunday.");
     } catch (error) {
@@ -100,6 +106,7 @@ export function PcActionConfirmationPanel() {
     if (!folderScope || !query || fileSearchBusy || busy || pending) return;
     setFileSearchBusy(true);
     setFileSearchResult(null);
+    setFilePreview(null);
     setFileSearchNotice("Searching names inside the selected folder…");
     try {
       const result = await invoke<PcFileSearchResult>("search_pc_files", { scopeId: folderScope.scopeId, query });
@@ -121,6 +128,33 @@ export function PcActionConfirmationPanel() {
     }
   }
 
+
+  async function previewSelectedFile(relativePath: string) {
+    if (!folderScope || filePreviewBusyPath || busy || pending) return;
+    setFilePreviewBusyPath(relativePath);
+    setFilePreview(null);
+    setFilePreviewNotice("Reading a bounded text preview through the selected folder's read-only capability…");
+    try {
+      const result = await invoke<PcFilePreviewResult>("preview_pc_file", {
+        scopeId: folderScope.scopeId,
+        relativePath,
+      });
+      if (!result || typeof result.content !== "string" || typeof result.bytesRead !== "number" ||
+          typeof result.truncated !== "boolean" || typeof result.sessionBytesUsed !== "number" ||
+          typeof result.sessionBytesLimit !== "number" || result.bytesRead !== new TextEncoder().encode(result.content).length ||
+          result.bytesRead > 64 * 1024 || result.sessionBytesUsed > result.sessionBytesLimit ||
+          result.sessionBytesLimit !== 256 * 1024) {
+        throw new Error("The native file-preview service returned invalid or over-limit data.");
+      }
+      setFilePreview({ path: relativePath, result });
+      setFilePreviewNotice("Preview loaded. " + result.bytesRead.toLocaleString() + " bytes displayed; " +
+        result.sessionBytesUsed.toLocaleString() + " of " + result.sessionBytesLimit.toLocaleString() + " session bytes used.");
+    } catch (error) {
+      setFilePreviewNotice("File preview did not run: " + errorMessage(error));
+    } finally {
+      setFilePreviewBusyPath(null);
+    }
+  }
 
   async function refreshApplications() {
     if (applicationsBusy) return;
@@ -277,10 +311,26 @@ export function PcActionConfirmationPanel() {
         <p className="pc-control-notice" role="status">{fileSearchNotice}</p>
         {fileSearchResult && fileSearchResult.entries.length > 0 && <ul className="pc-application-list pc-file-search-results">
           {fileSearchResult.entries.map((entry) => <li key={entry.relativePath}><span>{entry.name}</span>
-            <small>{entry.relativePath} · {entry.kind}{entry.sizeBytes === null ? "" : " · " + entry.sizeBytes.toLocaleString() + " bytes"}</small></li>)}
+            <small>{entry.relativePath} · {entry.kind}{entry.sizeBytes === null ? "" : " · " + entry.sizeBytes.toLocaleString() + " bytes"}</small>
+            {entry.kind === "file" && <button type="button" className="secondary-action"
+              disabled={Boolean(filePreviewBusyPath) || busy || Boolean(pending)}
+              onClick={() => void previewSelectedFile(entry.relativePath)}>
+              {filePreviewBusyPath === entry.relativePath ? "Previewing…" : "Preview text"}
+            </button>}
+          </li>)}
         </ul>}
+        <p className="pc-control-notice" role="status">{filePreviewNotice}</p>
+        {filePreview && <div className="pc-file-preview" aria-label="Selected file text preview">
+          <div className="pc-application-catalog-heading">
+            <strong>Preview: {filePreview.path}</strong>
+            <button type="button" className="secondary-action" onClick={() => setFilePreview(null)}>Close preview</button>
+          </div>
+          <pre>{filePreview.result.content}</pre>
+          {filePreview.result.truncated && <p className="settings-footnote">This preview was truncated at the applicable byte limit.</p>}
+          <p className="settings-footnote">Display only. This text is not sent to the AI, stored, uploaded, or executed.</p>
+        </div>}
         {fileSearchResult?.truncated && <p className="settings-footnote">The search reached its safety limit of 500 scanned entries or four directory levels. Refine the filename to narrow results.</p>}
-        <p className="settings-footnote">No file contents are read. Searches are bounded to 500 scanned entries and four directory levels. Symbolic links and special filesystem entries are skipped. Results are not sent to the AI model.</p>
+        <p className="settings-footnote">Filename search reads no file contents. A separate File preview permission is required to manually preview allow-listed text files. Each preview is capped at 64 KiB, with a strict 256 KiB aggregate budget for the app process session. Preview text stays in this panel and is not sent to the AI, persisted, uploaded, or executed. Searches remain bounded to 500 scanned entries and four directory levels; symlinks and special entries are skipped.</p>
       </div>
       <div className="pc-application-catalog">
         <div className="pc-application-catalog-heading">

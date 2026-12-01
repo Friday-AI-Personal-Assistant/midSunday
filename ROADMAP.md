@@ -3363,4 +3363,4 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add tests for normal text, oversized/truncated content, UTF-8 boundary handling, binary data, invalid UTF-8, unapproved extensions, and traversal.
 - [ ] Add a separate File preview permission, manual UI action, and aggregate byte budget before any content is shown to the user or made eligible for explicit AI sharing.
 
-**Boundary:** This is an internal Rust primitive only. It is not registered as a Tauri command, not displayed in the UI, not sent to the model, and cannot write, execute, upload, or persist file contents.
+**Boundary:** The bounded preview is now available only through a separate default-off File preview permission and a manual per-file UI action. It reads through the pinned folder capability with no-follow semantics. The native service enforces a 64 KiB per-file limit and a 256 KiB aggregate process-session budget across folder changes. Preview text is rendered only in the PC Control panel; it is not added to chat/model context, persisted, uploaded, or executed. Physical Windows, Linux, and macOS validation remains required.

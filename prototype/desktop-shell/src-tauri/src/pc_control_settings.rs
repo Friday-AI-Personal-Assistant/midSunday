@@ -22,6 +22,9 @@ pub struct PcControlSettings {
     /// Separate opt-in for bounded, filename-only discovery in the selected session folder.
     #[serde(default)]
     pub file_discovery_enabled: bool,
+    /// Separate opt-in for manually previewing bounded text from the selected folder.
+    #[serde(default)]
+    pub file_preview_enabled: bool,
 }
 
 impl Default for PcControlSettings {
@@ -31,6 +34,7 @@ impl Default for PcControlSettings {
             enabled: false,
             allowed_actions: Vec::new(),
             file_discovery_enabled: false,
+            file_preview_enabled: false,
         }
     }
 }
@@ -154,6 +158,7 @@ mod tests {
         assert!(!settings.enabled);
         assert!(settings.allowed_actions.is_empty());
         assert!(!settings.file_discovery_enabled);
+        assert!(!settings.file_preview_enabled);
         assert!(settings.validate().is_ok());
         assert!(!settings.permissions().enabled);
         assert!(settings.permissions().allowed_actions.is_empty());
@@ -175,6 +180,7 @@ mod tests {
             enabled: true,
             allowed_actions: vec![PcActionKind::OpenWebsite, PcActionKind::OpenFolder],
             file_discovery_enabled: true,
+            file_preview_enabled: true,
             ..PcControlSettings::default()
         };
         let permissions = settings.permissions();
@@ -183,6 +189,7 @@ mod tests {
         assert!(permissions.allowed_actions.contains(&PcActionKind::OpenFolder));
         assert!(!permissions.allowed_actions.contains(&PcActionKind::OpenApplication));
         assert!(settings.file_discovery_enabled);
+        assert!(settings.file_preview_enabled);
     }
 
     #[test]

@@ -371,3 +371,12 @@ Added an internal read-only preview primitive on top of the pinned directory cap
 Regression tests cover ordinary text, oversized input and truncation, UTF-8 boundary handling, NUL/binary data, invalid UTF-8, unapproved extensions, and traversal.
 
 **Deliberate boundary:** This helper is internal Rust code only. It is not a Tauri command, is not available to the frontend or model, and has no UI permission yet. A later milestone must add a separate default-off File preview permission, manual user action, aggregate/session byte limits, and explicit disclosure before showing previews or allowing any separately consented AI sharing.
+
+
+## Scoped manual text preview — permission and aggregate budget (2026-12-01)
+
+The internal bounded text-preview primitive is now connected to a narrow native Tauri command and a manual per-file action in the PC Control panel. A separate device-local **File preview** permission defaults off and is independent of filename-only File discovery and Open selected folders. The command checks the PC Control master switch and File preview permission, resolves only the current in-memory selected-folder capability, and performs the read on a blocking worker.
+
+The preview path retains the extension allowlist, no-follow directory-capability opening, strict UTF-8 validation, and binary-control rejection. It reads at most 64 KiB per file and no more than the remaining 256 KiB process-session aggregate budget. The aggregate budget is serialized across concurrent requests and is not reset by changing selected folders; it resets only when the application process exits. The UI displays the preview only after an explicit click, reports budget use and truncation, and offers a close control.
+
+**Privacy boundary:** Previewed content remains in the explicit PC Control panel. It is not included in chat/model context, saved to memory or disk, uploaded, or executed. A future AI-sharing feature would require a separate explicit consent flow and its own scope review. Cross-platform CI does not replace physical validation of selected-folder behaviour and file handling on Windows 10/11, Linux, and macOS.
