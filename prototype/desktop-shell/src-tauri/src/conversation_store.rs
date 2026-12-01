@@ -3879,6 +3879,7 @@ mod tests {
             || state.mark_required(),
             || state.clear_after_verified_restore(),
         ).unwrap();
+        drop(guard);
 
         assert_eq!(copy_calls.get(), 1);
         assert!(ensure_database_not_blocked(&app_data_dir).is_ok());
@@ -3929,6 +3930,7 @@ mod tests {
             || state.mark_required(),
             || state.clear_after_verified_restore(),
         ).unwrap_err();
+        drop(guard);
 
         assert!(error.contains("original database candidate was successfully restored and verified"));
         assert!(ensure_database_not_blocked(&app_data_dir).is_ok());
