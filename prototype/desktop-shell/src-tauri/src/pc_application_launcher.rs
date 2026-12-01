@@ -4,7 +4,7 @@ use std::path::Path;
 
 #[cfg(target_os = "linux")]
 pub fn launch(path: &Path) -> Result<(), String> {
-    use gio::prelude::AppInfoExtManual;
+    use gio::prelude::AppInfoExt;
     let app = gio_unix::DesktopAppInfo::from_filename(path)
         .ok_or_else(|| "The Linux application launcher could not be loaded.".to_owned())?;
     if app.filename().as_deref() != Some(path) {
