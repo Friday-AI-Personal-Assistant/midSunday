@@ -659,10 +659,13 @@ mod tests {
         assert!(!prepared.preview.uses_network);
         assert_eq!(prepared.preview.target, "app-0123456789abcdef0123456789abcdef");
         assert_eq!(broker.consume(&prepared.approval_id, &action, &application_permissions()).unwrap_err(), PcApprovalError::ApprovalNotGranted);
-        broker.approve(&prepared.approval_id).unwrap();
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.approve(&prepared.approval_id).unwrap_err(), PcApprovalError::ApprovalNotFound);
 
         let changed = application_action("app-fedcba9876543210fedcba9876543210");
-        assert_eq!(broker.consume(&prepared.approval_id, &changed, &application_permissions()).unwrap_err(), PcApprovalError::ActionMismatch);
+        let mismatch = broker.prepare(action.clone(), &application_permissions()).unwrap();
+        broker.approve(&mismatch.approval_id).unwrap();
+        assert_eq!(broker.consume(&mismatch.approval_id, &changed, &application_permissions()).unwrap_err(), PcApprovalError::ActionMismatch);
         assert_eq!(broker.pending_count(), 0);
 
         let second = broker.prepare(action.clone(), &application_permissions()).unwrap();
