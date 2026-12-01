@@ -3932,7 +3932,7 @@ mod tests {
         ).unwrap_err();
         drop(guard);
 
-        assert!(error.contains("original database candidate was successfully restored and verified"));
+        assert!(error.contains("pre-restore database candidate was successfully restored and verified"));
         assert!(ensure_database_not_blocked(&app_data_dir).is_ok());
         let restored = target_store.list().unwrap();
         assert_eq!(restored.len(), 1);
