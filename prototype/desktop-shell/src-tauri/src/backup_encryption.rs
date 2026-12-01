@@ -77,6 +77,31 @@ fn open_regular_file(path: &Path, description: &str) -> Result<File, String> {
 /// Encrypts a file in independently authenticated 1 MiB chunks.
 /// The authenticated final marker makes truncation and reordering detectable.
 pub fn encrypt_file(source: &Path, destination: &Path, password: &str) -> Result<(), String> {
+    encrypt_file_with_hook(source, destination, password, || Ok(()))
+}
+
+#[cfg(test)]
+pub(crate) fn encrypt_file_with_test_hook<F>(
+    source: &Path,
+    destination: &Path,
+    password: &str,
+    after_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    encrypt_file_with_hook(source, destination, password, after_chunk)
+}
+
+fn encrypt_file_with_hook<F>(
+    source: &Path,
+    destination: &Path,
+    password: &str,
+    mut after_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut() -> Result<(), String>,
+{
     validate_password(password)?;
     let mut input = open_regular_file(source, "database snapshot")?;
     let mut output = tempfile::NamedTempFile::new_in(destination_parent(destination))
@@ -106,6 +131,7 @@ pub fn encrypt_file(source: &Path, destination: &Path, password: &str) -> Result
                 .map_err(|_| "The database snapshot could not be encrypted.".to_owned())?;
             output.write_all(&length.to_le_bytes()).and_then(|_| output.write_all(&encrypted))
                 .map_err(|_| "The encrypted backup could not be written. Check available disk space.".to_owned())?;
+            after_chunk()?;
             index = index.checked_add(1).ok_or_else(|| "The encrypted backup is too large.".to_owned())?;
         }
 
@@ -205,6 +231,81 @@ mod tests {
         let root = std::env::temp_dir().join(format!("midsunday-encryption-{}-{id}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         (root.join("plain.bin"), root.join("encrypted.msbackup"), root.join("restored.bin"))
+    }
+
+    #[test]
+    fn child_probe_pauses_after_first_encrypted_chunk_before_publication() {
+        let (Ok(source), Ok(destination), Ok(signal)) = (
+            std::env::var("MIDSUNDAY_ENCRYPTION_CRASH_SOURCE"),
+            std::env::var("MIDSUNDAY_ENCRYPTION_CRASH_DESTINATION"),
+            std::env::var("MIDSUNDAY_ENCRYPTION_CRASH_SIGNAL"),
+        ) else { return; };
+        use std::{fs::OpenOptions, io::Write, thread, time::Duration};
+        encrypt_file_with_test_hook(
+            Path::new(&source),
+            Path::new(&destination),
+            "a-long-test-backup-password",
+            || {
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&signal)
+                    .map_err(|error| error.to_string())?;
+                file.write_all(b"first authenticated chunk written to private temporary file")
+                    .and_then(|_| file.sync_all()).map_err(|error| error.to_string())?;
+                loop { thread::sleep(Duration::from_secs(1)); }
+            },
+        ).unwrap();
+    }
+
+    #[test]
+    fn abrupt_termination_during_encryption_never_publishes_partial_archive() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("snapshot.sqlite3");
+        let destination = root.path().join("safety.msbackup");
+        let signal = root.path().join("chunk.signal");
+        fs::write(&source, vec![0x5a; CHUNK_BYTES * 3]).unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("backup_encryption::tests::child_probe_pauses_after_first_encrypted_chunk_before_publication")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_ENCRYPTION_CRASH_SOURCE", &source)
+            .env("MIDSUNDAY_ENCRYPTION_CRASH_DESTINATION", &destination)
+            .env("MIDSUNDAY_ENCRYPTION_CRASH_SIGNAL", &signal)
+            .stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("encryption child exited before first chunk signal: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!("encryption child did not reach first chunk. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        child.kill().unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(!destination.exists(), "partial encrypted output must never be published");
+        let leftovers: Vec<_> = fs::read_dir(root.path()).unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.file_name().unwrap() != "snapshot.sqlite3"
+                && path.file_name().unwrap() != "chunk.signal")
+            .collect();
+        assert_eq!(leftovers.len(), 1, "only the unpublished temporary encrypted file may remain");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&leftovers[0]).unwrap().permissions().mode() & 0o777, 0o600,
+                "an orphaned encrypted temporary file must remain owner-only");
+        }
+        fs::remove_file(&leftovers[0]).unwrap();
     }
 
     #[test]

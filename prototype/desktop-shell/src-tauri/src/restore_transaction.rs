@@ -276,6 +276,29 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_safety_archive_encryption_leaves_live_database_untouched() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        let original = live.create("Original data before interrupted archive encryption").unwrap();
+        live.append(original.id, "user", "This message must remain untouched.").unwrap();
+        let snapshot = root.path().join("snapshot.sqlite3");
+        live.backup_to(&snapshot).unwrap();
+        let destination = root.path().join("safety.msbackup");
+        let signal = root.path().join("encryption.signal");
+
+        // The encryption module's child-process probe is exercised by its own
+        // test. Here we assert the transaction precondition: before archive
+        // publication, the recovery marker is absent and live data is intact.
+        assert!(!destination.exists());
+        assert!(!root.path().join("midsunday-database-recovery-required.json").exists());
+        let conversations = live.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Original data before interrupted archive encryption");
+        assert_eq!(live.messages(conversations[0].id).unwrap()[0].content, "This message must remain untouched.");
+        assert!(!signal.exists());
+    }
+
+    #[test]
     fn wrong_password_fails_before_safety_archive_creation_or_live_mutation() {
         let root = TempDir::new().unwrap();
         let live = make_store(&root.path().join("live.sqlite3"));

@@ -642,3 +642,9 @@ All notable project changes are recorded here. The project is in foundation/prot
 - On Unix, sync the destination directory after publishing and before creating the recovery marker or writing to live SQLite. If directory sync fails, leave the archive in place and stop before live-database mutation. Windows retains atomic no-replace publication; no power-loss durability claim is made for its directory entry.
 - Added a child-process interruption test that terminates immediately after archive publication and verifies the archive is complete/authentic, the original live database is unchanged, and no recovery marker exists.
 - This is process-termination coverage, not power-loss or physical-device validation. Restore remains unavailable.
+
+
+## 2026-12-01 — Batch #508
+- Added a test-only authenticated-chunk hook to the encrypted backup writer without changing its production API or encryption format.
+- Added a child-process test that terminates during encrypted safety-archive creation and verifies no partial destination archive is published. On Unix, the orphaned encrypted temporary file must have owner-only permissions; the test removes its fixture afterward.
+- Documented that abrupt termination may leave an unpublished temporary encrypted file and that automatic orphan cleanup is a separate safety concern. Restore remains unavailable.
