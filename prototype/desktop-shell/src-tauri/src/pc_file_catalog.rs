@@ -206,17 +206,21 @@ pub fn read_text_preview_nofollow(
 
     let truncated = bytes.len() > MAX_TEXT_PREVIEW_BYTES;
     let mut preview_len = bytes.len().min(MAX_TEXT_PREVIEW_BYTES);
-    while preview_len > 0 && std::str::from_utf8(&bytes[..preview_len]).is_err() {
-        // A truncated multibyte UTF-8 character at the byte limit is omitted.
-        // Invalid UTF-8 earlier in the preview is rejected below.
-        preview_len -= 1;
+    if let Err(error) = std::str::from_utf8(&bytes[..preview_len]) {
+        // Only an incomplete multibyte character exactly at the byte boundary
+        // may be trimmed. Invalid UTF-8 anywhere earlier is rejected.
+        if error.error_len().is_some() || !truncated {
+            return Err(PcFileSearchError::Unavailable);
+        }
+        preview_len = error.valid_up_to();
     }
     let preview_bytes = &bytes[..preview_len];
-    if contains_binary_controls(preview_bytes) || std::str::from_utf8(preview_bytes).is_err() {
+    if contains_binary_controls(preview_bytes) {
         return Err(PcFileSearchError::Unavailable);
     }
-    let content = String::from_utf8(preview_bytes.to_vec())
-        .map_err(|_| PcFileSearchError::Unavailable)?;
+    let content = std::str::from_utf8(preview_bytes)
+        .map_err(|_| PcFileSearchError::Unavailable)?
+        .to_owned();
     Ok(PcFileTextPreview {
         bytes_read: content.len(),
         content,
