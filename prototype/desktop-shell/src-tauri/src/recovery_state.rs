@@ -443,4 +443,60 @@ mod tests {
         assert_fresh_process_result(directory.path(), "unsupported or invalid format");
     }
 
+
+    // Child probe writes the durable marker, signals the parent, then remains
+    // alive until the parent forcibly terminates it. This models an abrupt
+    // process exit immediately after the restore-start marker is persisted.
+    #[test]
+    fn recovery_marker_crash_child_process_probe() {
+        let (Ok(data_dir), Ok(signal_path)) = (
+            std::env::var("MIDSUNDAY_RECOVERY_CRASH_CHILD_DATA_DIR"),
+            std::env::var("MIDSUNDAY_RECOVERY_CRASH_CHILD_SIGNAL"),
+        ) else {
+            return;
+        };
+
+        RecoveryState::in_data_dir(Path::new(&data_dir)).mark_required().unwrap();
+        fs::write(signal_path, b"marker-persisted").unwrap();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn abrupt_process_termination_after_marker_write_keeps_fresh_startup_blocked() {
+        use std::{process::Command, thread, time::{Duration, Instant}};
+
+        let directory = tempfile::tempdir().unwrap();
+        let signal = directory.path().join("child-ready.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("recovery_state::tests::recovery_marker_crash_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RECOVERY_CRASH_CHILD_DATA_DIR", directory.path())
+            .env("MIDSUNDAY_RECOVERY_CRASH_CHILD_SIGNAL", &signal)
+            .spawn()
+            .expect("the crash-simulation child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("crash-simulation child exited before persisting its marker: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        if !signal.exists() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("crash-simulation child did not persist its marker before the deadline");
+        }
+
+        child.kill().expect("the parent should forcibly terminate the child");
+        let _ = child.wait();
+
+        assert!(directory.path().join(MARKER_FILE).is_file());
+        assert_fresh_process_result(directory.path(), "recovery is required");
+    }
+
 }
