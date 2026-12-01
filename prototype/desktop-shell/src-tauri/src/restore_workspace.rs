@@ -185,7 +185,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(workspace.path()).unwrap().permissions().mode() & 0o777, 0o700);
-            assert_eq!(fs::metadata(manager.root.join(LOCK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(data.path().join(LOCK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
         }
     }
 }
