@@ -635,3 +635,10 @@ All notable project changes are recorded here. The project is in foundation/prot
 ## 2026-11-29
 - Added independent Awareness, Voice Conversation, and Push-to-Talk preference controls to Settings and home-screen quick controls. Preferences persist locally; all modes and the master in-app microphone privacy gate default off. These controls do not yet activate native capture or speech engines.
 - Updated the voice roadmap and implementation audit to distinguish the preference UI and native capture foundation from the still-unimplemented end-to-end STT/TTS experience.
+
+
+## 2026-12-01 — Batch #507
+- Centralized encrypted pre-restore safety-archive publication in a shared atomic no-replace helper.
+- On Unix, sync the destination directory after publishing and before creating the recovery marker or writing to live SQLite. If directory sync fails, leave the archive in place and stop before live-database mutation. Windows retains atomic no-replace publication; no power-loss durability claim is made for its directory entry.
+- Added a child-process interruption test that terminates immediately after archive publication and verifies the archive is complete/authentic, the original live database is unchanged, and no recovery marker exists.
+- This is process-termination coverage, not power-loss or physical-device validation. Restore remains unavailable.

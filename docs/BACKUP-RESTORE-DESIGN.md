@@ -188,3 +188,10 @@ This proves process-termination handling at the completed-rollback-copy / pre-ve
 A new child-process regression test injects failure of requested-candidate verification, begins the SQLite online-backup operation that copies the pre-restore candidate back into the live database, advances exactly one page, and then pauses. The parent forcibly terminates the child while the rollback backup operation is still active. A separate process must continue to refuse normal application startup because the persistent recovery marker remains. Test-only direct inspection then lets SQLite perform its journal recovery and checks that the resulting database passes an integrity check.
 
 This test does not assert which complete database image survives the interrupted online-backup operation; it asserts SQLite structural integrity and the fail-closed startup block. It does not simulate power loss, storage-controller cache loss, or physical device shutdown. Restore remains unavailable pending broader validation and physical testing.
+
+
+## 24. Safety-archive publication interruption boundary
+
+The private restore transaction now routes publication through one shared helper that creates the destination with an atomic no-replace hard link. On Unix platforms, it also syncs the destination's containing directory before the transaction is allowed to create the recovery marker or write to the live database. If that directory sync fails, the archive is left in place and the restore stops before touching live SQLite. On Windows, publication remains atomic and no-replace, but this portable implementation does not claim that the directory entry is power-loss durable.
+
+A child-process regression test publishes a complete encrypted safety archive, signals the parent, and pauses before any recovery marker or live-database write. The parent forcibly terminates the child and confirms that the published archive is complete and authentic, the original live conversation remains unchanged, and no recovery marker was created. This tests process termination immediately after publication, not power loss, storage-cache loss, or physical shutdown. Restore remains unavailable.

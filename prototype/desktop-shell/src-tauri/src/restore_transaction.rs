@@ -24,6 +24,29 @@ fn validate_safety_destination(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Publishes an already verified encrypted archive without replacing an existing file.
+/// The hard link makes the destination appear as one complete file, never a partial copy.
+fn publish_verified_safety_archive(encrypted_path: &Path, destination: &Path) -> Result<(), String> {
+    std::fs::hard_link(encrypted_path, destination).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A file already exists at that location. Choose a new filename; existing files are never overwritten.".to_owned()
+        } else {
+            "The verified encrypted safety archive could not be saved. Check folder permissions and available disk space.".to_owned()
+        }
+    })?;
+
+    // On Unix, persist the destination directory entry before the restore may
+    // begin. Other platforms retain atomic no-replace publication, but this
+    // portable implementation makes no power-loss durability claim for them.
+    #[cfg(unix)]
+    if let Some(parent) = destination.parent().filter(|value| !value.as_os_str().is_empty()) {
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| "The encrypted safety archive was published, but its directory entry could not be confirmed durable. The live database was not changed; preserve the archive and do not continue.".to_owned())?;
+    }
+    Ok(())
+}
+
 /// Applies a fully verified encrypted backup to the existing live connection.
 ///
 /// The source candidate is prepared before acquiring locks. The operation then
@@ -83,14 +106,9 @@ pub(crate) fn restore_encrypted_database_backup(
             return Err("The encrypted pre-restore safety archive did not pass full database and manifest verification.".to_owned());
         }
 
-        // Publish without replacement before the first live-database write.
-        std::fs::hard_link(&encrypted_path, safety_destination).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                "A file already exists at that location. Choose a new filename; existing files are never overwritten.".to_owned()
-            } else {
-                "The verified encrypted safety archive could not be saved. Check folder permissions and available disk space.".to_owned()
-            }
-        })?;
+        // Publish without replacement and confirm the directory entry before
+        // the first live-database write or recovery-marker creation.
+        publish_verified_safety_archive(&encrypted_path, safety_destination)?;
 
         database_guard.copy_from_candidate_with_rollback(
             &candidate,
@@ -175,6 +193,87 @@ mod tests {
         assert_eq!(verified_safety.conversation_count, 1);
     }
 
+
+    // Child probe: publish the verified archive, signal the parent, then pause
+    // before the transaction can create its recovery marker or touch live SQLite.
+    #[test]
+    fn safety_archive_publication_child_process_probe() {
+        let (Ok(source), Ok(destination), Ok(signal)) = (
+            std::env::var("MIDSUNDAY_SAFETY_PUBLISH_SOURCE"),
+            std::env::var("MIDSUNDAY_SAFETY_PUBLISH_DESTINATION"),
+            std::env::var("MIDSUNDAY_SAFETY_PUBLISH_SIGNAL"),
+        ) else {
+            return;
+        };
+        use std::{thread, time::Duration};
+        publish_verified_safety_archive(Path::new(&source), Path::new(&destination)).unwrap();
+        let mut signal_file = fs::OpenOptions::new().write(true).create_new(true).open(signal).unwrap();
+        use std::io::Write;
+        signal_file.write_all(b"complete safety archive published; live database not touched").unwrap();
+        signal_file.sync_all().unwrap();
+        loop { thread::sleep(Duration::from_secs(1)); }
+    }
+
+    #[test]
+    fn abrupt_termination_after_safety_archive_publication_keeps_live_database_unchanged() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        let original = live.create("Original database before archive-publication interruption").unwrap();
+        live.append(original.id, "user", "Original content must survive before restore starts.").unwrap();
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let signal = root.path().join("published.signal");
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_transaction::tests::safety_archive_publication_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_SAFETY_PUBLISH_SOURCE", &source)
+            .env("MIDSUNDAY_SAFETY_PUBLISH_DESTINATION", &safety)
+            .env("MIDSUNDAY_SAFETY_PUBLISH_SIGNAL", &signal)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the archive-publication child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("archive-publication child exited before signalling: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "child did not reach the publication boundary. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("the parent must terminate the child after publication");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the child should have been forcibly terminated");
+        assert_eq!(fs::read(&safety).unwrap(), fs::read(&source).unwrap());
+        assert!(!root.path().join("app-data/midsunday-database-recovery-required.json").exists());
+
+        let conversations = live.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Original database before archive-publication interruption");
+        let messages = live.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Original content must survive before restore starts.");
+        let verified = crate::verify_encrypted_database_backup(safety.to_str().unwrap(), TEST_PASSWORD).unwrap();
+        assert!(verified.valid);
+        assert_eq!(verified.conversation_count, 1);
+    }
 
     #[test]
     fn wrong_password_fails_before_safety_archive_creation_or_live_mutation() {
