@@ -3665,4 +3665,128 @@ mod tests {
         assert!(memories.iter().any(|memory| memory.content == "User-approved memory number 124."));
     }
 
+
+    // Child-process probe: begin a real SQLite online-backup copy into the live
+    // database, persist a signal after one page, then remain alive while the
+    // parent forcibly terminates this process.
+    #[test]
+    fn restore_copy_crash_child_process_probe() {
+        let (Ok(source_path), Ok(live_path), Ok(signal_path)) = (
+            std::env::var("MIDSUNDAY_RESTORE_CRASH_SOURCE"),
+            std::env::var("MIDSUNDAY_RESTORE_CRASH_LIVE"),
+            std::env::var("MIDSUNDAY_RESTORE_CRASH_SIGNAL"),
+        ) else {
+            return;
+        };
+
+        use std::{fs::OpenOptions, io::Write, thread, time::Duration};
+
+        let source = Connection::open_with_flags(
+            source_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).unwrap();
+        let mut destination = Connection::open(live_path).unwrap();
+        let journal_mode: String = destination
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode.to_ascii_lowercase(), "delete");
+
+        let mut backup = rusqlite::backup::Backup::new(&source, &mut destination).unwrap();
+        assert_eq!(backup.step(1).unwrap(), rusqlite::backup::StepResult::More);
+
+        let mut signal = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(signal_path)
+            .unwrap();
+        signal.write_all(b"partial SQLite backup is active").unwrap();
+        signal.sync_all().unwrap();
+
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn abrupt_process_termination_during_sqlite_restore_copy_recovers_original_database() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let live_path = directory.path().join("live.sqlite3");
+        let source_path = directory.path().join("large-source.sqlite3");
+        let signal_path = directory.path().join("copy-started.signal");
+
+        let live = ConversationStore::open(&live_path).unwrap();
+        let original = live.create("Original data survives interrupted restore").unwrap();
+        live.append(original.id, "user", "This exact message must survive the process crash.").unwrap();
+        drop(live);
+
+        // A multi-megabyte source guarantees that a one-page backup step leaves
+        // the SQLite online-backup transaction incomplete.
+        let source = Connection::open(&source_path).unwrap();
+        source.execute_batch(
+            "CREATE TABLE crash_payload (id INTEGER PRIMARY KEY, payload BLOB NOT NULL);"
+        ).unwrap();
+        source.execute(
+            "INSERT INTO crash_payload(payload) VALUES(zeroblob(?1))",
+            [32_i64 * 1024 * 1024],
+        ).unwrap();
+        drop(source);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("conversation_store::tests::restore_copy_crash_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_CRASH_SOURCE", &source_path)
+            .env("MIDSUNDAY_RESTORE_CRASH_LIVE", &live_path)
+            .env("MIDSUNDAY_RESTORE_CRASH_SIGNAL", &signal_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the SQLite crash-probe child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal_path.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("crash-probe child exited before the partial-copy boundary: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        if !signal_path.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "crash-probe child did not reach the partial-copy boundary. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("the parent must forcibly terminate the active copy process");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the child should have been forcibly terminated");
+
+        // Opening the database in a fresh connection invokes SQLite's normal
+        // hot-journal recovery. The old application records must remain intact.
+        let recovered_connection = Connection::open(&live_path).unwrap();
+        let integrity: String = recovered_connection
+            .pragma_query_value(None, "integrity_check", |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        drop(recovered_connection);
+
+        let recovered = ConversationStore::open(&live_path).unwrap();
+        let conversations = recovered.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Original data survives interrupted restore");
+        let messages = recovered.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "This exact message must survive the process crash.");
+    }
+
 }
