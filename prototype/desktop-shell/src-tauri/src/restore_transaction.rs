@@ -324,8 +324,13 @@ mod tests {
         fs::create_dir_all(&data_dir).unwrap();
         let live = make_store(&database);
         let original = live.create("Original data before interrupted transaction encryption").unwrap();
-        let large_message = "safety-archive-interruption-fixture".repeat(100_000);
-        live.append(original.id, "user", &large_message).unwrap();
+        // Keep each message below the store's 32 KiB limit while making
+        // the snapshot large enough to cross an authenticated encryption chunk.
+        let message = "safety-archive-interruption-fixture".repeat(700);
+        let message_count = 64;
+        for _ in 0..message_count {
+            live.append(original.id, "user", &message).unwrap();
+        }
         drop(live);
 
         let source = make_encrypted_source(root.path());
@@ -380,8 +385,8 @@ mod tests {
         assert_eq!(conversations[0].id, original.id);
         assert_eq!(conversations[0].title, "Original data before interrupted transaction encryption");
         let messages = reopened.messages(conversations[0].id).unwrap();
-        assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].content, large_message);
+        assert_eq!(messages.len(), message_count);
+        assert!(messages.iter().all(|entry| entry.content == message));
         assert_eq!(reopened.content_inventory().unwrap().conversation_count, 1);
         crate::recovery_state::ensure_database_not_blocked(&data_dir).unwrap();
     }
