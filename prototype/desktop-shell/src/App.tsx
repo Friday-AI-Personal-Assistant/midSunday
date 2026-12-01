@@ -2680,15 +2680,15 @@ export default function App() {
     }
   }
 
-  function addFilePreviewToDraft(path: string, content: string) {
+  function addFilePreviewToDraft(path: string, content: string): boolean {
     if (isGenerating) {
       setRuntimeError("Stop the current response before adding a file excerpt to the message draft.");
-      return;
+      return false;
     }
     const result = appendFilePreviewToDraft(draft, path, content, MAX_PROMPT_BYTES);
     if (!result) {
       setRuntimeError("There is not enough room in the 32 KB message limit for this file excerpt. Shorten your existing draft and try again.");
-      return;
+      return false;
     }
     setDraft(result.draft);
     setSection("chat");
@@ -2698,6 +2698,7 @@ export default function App() {
       (result.truncated ? " (shortened to fit the 32 KB message limit)." : ".") +
       " Review the complete message before pressing Send. Sending saves it in this local conversation."
     );
+    return true;
   }
 
   function handleComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {

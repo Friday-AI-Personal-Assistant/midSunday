@@ -24,7 +24,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: (path: string, content: string) => void }) {
+export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: (path: string, content: string) => boolean }) {
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [folderScope, setFolderScope] = useState<RegisteredFolderScope | null>(null);
   const [fileSearchQuery, setFileSearchQuery] = useState("");
@@ -170,7 +170,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       if (!settings.enabled || !settings.filePreviewEnabled) {
         throw new Error("Enable the PC Control master switch and File preview permission again before sharing this excerpt.");
       }
-      onSharePreview(filePreview.path, filePreview.result.content);
+      const added = onSharePreview(filePreview.path, filePreview.result.content);
+      if (!added) {
+        throw new Error("The excerpt could not be added. Check the chat notice and available prompt space, then try again.");
+      }
       setFilePreviewNotice("The excerpt was added to the chat draft. Review it there; it will not reach the AI until you press Send.");
     } catch (error) {
       setFilePreviewNotice("The excerpt was not shared: " + errorMessage(error));
