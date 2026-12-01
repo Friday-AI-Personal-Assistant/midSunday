@@ -147,7 +147,7 @@ pub fn validate_relative_path(value: &str) -> Result<PathBuf, PcFileSearchError>
     let mut output = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(part) if !part.is_empty() => output.push(part),
+            Component::Normal(part) if !part.is_empty() && !part.to_string_lossy().contains(':') => output.push(part),
             _ => return Err(PcFileSearchError::InvalidRelativePath),
         }
     }
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn rejects_traversal_absolute_and_alternate_separator_paths() {
-        for value in ["../secret.txt", "/etc/passwd", "C:/Windows/win.ini", "a\\..\\secret", ""] {
+        for value in ["../secret.txt", "/etc/passwd", "C:/Windows/win.ini", "C:relative.txt", "notes/file.txt:alternate-stream", "a\\..\\secret", ""] {
             assert!(validate_relative_path(value).is_err(), "accepted {value}");
         }
         assert_eq!(validate_relative_path("notes/today.txt").unwrap(), PathBuf::from("notes/today.txt"));
