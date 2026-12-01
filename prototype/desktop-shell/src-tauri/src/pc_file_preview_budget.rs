@@ -94,11 +94,17 @@ mod tests {
     #[test]
     fn final_preview_is_limited_to_remaining_aggregate_bytes() {
         let path = temp_dir();
-        std::fs::write(path.join("first.txt"), vec![b'a'; MAX_SESSION_PREVIEW_BYTES - 100]).unwrap();
+        for index in 0..3 {
+            std::fs::write(path.join(format!("first-{index}.txt")), vec![b'a'; 64 * 1024]).unwrap();
+        }
+        std::fs::write(path.join("fourth.txt"), vec![b'd'; 64 * 1024 - 100]).unwrap();
         std::fs::write(path.join("last.txt"), vec![b'b'; 1000]).unwrap();
         let directory = Dir::open_ambient_dir(&path, cap_std::ambient_authority()).unwrap();
         let budget = PcFilePreviewBudget::default();
-        budget.preview(&directory, "first.txt").unwrap();
+        for index in 0..3 {
+            budget.preview(&directory, &format!("first-{index}.txt")).unwrap();
+        }
+        budget.preview(&directory, "fourth.txt").unwrap();
         let last = budget.preview(&directory, "last.txt").unwrap();
         assert_eq!(last.bytes_read, 100);
         assert!(last.truncated);
