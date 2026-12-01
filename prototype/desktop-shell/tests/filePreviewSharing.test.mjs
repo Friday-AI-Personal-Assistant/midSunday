@@ -41,7 +41,9 @@ test("keeps multibyte drafts and excerpts within the exact UTF-8 byte cap", () =
   assert.ok(result);
   assert.ok(byteLength(result.draft) <= cap);
   assert.equal(result.truncated, true);
-  assert.equal(decodeExcerpt(result), "漢字🙂".slice(0, result.includedCharacters));
+  const expectedExcerpt = Array.from("漢字🙂".repeat(300)).slice(0, result.includedCharacters).join("");
+  assert.equal(decodeExcerpt(result), expectedExcerpt);
+  assert.equal(Array.from(decodeExcerpt(result)).length, result.includedCharacters);
 });
 
 test("accepts a complete excerpt when the cap is exactly its encoded byte length", () => {
