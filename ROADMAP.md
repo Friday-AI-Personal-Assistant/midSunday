@@ -3306,3 +3306,16 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Physically test launching representative applications and shortcut/desktop-entry edge cases on Windows 10/11, Linux desktop environments, and macOS.
 
 **Validation boundary:** These regression tests verify authorization, native catalog revalidation, and deterministic error handling at each platform adapter boundary. They do not execute applications in CI, prove that OS launch services behave identically across desktop environments, establish executable trust, or replace physical launch testing.
+
+
+### 2026-12-01 — Installed system-voice discovery and selection
+
+- [x] Discover installed Windows System.Speech voices, macOS `say` voices, and Linux eSpeak/eSpeak NG voices without downloading assets.
+- [x] Expose a native voice catalogue through a Tauri command; keep platform voice identifiers out of model/chat context.
+- [x] Allow the user to select an installed voice or follow the operating-system default.
+- [x] Persist the selected voice identifier locally in app preferences and fall back to the system default if that voice is no longer installed.
+- [x] Apply the selected voice consistently to message playback and explicitly started Voice Conversation replies.
+- [x] Validate the selected voice against the current OS voice catalogue before passing it to the speech engine; do not accept arbitrary executable or command arguments.
+- [ ] Physically verify voice discovery, selection, stop behaviour, and language pronunciation on Windows 10/11, Linux desktop environments, and macOS. No claim of Pakistani Urdu/Roman Urdu voice quality until native-speaker evaluation and benchmarks pass.
+
+**Privacy and capability boundary:** Speech uses only voices already installed on the device. Voice discovery is local and read-only. No voice model is silently downloaded, no cloud TTS fallback is used, and the selected OS voice is not guaranteed to support Urdu or Roman Urdu.

@@ -73,6 +73,7 @@ type SpeechModelVerification = { valid: boolean; status: string; detail: string 
 type AudioCaptureStatus = { status: string; sessionId: number | null; sampleCount: number; sampleRateHz: number | null; channels: number | null; audioReady: boolean; message: string | null };
 type VoiceConversationCaptureStatus = { status: string; sampleRateHz: number | null; channels: number | null; completedSegments: number; message: string | null; transcriptionStatus: string; transcript: string | null; transcriptionError: string | null };
 type SpeechOutputStatus = { status: string; detail: string };
+type SpeechOutputVoice = { id: string; name: string; language: string | null };
 type AudioInputDevice = { deviceId: string | null; name: string; isDefault: boolean };
 type AudioDeviceInventory = { status: string; devices: AudioInputDevice[]; audioCaptured: boolean };
 type SpeechTranscription = { text: string; languageHint: string | null; engine: string; sampleRateHz: number; inputDurationMs: number };
@@ -470,6 +471,10 @@ export default function App() {
   const [voiceConversationBusy, setVoiceConversationBusy] = useState(false);
   const [voiceConversationNotice, setVoiceConversationNotice] = useState("");
   const [speechOutputStatus, setSpeechOutputStatus] = useState<SpeechOutputStatus>({ status: "idle", detail: "Speech output is idle." });
+  const [speechOutputVoices, setSpeechOutputVoices] = useState<SpeechOutputVoice[]>([]);
+  const [speechOutputVoiceId, setSpeechOutputVoiceId] = useState(() => { try { return window.localStorage.getItem("midsunday-speech-output-voice-v1") ?? ""; } catch { return ""; } });
+  const [speechOutputVoicesBusy, setSpeechOutputVoicesBusy] = useState(false);
+  const [speechOutputVoicesNotice, setSpeechOutputVoicesNotice] = useState("Installed system voices have not been checked yet.");
   const [speechOutputBusy, setSpeechOutputBusy] = useState(false);
   const [speechOutputMessageId, setSpeechOutputMessageId] = useState<number | null>(null);
   const [verifyingModelId, setVerifyingModelId] = useState<string | null>(null);
@@ -1306,12 +1311,42 @@ export default function App() {
   }
 
 
+  async function refreshSpeechOutputVoices() {
+    setSpeechOutputVoicesBusy(true);
+    try {
+      const voices = await invoke<SpeechOutputVoice[]>("list_speech_output_voices");
+      setSpeechOutputVoices(voices);
+      if (speechOutputVoiceId && !voices.some((voice) => voice.id === speechOutputVoiceId)) {
+        setSpeechOutputVoiceId("");
+        try { window.localStorage.removeItem("midsunday-speech-output-voice-v1"); } catch { /* Local preference storage may be unavailable. */ }
+        setSpeechOutputVoicesNotice("The previously selected voice is no longer installed. System default has been selected.");
+      } else {
+        setSpeechOutputVoicesNotice(voices.length ? `Found ${voices.length} installed system voice${voices.length === 1 ? "" : "s"}.` : "No selectable system voices were reported. The operating-system default may still be available.");
+      }
+    } catch (error) {
+      setSpeechOutputVoicesNotice("Could not list installed system voices: " + String(error));
+    } finally { setSpeechOutputVoicesBusy(false); }
+  }
+
+  function chooseSpeechOutputVoice(voiceId: string) {
+    setSpeechOutputVoiceId(voiceId);
+    try {
+      if (voiceId) window.localStorage.setItem("midsunday-speech-output-voice-v1", voiceId);
+      else window.localStorage.removeItem("midsunday-speech-output-voice-v1");
+      setSpeechOutputVoicesNotice("Spoken-reply voice preference saved on this device.");
+    } catch {
+      setSpeechOutputVoicesNotice("The voice preference could not be saved in local app storage.");
+    }
+  }
+
+  useEffect(() => { void refreshSpeechOutputVoices(); }, []);
+
   async function speakMessage(message: Message) {
     if (message.role !== "assistant" || !message.text.trim() || speechOutputBusy) return;
     setSpeechOutputBusy(true);
     setSpeechOutputMessageId(message.id);
     try {
-      const status = await invoke<SpeechOutputStatus>("start_speech_output", { text: message.text });
+      const status = await invoke<SpeechOutputStatus>("start_speech_output", { text: message.text, voiceId: speechOutputVoiceId || null });
       setSpeechOutputStatus(status);
       if (status.status !== "speaking") setSpeechOutputMessageId(null);
     } catch (error) {
@@ -1670,7 +1705,7 @@ export default function App() {
     setSpeechOutputBusy(true);
     let playbackFinished = false;
     try {
-      const started = await invoke<SpeechOutputStatus>("start_speech_output", { text });
+      const started = await invoke<SpeechOutputStatus>("start_speech_output", { text, voiceId: speechOutputVoiceId || null });
       setSpeechOutputStatus(started);
       if (started.status !== "speaking") throw new Error(started.detail || "The system voice did not start.");
       while (voiceConversationSessionActiveRef.current) {
@@ -2992,6 +3027,19 @@ export default function App() {
                 <div className="awareness-capture-card"><div className="awareness-capture-heading"><strong>Awareness microphone session</strong><span className={awarenessCaptureStatus?.status==="listening"?"awareness-live-indicator is-live":"awareness-live-indicator"}>{awarenessCaptureStatus?.status==="listening"?"Listening":awarenessCaptureStatus?.status==="failed"?"Needs attention":"Stopped"}</span></div><p>Start only when you want Awareness active. It detects speech activity locally; it does not transcribe, save recordings, or create memories. Stop it at any time.</p><div className="awareness-capture-actions"><button type="button" className="primary-action" onClick={()=>void startAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status==="listening"||!nativePrivacyGateReady||!voicePreferences.microphonePrivacyEnabled||!voicePreferences.awarenessEnabled}>Start Awareness</button><button type="button" className="secondary-button" onClick={()=>void stopAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status!=="listening"}>Stop Awareness</button></div><p className="awareness-capture-status" role="status">{awarenessCaptureNotice}</p>{awarenessCaptureStatus?.status==="listening"&&<small>Speech activity events: {awarenessCaptureStatus.speechStarts} detected · {awarenessCaptureStatus.speechEnds} ended</small>}</div>
                 <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}><i /></button></div>
                 <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}><i /></button></div>
+              </div>
+              <div className="model-kv-estimate">
+                <strong>Spoken reply voice</strong>
+                <p>Choose a voice already installed by your operating system. The default option follows the system's current voice. midSunday does not download voices or send speech text to a cloud service.</p>
+                <div className="path-field">
+                  <label htmlFor="speech-output-voice">Installed system voice</label>
+                  <select id="speech-output-voice" value={speechOutputVoiceId} onChange={(event) => chooseSpeechOutputVoice(event.target.value)}>
+                    <option value="">System default</option>
+                    {speechOutputVoices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}{voice.language ? " · " + voice.language : ""}</option>)}
+                  </select>
+                </div>
+                <div className="runtime-actions"><button type="button" className="secondary-action" onClick={() => void refreshSpeechOutputVoices()} disabled={speechOutputVoicesBusy}>{speechOutputVoicesBusy ? "Checking voices…" : "Refresh installed voices"}</button><span className="settings-footnote">{speechOutputVoicesNotice}</span></div>
+                <p className="settings-footnote">Voice availability and pronunciation depend on voices installed in Windows, macOS, or Linux. A listed voice is not a guarantee of Urdu or Roman Urdu quality. This setting affects both message playback and Voice Conversation replies.</p>
               </div>
               <div className="voice-engine-notice" role="status"><strong>Voice Conversation and Push-to-Talk are connected.</strong><p>The chat workspace supports Push-to-Talk and hands-free Voice Conversation. Awareness now has a separate explicit local VAD listening session; it does not yet transcribe speech or create memories. The operating system may request microphone permission when you start a session; no mode can bypass the master privacy gate.</p></div>
               <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>
