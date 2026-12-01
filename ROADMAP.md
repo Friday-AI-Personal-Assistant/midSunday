@@ -3403,3 +3403,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Repeat physical crash/restart and permission checks on Windows, Linux, and macOS.
 
 **Boundary:** Abrupt process termination can leave a plaintext SQLite snapshot and a verified encrypted temporary archive in private temporary directories. Unix directory mode 0700 limits access by other local accounts but does not clean the data or protect it from the same account. No power-loss claim is made. Restore remains unavailable.
+
+### 2026-12-01 — Batch #512: enforce private restore workspace permissions
+
+- [x] Explicitly set plaintext and encrypted restore workspace directories to Unix mode 0700 before writing sensitive data.
+- [x] Stop restore before snapshot/archive writes if either permission change fails.
+- [x] Retain interruption assertions for both abandoned workspace permissions.
+- [ ] Validate temporary-directory ACL behaviour on physical Windows and permission behaviour on physical macOS/Linux.
+- [ ] Implement safe orphan-workspace discovery and cleanup without deleting active transactions or exposing plaintext.
+
+**Boundary:** Unix workspace privacy is explicitly enforced. This does not remove orphaned files after abrupt termination, protect against same-account access, or establish Windows ACL correctness. Restore remains unavailable.

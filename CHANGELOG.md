@@ -658,3 +658,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Verified that no destination archive or recovery marker exists, every original live message survives reopening, and the private temporary encrypted archive remains independently decryptable and valid.
 - Asserted owner-only (0700) permissions for both abandoned temporary workspaces on Unix. Documented that abrupt termination can leave plaintext snapshot data behind and that private directory permissions are not a substitute for safe orphan cleanup.
 - Restore remains unavailable; this is process-termination coverage, not power-loss or physical-device validation.
+
+## 2026-12-01 — Batch #512
+- Fixed the #511 Unix workspace-permission failure by explicitly restricting both plaintext and encrypted restore temporary directories to owner-only mode 0700 before writing any snapshot or archive data.
+- Restore now fails closed if either permission restriction cannot be applied; it no longer relies on process umask or temporary-directory defaults.
+- Kept the interruption test asserting both abandoned workspaces are 0700. Orphan cleanup and Windows ACL/physical-device validation remain outstanding.

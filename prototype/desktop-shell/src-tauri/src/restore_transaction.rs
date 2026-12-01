@@ -85,6 +85,17 @@ pub(crate) fn restore_encrypted_database_backup(
         .tempdir_in(parent)
         .map_err(|_| "A temporary safety-archive workspace could not be created in the selected folder.".to_owned())?;
 
+    // Do not rely on the process umask or tempfile defaults for sensitive
+    // restore workspaces. Restrict both directories before writing snapshots.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(plaintext_dir.path(), std::fs::Permissions::from_mode(0o700))
+            .map_err(|_| "The plaintext restore workspace could not be restricted to its owner. Restore was stopped before writing database data.".to_owned())?;
+        std::fs::set_permissions(output_dir.path(), std::fs::Permissions::from_mode(0o700))
+            .map_err(|_| "The encrypted restore workspace could not be restricted to its owner. Restore was stopped before writing archive data.".to_owned())?;
+    }
+
     let snapshot_path = plaintext_dir.path().join("pre-restore.sqlite3");
     let verification_path = plaintext_dir.path().join("safety-verified.sqlite3");
     let encrypted_path = output_dir.path().join("pre-restore.msbackup");
