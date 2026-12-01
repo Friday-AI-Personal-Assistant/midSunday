@@ -623,6 +623,17 @@ mod tests {
         }).to_string()).unwrap()
     }
 
+    fn application_action(application_id: &str) -> ValidatedPcAction {
+        validate_request_json(&serde_json::json!({
+            "action": "openApplication",
+            "arguments": { "applicationId": application_id },
+        }).to_string()).unwrap()
+    }
+
+    fn application_permissions() -> PcControlPermissions {
+        PcControlPermissions::new(true, [PcActionKind::OpenApplication])
+    }
+
     fn website_permissions() -> PcControlPermissions {
         PcControlPermissions::new(true, [PcActionKind::OpenWebsite])
     }
@@ -634,6 +645,40 @@ mod tests {
         assert_eq!(broker.prepare(action.clone(), &PcControlPermissions::default()).unwrap_err(), PcApprovalError::FeatureDisabled);
         assert_eq!(broker.prepare(action.clone(), &PcControlPermissions::new(false, [PcActionKind::OpenWebsite])).unwrap_err(), PcApprovalError::FeatureDisabled);
         assert_eq!(broker.prepare(action, &PcControlPermissions::new(true, [PcActionKind::OpenFolder])).unwrap_err(), PcApprovalError::ActionNotPermitted);
+    }
+
+    #[test]
+    fn application_launch_requires_its_own_permission_and_exact_one_use_approval() {
+        let broker = PcApprovalBroker::default();
+        let action = application_action("app-0123456789abcdef0123456789abcdef");
+        assert_eq!(broker.prepare(action.clone(), &PcControlPermissions::default()).unwrap_err(), PcApprovalError::FeatureDisabled);
+        assert_eq!(broker.prepare(action.clone(), &website_permissions()).unwrap_err(), PcApprovalError::ActionNotPermitted);
+
+        let prepared = broker.prepare(action.clone(), &application_permissions()).unwrap();
+        assert_eq!(prepared.preview.action, PcActionKind::OpenApplication);
+        assert!(!prepared.preview.uses_network);
+        assert_eq!(prepared.preview.target, "app-0123456789abcdef0123456789abcdef");
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &application_permissions()).unwrap_err(), PcApprovalError::ApprovalNotGranted);
+        broker.approve(&prepared.approval_id).unwrap();
+
+        let changed = application_action("app-fedcba9876543210fedcba9876543210");
+        assert_eq!(broker.consume(&prepared.approval_id, &changed, &application_permissions()).unwrap_err(), PcApprovalError::ActionMismatch);
+        assert_eq!(broker.pending_count(), 0);
+
+        let second = broker.prepare(action.clone(), &application_permissions()).unwrap();
+        broker.approve(&second.approval_id).unwrap();
+        assert_eq!(broker.consume(&second.approval_id, &action, &application_permissions()).unwrap(), action);
+        assert_eq!(broker.consume(&second.approval_id, &action, &application_permissions()).unwrap_err(), PcApprovalError::ApprovalNotFound);
+    }
+
+    #[test]
+    fn application_launch_permission_revocation_after_confirmation_fails_closed() {
+        let broker = PcApprovalBroker::default();
+        let action = application_action("app-0123456789abcdef0123456789abcdef");
+        let prepared = broker.prepare(action.clone(), &application_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        assert_eq!(broker.consume(&prepared.approval_id, &action, &website_permissions()).unwrap_err(), PcApprovalError::ActionNotPermitted);
+        assert_eq!(broker.pending_count(), 0);
     }
 
     #[test]

@@ -3292,4 +3292,17 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add a searchable application list and explicit session-only Select/Clear controls.
 - [x] Clear the selected application whenever the catalog is refreshed; reject mismatched or stale native resolver responses.
 - [x] Keep selection separate from PC Control permissions and one-use action approvals.
-- [ ] Design and implement safe, platform-specific application launching as a separate security milestone.
+- [x] Implement safe, platform-specific application launching as the separate security milestone documented above.
+
+
+### 2026-12-01 — Application-launch authorization regression coverage
+
+- [x] Test that application launch cannot be prepared while the PC Control master permission is off or when only another action family is allowed.
+- [x] Test that an application approval is bound to the exact opaque catalog ID; changing the ID invalidates the approval.
+- [x] Test that application launch requires explicit approval, is consumed only once, and cannot be replayed.
+- [x] Test that revoking the Open applications permission after confirmation fails closed.
+- [x] Extend cross-platform catalog fixtures to exercise the private native launch resolver, including malformed/unknown IDs and launcher fingerprint changes.
+- [ ] Add deterministic adapter-level tests for native launcher failure paths without opening applications during CI.
+- [ ] Physically test launching representative applications and shortcut/desktop-entry edge cases on Windows 10/11, Linux desktop environments, and macOS.
+
+**Validation boundary:** These regression tests verify authorization and native catalog revalidation. They do not execute applications in CI, prove that OS launch services behave identically across desktop environments, establish executable trust, or replace physical launch testing.

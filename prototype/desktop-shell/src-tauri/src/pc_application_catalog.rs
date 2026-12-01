@@ -348,8 +348,15 @@ mod tests {
             records: Mutex::new(vec![ApplicationRecord { public: public.clone(), locator: canonical, fingerprint }]),
         };
         assert_eq!(catalog.resolve_current(&public.id).unwrap().name, "Example App");
+        let launchable = catalog.resolve_current_for_launch(&public.id).unwrap();
+        assert_eq!(launchable.public.id, public.id);
+        assert_eq!(launchable.public.name, public.name);
+        assert_eq!(launchable.public.source, public.source);
+        assert_eq!(launchable.locator, std::fs::canonicalize(&path).unwrap());
         assert!(catalog.resolve_current("app-../etc/passwd").is_err());
+        assert!(catalog.resolve_current_for_launch("app-../etc/passwd").is_err());
         assert!(catalog.resolve_current(&format!("app-{}", "b".repeat(32))).is_err());
+        assert!(catalog.resolve_current_for_launch(&format!("app-{}", "b".repeat(32))).is_err());
 
         #[cfg(target_os = "linux")]
         std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Example App\nExec=changed-command\n").unwrap();
@@ -358,6 +365,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         std::fs::write(path.join("Contents/Info.plist"), "replacement bundle metadata").unwrap();
         assert!(catalog.resolve_current(&public.id).unwrap_err().contains("contents changed"));
+        assert!(catalog.resolve_current_for_launch(&public.id).unwrap_err().contains("contents changed"));
 
         #[cfg(target_os = "macos")]
         std::fs::remove_dir_all(&path).unwrap();
