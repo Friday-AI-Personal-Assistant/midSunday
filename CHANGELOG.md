@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Added child-process coverage for termination during a partial SQLite rollback copy. The test interrupts the online-backup operation after one page, confirms a fresh process remains blocked by the recovery marker, and checks SQLite journal recovery leaves a structurally valid database. This is process-termination coverage, not power-loss durability or physical-device validation; restore remains unavailable.
+
+## Unreleased
+
 - Added a fresh-process rollback-interruption test: the child process is terminated after the pre-restore candidate has been copied back into the live SQLite connection but before rollback verification. A separate process must still observe the persistent startup block, while test-only direct inspection confirms the completed rollback data reopens intact. This is process-termination coverage, not power-loss durability or physical-device validation; restore remains unavailable.
 
 ## Unreleased

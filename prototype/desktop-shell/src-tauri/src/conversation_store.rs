@@ -4214,4 +4214,158 @@ mod tests {
         assert_eq!(messages[0].content, "Original content must survive interrupted rollback.");
     }
 
+    // Child-process probe: fail requested-candidate verification, then begin
+    // the SQLite online-backup rollback and pause after its first page.
+    #[test]
+    fn restore_during_partial_rollback_copy_crash_child_process_probe() {
+        let (Ok(source_backup), Ok(rollback_backup), Ok(live_path), Ok(data_dir), Ok(signal_path)) = (
+            std::env::var("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_SOURCE"),
+            std::env::var("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_SNAPSHOT"),
+            std::env::var("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_LIVE"),
+            std::env::var("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_DATA_DIR"),
+            std::env::var("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_SIGNAL"),
+        ) else {
+            return;
+        };
+
+        use std::{cell::Cell, fs::OpenOptions, io::Write, thread, time::Duration};
+        let store = ConversationStore::open(Path::new(&live_path)).unwrap();
+        let candidate = ConversationStore::prepare_verified_restore_candidate(Path::new(&source_backup)).unwrap();
+        let rollback = ConversationStore::prepare_verified_restore_candidate(Path::new(&rollback_backup)).unwrap();
+        let state = RecoveryState::in_data_dir(Path::new(&data_dir));
+        let mut guard = store.try_acquire_restore_lock().unwrap();
+        let copy_calls = Cell::new(0usize);
+
+        let _ = guard.copy_from_candidate_with_recovery_lifecycle(
+            &candidate,
+            &rollback,
+            |current, source| {
+                let call = copy_calls.get();
+                copy_calls.set(call + 1);
+                if call == 0 {
+                    return current.copy_from_candidate(source);
+                }
+
+                let source_connection = Connection::open_with_flags(
+                    source.path(),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                ).unwrap();
+                let mut backup = rusqlite::backup::Backup::new(
+                    &source_connection,
+                    &mut *current.connection,
+                ).unwrap();
+                assert_eq!(
+                    backup.step(1).unwrap(),
+                    rusqlite::backup::StepResult::More,
+                    "the rollback fixture must span multiple SQLite pages",
+                );
+
+                let mut signal = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&signal_path)
+                    .unwrap();
+                signal.write_all(b"rollback online-backup paused after first page").unwrap();
+                signal.sync_all().unwrap();
+                loop { thread::sleep(Duration::from_secs(1)); }
+            },
+            |_current, _expected| Err("injected requested-candidate verification failure".to_owned()),
+            || state.mark_required(),
+            || state.clear_after_verified_restore(),
+        );
+        panic!("the partial-rollback crash probe should remain paused until forcibly terminated");
+    }
+
+    #[test]
+    fn abrupt_process_termination_during_partial_rollback_copy_keeps_startup_blocked() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let live_path = directory.path().join("live.sqlite3");
+        let source_backup = directory.path().join("requested-source.sqlite3");
+        let rollback_backup = directory.path().join("pre-restore.sqlite3");
+        let data_dir = directory.path().join("app-data");
+        let signal_path = directory.path().join("partial-rollback.signal");
+
+        let live = ConversationStore::open(&live_path).unwrap();
+        let original = live.create("Original database before partial rollback").unwrap();
+        live.append(original.id, "user", "Original data is retained in the rollback candidate.").unwrap();
+        live.backup_to(&rollback_backup).unwrap();
+        drop(live);
+
+        // Make the requested candidate large enough that a one-page SQLite
+        // backup step cannot finish it in a single operation.
+        let requested = ConversationStore::open(&directory.path().join("requested.sqlite3")).unwrap();
+        let replacement = requested.create("Requested database before interrupted rollback").unwrap();
+        let payload = "large test-only message payload ".repeat(256);
+        for index in 0..96 {
+            requested.append(replacement.id, "user", &format!("{index}: {payload}")).unwrap();
+        }
+        requested.backup_to(&source_backup).unwrap();
+        drop(requested);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("conversation_store::tests::restore_during_partial_rollback_copy_crash_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_SOURCE", &source_backup)
+            .env("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_SNAPSHOT", &rollback_backup)
+            .env("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_LIVE", &live_path)
+            .env("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RESTORE_PARTIAL_ROLLBACK_SIGNAL", &signal_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the partial-rollback crash-probe child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !signal_path.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("partial-rollback child exited before the first page was copied: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        if !signal_path.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "child did not pause during partial rollback before the deadline. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("the parent must terminate the child during the partial rollback copy");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the partial-rollback child should have been forcibly terminated");
+
+        let startup = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("recovery_state::tests::recovery_marker_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_EXPECTED", "recovery is required")
+            .output()
+            .expect("the fresh startup-check process should start");
+        assert!(
+            startup.status.success(),
+            "fresh startup was not blocked after interrupted partial rollback. stdout: {} stderr: {}",
+            String::from_utf8_lossy(&startup.stdout),
+            String::from_utf8_lossy(&startup.stderr),
+        );
+        assert!(data_dir.join("midsunday-database-recovery-required.json").is_file());
+
+        // Test-only direct inspection lets SQLite perform journal recovery.
+        // The application remains blocked by the marker regardless of which
+        // database image SQLite recovers at this interrupted-copy boundary.
+        let recovered = Connection::open(&live_path).unwrap();
+        let integrity: String = recovered.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0)).unwrap();
+        assert_eq!(integrity, "ok", "SQLite must recover a structurally valid database after process termination");
+    }
+
 }

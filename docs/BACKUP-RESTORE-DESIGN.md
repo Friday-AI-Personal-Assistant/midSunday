@@ -181,3 +181,10 @@ These are in-process preflight and serialization tests. They do not simulate abr
 A child-process regression test now exercises the rollback side of the persistent recovery lifecycle. It creates the recovery marker, applies the requested candidate, injects a requested-candidate verification failure, copies the pre-restore candidate back into the live SQLite connection, and pauses before rollback verification. The parent forcibly terminates that process. A separate fresh test-runner process must still refuse normal startup because the recovery marker remains present. Test-only direct inspection also confirms that SQLite can reopen the completed rollback copy and that the original conversation and message are intact.
 
 This proves process-termination handling at the completed-rollback-copy / pre-verification boundary. It does not simulate power loss, storage-controller cache loss, interruption during the SQLite copy itself, or physical Windows/Linux/macOS shutdown behaviour. The persistent marker remains in place after interruption, and restore remains disabled pending further boundary tests and physical-device validation.
+
+
+## 23. Process termination during a partial rollback copy
+
+A new child-process regression test injects failure of requested-candidate verification, begins the SQLite online-backup operation that copies the pre-restore candidate back into the live database, advances exactly one page, and then pauses. The parent forcibly terminates the child while the rollback backup operation is still active. A separate process must continue to refuse normal application startup because the persistent recovery marker remains. Test-only direct inspection then lets SQLite perform its journal recovery and checks that the resulting database passes an integrity check.
+
+This test does not assert which complete database image survives the interrupted online-backup operation; it asserts SQLite structural integrity and the fail-closed startup block. It does not simulate power loss, storage-controller cache loss, or physical device shutdown. Restore remains unavailable pending broader validation and physical testing.
