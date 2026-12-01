@@ -31,7 +31,7 @@ test("truncates only at Unicode code-point boundaries", () => {
   assert.equal(result.totalCharacters, 3);
   assert.equal(decodeExcerpt(result), "A");
   assert.equal(result.truncated, true);
-  assert.ok(!result.draft.includes("\uD83D"));
+  assert.equal(Array.from(decodeExcerpt(result)).length, result.includedCharacters);
 });
 
 test("keeps multibyte drafts and excerpts within the exact UTF-8 byte cap", () => {

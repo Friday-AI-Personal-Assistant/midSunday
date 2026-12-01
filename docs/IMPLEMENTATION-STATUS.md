@@ -391,6 +391,6 @@ This is an explicit two-step transfer, not automatic context access. Preview con
 
 ## File-excerpt sharing helper — automated regression coverage (2026-12-01)
 
-Added a dependency-free test suite using Node 22's built-in test runner and TypeScript type stripping. Tests cover hostile marker/quote/backslash/newline content round-tripping through JSON, Unicode code-point truncation, UTF-8 prompt-byte limits with non-ASCII drafts, exact-cap acceptance, oversized framing rejection, and invalid arguments. The `npm test` script is run by the Windows, Linux, and macOS workflow before packaging.
+Added a dependency-free test suite using Node 22's built-in test runner and TypeScript type stripping. Tests cover hostile marker/quote/backslash/newline content round-tripping through JSON, Unicode code-point truncation, UTF-8 prompt-byte limits with non-ASCII drafts, exact-cap acceptance, oversized framing rejection, and invalid arguments. The `npm test` script is now included in the Windows, Linux, and macOS workflow immediately after the frontend build and before Rust tests and packaging.
 
 These tests validate helper behaviour only. They do not prove prompt-injection resistance or replace physical UI, permission-revocation, and end-to-end consent testing.

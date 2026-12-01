@@ -126,6 +126,10 @@ jobs:
         working-directory: prototype/desktop-shell
         run: npm run build
 
+      - name: Test file-preview sharing helper
+        working-directory: prototype/desktop-shell
+        run: npm test
+
       - name: Test the same Rust core on this platform
         working-directory: prototype/desktop-shell
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
