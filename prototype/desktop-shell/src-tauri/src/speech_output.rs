@@ -25,7 +25,7 @@ impl SpeechOutputManager {
   let mut child={
    let script="$text = [Console]::In.ReadToEnd(); Add-Type -AssemblyName System.Speech; $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; try { if ($env:MIDSUNDAY_VOICE) { $synth.SelectVoice($env:MIDSUNDAY_VOICE) }; $synth.Speak($text) } finally { $synth.Dispose() }";
    let mut command=Command::new("powershell.exe");command.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",script]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-   if !voice.is_empty(){command.env("MIDSUNDAY_VOICE",&voice)}
+   if !voice.is_empty(){command.env("MIDSUNDAY_VOICE",&voice);}
    command.spawn().map_err(|e|format!("The Windows system speech engine could not start: {e}"))?
   };
   #[cfg(target_os="macos")]
