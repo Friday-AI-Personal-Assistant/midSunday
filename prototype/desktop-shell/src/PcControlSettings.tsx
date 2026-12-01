@@ -29,8 +29,8 @@ const ACTIONS: {
   {
     id: "openApplication",
     title: "Open applications",
-    description: "Allow midSunday to request opening an application from a supported application identifier.",
-    detail: "Does not allow arbitrary shell commands, scripts, or command-line arguments.",
+    description: "Allow midSunday to request opening an application discovered in the operating-system application menu.",
+    detail: "Uses the operating-system launcher for the selected catalogue entry. No executable path, command, or arguments are accepted from the AI.",
   },
   {
     id: "openFolder",
@@ -124,7 +124,7 @@ export function PcControlSettingsPanel() {
 
       <div className="pc-control-boundary">
         <strong>Permission is not automatic execution</strong>
-        <p>These switches only save your preferences. They do not let the AI run terminal commands or scripts, and they do not execute an action. A separate, one-time confirmation will be required for each future action.</p>
+        <p>These switches only save your preferences. They do not let the AI run terminal commands or scripts, and they do not execute an action. A separate, one-time confirmation will be required for each future action. Application launching is limited to entries discovered in the current native application catalogue.</p>
       </div>
 
       {loading ? (

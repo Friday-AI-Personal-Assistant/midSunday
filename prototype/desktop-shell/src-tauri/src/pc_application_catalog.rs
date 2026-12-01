@@ -17,6 +17,12 @@ pub struct DiscoveredApplication {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct LaunchableApplication {
+    pub(crate) public: DiscoveredApplication,
+    pub(crate) locator: PathBuf,
+}
+
+#[derive(Clone, Debug)]
 struct ApplicationRecord {
     public: DiscoveredApplication,
     locator: PathBuf,
@@ -45,13 +51,15 @@ impl PcApplicationCatalog {
     }
 
     /// Resolves an ID from the latest catalog snapshot and rechecks its canonical location.
-    pub fn resolve_current(&self, id: &str) -> Result<DiscoveredApplication, String> {
+    fn resolve_record(&self, id: &str) -> Result<ApplicationRecord, String> {
         if id.len() != 36 || !id.starts_with("app-") || !id[4..].bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("The selected application identifier is invalid.".to_owned());
         }
-        let records = self.records.lock().map_err(|_| "Application catalog is unavailable.".to_owned())?;
-        let record = records.iter().find(|record| record.public.id == id)
-            .ok_or_else(|| "That application is no longer in the current catalog. Refresh the list and select it again.".to_owned())?;
+        let record = {
+            let records = self.records.lock().map_err(|_| "Application catalog is unavailable.".to_owned())?;
+            records.iter().find(|record| record.public.id == id).cloned()
+                .ok_or_else(|| "That application is no longer in the current catalog. Refresh the list and select it again.".to_owned())?
+        };
         let current = std::fs::canonicalize(&record.locator)
             .map_err(|_| "That application entry is no longer available. Refresh the list and select it again.".to_owned())?;
         if current != record.locator {
@@ -67,7 +75,17 @@ impl PcApplicationCatalog {
         if fingerprint != record.fingerprint {
             return Err("That application entry's contents changed after discovery. Refresh the list and select it again.".to_owned());
         }
-        Ok(record.public.clone())
+        Ok(record)
+    }
+
+    pub fn resolve_current(&self, id: &str) -> Result<DiscoveredApplication, String> {
+        Ok(self.resolve_record(id)?.public)
+    }
+
+    /// Returns private native launch data; the path is never serialized to the frontend or model.
+    pub(crate) fn resolve_current_for_launch(&self, id: &str) -> Result<LaunchableApplication, String> {
+        let record = self.resolve_record(id)?;
+        Ok(LaunchableApplication { public: record.public, locator: record.locator })
     }
 }
 

@@ -3274,11 +3274,16 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Reject malformed, unknown, stale, or changed selections without exposing launcher paths or executing anything.
 - [x] Revalidate the native launcher type at selection time: Linux desktop-entry metadata must still match the discovered name, Windows entries must remain `.lnk` files, and macOS entries must remain `.app` bundles with `Contents/Info.plist`.
 - [x] Fingerprint bounded launcher contents at discovery and reject changed Linux `.desktop` files, Windows `.lnk` shortcuts, or macOS bundle `Info.plist` metadata when resolving a selection.
-- [ ] Implement platform-specific launching from a currently discovered, exact catalog entry; never accept executable paths, command lines, flags, or model-supplied launch arguments.
-- [x] Add native selection validation, stale-entry, and same-path content-tampering regression tests.
-- [ ] Add permission/approval binding for a future launch action and physical application-launch tests on Windows 10/11, Linux, and macOS.
+- [x] Add a private native launch resolver that returns the current canonical launcher path only to the native executor; never serialize it to the frontend or model.
+- [x] Bind application launch previews and one-use approvals to the exact opaque catalog ID, while displaying only the discovered name and source.
+- [x] Revalidate catalog membership, canonical location, supported entry type, and bounded launcher fingerprint immediately before dispatch.
+- [x] Add platform launch adapters: GIO DesktopAppInfo for Linux desktop entries, Windows ShellExecuteW for the exact Start Menu shortcut, and NSWorkspace for macOS application bundles.
+- [x] Keep launch requests free of caller/model-supplied executable paths, command strings, flags, files, and arguments.
+- [x] Connect application selection to the existing Open applications permission and exact-action one-use confirmation UI.
+- [ ] Add automated launch-adapter tests using isolated platform fixtures and verify native API failure handling on all CI targets.
+- [ ] Physically test launching representative signed/unsigned and user-installed applications on Windows 10/11, Linux desktop environments, and macOS; verify shortcut and desktop-entry edge cases.
 
-**Current boundary:** Discovery and native-verified selection are informational only. Search and selection do not launch applications, create approvals, or grant PC Control permission. Launcher metadata fingerprints detect changed discovery entries but do not establish executable trust or replace OS-native launch validation. The existing `openApplication` action remains rejected by the native executor. Availability and completeness vary by operating system and desktop environment; CI does not prove the catalog matches a user's installed applications.
+**Current boundary:** Launching is restricted to a currently discovered OS application-menu entry and requires the user's saved Open applications permission plus an exact, short-lived, one-use confirmation. The OS-native launcher interprets the selected platform entry (including its own shortcut/desktop-entry configuration); that does not prove the target executable is trustworthy. Fingerprints detect changes to launcher metadata but do not establish code-signing trust or eliminate filesystem replacement races. CI compilation is not proof of physical launch behaviour or successful application startup.
 
 
 ### 2026-11-30 — Native-verified application selection

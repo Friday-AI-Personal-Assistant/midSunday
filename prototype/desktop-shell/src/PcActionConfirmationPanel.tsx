@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
-type PcActionKind = "openWebsite" | "openFolder";
+type PcActionKind = "openWebsite" | "openFolder" | "openApplication";
 type PcActionPreview = {
   action: "openWebsite" | "openApplication" | "openFolder";
   title: string;
@@ -29,7 +29,7 @@ export function PcActionConfirmationPanel() {
   const [applicationsNotice, setApplicationsNotice] = useState("Application discovery has not been run yet.");
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("Website opening and user-selected folder opening require their individual PC Control permissions.");
+  const [notice, setNotice] = useState("Website, application, and user-selected folder actions each require their individual PC Control permission.");
   const [completedPreview, setCompletedPreview] = useState<PcActionPreview | null>(null);
   const pendingRef = useRef<PendingApproval | null>(null);
 
@@ -101,7 +101,7 @@ export function PcActionConfirmationPanel() {
       setApplications(found);
       setSelectedApplication(null);
       setApplicationsNotice(found.length
-        ? `Found ${found.length} application entries. This list is read-only; launching is not enabled.`
+        ? `Found ${found.length} application entries. Select one to prepare an exact launch preview.`
         : "No supported application entries were found on this platform.");
     } catch (error) {
       setApplicationsNotice(`Application discovery failed: ${errorMessage(error)}`);
@@ -119,7 +119,7 @@ export function PcActionConfirmationPanel() {
         throw new Error("The native resolver returned a different application entry.");
       }
       setSelectedApplication(resolved);
-      setApplicationsNotice(`Selected ${resolved.name} for this session. This is informational only; it does not launch the application or grant permission.`);
+      setApplicationsNotice(`Selected ${resolved.name}. Preparing a launch still requires the Open applications permission and a separate one-time confirmation.`);
     } catch (error) {
       setSelectedApplication(null);
       setApplicationsNotice(`Selection was rejected: ${errorMessage(error)} Refresh the list and try again.`);
@@ -129,6 +129,14 @@ export function PcActionConfirmationPanel() {
   async function prepareFolder() {
     if (!folderScope) return;
     await prepareRequest(JSON.stringify({ action: "openFolder", arguments: { scopeId: folderScope.scopeId } }), "openFolder");
+  }
+
+  async function prepareApplication() {
+    if (!selectedApplication) return;
+    await prepareRequest(
+      JSON.stringify({ action: "openApplication", arguments: { applicationId: selectedApplication.id } }),
+      "openApplication",
+    );
   }
 
   async function approvePreview() {
@@ -149,11 +157,13 @@ export function PcActionConfirmationPanel() {
       setPending(null);
       setNotice(consumed.action === "openFolder"
         ? "Approved! The selected folder was handed to your operating-system file manager."
-        : "Approved! The website was handed to your operating-system default browser.");
+        : consumed.action === "openApplication"
+          ? "Approved! The selected application was handed to the operating-system launcher."
+          : "Approved! The website was handed to your operating-system default browser.");
     } catch (error) {
       await invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
       setPending(null);
-      setNotice(`The request was not completed: ${errorMessage(error)}. No desktop action was run.`);
+      setNotice(`The request was not completed: ${errorMessage(error)}. No desktop action was confirmed as launched.`);
     } finally {
       setBusy(false);
     }
@@ -181,7 +191,7 @@ export function PcActionConfirmationPanel() {
     <section className="settings-section pc-action-confirmation" id="pc-action-confirmation">
       <div className="settings-section-title">
         <div>
-          <h2>Open websites and selected folders</h2>
+          <h2>Open websites, applications and selected folders</h2>
           <p>Each action requires its own saved permission, exact preview, and separate confirmation.</p>
         </div>
         <span className="settings-symbol" aria-hidden="true">✓</span>
@@ -240,6 +250,9 @@ export function PcActionConfirmationPanel() {
                 <span>{selectedApplication.source}</span>
                 <small>Selection only — no launch permission or PC action approval has been created.</small>
                 <button type="button" className="secondary-action" onClick={() => setSelectedApplication(null)}>Clear selection</button>
+                <button type="button" className="primary-action" disabled={busy || Boolean(pending)} onClick={() => void prepareApplication()}>
+                  Prepare application launch
+                </button>
               </div>
             )}
             {filteredApplications.length > 0 ? (
@@ -261,7 +274,7 @@ export function PcActionConfirmationPanel() {
             )}
           </>
         )}
-        <p className="settings-footnote">Application launching remains disabled until platform-specific launch handling and its security tests are complete. Discovering an app does not grant permission to open it.</p>
+        <p className="settings-footnote">Launching is limited to a currently discovered application-menu entry. The native OS launcher is used; no model-supplied executable path, command, or arguments are accepted.</p>
       </div>
 
       {pending && (
@@ -276,10 +289,10 @@ export function PcActionConfirmationPanel() {
             <div><dt>Network</dt><dd>{pending.preview.usesNetwork ? "The destination may use the internet" : "No network access"}</dd></div>
             <div><dt>Approval window</dt><dd>About {pending.expiresInSeconds} seconds · one use only</dd></div>
           </dl>
-          <p className="pc-action-preview-warning">Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens only the displayed website or selected folder.</p>
+          <p className="pc-action-preview-warning">Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens only the displayed website, selected application, or selected folder.</p>
           <div className="pc-action-preview-actions">
             <button type="button" className="primary-action" disabled={busy} onClick={() => void approvePreview()}>
-              {pending.preview.action === "openFolder" ? "Approve and open folder" : "Approve and open website"}
+              {pending.preview.action === "openFolder" ? "Approve and open folder" : pending.preview.action === "openApplication" ? "Approve and open application" : "Approve and open website"}
             </button>
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void cancelPreview()}>Cancel request</button>
           </div>

@@ -3,6 +3,7 @@ mod pc_control;
 mod pc_control_settings;
 mod pc_folder_scopes;
 mod pc_application_catalog;
+mod pc_application_launcher;
 mod conversation_store;
 mod backup_encryption;
 mod companion_settings;
@@ -1133,18 +1134,25 @@ fn prepare_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
     folder_scopes: State<'_, PcFolderScopeRegistry>,
+    catalog: State<'_, PcApplicationCatalog>,
     request_json: String,
 ) -> Result<PreparedPcAction, String> {
     let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
-    let folder_target = match &action {
-        pc_control::ValidatedPcAction::OpenFolder { scope_id } => Some(folder_scopes.resolve(scope_id)?.to_string_lossy().into_owned()),
+    let target = match &action {
+        pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
+            Some(folder_scopes.resolve(scope_id)?.to_string_lossy().into_owned())
+        }
+        pc_control::ValidatedPcAction::OpenApplication { application_id } => {
+            let application = catalog.resolve_current(application_id)?;
+            Some(format!("{} — {}", application.name, application.source))
+        }
         _ => None,
     };
     let settings = store.get()?;
     let mut prepared = broker.prepare(action, &settings.permissions())
         .map_err(|error| pc_approval_error_message(error).to_owned())?;
-    if let Some(path) = folder_target {
-        prepared.preview.target = path;
+    if let Some(target) = target {
+        prepared.preview.target = target;
     }
     Ok(prepared)
 }
@@ -1196,6 +1204,7 @@ fn execute_approved_pc_action(
     store: State<'_, PcControlSettingsStore>,
     gate: State<'_, PcControlActionGate>,
     folder_scopes: State<'_, PcFolderScopeRegistry>,
+    catalog: State<'_, PcApplicationCatalog>,
     approval_id: String,
     request_json: String,
 ) -> Result<PcActionPreview, String> {
@@ -1217,8 +1226,10 @@ fn execute_approved_pc_action(
             app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>)
                 .map_err(|error| format!("The selected folder could not be opened: {error}"))?;
         }
-        pc_control::ValidatedPcAction::OpenApplication { .. } => {
-            return Err("Application launching is not available until its safe application registry is implemented.".to_owned());
+        pc_control::ValidatedPcAction::OpenApplication { application_id } => {
+            let application = catalog.resolve_current_for_launch(&application_id)?;
+            preview.target = format!("{} — {}", application.public.name, application.public.source);
+            pc_application_launcher::launch(&application.locator)?;
         }
     }
     Ok(preview)
