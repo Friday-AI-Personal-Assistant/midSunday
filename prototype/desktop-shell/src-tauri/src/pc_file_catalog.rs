@@ -6,9 +6,7 @@
 //! no-follow file opening and race resistance.
 use serde::Serialize;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
-use cap_std::fs::{Dir, OpenOptions};
-use std::fs::File;
-use std::io;
+use cap_std::fs::{Dir, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 
 const MAX_DEPTH: usize = 4;
