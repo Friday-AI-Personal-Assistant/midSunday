@@ -974,9 +974,12 @@ async fn preview_encrypted_database_restore(
 }
 
 #[tauri::command]
-async fn start_speech_output(manager: State<'_, speech_output::SpeechOutputManager>, text: String) -> Result<speech_output::SpeechOutputStatus, String> {
-    let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.start(&text)).await.map_err(|error| format!("Speech-output worker failed: {error}"))?
+async fn list_speech_output_voices(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<Vec<speech_output::SpeechOutputVoice>, String> {
+ let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.list_voices()).await.map_err(|e|format!("Speech voice discovery worker failed: {e}"))?
+}
+#[tauri::command]
+async fn start_speech_output(manager: State<'_, speech_output::SpeechOutputManager>, text: String, voice_id: Option<String>) -> Result<speech_output::SpeechOutputStatus, String> {
+ let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.start(&text,voice_id.as_deref())).await.map_err(|e|format!("Speech-output worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1457,6 +1460,7 @@ pub fn run() {
             start_awareness_capture,
             stop_awareness_capture,
             get_awareness_capture_status,
+            list_speech_output_voices,
             start_speech_output,
             stop_speech_output,
             get_speech_output_status,
