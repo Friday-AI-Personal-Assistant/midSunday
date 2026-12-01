@@ -3330,7 +3330,7 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add a separate device-local user permission for file discovery and a native Tauri command that resolves only the active session folder scope.
 - [x] Build a visible manual search UI with explicit selected-folder scope disclosure and bounded filename/metadata results.
 - [x] Add a capability-based read-only opener that pins the selected folder handle and rejects symlinks in every relative path component; keep it internal until bounded preview integration is separately reviewed.
-- [ ] Add read-only text-file preview/search with strict per-file and total-byte limits after the no-follow review.
+- [x] Add an internal read-only text preview primitive with a 64 KiB per-file cap, an allowlist of text extensions, strict UTF-8 validation, binary-control rejection, and no-follow capability opening.\n- [ ] Add a separately permission-gated, manually invoked UI preview and enforce aggregate/session byte limits before exposing content.
 - [ ] Keep file modification, deletion, uploads, and arbitrary path access out of this milestone.
 
 **Boundary:** The current implementation searches names and returns metadata only. It is not exposed to the frontend or model yet and does not read file contents.
@@ -3353,3 +3353,14 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Review bounded text-only preview integration and enforce per-file and aggregate byte limits before exposing content to the UI or model.
 
 **Boundary:** The secure opener is an internal native primitive only. No Tauri command, UI, or model access reads file contents yet. It uses the pinned directory capability and refuses symlink components; platform-specific CI is not a substitute for physical testing.
+
+
+### 2026-12-01 — Bounded text-preview engine foundation
+
+- [x] Add an internal preview result that contains only decoded text, displayed byte count, and a truncation flag.
+- [x] Restrict preview to an explicit allowlist of common text extensions; reject unapproved extensions, invalid UTF-8, NUL/binary control bytes, traversal, and symlinks.
+- [x] Read no more than 64 KiB plus one detection byte from the already-open read-only capability handle; trim a partial UTF-8 character at the limit.
+- [x] Add tests for normal text, oversized/truncated content, UTF-8 boundary handling, binary data, invalid UTF-8, unapproved extensions, and traversal.
+- [ ] Add a separate File preview permission, manual UI action, and aggregate byte budget before any content is shown to the user or made eligible for explicit AI sharing.
+
+**Boundary:** This is an internal Rust primitive only. It is not registered as a Tauri command, not displayed in the UI, not sent to the model, and cannot write, execute, upload, or persist file contents.

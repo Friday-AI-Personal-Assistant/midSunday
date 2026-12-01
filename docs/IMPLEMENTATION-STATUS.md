@@ -362,3 +362,12 @@ The Settings panel now exposes the separate permission. The PC Control panel pro
 Added `cap-std` and `cap-fs-ext` directory capabilities. A selected folder is now opened and pinned in memory for the session; a new internal native helper validates a relative path, opens every intermediate directory without following symlinks, and opens the final regular file read-only with no-follow semantics. The helper is not exposed through Tauri and is not used by the UI or model. Tests cover read-only access, directory/traversal/missing-path rejection, final and intermediate symlinks, and continued access to the originally selected directory if its path is replaced after selection.
 
 **Boundary:** This is a security foundation only. No file contents are exposed to the application UI or model. Bounded text preview remains a separate milestone requiring strict per-file and aggregate byte limits and further cross-platform validation.
+
+
+## Bounded text-preview engine foundation (2026-12-01)
+
+Added an internal read-only preview primitive on top of the pinned directory capability and no-follow opener. It accepts only a narrow allowlist of text-oriented extensions, reads at most 64 KiB plus one detection byte, reports whether content was truncated, avoids cutting a UTF-8 character at the boundary, and rejects invalid UTF-8 and binary control bytes. The preview is produced only from the already-open read-only file handle; the helper does not reopen paths, write files, execute content, persist content, or contact the network.
+
+Regression tests cover ordinary text, oversized input and truncation, UTF-8 boundary handling, NUL/binary data, invalid UTF-8, unapproved extensions, and traversal.
+
+**Deliberate boundary:** This helper is internal Rust code only. It is not a Tauri command, is not available to the frontend or model, and has no UI permission yet. A later milestone must add a separate default-off File preview permission, manual user action, aggregate/session byte limits, and explicit disclosure before showing previews or allowing any separately consented AI sharing.

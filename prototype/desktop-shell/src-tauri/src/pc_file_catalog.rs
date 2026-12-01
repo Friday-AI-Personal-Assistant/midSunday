@@ -7,12 +7,15 @@
 use serde::Serialize;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 500;
 const MAX_QUERY_BYTES: usize = 256;
 const MAX_RELATIVE_PATH_BYTES: usize = 2048;
+const MAX_TEXT_PREVIEW_BYTES: usize = 64 * 1024;
+const TEXT_PREVIEW_EXTENSIONS: &[&str] = &[\"txt\", \"md\", \"csv\", \"json\", \"yaml\", \"yml\", \"toml\", \"ini\", \"log\", \"rs\", \"py\", \"js\", \"jsx\", \"ts\", \"tsx\", \"html\", \"css\", \"xml\", \"sql\", \"diff\", \"conf\"];
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +162,68 @@ pub fn open_readonly_nofollow(root: &Dir, relative_path: &str) -> Result<File, P
     if !metadata.is_file() { return Err(PcFileSearchError::Unavailable); }
     Ok(file)
 }
+/// A bounded, display-only text preview. This type is intentionally not wired to Tauri.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PcFileTextPreview {
+    pub content: String,
+    pub bytes_read: usize,
+    pub truncated: bool,
+}
+
+fn is_allowed_text_preview_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| TEXT_PREVIEW_EXTENSIONS.iter().any(|allowed| extension.eq_ignore_ascii_case(allowed)))
+        .unwrap_or(false)
+}
+
+fn contains_binary_controls(bytes: &[u8]) -> bool {
+    bytes.iter().any(|byte| {
+        (*byte < 0x20 && !matches!(*byte, b'\\t' | b'\\n' | b'\\r')) || *byte == 0x7f
+    })
+}
+
+/// Reads at most 64 KiB plus one detection byte from a regular file opened
+/// beneath the pinned directory capability. Only allow-listed text extensions
+/// and valid UTF-8 without binary control bytes are accepted. No path-based
+/// reopening, writes, execution, persistence, or model dispatch occurs here.
+pub fn read_text_preview_nofollow(
+    root: &Dir,
+    relative_path: &str,
+) -> Result<PcFileTextPreview, PcFileSearchError> {
+    let relative = validate_relative_path(relative_path)?;
+    if !is_allowed_text_preview_path(&relative) {
+        return Err(PcFileSearchError::InvalidRelativePath);
+    }
+    let file = open_readonly_nofollow(root, relative_path)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(MAX_TEXT_PREVIEW_BYTES + 1)
+        .map_err(|_| PcFileSearchError::Unavailable)?;
+    file.take((MAX_TEXT_PREVIEW_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| PcFileSearchError::Unavailable)?;
+
+    let truncated = bytes.len() > MAX_TEXT_PREVIEW_BYTES;
+    let mut preview_len = bytes.len().min(MAX_TEXT_PREVIEW_BYTES);
+    while preview_len > 0 && std::str::from_utf8(&bytes[..preview_len]).is_err() {
+        // A truncated multibyte UTF-8 character at the byte limit is omitted.
+        // Invalid UTF-8 earlier in the preview is rejected below.
+        preview_len -= 1;
+    }
+    let preview_bytes = &bytes[..preview_len];
+    if contains_binary_controls(preview_bytes) || std::str::from_utf8(preview_bytes).is_err() {
+        return Err(PcFileSearchError::Unavailable);
+    }
+    let content = String::from_utf8(preview_bytes.to_vec())
+        .map_err(|_| PcFileSearchError::Unavailable)?;
+    Ok(PcFileTextPreview {
+        bytes_read: content.len(),
+        content,
+        truncated,
+    })
+}
+
 /// Validate a UI-supplied relative path without resolving it against a root.
 /// This is intended for a later separately reviewed read operation.
 pub fn validate_relative_path(value: &str) -> Result<PathBuf, PcFileSearchError> {
