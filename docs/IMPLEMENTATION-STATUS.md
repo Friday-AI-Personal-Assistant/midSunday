@@ -380,3 +380,10 @@ The internal bounded text-preview primitive is now connected to a narrow native 
 The preview path retains the extension allowlist, no-follow directory-capability opening, strict UTF-8 validation, and binary-control rejection. It reads at most 64 KiB per file and no more than the remaining 256 KiB process-session aggregate budget. The aggregate budget is serialized across concurrent requests and is not reset by changing selected folders; it resets only when the application process exits. The UI displays the preview only after an explicit click, reports budget use and truncation, and offers a close control.
 
 **Privacy boundary:** Previewed content remains in the explicit PC Control panel. It is not included in chat/model context, saved to memory or disk, uploaded, or executed. A future AI-sharing feature would require a separate explicit consent flow and its own scope review. Cross-platform CI does not replace physical validation of selected-folder behaviour and file handling on Windows 10/11, Linux, and macOS.
+
+
+## Explicit file-excerpt sharing — user consent boundary (2026-12-01)
+
+The PC Control preview panel now offers a separate **Add excerpt to chat draft** action. It rechecks the PC Control master switch and File preview permission before transferring the currently displayed preview. The content is wrapped as a JSON-encoded string with untrusted-data framing and added to the editable chat draft only. The user must review the message and press Send separately; only then does the content enter the local model prompt and local conversation history. The full message remains within the existing 32 KiB prompt cap, truncating at Unicode code-point boundaries when necessary.
+
+This is an explicit two-step transfer, not automatic context access. Preview content is never silently included in model context, memory, uploads, or execution. The untrusted-data framing is defence-in-depth and cannot guarantee resistance to every prompt-injection attempt. Focused automated helper tests and physical end-to-end validation remain outstanding.

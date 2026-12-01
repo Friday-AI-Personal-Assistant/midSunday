@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
+type PcControlSettings = { enabled: boolean; filePreviewEnabled: boolean };
+
 type PcActionKind = "openWebsite" | "openFolder" | "openApplication";
 type PcActionPreview = {
   action: "openWebsite" | "openApplication" | "openFolder";
@@ -22,7 +24,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function PcActionConfirmationPanel() {
+export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: (path: string, content: string) => void }) {
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [folderScope, setFolderScope] = useState<RegisteredFolderScope | null>(null);
   const [fileSearchQuery, setFileSearchQuery] = useState("");
@@ -30,6 +32,7 @@ export function PcActionConfirmationPanel() {
   const [fileSearchBusy, setFileSearchBusy] = useState(false);
   const [filePreview, setFilePreview] = useState<{ path: string; result: PcFilePreviewResult } | null>(null);
   const [filePreviewBusyPath, setFilePreviewBusyPath] = useState<string | null>(null);
+  const [sharingPreview, setSharingPreview] = useState(false);
   const [filePreviewNotice, setFilePreviewNotice] = useState("File preview is off until you enable its separate permission in PC Control settings.");
   const [fileSearchNotice, setFileSearchNotice] = useState("File discovery is off until you enable its separate permission in PC Control settings.");
   const [applications, setApplications] = useState<DiscoveredApplication[]>([]);
@@ -153,6 +156,26 @@ export function PcActionConfirmationPanel() {
       setFilePreviewNotice("File preview did not run: " + errorMessage(error));
     } finally {
       setFilePreviewBusyPath(null);
+    }
+  }
+
+  async function sharePreviewWithChat() {
+    if (!filePreview || sharingPreview || busy || pending) return;
+    setSharingPreview(true);
+    try {
+      const settings = await invoke<PcControlSettings>("get_pc_control_settings");
+      if (!settings || typeof settings.enabled !== "boolean" || typeof settings.filePreviewEnabled !== "boolean") {
+        throw new Error("PC Control settings could not be verified.");
+      }
+      if (!settings.enabled || !settings.filePreviewEnabled) {
+        throw new Error("Enable the PC Control master switch and File preview permission again before sharing this excerpt.");
+      }
+      onSharePreview(filePreview.path, filePreview.result.content);
+      setFilePreviewNotice("The excerpt was added to the chat draft. Review it there; it will not reach the AI until you press Send.");
+    } catch (error) {
+      setFilePreviewNotice("The excerpt was not shared: " + errorMessage(error));
+    } finally {
+      setSharingPreview(false);
     }
   }
 
@@ -328,6 +351,13 @@ export function PcActionConfirmationPanel() {
           <pre>{filePreview.result.content}</pre>
           {filePreview.result.truncated && <p className="settings-footnote">This preview was truncated at the applicable byte limit.</p>}
           <p className="settings-footnote">Display only. This text is not sent to the AI, stored, uploaded, or executed.</p>
+          <div className="pc-action-preview-actions">
+            <button type="button" className="primary-action" disabled={sharingPreview || busy || Boolean(pending)}
+              onClick={() => void sharePreviewWithChat()}>
+              {sharingPreview ? "Checking permission…" : "Add excerpt to chat draft"}
+            </button>
+          </div>
+          <p className="settings-footnote">Sharing requires this separate click while File preview permission remains enabled. The excerpt is added to your editable chat draft only; it is sent to the local AI and saved in the conversation only if you later press Send. The excerpt is labelled as untrusted file data.</p>
         </div>}
         {fileSearchResult?.truncated && <p className="settings-footnote">The search reached its safety limit of 500 scanned entries or four directory levels. Refine the filename to narrow results.</p>}
         <p className="settings-footnote">Filename search reads no file contents. A separate File preview permission is required to manually preview allow-listed text files. Each preview is capped at 64 KiB, with a strict 256 KiB aggregate budget for the app process session. Preview text stays in this panel and is not sent to the AI, persisted, uploaded, or executed. Searches remain bounded to 500 scanned entries and four directory levels; symlinks and special entries are skipped.</p>

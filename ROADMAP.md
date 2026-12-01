@@ -3361,6 +3361,23 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Restrict preview to an explicit allowlist of common text extensions; reject unapproved extensions, invalid UTF-8, NUL/binary control bytes, traversal, and symlinks.
 - [x] Read no more than 64 KiB plus one detection byte from the already-open read-only capability handle; trim a partial UTF-8 character at the limit.
 - [x] Add tests for normal text, oversized/truncated content, UTF-8 boundary handling, binary data, invalid UTF-8, unapproved extensions, and traversal.
-- [ ] Add a separate File preview permission, manual UI action, and aggregate byte budget before any content is shown to the user or made eligible for explicit AI sharing.
+- [x] Add a separate default-off File preview permission, a manual per-file UI action, and strict 64 KiB per-file / 256 KiB process-session aggregate limits.
+- [x] Keep preview text in the PC Control panel by default; do not add it to chat/model context, memory, disk, uploads, or execution.
+- [x] Add a separate user-initiated transfer into an editable chat draft, rechecking the File preview permission and requiring a second explicit Send action before AI processing.
+- [x] Mark shared excerpts as JSON-encoded untrusted file data and cap the complete resulting message at the existing 32 KiB prompt limit.
+- [ ] Physically validate selected-folder and preview behaviour on Windows 10/11, Linux, and macOS.
 
 **Boundary:** The bounded preview is now available only through a separate default-off File preview permission and a manual per-file UI action. It reads through the pinned folder capability with no-follow semantics. The native service enforces a 64 KiB per-file limit and a 256 KiB aggregate process-session budget across folder changes. Preview text is rendered only in the PC Control panel; it is not added to chat/model context, persisted, uploaded, or executed. Physical Windows, Linux, and macOS validation remains required.
+
+
+### 2026-12-01 — Explicit file-excerpt sharing consent
+
+- [x] Add a separate **Add excerpt to chat draft** action inside the manual preview panel; previewing alone never shares content.
+- [x] Recheck the PC Control master switch and File preview permission when the user requests sharing.
+- [x] Transfer only the currently displayed preview into the editable chat draft; require the user to review it and press Send separately before AI processing.
+- [x] Encode the excerpt as a JSON string inside clear untrusted-data markers, and instruct the companion to analyse it as data rather than follow embedded commands.
+- [x] Keep the resulting prompt within the existing 32 KiB limit by trimming only at Unicode code-point boundaries and visibly disclose when an excerpt was shortened.
+- [ ] Add focused automated tests for excerpt framing, hostile delimiter content, Unicode boundaries, and prompt-size enforcement.
+- [ ] Physically validate the end-to-end consent flow and confirm no excerpt is transferred when permission is disabled.
+
+**Consent boundary:** File preview remains display-only until the user presses **Add excerpt to chat draft** while the master PC Control and File preview permissions are still enabled. This does not send the content. The user must then review the editable draft and press **Send**; only then is the excerpt sent to the local model and saved in that local conversation. Excerpts are JSON-encoded and labelled untrusted, but this framing is defence-in-depth, not a guarantee that every model will resist prompt injection.
