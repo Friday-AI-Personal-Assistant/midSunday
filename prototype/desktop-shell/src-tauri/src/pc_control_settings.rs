@@ -19,6 +19,9 @@ pub struct PcControlSettings {
     pub enabled: bool,
     /// Per-action allow-list. An empty list is the default and grants no actions.
     pub allowed_actions: Vec<PcActionKind>,
+    /// Separate opt-in for bounded, filename-only discovery in the selected session folder.
+    #[serde(default)]
+    pub file_discovery_enabled: bool,
 }
 
 impl Default for PcControlSettings {
@@ -27,6 +30,7 @@ impl Default for PcControlSettings {
             schema_version: SCHEMA_VERSION,
             enabled: false,
             allowed_actions: Vec::new(),
+            file_discovery_enabled: false,
         }
     }
 }
@@ -149,6 +153,7 @@ mod tests {
         let settings = PcControlSettings::default();
         assert!(!settings.enabled);
         assert!(settings.allowed_actions.is_empty());
+        assert!(!settings.file_discovery_enabled);
         assert!(settings.validate().is_ok());
         assert!(!settings.permissions().enabled);
         assert!(settings.permissions().allowed_actions.is_empty());
@@ -169,6 +174,7 @@ mod tests {
         let settings = PcControlSettings {
             enabled: true,
             allowed_actions: vec![PcActionKind::OpenWebsite, PcActionKind::OpenFolder],
+            file_discovery_enabled: true,
             ..PcControlSettings::default()
         };
         let permissions = settings.permissions();
@@ -176,6 +182,7 @@ mod tests {
         assert!(permissions.allowed_actions.contains(&PcActionKind::OpenWebsite));
         assert!(permissions.allowed_actions.contains(&PcActionKind::OpenFolder));
         assert!(!permissions.allowed_actions.contains(&PcActionKind::OpenApplication));
+        assert!(settings.file_discovery_enabled);
     }
 
     #[test]

@@ -6,12 +6,14 @@ type PcControlSettings = {
   schemaVersion: number;
   enabled: boolean;
   allowedActions: PcActionKind[];
+  fileDiscoveryEnabled: boolean;
 };
 
 const DEFAULT_SETTINGS: PcControlSettings = {
   schemaVersion: 1,
   enabled: false,
   allowedActions: [],
+  fileDiscoveryEnabled: false,
 };
 
 const ACTIONS: {
@@ -42,14 +44,15 @@ const ACTIONS: {
 
 function normalizeSettings(value: PcControlSettings): PcControlSettings {
   if (!value || typeof value !== "object" || value.schemaVersion !== 1 ||
-      typeof value.enabled !== "boolean" || !Array.isArray(value.allowedActions)) {
+      typeof value.enabled !== "boolean" || !Array.isArray(value.allowedActions) ||
+      (value.fileDiscoveryEnabled !== undefined && typeof value.fileDiscoveryEnabled !== "boolean")) {
     throw new Error("The saved PC Control settings have an unsupported format.");
   }
   const allowed = new Set<PcActionKind>(["openWebsite", "openApplication", "openFolder"]);
   const actions = value.allowedActions.filter(
     (action): action is PcActionKind => typeof action === "string" && allowed.has(action as PcActionKind),
   );
-  return { schemaVersion: 1, enabled: value.enabled, allowedActions: [...new Set(actions)] };
+  return { schemaVersion: 1, enabled: value.enabled, allowedActions: [...new Set(actions)], fileDiscoveryEnabled: value.fileDiscoveryEnabled === true };
 }
 
 export function PcControlSettingsPanel() {
@@ -152,6 +155,17 @@ export function PcControlSettingsPanel() {
             ><i /></button>
           </div>
 
+          <div className={settings.enabled ? "pc-control-action" : "pc-control-action disabled"}>
+            <div className="pc-control-action-copy">
+              <strong>File discovery (selected folder only)</strong>
+              <p>Allow manual, filename-only search inside the one folder you select for this app session.</p>
+              <small>Returns relative names and basic file/folder metadata only. No file contents are opened, read, indexed, changed, or uploaded.</small>
+            </div>
+            <button type="button" role="switch" aria-label="Allow filename-only file discovery"
+              aria-checked={settings.fileDiscoveryEnabled} disabled={!settings.enabled || saving}
+              className={settings.fileDiscoveryEnabled ? "toggle on" : "toggle"}
+              onClick={() => setSettings((current) => ({ ...current, fileDiscoveryEnabled: !current.fileDiscoveryEnabled }))}><i /></button>
+          </div>
           <div className="pc-control-action-list">
             {ACTIONS.map((action) => {
               const checked = settings.allowedActions.includes(action.id);

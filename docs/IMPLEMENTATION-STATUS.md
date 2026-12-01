@@ -346,3 +346,12 @@ The application-selection and confirmation UI now explicitly warns that Windows 
 Added a Rust filename-catalog layer for a single canonical folder selected by the user. It performs case-insensitive filename search, returns relative paths and basic file/folder metadata only, skips symbolic links and special filesystem entries, refuses paths that resolve outside the selected root, and caps traversal at four directory levels and 500 entries. Search results are deterministic and do not expose absolute paths. Unit tests cover root scoping, symlink exclusion on Unix, traversal/absolute/alternate-separator rejection, invalid roots, query bounds, and the hard entry limit.
 
 **Deliberate boundary:** This is not yet connected to a Tauri command or UI, is not model-callable, and does not read file contents, index file contents, modify files, or execute anything. The relative-path validator is preparatory only. A content-reading implementation must separately review race-resistant no-follow file opening on each OS before it is exposed.
+
+
+## Scoped filename discovery — permission, native command and user-facing search (2026-12-01)
+
+Added a separate device-local File discovery permission under PC Control. It defaults off, remains independent of the Open selected folders action, and older settings files load with the new permission disabled. The native Tauri command requires both the PC Control master switch and this specific permission, resolves only the active in-memory folder scope, rejects empty/oversized queries, and runs bounded filename search off the UI thread. The existing native folder picker can register a scope when either Open selected folders or File discovery is explicitly enabled.
+
+The Settings panel now exposes the separate permission. The PC Control panel provides a manual filename search and displays only relative paths, names, entry type and file size, with the native 500-entry/four-level limits visible. Results are not passed to the AI model.
+
+**Boundary:** This remains filename and metadata discovery only. No file contents are opened, read, indexed, modified, executed, or uploaded. Content reading remains blocked until race-resistant no-follow opening has been separately reviewed for Windows, Linux and macOS.

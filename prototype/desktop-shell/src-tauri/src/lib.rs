@@ -1125,12 +1125,36 @@ fn register_pc_folder_scope(
     selected_path: String,
 ) -> Result<RegisteredFolderScope, String> {
     let settings = store.get()?;
-    if !settings.enabled || !settings.allowed_actions.contains(&pc_control::PcActionKind::OpenFolder) {
-        return Err("Enable Open selected folders in PC Control permissions first.".to_owned());
+    if !settings.enabled || (!settings.allowed_actions.contains(&pc_control::PcActionKind::OpenFolder) && !settings.file_discovery_enabled) {
+        return Err("Enable Open selected folders or File discovery in PC Control permissions first.".to_owned());
     }
     folder_scopes.register_selected(&selected_path)
 }
 
+/// Searches filenames and basic metadata only inside the currently selected folder.
+/// Requires the separate local file-discovery permission and never reads file contents.
+#[tauri::command]
+async fn search_pc_files(
+    store: State<'_, PcControlSettingsStore>,
+    folder_scopes: State<'_, PcFolderScopeRegistry>,
+    scope_id: String,
+    query: String,
+) -> Result<pc_file_catalog::PcFileSearchResult, String> {
+    let settings = store.get()?;
+    if !settings.enabled || !settings.file_discovery_enabled {
+        return Err("Enable File discovery in PC Control permissions first.".to_owned());
+    }
+    if query.trim().is_empty() || query.len() > 256 || query.contains('\0') {
+        return Err("Enter a search term of 1–256 bytes.".to_owned());
+    }
+    let root = folder_scopes.resolve(&scope_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        pc_file_catalog::search_names(&root, &query)
+            .map_err(|error| format!("File discovery could not complete: {error:?}"))
+    })
+    .await
+    .map_err(|error| format!("File-discovery worker failed: {error}"))?
+}
 /// Prepares a display-only preview. The returned approval identifier belongs
 /// only to the native UI flow and must never be added to model context.
 #[tauri::command]
@@ -1534,6 +1558,7 @@ pub fn run() {
             get_pc_application_catalog,
             resolve_pc_application,
             register_pc_folder_scope,
+            search_pc_files,
             prepare_pc_action,
             approve_pc_action,
             consume_pc_action,

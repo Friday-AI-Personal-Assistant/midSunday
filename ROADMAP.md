@@ -3327,10 +3327,19 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Skip symbolic links and special filesystem entries; reject paths outside the approved root.
 - [x] Return relative paths and bounded metadata only; cap traversal depth and total entries.
 - [x] Add tests for root scoping, symlink exclusion, traversal rejection, invalid roots, query bounds, and result limits.
-- [ ] Add a separate user permission for file discovery and a native Tauri command that resolves only the active session folder scope.
-- [ ] Build a visible search UI with explicit scope disclosure and bounded results.
+- [x] Add a separate device-local user permission for file discovery and a native Tauri command that resolves only the active session folder scope.
+- [x] Build a visible manual search UI with explicit selected-folder scope disclosure and bounded filename/metadata results.
 - [ ] Review and implement race-resistant, no-follow file opening before adding content reads.
 - [ ] Add read-only text-file preview/search with strict per-file and total-byte limits after the no-follow review.
 - [ ] Keep file modification, deletion, uploads, and arbitrary path access out of this milestone.
 
 **Boundary:** The current implementation searches names and returns metadata only. It is not exposed to the frontend or model yet and does not read file contents.
+
+
+### 2026-12-01 — Scoped filename discovery permission and UI
+
+- [x] Add a separate device-local File discovery opt-in under PC Control; it defaults off and is independent of the Open selected folders permission.
+- [x] Preserve compatibility with existing PC Control settings by treating the new permission as disabled when absent from older settings files.
+- [x] Expose a native search command that checks the master and File discovery permissions, resolves only the active session folder scope, and runs bounded filename discovery off the UI thread.
+- [x] Add a manual filename search interface that shows relative paths and basic metadata only; results are not passed to the AI model.
+- [ ] Review and implement race-resistant, no-follow file opening before adding content reads.

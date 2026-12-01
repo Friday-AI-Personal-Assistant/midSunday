@@ -13,6 +13,8 @@ type PcActionPreview = {
 type PreparedPcAction = { approvalId: string; preview: PcActionPreview; expiresInSeconds: number };
 type PendingApproval = PreparedPcAction & { requestJson: string };
 type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
+type PcFileEntry = { relativePath: string; name: string; kind: "file" | "folder"; sizeBytes: number | null };
+type PcFileSearchResult = { entries: PcFileEntry[]; truncated: boolean; scannedEntries: number };
 type DiscoveredApplication = { id: string; name: string; source: string };
 
 function errorMessage(error: unknown): string {
@@ -22,6 +24,10 @@ function errorMessage(error: unknown): string {
 export function PcActionConfirmationPanel() {
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [folderScope, setFolderScope] = useState<RegisteredFolderScope | null>(null);
+  const [fileSearchQuery, setFileSearchQuery] = useState("");
+  const [fileSearchResult, setFileSearchResult] = useState<PcFileSearchResult | null>(null);
+  const [fileSearchBusy, setFileSearchBusy] = useState(false);
+  const [fileSearchNotice, setFileSearchNotice] = useState("File discovery is off until you enable its separate permission in PC Control settings.");
   const [applications, setApplications] = useState<DiscoveredApplication[]>([]);
   const [applicationSearch, setApplicationSearch] = useState("");
   const [selectedApplication, setSelectedApplication] = useState<DiscoveredApplication | null>(null);
@@ -78,11 +84,40 @@ export function PcActionConfirmationPanel() {
         throw new Error("The native folder-scope service returned an invalid selection.");
       }
       setFolderScope(registered);
+      setFileSearchResult(null);
+      setFileSearchNotice("Folder selected. Search is available only if File discovery is enabled in PC Control permissions.");
       setNotice("Folder selected for this app session only. It will need to be selected again after restarting midSunday.");
     } catch (error) {
       setNotice(`The folder was not selected: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function searchSelectedFolder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = fileSearchQuery.trim();
+    if (!folderScope || !query || fileSearchBusy || busy || pending) return;
+    setFileSearchBusy(true);
+    setFileSearchResult(null);
+    setFileSearchNotice("Searching names inside the selected folder…");
+    try {
+      const result = await invoke<PcFileSearchResult>("search_pc_files", { scopeId: folderScope.scopeId, query });
+      if (!result || !Array.isArray(result.entries) || result.entries.length > 500 ||
+          typeof result.truncated !== "boolean" || typeof result.scannedEntries !== "number" ||
+          result.entries.some((entry) => !entry || typeof entry.name !== "string" ||
+            typeof entry.relativePath !== "string" || !["file", "folder"].includes(entry.kind) ||
+            !(entry.sizeBytes === null || (typeof entry.sizeBytes === "number" && Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0)))) {
+        throw new Error("The native file-discovery service returned invalid results.");
+      }
+      setFileSearchResult(result);
+      setFileSearchNotice(result.entries.length
+        ? "Found " + result.entries.length + " matching names after scanning " + result.scannedEntries + " entries." + (result.truncated ? " Results are limited; refine your search." : "")
+        : "No matching file or folder names were found.");
+    } catch (error) {
+      setFileSearchNotice("File discovery did not run: " + errorMessage(error));
+    } finally {
+      setFileSearchBusy(false);
     }
   }
 
@@ -228,6 +263,25 @@ export function PcActionConfirmationPanel() {
       </div>
 
 
+      <div className="pc-file-discovery">
+        <div><strong>Find files and folders by name</strong>
+          <p>Search is limited to the selected session folder. Results contain names, relative paths, entry type and file size only.</p></div>
+        <form className="pc-action-request-form" onSubmit={(event) => void searchSelectedFolder(event)}>
+          <label htmlFor="pc-file-search-query">Filename contains</label>
+          <input id="pc-file-search-query" type="search" value={fileSearchQuery} maxLength={256}
+            placeholder="e.g. report or notes" disabled={!folderScope || busy || Boolean(pending) || fileSearchBusy}
+            onChange={(event) => setFileSearchQuery(event.target.value)} required />
+          <button type="submit" className="primary-action" disabled={!folderScope || !fileSearchQuery.trim() || busy || Boolean(pending) || fileSearchBusy}>
+            {fileSearchBusy ? "Searching…" : "Search selected folder"}</button>
+        </form>
+        <p className="pc-control-notice" role="status">{fileSearchNotice}</p>
+        {fileSearchResult && fileSearchResult.entries.length > 0 && <ul className="pc-application-list pc-file-search-results">
+          {fileSearchResult.entries.map((entry) => <li key={entry.relativePath}><span>{entry.name}</span>
+            <small>{entry.relativePath} · {entry.kind}{entry.sizeBytes === null ? "" : " · " + entry.sizeBytes.toLocaleString() + " bytes"}</small></li>)}
+        </ul>}
+        {fileSearchResult?.truncated && <p className="settings-footnote">The search reached its safety limit of 500 scanned entries or four directory levels. Refine the filename to narrow results.</p>}
+        <p className="settings-footnote">No file contents are read. Searches are bounded to 500 scanned entries and four directory levels. Symbolic links and special filesystem entries are skipped. Results are not sent to the AI model.</p>
+      </div>
       <div className="pc-application-catalog">
         <div className="pc-application-catalog-heading">
           <div>
