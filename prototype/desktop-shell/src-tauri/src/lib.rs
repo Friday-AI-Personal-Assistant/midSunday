@@ -21,6 +21,7 @@ mod system_info;
 mod setup_readiness;
 mod recovery_state;
 mod restore_transaction;
+mod restore_workspace;
 mod speech;
 mod audio_devices;
 mod audio_capture;
@@ -1450,6 +1451,10 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             recovery_state::ensure_database_not_blocked(&data_dir)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            // Remove only abandoned app-owned plaintext restore workspaces.
+            // If another process holds the transaction lock, cleanup is skipped.
+            restore_workspace::cleanup_abandoned(&data_dir)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let database_path = data_dir.join("midsunday.sqlite3");
             let store = ConversationStore::open(&database_path)

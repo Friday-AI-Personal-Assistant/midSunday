@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added a cross-process, OS-file-lock-protected lifecycle for plaintext restore workspaces. Workspaces now live under the app-owned data directory with explicit Unix owner-only permissions; startup removes only matching abandoned directories after obtaining the exclusive lock, and skips cleanup while another process owns an active restore. Encrypted staging archives in the user-selected destination folder remain separate and are not covered by this cleanup. Restore remains private and unavailable pending further crash-boundary and physical-device validation.
+
 - Added child-process coverage for termination during a partial SQLite rollback copy. The test interrupts the online-backup operation after one page, confirms a fresh process remains blocked by the recovery marker, and checks SQLite journal recovery leaves a structurally valid database. This is process-termination coverage, not power-loss durability or physical-device validation; restore remains unavailable.
 
 ## Unreleased

@@ -8,6 +8,7 @@ use crate::{
     conversation_store::ConversationStore,
     recovery_state::RecoveryState,
     runtime_manager::RuntimeManager,
+    restore_workspace::RestoreWorkspaceManager,
 };
 use std::path::Path;
 
@@ -76,10 +77,11 @@ pub(crate) fn restore_encrypted_database_backup(
     let parent = safety_destination.parent()
         .filter(|value| !value.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let plaintext_dir = tempfile::Builder::new()
-        .prefix("midsunday-restore-transaction-")
-        .tempdir()
-        .map_err(|_| "A private temporary workspace could not be created for the restore transaction.".to_owned())?;
+    // The app-owned workspace manager holds an OS-level exclusive lock for
+    // the complete transaction. A later startup can therefore distinguish
+    // abandoned plaintext workspaces from a live transaction.
+    let workspace_manager = RestoreWorkspaceManager::acquire(data_dir)?;
+    let plaintext_dir = workspace_manager.create_workspace()?;
     let output_dir = tempfile::Builder::new()
         .prefix(".midsunday-restore-archive-")
         .tempdir_in(parent)
@@ -480,7 +482,8 @@ mod tests {
             "the recovery marker must not be created before archive publication"
         );
 
-        let private_workspace = fs::read_dir(root.path()).unwrap()
+        let workspace_root = data_dir.join("restore-workspaces");
+        let private_workspace = fs::read_dir(&workspace_root).unwrap()
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .find(|path| path.file_name().and_then(|name| name.to_str())
@@ -518,6 +521,12 @@ mod tests {
         assert!(messages.iter().all(|entry| entry.content == message));
         assert_eq!(reopened.content_inventory().unwrap().conversation_count, 1);
         crate::recovery_state::ensure_database_not_blocked(&data_dir).unwrap();
+
+        // The child was forcibly terminated, so its OS file lock is released.
+        // Startup cleanup may now remove only its app-owned plaintext workspace.
+        assert!(crate::restore_workspace::cleanup_abandoned(&data_dir).unwrap());
+        assert!(!private_workspace.exists(), "the abandoned plaintext workspace should be removed");
+        assert!(encrypted_temporary.is_file(), "the separately staged encrypted archive remains for its own cleanup policy");
     }
 
     #[test]

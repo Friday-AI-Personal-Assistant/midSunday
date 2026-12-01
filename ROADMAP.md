@@ -3413,3 +3413,17 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Implement safe orphan-workspace discovery and cleanup without deleting active transactions or exposing plaintext.
 
 **Boundary:** Unix workspace privacy is explicitly enforced. This does not remove orphaned files after abrupt termination, protect against same-account access, or establish Windows ACL correctness. Restore remains unavailable.
+
+
+### 2026-12-01 — Batch #513: conservative plaintext restore-workspace cleanup
+
+- [x] Move plaintext restore workspaces into a dedicated app-owned data-directory subfolder.
+- [x] Hold an operating-system exclusive file lock for the entire restore transaction so another process cannot clean a live workspace.
+- [x] On startup, acquire the same lock before scanning; skip cleanup when another process holds it.
+- [x] Delete only real directories with the exact midSunday plaintext-workspace prefix; ignore unrelated entries and symlinks.
+- [x] Set the workspace root and each transaction directory to Unix mode 0700; set the lock file to 0600.
+- [x] Add regression coverage proving abandoned plaintext cleanup after child termination and proving cleanup skips while a transaction lock is held.
+- [ ] Design separate cleanup for encrypted staging directories in arbitrary user-selected destination folders; do not scan user folders broadly.
+- [ ] Validate Windows lock/ACL and Unix permission behaviour on physical Windows 10/11, Linux, and macOS.
+
+**Boundary:** This cleanup covers only plaintext workspaces stored in midSunday's app-owned data directory. It uses a cross-process OS file lock rather than age-based deletion, and ignores unrelated entries. The encrypted temporary archive remains in the selected destination folder and needs a separately scoped cleanup design. Cleanup is best-effort at startup; if another process is actively restoring, it is skipped. Restore remains unavailable.

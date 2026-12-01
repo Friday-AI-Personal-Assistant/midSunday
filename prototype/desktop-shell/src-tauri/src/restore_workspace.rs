@@ -1,0 +1,191 @@
+//! Cross-process lifecycle management for sensitive plaintext restore workspaces.
+//!
+//! The lock is held for the complete restore transaction. Startup cleanup uses
+//! the same OS-level exclusive lock, so it never removes a workspace owned by
+//! another live midSunday process. Only exact app-generated directories under
+//! the dedicated app-data root are eligible for removal.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io,
+    path::{Path, PathBuf},
+};
+
+const LOCK_FILE: &str = ".restore-workspaces.lock";
+const WORKSPACE_ROOT: &str = "restore-workspaces";
+const WORKSPACE_PREFIX: &str = "midsunday-restore-transaction-";
+
+pub(crate) struct RestoreWorkspaceManager {
+    _lock: File,
+    root: PathBuf,
+}
+
+impl RestoreWorkspaceManager {
+    /// Acquires the process-wide restore workspace lock, removes stale plaintext
+    /// workspaces left by an earlier terminated process, and owns the lock until
+    /// this manager is dropped.
+    pub(crate) fn acquire(data_dir: &Path) -> Result<Self, String> {
+        let lock = open_lock_file(data_dir)
+            .map_err(|_| "The restore workspace lock could not be opened safely.".to_owned())?;
+        lock.try_lock()
+            .map_err(|_| "Another midSunday process is already using restore workspaces. Close the other instance and try again.".to_owned())?;
+
+        let root = prepare_workspace_root(data_dir)
+            .map_err(|_| "The private restore workspace directory could not be prepared safely.".to_owned())?;
+        cleanup_workspace_root(&root)
+            .map_err(|_| "An abandoned plaintext restore workspace could not be cleaned safely. Restore was stopped.".to_owned())?;
+
+        Ok(Self { _lock: lock, root })
+    }
+
+    pub(crate) fn create_workspace(&self) -> Result<tempfile::TempDir, String> {
+        let directory = tempfile::Builder::new()
+            .prefix(WORKSPACE_PREFIX)
+            .tempdir_in(&self.root)
+            .map_err(|_| "A private temporary workspace could not be created for the restore transaction.".to_owned())?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+                .map_err(|_| "The plaintext restore workspace could not be restricted to its owner. Restore was stopped before writing database data.".to_owned())?;
+        }
+        Ok(directory)
+    }
+}
+
+/// Cleans abandoned plaintext workspaces at application startup. If another
+/// process currently owns the exclusive lock, cleanup is safely skipped.
+pub(crate) fn cleanup_abandoned(data_dir: &Path) -> Result<bool, String> {
+    let lock = open_lock_file(data_dir)
+        .map_err(|_| "The restore workspace lock could not be opened safely.".to_owned())?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+        Err(std::fs::TryLockError::Error(_)) => {
+            return Err("The restore workspace lock could not be acquired safely.".to_owned());
+        }
+    }
+
+    let root = match prepare_workspace_root(data_dir) {
+        Ok(root) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(_) => return Err("The private restore workspace directory could not be inspected safely.".to_owned()),
+    };
+    cleanup_workspace_root(&root)
+        .map_err(|_| "An abandoned plaintext restore workspace could not be removed safely.".to_owned())?;
+    Ok(true)
+}
+
+fn open_lock_file(data_dir: &Path) -> io::Result<File> {
+    fs::create_dir_all(data_dir)?;
+    let path = data_dir.join(LOCK_FILE);
+
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        if !metadata.file_type().is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "restore lock is not a regular file"));
+        }
+    }
+
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+fn prepare_workspace_root(data_dir: &Path) -> io::Result<PathBuf> {
+    let root = data_dir.join(WORKSPACE_ROOT);
+    match fs::symlink_metadata(&root) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "workspace root is not a real directory")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&root)?,
+        Err(error) => return Err(error),
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(root)
+}
+
+fn cleanup_workspace_root(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(WORKSPACE_PREFIX) {
+            continue;
+        }
+
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        // Never follow or remove a symlink masquerading as a workspace.
+        if metadata.file_type().is_dir() {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn startup_cleanup_removes_only_matching_real_workspace_directories() {
+        let data = TempDir::new().unwrap();
+        let root = data.path().join(WORKSPACE_ROOT);
+        fs::create_dir_all(&root).unwrap();
+        let abandoned = root.join(format!("{WORKSPACE_PREFIX}stale"));
+        fs::create_dir(&abandoned).unwrap();
+        fs::write(abandoned.join("pre-restore.sqlite3"), b"plaintext").unwrap();
+        let unrelated = root.join("user-created-folder");
+        fs::create_dir(&unrelated).unwrap();
+        fs::write(unrelated.join("keep.txt"), b"keep").unwrap();
+
+        assert!(cleanup_abandoned(data.path()).unwrap());
+        assert!(!abandoned.exists());
+        assert!(unrelated.join("keep.txt").is_file());
+    }
+
+    #[test]
+    fn cleanup_skips_while_another_process_holds_the_restore_lock() {
+        let data = TempDir::new().unwrap();
+        let manager = RestoreWorkspaceManager::acquire(data.path()).unwrap();
+        let stale = manager.root.join(format!("{WORKSPACE_PREFIX}stale"));
+        fs::create_dir(&stale).unwrap();
+
+        assert!(!cleanup_abandoned(data.path()).unwrap());
+        assert!(stale.is_dir());
+
+        drop(manager);
+        assert!(cleanup_abandoned(data.path()).unwrap());
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn new_plaintext_workspace_has_owner_only_permissions_on_unix() {
+        let data = TempDir::new().unwrap();
+        let manager = RestoreWorkspaceManager::acquire(data.path()).unwrap();
+        let workspace = manager.create_workspace().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(workspace.path()).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(manager.root.join(LOCK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+}
