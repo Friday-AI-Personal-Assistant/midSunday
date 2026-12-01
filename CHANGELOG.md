@@ -652,3 +652,9 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Replaced the static safety-archive interruption precondition test with a real child-process test of the complete private restore transaction.
 - The child opens the live database, stages the requested restore candidate, takes the guarded pre-restore snapshot, writes the first authenticated safety-archive encryption chunk, and pauses before encryption finalization or publication. The parent terminates it and verifies that no safety archive or recovery marker exists and the original live database records remain intact after reopening.
 - The interruption hook is compiled only for tests; production continues to call the unchanged encryption API. Restore remains unavailable pending further crash/restart and physical-device validation.\n\n## 2026-12-01 — Batch #510\n- Fixed the integrated restore-encryption interruption fixture to respect the database's 32 KiB per-message limit. It now creates a multi-message snapshot larger than one authenticated encryption chunk and verifies every original message after the child process is terminated.
+
+## 2026-12-01 — Batch #511
+- Added an integrated child-process interruption test after the complete encrypted pre-restore safety archive has been decrypted and fully verified, but before destination publication.
+- Verified that no destination archive or recovery marker exists, every original live message survives reopening, and the private temporary encrypted archive remains independently decryptable and valid.
+- Asserted owner-only (0700) permissions for both abandoned temporary workspaces on Unix. Documented that abrupt termination can leave plaintext snapshot data behind and that private directory permissions are not a substitute for safe orphan cleanup.
+- Restore remains unavailable; this is process-termination coverage, not power-loss or physical-device validation.

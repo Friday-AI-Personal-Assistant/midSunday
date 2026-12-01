@@ -125,6 +125,18 @@ pub(crate) fn restore_encrypted_database_backup(
             return Err("The encrypted pre-restore safety archive did not pass full database and manifest verification.".to_owned());
         }
 
+        // A test-only pause exercises the boundary after full encryption and
+        // authenticated database verification, but before publication.
+        #[cfg(test)]
+        if let Ok(signal_path) = std::env::var("MIDSUNDAY_RESTORE_VERIFICATION_PAUSE_SIGNAL") {
+            use std::{fs::OpenOptions, io::Write, thread, time::Duration};
+            let mut signal = OpenOptions::new().write(true).create_new(true).open(signal_path)
+                .map_err(|error| error.to_string())?;
+            signal.write_all(b"encrypted safety archive fully verified; publication not started")
+                .and_then(|_| signal.sync_all()).map_err(|error| error.to_string())?;
+            loop { thread::sleep(Duration::from_secs(1)); }
+        }
+
         // Publish without replacement and confirm the directory entry before
         // the first live-database write or recovery-marker creation.
         publish_verified_safety_archive(&encrypted_path, safety_destination)?;
@@ -385,6 +397,112 @@ mod tests {
         assert_eq!(conversations[0].id, original.id);
         assert_eq!(conversations[0].title, "Original data before interrupted transaction encryption");
         let messages = reopened.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), message_count);
+        assert!(messages.iter().all(|entry| entry.content == message));
+        assert_eq!(reopened.content_inventory().unwrap().conversation_count, 1);
+        crate::recovery_state::ensure_database_not_blocked(&data_dir).unwrap();
+    }
+
+    #[test]
+    fn abrupt_termination_after_transaction_safety_archive_verification_keeps_live_database_untouched() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+        let root = TempDir::new().unwrap();
+        let database = root.path().join("live.sqlite3");
+        let data_dir = root.path().join("app-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let live = make_store(&database);
+        let original = live.create("Original data before verified-archive interruption").unwrap();
+        let message = "verified-safety-archive-interruption-fixture".repeat(700);
+        let message_count = 64;
+        for _ in 0..message_count {
+            live.append(original.id, "user", &message).unwrap();
+        }
+        drop(live);
+
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let signal = root.path().join("transaction-verification.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_transaction::tests::restore_encryption_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_DATABASE", &database)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_SOURCE", &source)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_SAFETY", &safety)
+            .env("MIDSUNDAY_RESTORE_VERIFICATION_PAUSE_SIGNAL", &signal)
+            .env("TMPDIR", root.path())
+            .env("TEMP", root.path())
+            .env("TMP", root.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the verified-archive child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("restore child exited before full safety-archive verification: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "restore child did not reach the verified-archive boundary. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("parent must terminate the child after archive verification");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the child must be forcibly terminated");
+        assert!(!safety.exists(), "a verified but unpublished archive must not appear at the destination");
+        assert!(
+            !data_dir.join("midsunday-database-recovery-required.json").exists(),
+            "the recovery marker must not be created before archive publication"
+        );
+
+        let private_workspace = fs::read_dir(root.path()).unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.file_name().and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("midsunday-restore-transaction-")))
+            .expect("the interrupted transaction should leave its private plaintext workspace for inspection");
+        let archive_workspace = fs::read_dir(root.path()).unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.file_name().and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(".midsunday-restore-archive-")))
+            .expect("the interrupted transaction should leave its private encrypted workspace for inspection");
+        assert!(private_workspace.join("pre-restore.sqlite3").is_file());
+        assert!(private_workspace.join("safety-verified.sqlite3").is_file());
+        let encrypted_temporary = archive_workspace.join("pre-restore.msbackup");
+        assert!(encrypted_temporary.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&private_workspace).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&archive_workspace).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let orphan_check = root.path().join("orphan-safety-check.sqlite3");
+        backup_encryption::decrypt_file(&encrypted_temporary, &orphan_check, TEST_PASSWORD).unwrap();
+        let orphan_verification = ConversationStore::verify_backup_file(&orphan_check).unwrap();
+        assert!(orphan_verification.valid);
+        assert_eq!(orphan_verification.conversation_count, 1);
+
+        let reopened = make_store(&database);
+        let conversations = reopened.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].id, original.id);
+        assert_eq!(conversations[0].title, "Original data before verified-archive interruption");
+        let messages = reopened.messages(original.id).unwrap();
         assert_eq!(messages.len(), message_count);
         assert!(messages.iter().all(|entry| entry.content == message));
         assert_eq!(reopened.content_inventory().unwrap().conversation_count, 1);

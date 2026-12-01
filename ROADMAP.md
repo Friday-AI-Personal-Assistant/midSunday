@@ -3391,3 +3391,15 @@ This framer is device-independent and does not access the microphone or activate
 - Cross-platform CI runs the same test command on Windows, Linux, and macOS before packaging.
 
 **Boundary:** These tests validate the pure draft-framing helper. They do not prove prompt-injection resistance, UI interaction correctness on physical devices, native file permission enforcement, or operating-system file handling. The separate permission recheck and second explicit Send step remain required.
+
+### 2026-12-01 — Batch #511: verified safety archive interruption boundary
+
+- [x] Exercise the complete private restore transaction in a child process through safety-archive encryption, decryption, and full database/manifest verification.
+- [x] Force termination after verification but before atomic publication; confirm no destination archive or recovery marker exists.
+- [x] Reopen the live database and verify every original message remains unchanged.
+- [x] Inspect the abandoned encrypted temporary archive and verify it remains independently decryptable and valid.
+- [x] Verify both abandoned temporary workspaces are owner-only (0700) on Unix.
+- [ ] Design and validate conservative cleanup for abandoned restore workspaces; do not delete potentially active workspaces or assume permissions eliminate same-user exposure.
+- [ ] Repeat physical crash/restart and permission checks on Windows, Linux, and macOS.
+
+**Boundary:** Abrupt process termination can leave a plaintext SQLite snapshot and a verified encrypted temporary archive in private temporary directories. Unix directory mode 0700 limits access by other local accounts but does not clean the data or protect it from the same account. No power-loss claim is made. Restore remains unavailable.
