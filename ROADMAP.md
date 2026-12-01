@@ -5,7 +5,7 @@
 > **Roadmap version:** 0.1  
 > **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-11-30  
+> **Last updated:** 2026-12-01  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
@@ -3302,7 +3302,7 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Test that application launch requires explicit approval, is consumed only once, and cannot be replayed.
 - [x] Test that revoking the Open applications permission after confirmation fails closed.
 - [x] Extend cross-platform catalog fixtures to exercise the private native launch resolver, including malformed/unknown IDs and launcher fingerprint changes.
-- [ ] Add deterministic adapter-level tests for native launcher failure paths without opening applications during CI.
+- [x] Add deterministic platform-adapter tests for missing/mismatched Linux launchers and GIO errors, Windows ShellExecute failure codes, and macOS file-URL / Launch Services failures without opening applications during CI.
 - [ ] Physically test launching representative applications and shortcut/desktop-entry edge cases on Windows 10/11, Linux desktop environments, and macOS.
 
-**Validation boundary:** These regression tests verify authorization and native catalog revalidation. They do not execute applications in CI, prove that OS launch services behave identically across desktop environments, establish executable trust, or replace physical launch testing.
+**Validation boundary:** These regression tests verify authorization, native catalog revalidation, and deterministic error handling at each platform adapter boundary. They do not execute applications in CI, prove that OS launch services behave identically across desktop environments, establish executable trust, or replace physical launch testing.
