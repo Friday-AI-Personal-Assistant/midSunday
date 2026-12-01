@@ -3759,6 +3759,139 @@ mod tests {
         }
     }
 
+    // Child-process probe: complete the live SQLite copy, then pause at the
+    // verification boundary while the persistent recovery marker is still present.
+    #[test]
+    fn restore_after_copy_crash_child_process_probe() {
+        let (Ok(source_backup), Ok(rollback_backup), Ok(live_path), Ok(data_dir), Ok(signal_path)) = (
+            std::env::var("MIDSUNDAY_RESTORE_AFTER_COPY_SOURCE"),
+            std::env::var("MIDSUNDAY_RESTORE_AFTER_COPY_ROLLBACK"),
+            std::env::var("MIDSUNDAY_RESTORE_AFTER_COPY_LIVE"),
+            std::env::var("MIDSUNDAY_RESTORE_AFTER_COPY_DATA_DIR"),
+            std::env::var("MIDSUNDAY_RESTORE_AFTER_COPY_SIGNAL"),
+        ) else {
+            return;
+        };
+
+        use std::{thread, time::Duration};
+        let store = ConversationStore::open(&live_path).unwrap();
+        let candidate = ConversationStore::prepare_verified_restore_candidate(Path::new(&source_backup)).unwrap();
+        let rollback = ConversationStore::prepare_verified_restore_candidate(Path::new(&rollback_backup)).unwrap();
+        let state = RecoveryState::in_data_dir(Path::new(&data_dir));
+        let mut guard = store.try_acquire_restore_lock().unwrap();
+
+        let _ = guard.copy_from_candidate_with_recovery_lifecycle(
+            &candidate,
+            &rollback,
+            |current, source| current.copy_from_candidate(source),
+            |_current, _expected| {
+                let mut signal = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&signal_path)
+                    .unwrap();
+                use std::io::Write;
+                signal.write_all(b"live copy completed; verification not started").unwrap();
+                signal.sync_all().unwrap();
+                loop { thread::sleep(Duration::from_secs(1)); }
+            },
+            || state.mark_required(),
+            || state.clear_after_verified_restore(),
+        );
+        panic!("the crash probe should remain paused until forcibly terminated");
+    }
+
+    #[test]
+    fn abrupt_process_termination_after_live_copy_keeps_fresh_startup_blocked() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let live_path = directory.path().join("live.sqlite3");
+        let source_backup = directory.path().join("requested-source.sqlite3");
+        let rollback_backup = directory.path().join("pre-restore.sqlite3");
+        let data_dir = directory.path().join("app-data");
+        let signal_path = directory.path().join("copy-complete.signal");
+
+        let live = ConversationStore::open(&live_path).unwrap();
+        let original = live.create("Original database before interrupted restore").unwrap();
+        live.append(original.id, "user", "Original data remains available in the safety candidate.").unwrap();
+        live.backup_to(&rollback_backup).unwrap();
+        drop(live);
+
+        let requested = ConversationStore::open(&directory.path().join("requested.sqlite3")).unwrap();
+        let replacement = requested.create("Requested database copied before crash").unwrap();
+        requested.append(replacement.id, "user", "The replacement reached the live database before verification.").unwrap();
+        requested.backup_to(&source_backup).unwrap();
+        drop(requested);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("conversation_store::tests::restore_after_copy_crash_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_AFTER_COPY_SOURCE", &source_backup)
+            .env("MIDSUNDAY_RESTORE_AFTER_COPY_ROLLBACK", &rollback_backup)
+            .env("MIDSUNDAY_RESTORE_AFTER_COPY_LIVE", &live_path)
+            .env("MIDSUNDAY_RESTORE_AFTER_COPY_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RESTORE_AFTER_COPY_SIGNAL", &signal_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the post-copy crash-probe child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal_path.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("post-copy child exited before reaching verification: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        if !signal_path.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "child did not complete the live copy before the deadline. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("the parent must terminate the child before verification");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the child should have been forcibly terminated");
+
+        // A separate test-runner process must observe the marker and refuse startup.
+        let startup = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("recovery_state::tests::recovery_marker_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_EXPECTED", "recovery is required")
+            .output()
+            .expect("the fresh startup-check process should start");
+        assert!(
+            startup.status.success(),
+            "fresh startup was not blocked as expected. stdout: {} stderr: {}",
+            String::from_utf8_lossy(&startup.stdout),
+            String::from_utf8_lossy(&startup.stderr),
+        );
+
+        assert!(data_dir.join("midsunday-database-recovery-required.json").is_file());
+        // Inspecting the database directly here is test-only: application startup
+        // must still refuse to open it while the recovery marker remains present.
+        let copied = ConversationStore::open(&live_path).unwrap();
+        let conversations = copied.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Requested database copied before crash");
+        let messages = copied.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "The replacement reached the live database before verification.");
+    }
+
     #[test]
     fn abrupt_process_termination_during_sqlite_restore_copy_recovers_original_database() {
         use std::{
