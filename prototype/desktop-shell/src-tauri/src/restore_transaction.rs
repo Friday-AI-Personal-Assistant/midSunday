@@ -129,7 +129,8 @@ mod tests {
 
     fn make_encrypted_source(root: &Path) -> PathBuf {
         let source_store = make_store(&root.join("source.sqlite3"));
-        source_store.create("Restored conversation").unwrap();
+        let conversation = source_store.create("Restored conversation").unwrap();
+        source_store.append(conversation.id, "user", "Restored message content").unwrap();
         let plain = root.join("source-backup.sqlite3");
         let encrypted = root.join("source.msbackup");
         source_store.backup_to(&plain).unwrap();
@@ -157,6 +158,13 @@ mod tests {
         ).unwrap();
 
         assert!(safety.is_file());
+        let restored = live.list().unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].title, "Restored conversation");
+        let restored_messages = live.messages(restored[0].id).unwrap();
+        assert_eq!(restored_messages.len(), 1);
+        assert_eq!(restored_messages[0].role, "user");
+        assert_eq!(restored_messages[0].content, "Restored message content");
         assert_eq!(live.content_inventory().unwrap().conversation_count, 1);
         let verified_safety = crate::verify_encrypted_database_backup(
             safety.to_str().unwrap(),
@@ -164,6 +172,97 @@ mod tests {
         ).unwrap();
         assert!(verified_safety.valid);
         assert_eq!(verified_safety.conversation_count, 1);
+    }
+
+
+    #[test]
+    fn wrong_password_fails_before_safety_archive_creation_or_live_mutation() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        let original = live.create("Keep original data").unwrap();
+        live.append(original.id, "user", "Original message must survive").unwrap();
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let manager = RuntimeManager::default();
+
+        let result = restore_encrypted_database_backup(
+            &manager,
+            &live,
+            root.path(),
+            source.to_str().unwrap(),
+            "incorrect-password",
+            safety.to_str().unwrap(),
+        );
+
+        assert!(result.is_err());
+        assert!(!safety.exists());
+        let conversations = live.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Keep original data");
+        let messages = live.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Original message must survive");
+    }
+
+    #[test]
+    fn truncated_encrypted_source_fails_before_safety_archive_creation_or_live_mutation() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        let original = live.create("Keep original data").unwrap();
+        live.append(original.id, "user", "Original message must survive").unwrap();
+        let source = make_encrypted_source(root.path());
+        fs::write(&source, b"truncated encrypted backup").unwrap();
+        let safety = root.path().join("pre-restore.msbackup");
+        let manager = RuntimeManager::default();
+
+        let result = restore_encrypted_database_backup(
+            &manager,
+            &live,
+            root.path(),
+            source.to_str().unwrap(),
+            TEST_PASSWORD,
+            safety.to_str().unwrap(),
+        );
+
+        assert!(result.is_err());
+        assert!(!safety.exists());
+        let conversations = live.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Keep original data");
+        let messages = live.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Original message must survive");
+    }
+
+    #[test]
+    fn database_lock_contention_refuses_restore_without_safety_archive_or_live_mutation() {
+        let root = TempDir::new().unwrap();
+        let live = make_store(&root.path().join("live.sqlite3"));
+        let original = live.create("Keep original data").unwrap();
+        live.append(original.id, "user", "Original message must survive").unwrap();
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let manager = RuntimeManager::default();
+        let _database_guard = live.try_acquire_restore_lock().unwrap();
+
+        let result = restore_encrypted_database_backup(
+            &manager,
+            &live,
+            root.path(),
+            source.to_str().unwrap(),
+            TEST_PASSWORD,
+            safety.to_str().unwrap(),
+        );
+
+        assert!(result.is_err());
+        assert!(!safety.exists());
+        drop(_database_guard);
+        let conversations = live.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Keep original data");
+        let messages = live.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Original message must survive");
     }
 
     #[test]

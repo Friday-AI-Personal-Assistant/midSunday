@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Expanded private encrypted-restore transaction regression coverage: wrong passwords, truncated encrypted sources, and live database-lock contention must fail without publishing a safety archive or changing original conversation/message data. Strengthened the successful restore test to verify exact restored message content. Restore remains unavailable pending crash/restart and physical-device validation.
+
+## Unreleased
+
 - Added native per-mode microphone permission gates for Awareness, Voice Conversation and Push-to-Talk; all default off, and current PTT capture now requires both the master privacy gate and explicit PTT opt-in.
 - Synchronized saved voice-mode permissions with the native manager before opening the master gate; UI preference changes now wait for native acknowledgement.
 

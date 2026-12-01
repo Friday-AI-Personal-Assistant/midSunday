@@ -159,3 +159,10 @@ A regression test now writes the persistent recovery marker in the parent test p
 The child-process regression probe now accepts an explicit test-only expected outcome. The suite verifies that a clean application-data directory remains eligible for normal startup in a fresh process, while valid, malformed/partial, and unsupported-version recovery markers all fail closed in an independent process. The probe remains inert during ordinary test execution unless both private test-only environment variables are present.
 
 This is process-boundary validation of startup-marker interpretation only. It does not simulate power loss, validate SQLite journal recovery, clear a marker, expose a recovery UI, or enable restore. Those remain separate safety gates.
+
+
+## 19. Restore preflight failure-path regression coverage
+
+The private encrypted restore transaction now has explicit regression coverage for three additional refusal paths: an incorrect archive password, a truncated encrypted source, and contention on the live database mutex. Each test confirms that no pre-restore safety archive is published and that the original live conversation title and message content remain unchanged. The successful transaction test also checks the restored conversation and message contents rather than relying only on aggregate counts.
+
+These are in-process preflight and serialization tests. They do not simulate abrupt process termination, prove SQLite journal recovery across a crash, or satisfy physical-device validation. The restore command and UI remain disabled.
