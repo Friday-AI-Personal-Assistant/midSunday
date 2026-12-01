@@ -3774,7 +3774,7 @@ mod tests {
         };
 
         use std::{thread, time::Duration};
-        let store = ConversationStore::open(&live_path).unwrap();
+        let store = ConversationStore::open(Path::new(&live_path)).unwrap();
         let candidate = ConversationStore::prepare_verified_restore_candidate(Path::new(&source_backup)).unwrap();
         let rollback = ConversationStore::prepare_verified_restore_candidate(Path::new(&rollback_backup)).unwrap();
         let state = RecoveryState::in_data_dir(Path::new(&data_dir));
