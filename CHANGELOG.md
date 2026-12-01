@@ -648,3 +648,7 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added a test-only authenticated-chunk hook to the encrypted backup writer without changing its production API or encryption format.
 - Added a child-process test that terminates during encrypted safety-archive creation and verifies no partial destination archive is published. On Unix, the orphaned encrypted temporary file must have owner-only permissions; the test removes its fixture afterward.
 - Documented that abrupt termination may leave an unpublished temporary encrypted file and that automatic orphan cleanup is a separate safety concern. Restore remains unavailable.
+\n\n## 2026-12-01 — Batch #509
+- Replaced the static safety-archive interruption precondition test with a real child-process test of the complete private restore transaction.
+- The child opens the live database, stages the requested restore candidate, takes the guarded pre-restore snapshot, writes the first authenticated safety-archive encryption chunk, and pauses before encryption finalization or publication. The parent terminates it and verifies that no safety archive or recovery marker exists and the original live database records remain intact after reopening.
+- The interruption hook is compiled only for tests; production continues to call the unchanged encryption API. Restore remains unavailable pending further crash/restart and physical-device validation.

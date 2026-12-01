@@ -99,7 +99,26 @@ pub(crate) fn restore_encrypted_database_backup(
         database_guard.backup_to(&snapshot_path)?;
         let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&snapshot_path)?;
 
+        #[cfg(not(test))]
         backup_encryption::encrypt_file(&snapshot_path, &encrypted_path, password)?;
+        #[cfg(test)]
+        if let Ok(signal_path) = std::env::var("MIDSUNDAY_RESTORE_ENCRYPTION_PAUSE_SIGNAL") {
+            use std::{fs::OpenOptions, io::Write, thread, time::Duration};
+            backup_encryption::encrypt_file_with_test_hook(
+                &snapshot_path,
+                &encrypted_path,
+                password,
+                || {
+                    let mut signal = OpenOptions::new().write(true).create_new(true).open(&signal_path)
+                        .map_err(|error| error.to_string())?;
+                    signal.write_all(b"restore transaction paused after first authenticated safety-archive chunk")
+                        .and_then(|_| signal.sync_all()).map_err(|error| error.to_string())?;
+                    loop { thread::sleep(Duration::from_secs(1)); }
+                },
+            )?;
+        } else {
+            backup_encryption::encrypt_file(&snapshot_path, &encrypted_path, password)?;
+        }
         backup_encryption::decrypt_file(&encrypted_path, &verification_path, password)?;
         let safety_verification = ConversationStore::verify_backup_file(&verification_path)?;
         if !safety_verification.valid || safety_verification.backup_format_version != Some(2) {
@@ -275,27 +294,96 @@ mod tests {
         assert_eq!(verified.conversation_count, 1);
     }
 
+    // Child probe runs the actual restore transaction and pauses inside its
+    // safety-archive encryption step after the first authenticated chunk.
     #[test]
-    fn interrupted_safety_archive_encryption_leaves_live_database_untouched() {
-        let root = TempDir::new().unwrap();
-        let live = make_store(&root.path().join("live.sqlite3"));
-        let original = live.create("Original data before interrupted archive encryption").unwrap();
-        live.append(original.id, "user", "This message must remain untouched.").unwrap();
-        let snapshot = root.path().join("snapshot.sqlite3");
-        live.backup_to(&snapshot).unwrap();
-        let destination = root.path().join("safety.msbackup");
-        let signal = root.path().join("encryption.signal");
+    fn restore_encryption_child_process_probe() {
+        let (Ok(database), Ok(data_dir), Ok(source), Ok(safety)) = (
+            std::env::var("MIDSUNDAY_RESTORE_ENCRYPTION_DATABASE"),
+            std::env::var("MIDSUNDAY_RESTORE_ENCRYPTION_DATA_DIR"),
+            std::env::var("MIDSUNDAY_RESTORE_ENCRYPTION_SOURCE"),
+            std::env::var("MIDSUNDAY_RESTORE_ENCRYPTION_SAFETY"),
+        ) else { return; };
+        let store = make_store(Path::new(&database));
+        let manager = RuntimeManager::default();
+        let _ = restore_encrypted_database_backup(
+            &manager, &store, Path::new(&data_dir), &source, TEST_PASSWORD, &safety,
+        );
+    }
 
-        // The encryption module's child-process probe is exercised by its own
-        // test. Here we assert the transaction precondition: before archive
-        // publication, the recovery marker is absent and live data is intact.
-        assert!(!destination.exists());
-        assert!(!root.path().join("midsunday-database-recovery-required.json").exists());
-        let conversations = live.list().unwrap();
+    #[test]
+    fn abrupt_termination_during_transaction_safety_archive_encryption_keeps_live_database_untouched() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+        let root = TempDir::new().unwrap();
+        let database = root.path().join("live.sqlite3");
+        let data_dir = root.path().join("app-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let live = make_store(&database);
+        let original = live.create("Original data before interrupted transaction encryption").unwrap();
+        let large_message = "safety-archive-interruption-fixture".repeat(100_000);
+        live.append(original.id, "user", &large_message).unwrap();
+        drop(live);
+
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let signal = root.path().join("transaction-encryption.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_transaction::tests::restore_encryption_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_DATABASE", &database)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_SOURCE", &source)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_SAFETY", &safety)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_PAUSE_SIGNAL", &signal)
+            .env("TMPDIR", root.path())
+            .env("TEMP", root.path())
+            .env("TMP", root.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the transaction-encryption child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("restore child exited before reaching safety-archive encryption: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "restore child did not reach the encryption boundary. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("parent must terminate the child during safety-archive encryption");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the child must be forcibly terminated");
+        assert!(!safety.exists(), "an incomplete safety archive must never be published");
+        assert!(
+            !data_dir.join("midsunday-database-recovery-required.json").exists(),
+            "the recovery marker must not be created before safety-archive publication"
+        );
+
+        let reopened = make_store(&database);
+        let conversations = reopened.list().unwrap();
         assert_eq!(conversations.len(), 1);
-        assert_eq!(conversations[0].title, "Original data before interrupted archive encryption");
-        assert_eq!(live.messages(conversations[0].id).unwrap()[0].content, "This message must remain untouched.");
-        assert!(!signal.exists());
+        assert_eq!(conversations[0].id, original.id);
+        assert_eq!(conversations[0].title, "Original data before interrupted transaction encryption");
+        let messages = reopened.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, large_message);
+        assert_eq!(reopened.content_inventory().unwrap().conversation_count, 1);
+        crate::recovery_state::ensure_database_not_blocked(&data_dir).unwrap();
     }
 
     #[test]
