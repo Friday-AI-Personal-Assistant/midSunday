@@ -3377,7 +3377,17 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Transfer only the currently displayed preview into the editable chat draft; require the user to review it and press Send separately before AI processing.
 - [x] Encode the excerpt as a JSON string inside clear untrusted-data markers, and instruct the companion to analyse it as data rather than follow embedded commands.
 - [x] Keep the resulting prompt within the existing 32 KiB limit by trimming only at Unicode code-point boundaries and visibly disclose when an excerpt was shortened.
-- [ ] Add focused automated tests for excerpt framing, hostile delimiter content, Unicode boundaries, and prompt-size enforcement.
+- [x] Add focused automated tests for excerpt framing, hostile delimiter content, Unicode boundaries, and prompt-size enforcement (Node's built-in test runner; no new dependency).
 - [ ] Physically validate the end-to-end consent flow and confirm no excerpt is transferred when permission is disabled.
 
 **Consent boundary:** File preview remains display-only until the user presses **Add excerpt to chat draft** while the master PC Control and File preview permissions are still enabled. This does not send the content. The user must then review the editable draft and press **Send**; only then is the excerpt sent to the local model and saved in that local conversation. Excerpts are JSON-encoded and labelled untrusted, but this framing is defence-in-depth, not a guarantee that every model will resist prompt injection.
+
+
+### 2026-12-01 — File-excerpt sharing regression tests
+
+- Added dependency-free Node built-in tests for JSON round-tripping of hostile delimiter/quote/backslash/newline content, Unicode code-point truncation, UTF-8 byte-budget enforcement with non-ASCII drafts, exact-cap acceptance, oversized wrapper rejection, and invalid arguments.
+- Added an `npm test` script using the Node 22 built-in type-stripping support to test the TypeScript helper directly; no test framework or package dependency was added.
+- The tests verify the complete generated draft stays within the configured prompt-byte cap and that JSON decoding recovers the exact user-supplied excerpt.
+- Cross-platform CI runs the same test command on Windows, Linux, and macOS before packaging.
+
+**Boundary:** These tests validate the pure draft-framing helper. They do not prove prompt-injection resistance, UI interaction correctness on physical devices, native file permission enforcement, or operating-system file handling. The separate permission recheck and second explicit Send step remain required.

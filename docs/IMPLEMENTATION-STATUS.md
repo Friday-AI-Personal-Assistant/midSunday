@@ -387,3 +387,10 @@ The preview path retains the extension allowlist, no-follow directory-capability
 The PC Control preview panel now offers a separate **Add excerpt to chat draft** action. It rechecks the PC Control master switch and File preview permission before transferring the currently displayed preview. The content is wrapped as a JSON-encoded string with untrusted-data framing and added to the editable chat draft only. The user must review the message and press Send separately; only then does the content enter the local model prompt and local conversation history. The full message remains within the existing 32 KiB prompt cap, truncating at Unicode code-point boundaries when necessary.
 
 This is an explicit two-step transfer, not automatic context access. Preview content is never silently included in model context, memory, uploads, or execution. The untrusted-data framing is defence-in-depth and cannot guarantee resistance to every prompt-injection attempt. Focused automated helper tests and physical end-to-end validation remain outstanding.
+
+
+## File-excerpt sharing helper — automated regression coverage (2026-12-01)
+
+Added a dependency-free test suite using Node 22's built-in test runner and TypeScript type stripping. Tests cover hostile marker/quote/backslash/newline content round-tripping through JSON, Unicode code-point truncation, UTF-8 prompt-byte limits with non-ASCII drafts, exact-cap acceptance, oversized framing rejection, and invalid arguments. The `npm test` script is run by the Windows, Linux, and macOS workflow before packaging.
+
+These tests validate helper behaviour only. They do not prove prompt-injection resistance or replace physical UI, permission-revocation, and end-to-end consent testing.
