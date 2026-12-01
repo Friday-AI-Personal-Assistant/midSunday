@@ -174,3 +174,10 @@ Regression coverage verifies that the marker is present before the copy callback
 The private encrypted restore transaction now has explicit regression coverage for three additional refusal paths: an incorrect archive password, a truncated encrypted source, and contention on the live database mutex. Each test confirms that no pre-restore safety archive is published and that the original live conversation title and message content remain unchanged. The successful transaction test also checks the restored conversation and message contents rather than relying only on aggregate counts.
 
 These are in-process preflight and serialization tests. They do not simulate abrupt process termination, prove SQLite journal recovery across a crash, or satisfy physical-device validation. The restore command and UI remain disabled.
+
+
+## 22. Interrupted rollback process-boundary test
+
+A child-process regression test now exercises the rollback side of the persistent recovery lifecycle. It creates the recovery marker, applies the requested candidate, injects a requested-candidate verification failure, copies the pre-restore candidate back into the live SQLite connection, and pauses before rollback verification. The parent forcibly terminates that process. A separate fresh test-runner process must still refuse normal startup because the recovery marker remains present. Test-only direct inspection also confirms that SQLite can reopen the completed rollback copy and that the original conversation and message are intact.
+
+This proves process-termination handling at the completed-rollback-copy / pre-verification boundary. It does not simulate power loss, storage-controller cache loss, interruption during the SQLite copy itself, or physical Windows/Linux/macOS shutdown behaviour. The persistent marker remains in place after interruption, and restore remains disabled pending further boundary tests and physical-device validation.

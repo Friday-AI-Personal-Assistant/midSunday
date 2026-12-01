@@ -1,4 +1,6 @@
-# Changelog
+## Unreleased
+
+- Added a fresh-process rollback-interruption test: the child process is terminated after the pre-restore candidate has been copied back into the live SQLite connection but before rollback verification. A separate process must still observe the persistent startup block, while test-only direct inspection confirms the completed rollback data reopens intact. This is process-termination coverage, not power-loss durability or physical-device validation; restore remains unavailable.
 
 ## Unreleased
 

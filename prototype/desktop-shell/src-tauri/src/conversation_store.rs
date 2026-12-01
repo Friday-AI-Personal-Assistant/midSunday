@@ -4073,4 +4073,145 @@ mod tests {
         assert_eq!(target_store.messages(restored[0].id).unwrap()[0].content, "Original message");
     }
 
+    // Child-process probe: force a process exit after the rollback candidate has
+    // been copied into the live connection but before rollback verification.
+    #[test]
+    fn restore_during_rollback_crash_child_process_probe() {
+        let (Ok(source_backup), Ok(rollback_backup), Ok(live_path), Ok(data_dir), Ok(signal_path)) = (
+            std::env::var("MIDSUNDAY_RESTORE_DURING_ROLLBACK_SOURCE"),
+            std::env::var("MIDSUNDAY_RESTORE_DURING_ROLLBACK_SNAPSHOT"),
+            std::env::var("MIDSUNDAY_RESTORE_DURING_ROLLBACK_LIVE"),
+            std::env::var("MIDSUNDAY_RESTORE_DURING_ROLLBACK_DATA_DIR"),
+            std::env::var("MIDSUNDAY_RESTORE_DURING_ROLLBACK_SIGNAL"),
+        ) else {
+            return;
+        };
+
+        use std::{cell::Cell, thread, time::Duration};
+        let store = ConversationStore::open(Path::new(&live_path)).unwrap();
+        let candidate = ConversationStore::prepare_verified_restore_candidate(Path::new(&source_backup)).unwrap();
+        let rollback = ConversationStore::prepare_verified_restore_candidate(Path::new(&rollback_backup)).unwrap();
+        let state = RecoveryState::in_data_dir(Path::new(&data_dir));
+        let mut guard = store.try_acquire_restore_lock().unwrap();
+        let copy_calls = Cell::new(0usize);
+
+        let _ = guard.copy_from_candidate_with_recovery_lifecycle(
+            &candidate,
+            &rollback,
+            |current, source| {
+                let call = copy_calls.get();
+                copy_calls.set(call + 1);
+                current.copy_from_candidate(source)?;
+                if call == 1 {
+                    let mut signal = std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&signal_path)
+                        .unwrap();
+                    use std::io::Write;
+                    signal.write_all(b"rollback copy completed; rollback verification not started").unwrap();
+                    signal.sync_all().unwrap();
+                    loop { thread::sleep(Duration::from_secs(1)); }
+                }
+                Ok(())
+            },
+            |_current, _expected| Err("injected requested-candidate verification failure".to_owned()),
+            || state.mark_required(),
+            || state.clear_after_verified_restore(),
+        );
+        panic!("the rollback crash probe should remain paused until forcibly terminated");
+    }
+
+    #[test]
+    fn abrupt_process_termination_during_rollback_keeps_startup_blocked_and_restored_data_intact() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let live_path = directory.path().join("live.sqlite3");
+        let source_backup = directory.path().join("requested-source.sqlite3");
+        let rollback_backup = directory.path().join("pre-restore.sqlite3");
+        let data_dir = directory.path().join("app-data");
+        let signal_path = directory.path().join("rollback-copy-complete.signal");
+
+        let live = ConversationStore::open(&live_path).unwrap();
+        let original = live.create("Original database before interrupted rollback").unwrap();
+        live.append(original.id, "user", "Original content must survive interrupted rollback.").unwrap();
+        live.backup_to(&rollback_backup).unwrap();
+        drop(live);
+
+        let requested = ConversationStore::open(&directory.path().join("requested.sqlite3")).unwrap();
+        let replacement = requested.create("Requested database that will fail verification").unwrap();
+        requested.append(replacement.id, "user", "This candidate must be rolled back.").unwrap();
+        requested.backup_to(&source_backup).unwrap();
+        drop(requested);
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("conversation_store::tests::restore_during_rollback_crash_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_DURING_ROLLBACK_SOURCE", &source_backup)
+            .env("MIDSUNDAY_RESTORE_DURING_ROLLBACK_SNAPSHOT", &rollback_backup)
+            .env("MIDSUNDAY_RESTORE_DURING_ROLLBACK_LIVE", &live_path)
+            .env("MIDSUNDAY_RESTORE_DURING_ROLLBACK_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RESTORE_DURING_ROLLBACK_SIGNAL", &signal_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the rollback crash-probe child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal_path.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("rollback child exited before completing the rollback copy: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        if !signal_path.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "child did not complete the rollback copy before the deadline. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        child.kill().expect("the parent must terminate the child before rollback verification");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the rollback child should have been forcibly terminated");
+
+        let startup = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("recovery_state::tests::recovery_marker_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_EXPECTED", "recovery is required")
+            .output()
+            .expect("the fresh startup-check process should start");
+        assert!(
+            startup.status.success(),
+            "fresh startup was not blocked after interrupted rollback. stdout: {} stderr: {}",
+            String::from_utf8_lossy(&startup.stdout),
+            String::from_utf8_lossy(&startup.stderr),
+        );
+
+        assert!(data_dir.join("midsunday-database-recovery-required.json").is_file());
+
+        // Test-only direct inspection bypasses application startup to confirm
+        // SQLite reopened the completed rollback copy; the marker still blocks
+        // normal application startup until an explicit recovery flow exists.
+        let reopened = ConversationStore::open(&live_path).unwrap();
+        let conversations = reopened.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Original database before interrupted rollback");
+        let messages = reopened.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Original content must survive interrupted rollback.");
+    }
+
 }
