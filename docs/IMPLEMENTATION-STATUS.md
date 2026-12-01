@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-01 (application launch implementation and adapter regression coverage)  
+**Audit date:** 2026-12-01 (application launch consent disclosure; cross-platform adapter validation)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow at audit time:** Run #470 — Windows, Linux, and macOS passed  
+**Latest verified cross-platform workflow at audit time:** Run #472 — Windows, Linux, and macOS passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -335,6 +335,8 @@ Added `src-tauri/src/pc_control.rs` with a closed action enum (`openWebsite`, `o
 
 The safe PC-control implementation has advanced beyond the earlier typed-validation-only baseline. The native Rust broker now enforces the master PC Control permission, separate action-family permissions, exact-action short-lived one-use approvals, and a final permission check at consumption. The user-facing flow supports website opening, user-selected scoped folders, and application launching through a bounded OS application catalog. Application launches are bound to opaque catalog IDs and revalidated against current canonical launcher metadata and a bounded fingerprint immediately before native dispatch.
 
-Platform adapters use Linux GIO desktop entries, Windows ShellExecute on the discovered Start Menu shortcut, and macOS Launch Services. Deterministic adapter tests cover Linux missing/mismatched entries and GIO errors, Windows ShellExecute error return codes, and macOS invalid file-URL / Launch Services failures. These tests do not open applications during CI.
+Platform adapters use Linux GIO desktop entries, Windows ShellExecute on the discovered Start Menu shortcut, and macOS Launch Services. Deterministic adapter tests cover Linux missing/mismatched entries and GIO errors, Windows ShellExecute error return codes, and macOS invalid file-URL / Launch Services failures. Run #472 passed these adapter tests, the Rust test suite, frontend build and packaging on all three hosted platforms. These tests do not open applications during CI.
+
+The application-selection and confirmation UI now explicitly warns that Windows shortcuts and Linux desktop entries may carry their own launch targets and arguments. midSunday does not inspect or certify those target executables; users should approve only entries they trust.
 
 **Physical validation remains mandatory.** Hosted CI proves compilation, automated logic tests and packaging only. It does not prove that applications launch correctly on physical Windows 10/11, specific Linux desktop environments or macOS. Launcher fingerprints detect metadata changes; they are not executable trust verification, code-signing validation or a complete defence against filesystem replacement races. Windows shortcut targets and Linux desktop-entry launch configuration are interpreted by the operating system and must be treated as a separate trust boundary.

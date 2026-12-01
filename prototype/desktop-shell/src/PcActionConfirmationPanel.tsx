@@ -249,6 +249,7 @@ export function PcActionConfirmationPanel() {
                 <strong>Selected for this session: {selectedApplication.name}</strong>
                 <span>{selectedApplication.source}</span>
                 <small>Selection only — no launch permission or PC action approval has been created.</small>
+                <p className="pc-action-preview-warning">Important: an application-menu entry is an OS-managed launch instruction. A Windows shortcut or Linux desktop entry may contain its own target and arguments. midSunday does not certify that target; continue only if you trust this entry and its source.</p>
                 <button type="button" className="secondary-action" onClick={() => setSelectedApplication(null)}>Clear selection</button>
                 <button type="button" className="primary-action" disabled={busy || Boolean(pending)} onClick={() => void prepareApplication()}>
                   Prepare application launch
@@ -274,7 +275,7 @@ export function PcActionConfirmationPanel() {
             )}
           </>
         )}
-        <p className="settings-footnote">Launching is limited to a currently discovered application-menu entry. The native OS launcher is used; no model-supplied executable path, command, or arguments are accepted.</p>
+        <p className="settings-footnote">Launching is limited to a currently discovered application-menu entry. midSunday accepts no model-supplied executable path, command, or arguments, but the selected OS entry may contain its own launch target or arguments; midSunday does not certify the target executable.</p>
       </div>
 
       {pending && (
@@ -289,7 +290,9 @@ export function PcActionConfirmationPanel() {
             <div><dt>Network</dt><dd>{pending.preview.usesNetwork ? "The destination may use the internet" : "No network access"}</dd></div>
             <div><dt>Approval window</dt><dd>About {pending.expiresInSeconds} seconds · one use only</dd></div>
           </dl>
-          <p className="pc-action-preview-warning">Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens only the displayed website, selected application, or selected folder.</p>
+          <p className="pc-action-preview-warning">{pending.preview.action === "openApplication"
+            ? "Confirming records your consent, rechecks current permissions, consumes this exact preview once, and hands the selected OS launch entry to the operating system. That entry may specify its own target or arguments; midSunday does not certify the target executable. Continue only if you trust this entry."
+            : "Confirming records your consent, rechecks current permissions, consumes this exact preview once, and opens only the displayed website or selected folder."}</p>
           <div className="pc-action-preview-actions">
             <button type="button" className="primary-action" disabled={busy} onClick={() => void approvePreview()}>
               {pending.preview.action === "openFolder" ? "Approve and open folder" : pending.preview.action === "openApplication" ? "Approve and open application" : "Approve and open website"}

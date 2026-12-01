@@ -3280,10 +3280,10 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add platform launch adapters: GIO DesktopAppInfo for Linux desktop entries, Windows ShellExecuteW for the exact Start Menu shortcut, and NSWorkspace for macOS application bundles.
 - [x] Keep launch requests free of caller/model-supplied executable paths, command strings, flags, files, and arguments.
 - [x] Connect application selection to the existing Open applications permission and exact-action one-use confirmation UI.
-- [ ] Add automated launch-adapter tests using isolated platform fixtures and verify native API failure handling on all CI targets.
+- [x] Add automated launch-adapter tests using isolated platform fixtures and verify native API failure handling on all CI targets (validated by Run #472).
 - [ ] Physically test launching representative signed/unsigned and user-installed applications on Windows 10/11, Linux desktop environments, and macOS; verify shortcut and desktop-entry edge cases.
 
-**Current boundary:** Launching is restricted to a currently discovered OS application-menu entry and requires the user's saved Open applications permission plus an exact, short-lived, one-use confirmation. The OS-native launcher interprets the selected platform entry (including its own shortcut/desktop-entry configuration); that does not prove the target executable is trustworthy. Fingerprints detect changes to launcher metadata but do not establish code-signing trust or eliminate filesystem replacement races. CI compilation is not proof of physical launch behaviour or successful application startup.
+**Current boundary:** Launching is restricted to a currently discovered OS application-menu entry and requires the user's saved Open applications permission plus an exact, short-lived, one-use confirmation. A Windows shortcut or Linux desktop entry may carry its own target and arguments, which the operating system interprets; midSunday does not inspect or certify that target executable. The confirmation UI must disclose this trust boundary before the user approves. Fingerprints detect changes to launcher metadata but do not establish code-signing trust or eliminate filesystem replacement races. CI compilation is not proof of physical launch behaviour or successful application startup.
 
 
 ### 2026-11-30 — Native-verified application selection
