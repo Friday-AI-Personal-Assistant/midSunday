@@ -3676,7 +3676,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let live_path = directory.path().join("live.sqlite3");
         let backup_path = directory.path().join("source.sqlite3");
-        let store = ConversationStore::open(&live_path).unwrap();
+        let store = ConversationStore::open(Path::new(&live_path)).unwrap();
         let conversation = store.create("Candidate copy test").unwrap();
         store.append(conversation.id, "user", "A private message stays in the local test database.").unwrap();
         store.create_memory("A user-approved memory").unwrap();
