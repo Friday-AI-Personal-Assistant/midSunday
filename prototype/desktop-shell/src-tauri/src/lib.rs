@@ -2,6 +2,7 @@
 mod pc_control;
 mod pc_control_settings;
 mod pc_folder_scopes;
+mod pc_file_catalog;
 mod pc_application_catalog;
 mod pc_application_launcher;
 mod conversation_store;

@@ -3319,3 +3319,18 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Physically verify voice discovery, selection, stop behaviour, and language pronunciation on Windows 10/11, Linux desktop environments, and macOS. No claim of Pakistani Urdu/Roman Urdu voice quality until native-speaker evaluation and benchmarks pass.
 
 **Privacy and capability boundary:** Speech uses only voices already installed on the device. Voice discovery is local and read-only. No voice model is silently downloaded, no cloud TTS fallback is used, and the selected OS voice is not guaranteed to support Urdu or Roman Urdu.
+
+
+### 2026-12-01 — Scoped file-discovery foundation
+
+- [x] Add a native filename-only search layer rooted at a canonical folder selected by the user.
+- [x] Skip symbolic links and special filesystem entries; reject paths outside the approved root.
+- [x] Return relative paths and bounded metadata only; cap traversal depth and total entries.
+- [x] Add tests for root scoping, symlink exclusion, traversal rejection, invalid roots, query bounds, and result limits.
+- [ ] Add a separate user permission for file discovery and a native Tauri command that resolves only the active session folder scope.
+- [ ] Build a visible search UI with explicit scope disclosure and bounded results.
+- [ ] Review and implement race-resistant, no-follow file opening before adding content reads.
+- [ ] Add read-only text-file preview/search with strict per-file and total-byte limits after the no-follow review.
+- [ ] Keep file modification, deletion, uploads, and arbitrary path access out of this milestone.
+
+**Boundary:** The current implementation searches names and returns metadata only. It is not exposed to the frontend or model yet and does not read file contents.

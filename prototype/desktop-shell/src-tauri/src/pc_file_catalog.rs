@@ -1,0 +1,230 @@
+//! Bounded, read-only filename discovery inside one explicitly selected folder.
+//!
+//! This first layer intentionally returns names and metadata only. It does not
+//! read file contents, follow symbolic links, execute files, or persist paths.
+//! A future content-reading layer requires a separate review of platform-safe
+//! no-follow file opening and race resistance.
+use serde::Serialize;
+use std::path::{Component, Path, PathBuf};
+
+const MAX_DEPTH: usize = 4;
+const MAX_ENTRIES: usize = 500;
+const MAX_QUERY_BYTES: usize = 256;
+const MAX_RELATIVE_PATH_BYTES: usize = 2048;
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PcFileEntry {
+    pub relative_path: String,
+    pub name: String,
+    pub kind: PcFileEntryKind,
+    pub size_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PcFileEntryKind {
+    File,
+    Folder,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PcFileSearchResult {
+    pub entries: Vec<PcFileEntry>,
+    pub truncated: bool,
+    pub scanned_entries: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PcFileSearchError {
+    InvalidRoot,
+    InvalidQuery,
+    InvalidRelativePath,
+    Unavailable,
+}
+
+fn safe_root(root: &Path) -> Result<PathBuf, PcFileSearchError> {
+    let canonical = std::fs::canonicalize(root).map_err(|_| PcFileSearchError::InvalidRoot)?;
+    let metadata = std::fs::symlink_metadata(&canonical).map_err(|_| PcFileSearchError::InvalidRoot)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(PcFileSearchError::InvalidRoot);
+    }
+    Ok(canonical)
+}
+
+fn relative_string(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(value) => parts.push(value.to_string_lossy().into_owned()),
+            _ => return None,
+        }
+    }
+    let joined = parts.join("/");
+    if joined.is_empty() || joined.len() > MAX_RELATIVE_PATH_BYTES { None } else { Some(joined) }
+}
+
+fn visit(
+    root: &Path,
+    directory: &Path,
+    depth: usize,
+    query: &str,
+    entries: &mut Vec<PcFileEntry>,
+    scanned: &mut usize,
+    truncated: &mut bool,
+) -> Result<(), PcFileSearchError> {
+    if depth > MAX_DEPTH || *truncated { return Ok(()); }
+    let mut children = std::fs::read_dir(directory)
+        .map_err(|_| PcFileSearchError::Unavailable)?
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    children.sort_by_key(|entry| entry.file_name());
+
+    for child in children {
+        if *scanned >= MAX_ENTRIES {
+            *truncated = true;
+            break;
+        }
+        *scanned += 1;
+        let path = child.path();
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        // Never recurse through symlinks, sockets, devices, pipes, or other
+        // special filesystem entries.
+        if metadata.file_type().is_symlink() { continue; }
+        let canonical = match std::fs::canonicalize(&path) {
+            Ok(value) if value.starts_with(root) => value,
+            _ => continue,
+        };
+        let name = child.file_name().to_string_lossy().into_owned();
+        let relative = match canonical.strip_prefix(root).ok().and_then(relative_string) {
+            Some(value) => value,
+            None => continue,
+        };
+        let is_directory = metadata.is_dir();
+        let is_file = metadata.is_file();
+        if !is_directory && !is_file { continue; }
+
+        if name.to_lowercase().contains(query) {
+            entries.push(PcFileEntry {
+                relative_path: relative,
+                name,
+                kind: if is_directory { PcFileEntryKind::Folder } else { PcFileEntryKind::File },
+                size_bytes: if is_file { Some(metadata.len()) } else { None },
+            });
+        }
+        if is_directory && depth < MAX_DEPTH && !*truncated {
+            visit(root, &canonical, depth + 1, query, entries, scanned, truncated)?;
+        }
+    }
+    Ok(())
+}
+
+/// Search filenames only beneath a canonical, user-selected root.
+/// Results are deterministic, bounded, and contain no absolute paths.
+pub fn search_names(root: &Path, query: &str) -> Result<PcFileSearchResult, PcFileSearchError> {
+    if query.len() > MAX_QUERY_BYTES || query.contains('\0') {
+        return Err(PcFileSearchError::InvalidQuery);
+    }
+    let root = safe_root(root)?;
+    let mut entries = Vec::new();
+    let mut scanned = 0;
+    let mut truncated = false;
+    visit(&root, &root, 0, &query.to_lowercase(), &mut entries, &mut scanned, &mut truncated)?;
+    Ok(PcFileSearchResult { entries, truncated, scanned_entries: scanned })
+}
+
+/// Validate a UI-supplied relative path without resolving it against a root.
+/// This is intended for a later separately reviewed read operation.
+pub fn validate_relative_path(value: &str) -> Result<PathBuf, PcFileSearchError> {
+    if value.is_empty() || value.len() > MAX_RELATIVE_PATH_BYTES || value.contains('\0') || value.contains('\\') {
+        return Err(PcFileSearchError::InvalidRelativePath);
+    }
+    let path = Path::new(value);
+    let mut output = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) if !part.is_empty() => output.push(part),
+            _ => return Err(PcFileSearchError::InvalidRelativePath),
+        }
+    }
+    if output.as_os_str().is_empty() { return Err(PcFileSearchError::InvalidRelativePath); }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("midsunday-file-catalog-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn searches_names_only_inside_selected_root_and_returns_relative_paths() {
+        let root = temp_dir();
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("notes/Plan.TXT"), "private content").unwrap();
+        std::fs::write(root.join("outside.txt"), "other").unwrap();
+        let result = search_names(&root, "plan").unwrap();
+        assert_eq!(result.entries.len(), 1);
+        assert_eq!(result.entries[0].relative_path, "notes/Plan.TXT");
+        assert_eq!(result.entries[0].kind, PcFileEntryKind::File);
+        assert!(!result.entries[0].relative_path.starts_with('/'));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn skips_symbolic_links_and_does_not_follow_them() {
+        let root = temp_dir();
+        let outside = temp_dir();
+        std::fs::write(outside.join("secret.txt"), "not read").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        #[cfg(windows)]
+        {
+            // Symlink creation can require Developer Mode or elevation; this
+            // test remains covered by the Unix CI target.
+        }
+        let result = search_names(&root, "secret").unwrap();
+        assert!(result.entries.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn rejects_traversal_absolute_and_alternate_separator_paths() {
+        for value in ["../secret.txt", "/etc/passwd", "C:/Windows/win.ini", "a\\..\\secret", ""] {
+            assert!(validate_relative_path(value).is_err(), "accepted {value}");
+        }
+        assert_eq!(validate_relative_path("notes/today.txt").unwrap(), PathBuf::from("notes/today.txt"));
+    }
+
+    #[test]
+    fn rejects_invalid_roots_and_oversized_queries() {
+        let root = temp_dir();
+        assert_eq!(search_names(&root.join("missing"), "x").unwrap_err(), PcFileSearchError::InvalidRoot);
+        assert_eq!(search_names(&root, &"x".repeat(MAX_QUERY_BYTES + 1)).unwrap_err(), PcFileSearchError::InvalidQuery);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn applies_a_hard_entry_limit() {
+        let root = temp_dir();
+        for index in 0..(MAX_ENTRIES + 20) {
+            std::fs::write(root.join(format!("item-{index:04}.txt")), b"").unwrap();
+        }
+        let result = search_names(&root, "item").unwrap();
+        assert!(result.truncated);
+        assert!(result.scanned_entries <= MAX_ENTRIES);
+        assert_eq!(result.entries.len(), MAX_ENTRIES);
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

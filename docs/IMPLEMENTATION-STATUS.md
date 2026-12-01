@@ -340,3 +340,9 @@ Platform adapters use Linux GIO desktop entries, Windows ShellExecute on the dis
 The application-selection and confirmation UI now explicitly warns that Windows shortcuts and Linux desktop entries may carry their own launch targets and arguments. midSunday does not inspect or certify those target executables; users should approve only entries they trust.
 
 **Physical validation remains mandatory.** Hosted CI proves compilation, automated logic tests and packaging only. It does not prove that applications launch correctly on physical Windows 10/11, specific Linux desktop environments or macOS. Launcher fingerprints detect metadata changes; they are not executable trust verification, code-signing validation or a complete defence against filesystem replacement races. Windows shortcut targets and Linux desktop-entry launch configuration are interpreted by the operating system and must be treated as a separate trust boundary.
+
+## Scoped read-only file discovery — initial native foundation (2026-12-01)
+
+Added a Rust filename-catalog layer for a single canonical folder selected by the user. It performs case-insensitive filename search, returns relative paths and basic file/folder metadata only, skips symbolic links and special filesystem entries, refuses paths that resolve outside the selected root, and caps traversal at four directory levels and 500 entries. Search results are deterministic and do not expose absolute paths. Unit tests cover root scoping, symlink exclusion on Unix, traversal/absolute/alternate-separator rejection, invalid roots, query bounds, and the hard entry limit.
+
+**Deliberate boundary:** This is not yet connected to a Tauri command or UI, is not model-callable, and does not read file contents, index file contents, modify files, or execute anything. The relative-path validator is preparatory only. A content-reading implementation must separately review race-resistant no-follow file opening on each OS before it is exposed.
