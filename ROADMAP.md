@@ -3329,7 +3329,7 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add tests for root scoping, symlink exclusion, traversal rejection, invalid roots, query bounds, and result limits.
 - [x] Add a separate device-local user permission for file discovery and a native Tauri command that resolves only the active session folder scope.
 - [x] Build a visible manual search UI with explicit selected-folder scope disclosure and bounded filename/metadata results.
-- [ ] Review and implement race-resistant, no-follow file opening before adding content reads.
+- [x] Add a capability-based read-only opener that pins the selected folder handle and rejects symlinks in every relative path component; keep it internal until bounded preview integration is separately reviewed.
 - [ ] Add read-only text-file preview/search with strict per-file and total-byte limits after the no-follow review.
 - [ ] Keep file modification, deletion, uploads, and arbitrary path access out of this milestone.
 
@@ -3343,3 +3343,13 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Expose a native search command that checks the master and File discovery permissions, resolves only the active session folder scope, and runs bounded filename discovery off the UI thread.
 - [x] Add a manual filename search interface that shows relative paths and basic metadata only; results are not passed to the AI model.
 - [ ] Review and implement race-resistant, no-follow file opening before adding content reads.
+
+
+### 2026-12-01 — Capability-based no-follow file opening foundation
+
+- [x] Pin the selected folder as an in-memory directory capability for the active session rather than relying solely on a path string.
+- [x] Add a read-only opener that validates relative paths, opens each intermediate directory without following symlinks, and opens the final file with no-follow semantics.
+- [x] Add regression tests for ordinary read-only files, directories, traversal, missing files, final/intermediate symlinks, and replacement of the selected path after the capability has been opened.
+- [ ] Review bounded text-only preview integration and enforce per-file and aggregate byte limits before exposing content to the UI or model.
+
+**Boundary:** The secure opener is an internal native primitive only. No Tauri command, UI, or model access reads file contents yet. It uses the pinned directory capability and refuses symlink components; platform-specific CI is not a substitute for physical testing.

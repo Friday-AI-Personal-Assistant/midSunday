@@ -5,6 +5,11 @@
 //! A future content-reading layer requires a separate review of platform-safe
 //! no-follow file opening and race resistance.
 use serde::Serialize;
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
+use std::fs::File;
+use std::io;
+use std::path::Path;
 use std::path::{Component, Path, PathBuf};
 
 const MAX_DEPTH: usize = 4;
@@ -137,6 +142,26 @@ pub fn search_names(root: &Path, query: &str) -> Result<PcFileSearchResult, PcFi
     Ok(PcFileSearchResult { entries, truncated, scanned_entries: scanned })
 }
 
+/// Open a regular file beneath an already-open folder capability.
+/// Every parent directory and the final file are opened without following symlinks.
+/// The returned handle is read-only; callers must still enforce strict byte limits.
+pub fn open_readonly_nofollow(root: &Dir, relative_path: &str) -> Result<File, PcFileSearchError> {
+    let relative = validate_relative_path(relative_path)?;
+    let components = relative.components().collect::<Vec<_>>();
+    let (file_name, parents) = components.split_last().ok_or(PcFileSearchError::InvalidRelativePath)?;
+    let mut directory = root.try_clone().map_err(|_| PcFileSearchError::Unavailable)?;
+    for component in parents {
+        let name = component.as_os_str();
+        directory = directory.open_dir_nofollow(name).map_err(|_| PcFileSearchError::Unavailable)?;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let file = directory.open_with(file_name.as_os_str(), &options)
+        .map_err(|_| PcFileSearchError::Unavailable)?;
+    let metadata = file.metadata().map_err(|_| PcFileSearchError::Unavailable)?;
+    if !metadata.is_file() { return Err(PcFileSearchError::Unavailable); }
+    Ok(file)
+}
 /// Validate a UI-supplied relative path without resolving it against a root.
 /// This is intended for a later separately reviewed read operation.
 pub fn validate_relative_path(value: &str) -> Result<PathBuf, PcFileSearchError> {
@@ -195,6 +220,49 @@ mod tests {
         }
         let result = search_names(&root, "secret").unwrap();
         assert!(result.entries.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn opens_regular_file_read_only_through_directory_capability() {
+        use std::io::Read;
+        let root = temp_dir();
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("notes/readme.txt"), b"safe preview").unwrap();
+        let capability = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+        let mut file = open_readonly_nofollow(&capability, "notes/readme.txt").unwrap();
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "safe preview");
+        assert!(file.write(b"x").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rejects_directory_and_invalid_paths_for_read_open() {
+        let root = temp_dir();
+        std::fs::create_dir_all(root.join("folder")).unwrap();
+        std::fs::write(root.join("file.txt"), b"data").unwrap();
+        let capability = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+        assert!(open_readonly_nofollow(&capability, "folder").is_err());
+        assert!(open_readonly_nofollow(&capability, "../outside.txt").is_err());
+        assert!(open_readonly_nofollow(&capability, "missing.txt").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_final_and_intermediate_symlinks() {
+        let root = temp_dir();
+        let outside = temp_dir();
+        std::fs::create_dir_all(root.join("inside")).unwrap();
+        std::fs::write(outside.join("secret.txt"), b"outside").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("final-link.txt")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked-dir")).unwrap();
+        let capability = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+        assert!(open_readonly_nofollow(&capability, "final-link.txt").is_err());
+        assert!(open_readonly_nofollow(&capability, "linked-dir/secret.txt").is_err());
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
     }

@@ -355,3 +355,10 @@ Added a separate device-local File discovery permission under PC Control. It def
 The Settings panel now exposes the separate permission. The PC Control panel provides a manual filename search and displays only relative paths, names, entry type and file size, with the native 500-entry/four-level limits visible. Results are not passed to the AI model.
 
 **Boundary:** This remains filename and metadata discovery only. No file contents are opened, read, indexed, modified, executed, or uploaded. Content reading remains blocked until race-resistant no-follow opening has been separately reviewed for Windows, Linux and macOS.
+
+
+## Capability-based no-follow file opening foundation (2026-12-01)
+
+Added `cap-std` and `cap-fs-ext` directory capabilities. A selected folder is now opened and pinned in memory for the session; a new internal native helper validates a relative path, opens every intermediate directory without following symlinks, and opens the final regular file read-only with no-follow semantics. The helper is not exposed through Tauri and is not used by the UI or model. Tests cover read-only access, directory/traversal/missing-path rejection, final and intermediate symlinks, and continued access to the originally selected directory if its path is replaced after selection.
+
+**Boundary:** This is a security foundation only. No file contents are exposed to the application UI or model. Bounded text preview remains a separate milestone requiring strict per-file and aggregate byte limits and further cross-platform validation.

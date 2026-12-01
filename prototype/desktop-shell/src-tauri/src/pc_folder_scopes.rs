@@ -3,12 +3,15 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::Arc;
+use cap_std::fs::Dir;
 use std::sync::Mutex;
 
 #[derive(Clone, Debug)]
 struct FolderScope {
     id: String,
     canonical_path: PathBuf,
+    directory: Arc<Dir>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -36,6 +39,8 @@ impl PcFolderScopeRegistry {
         if !canonical_path.is_dir() {
             return Err("The selected location is not a folder.".to_owned());
         }
+        let directory = Dir::open_ambient_dir(&canonical_path, cap_std::ambient_authority())
+            .map_err(|_| "The selected folder could not be opened safely.".to_owned())?;
         let path = canonical_path.to_string_lossy().into_owned();
         if path.len() > 4096 {
             return Err("The selected folder path is too long.".to_owned());
@@ -47,7 +52,7 @@ impl PcFolderScopeRegistry {
         let mut bytes = [0u8; 32];
         OsRng.fill_bytes(&mut bytes);
         let id = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let scope = FolderScope { id: id.clone(), canonical_path };
+        let scope = FolderScope { id: id.clone(), canonical_path, directory: Arc::new(directory) };
         *self.selected.lock().map_err(|_| "Folder selection is unavailable.".to_owned())? = Some(scope);
         Ok(RegisteredFolderScope { scope_id: id, path, display_name })
     }
@@ -65,6 +70,19 @@ impl PcFolderScopeRegistry {
             return Err("The selected folder changed and is no longer approved. Select it again.".to_owned());
         }
         Ok(current)
+    }
+
+    /// Returns a clone of the already-open directory capability for safe,
+    /// relative, no-follow operations. The capability pins the selected
+    /// directory object for the lifetime of the session scope.
+    pub fn resolve_directory(&self, scope_id: &str) -> Result<Arc<Dir>, String> {
+        if scope_id.len() != 64 || !scope_id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return Err("The selected folder scope is invalid.".to_owned());
+        }
+        let selected = self.selected.lock().map_err(|_| "Folder selection is unavailable.".to_owned())?;
+        let scope = selected.as_ref().filter(|scope| scope.id == scope_id)
+            .ok_or_else(|| "This folder selection is no longer available. Select it again.".to_owned())?;
+        Ok(Arc::clone(&scope.directory))
     }
 }
 
@@ -89,6 +107,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(path);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn open_directory_capability_remains_pinned_if_selected_path_is_replaced() {
+        use std::io::Read;
+        let path = temp_dir();
+        std::fs::write(path.join("inside.txt"), b"original folder").unwrap();
+        let registry = PcFolderScopeRegistry::default();
+        let registered = registry.register_selected(path.to_str().unwrap()).unwrap();
+        let moved = path.with_extension("moved");
+        std::fs::rename(&path, &moved).unwrap();
+        let outside = temp_dir();
+        std::fs::write(outside.join("inside.txt"), b"replacement folder").unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        let capability = registry.resolve_directory(&registered.scope_id).unwrap();
+        let mut file = crate::pc_file_catalog::open_readonly_nofollow(&capability, "inside.txt").unwrap();
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "original folder");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(moved);
+        let _ = std::fs::remove_dir_all(outside);
+    }
     #[test]
     fn rejects_files_and_unregistered_or_replaced_scope_ids() {
         let path = temp_dir();
