@@ -138,6 +138,9 @@ jobs:
         working-directory: prototype/desktop-shell
         shell: bash
         run: |
+          # linuxdeploy and its AppImage plugin are distributed as AppImages.
+          # Extract-and-run avoids requiring FUSE mounts on hosted Ubuntu runners.
+          export APPIMAGE_EXTRACT_AND_RUN=1
           # Tauri downloads a checksum-verified GStreamer asset while creating
           # Linux packages. A transient GitHub/CDN response can be incomplete
           # or inconsistent; retry only this exact integrity-check failure.
