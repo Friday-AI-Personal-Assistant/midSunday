@@ -78,7 +78,7 @@ fn microphone_mode_conflict(requested: &str, ptt: &str, voice: &str, awareness: 
 
 #[cfg(test)]
 mod worker_error_boundary_tests {
-    use super::{background_worker_failure, pc_file_search_error_message};
+    use super::{background_worker_failure, cleanup_failure_message, pc_file_search_error_message};
     use crate::pc_file_catalog::PcFileSearchError;
 
     #[test]
@@ -87,6 +87,17 @@ mod worker_error_boundary_tests {
             background_worker_failure("Local runtime start"),
             "Local runtime start could not complete. Please try again."
         );
+    }
+
+    #[test]
+    fn cleanup_failures_do_not_echo_the_original_error_or_paths() {
+        let message = cleanup_failure_message("The encrypted backup");
+        assert_eq!(
+            message,
+            "The encrypted backup could not complete because a temporary file could not be removed. Check the temporary folders and keep this device private."
+        );
+        assert!(!message.contains("C:\\Users"));
+        assert!(!message.contains("/home/"));
     }
 
     #[test]
@@ -132,6 +143,12 @@ struct AwarenessAnalysisResponse { suggestions: Vec<AwarenessAnalysisCandidate> 
 /// Never include the join error: it may contain panic or implementation details.
 fn background_worker_failure(operation: &'static str) -> String {
     format!("{operation} could not complete. Please try again.")
+}
+
+/// Avoid appending OS paths or platform-specific error details when temporary
+/// plaintext cleanup also fails. The cleanup warning takes precedence.
+fn cleanup_failure_message(operation: &'static str) -> String {
+    format!("{operation} could not complete because a temporary file could not be removed. Check the temporary folders and keep this device private.")
 }
 
 fn pc_file_search_error_message(error: pc_file_catalog::PcFileSearchError) -> &'static str {
@@ -854,7 +871,7 @@ fn create_encrypted_database_backup(
         (Ok(()), false) => Ok(()),
         (Err(error), false) => Err(error),
         (Ok(()), true) => Err("The encrypted backup was saved and verified, but a temporary working file could not be removed. Check the temporary folders and keep this device private.".to_owned()),
-        (Err(error), true) => Err(format!("{error} A temporary working file could not be removed; check the temporary folders and keep this device private.")),
+        (Err(_), true) => Err(cleanup_failure_message("The encrypted backup")),
     }
 }
 
@@ -909,7 +926,7 @@ fn create_encrypted_restore_safety_archive(
         (Ok(()), false) => Ok(()),
         (Err(error), false) => Err(error),
         (Ok(()), true) => Err("The encrypted safety archive was saved and verified, but a temporary plaintext or working file could not be removed. Check the temporary folders and keep this device private.".to_owned()),
-        (Err(error), true) => Err(format!("{error} A temporary plaintext or working file could not be removed; check the temporary folders and keep this device private.")),
+        (Err(_), true) => Err(cleanup_failure_message("The encrypted safety archive")),
     }
 }
 
@@ -951,7 +968,7 @@ fn prepare_encrypted_restore_candidate(
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) => Err(error),
         (Ok(_), Err(_)) => Err("The encrypted backup was staged, but its temporary decrypted source could not be removed. Check the temporary folder and keep this device private.".to_owned()),
-        (Err(error), Err(_)) => Err(format!("{error} The temporary decrypted source could not be removed; check the temporary folder and keep this device private.")),
+        (Err(_), Err(_)) => Err(cleanup_failure_message("The restore preparation")),
     }
 }
 
@@ -980,7 +997,7 @@ fn verify_encrypted_database_backup(
         (Ok(value), false) => Ok(value),
         (Err(error), false) => Err(error),
         (Ok(_), true) => Err("The encrypted backup was verified, but its temporary plaintext copy could not be removed. Check the temporary folder and keep this device private.".to_owned()),
-        (Err(error), true) => Err(format!("{error} The temporary plaintext copy could not be removed; check the temporary folder and keep this device private.")),
+        (Err(_), true) => Err(cleanup_failure_message("The backup verification")),
     }
 }
 
@@ -1314,13 +1331,13 @@ fn execute_approved_pc_action(
     match consumed {
         pc_control::ValidatedPcAction::OpenWebsite { url, .. } => {
             app.opener().open_url(url, None::<&str>)
-                .map_err(|error| format!("The default browser could not be opened: {error}"))?;
+                .map_err(|_| "The default browser could not be opened. Check your default browser settings and try again.".to_owned())?;
         }
         pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
             let path = folder_scopes.resolve(&scope_id)?;
             preview.target = path.to_string_lossy().into_owned();
             app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>)
-                .map_err(|error| format!("The selected folder could not be opened: {error}"))?;
+                .map_err(|_| "The selected folder could not be opened. Check that it is still available and try again.".to_owned())?;
         }
         pc_control::ValidatedPcAction::OpenApplication { application_id } => {
             let application = catalog.resolve_current_for_launch(&application_id)?;
