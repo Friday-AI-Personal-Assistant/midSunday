@@ -675,3 +675,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added an end-to-end child-process interruption test for the actual restore transaction immediately after the persistent recovery marker is written and before the first live-database copy.
 - Verified a fresh process is blocked by the marker, the original database remains unchanged after reopening, the encrypted safety archive is retained, and startup cleanup removes only the abandoned plaintext workspace.
 - Added a test-only pause hook; production restore behaviour is unchanged. Restore remains unavailable pending remaining transaction-boundary and physical-device validation.
+
+## 2026-12-02 — Batch #517
+- Hardened Unix restore-workspace lock opening with the platform's audited `O_NOFOLLOW` flag, so a symlink substituted at the final lock-file path cannot be followed during open.
+- Added a regression test proving a symlink lock is rejected and its target file remains unchanged.
+- This closes the final-component lock-file symlink check/open race on the supported Linux and macOS targets; workspace-root path races and Windows reparse-point handling remain separate audit items. Restore remains unavailable.

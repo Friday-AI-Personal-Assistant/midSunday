@@ -92,7 +92,22 @@ fn open_lock_file(data_dir: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        // O_NOFOLLOW closes the check/open race for the final lock-file path
+        // component. The pre-open metadata check remains useful for a clear
+        // rejection, but is not relied upon as the security boundary.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const O_NOFOLLOW: i32 = 0x20000;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        const O_NOFOLLOW: i32 = 0x100;
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd"
+        )))]
+        compile_error!("restore workspace lock opening needs an audited O_NOFOLLOW value for this Unix target");
+        options.mode(0o600).custom_flags(O_NOFOLLOW);
     }
     let file = options.open(path)?;
 
@@ -174,6 +189,20 @@ mod tests {
         drop(manager);
         assert!(cleanup_abandoned(data.path()).unwrap());
         assert!(!stale.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lock_file_open_rejects_a_symlink_without_touching_its_target() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let target = outside.path().join("important.txt");
+        fs::write(&target, b"must remain unchanged").unwrap();
+        std::os::unix::fs::symlink(&target, data.path().join(LOCK_FILE)).unwrap();
+
+        let result = open_lock_file(data.path());
+        assert!(result.is_err(), "a symlink must not be followed as the restore lock");
+        assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
     }
 
     #[test]

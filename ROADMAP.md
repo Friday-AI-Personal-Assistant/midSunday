@@ -3431,3 +3431,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Validate Windows lock/ACL and Unix permission behaviour on physical Windows 10/11, Linux, and macOS.
 
 **Boundary:** This cleanup covers only plaintext workspaces stored in midSunday's app-owned data directory. It uses a cross-process OS file lock rather than age-based deletion, and ignores unrelated entries. The encrypted temporary archive remains in the selected destination folder and needs a separately scoped cleanup design. Cleanup is best-effort at startup; if another process is actively restoring, it is skipped. Restore remains unavailable.
+
+
+### 2026-12-02 — Batch #517: reject symlink substitution for the Unix restore lock
+
+- [x] Open the restore-workspace lock with platform-specific `O_NOFOLLOW` on Linux and macOS targets, rather than relying only on a pre-open symlink metadata check.
+- [x] Add a regression test proving a symlink at the lock path is rejected without modifying or truncating its target.
+- [ ] Separately audit workspace-root path races and Windows reparse-point handling; this batch does not claim to close those paths.
+- [ ] Validate lock, ACL, and permission behaviour on physical Windows 10/11, Linux, and macOS.
+
+**Boundary:** This closes the final-component symlink check/open race for the Unix lock-file open on the explicitly supported Linux/macOS targets. It does not harden parent-directory traversal, workspace-root replacement races, Windows reparse points, or same-user interference. Restore remains unavailable.
