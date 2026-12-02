@@ -1,4 +1,5 @@
 use rusqlite::{Connection, Error, ErrorCode};
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -37,6 +38,12 @@ fn database() -> (tempfile::TempDir, PathBuf) {
         .expect("probe table should be created");
     drop(connection);
     (root, path)
+}
+
+fn rollback_journal_path(database_path: &PathBuf) -> PathBuf {
+    let mut journal_path = database_path.as_os_str().to_os_string();
+    journal_path.push("-journal");
+    PathBuf::from(journal_path)
 }
 
 fn child_executable() -> PathBuf {
@@ -292,6 +299,60 @@ fn process_termination_releases_shared_reserved_and_exclusive_locks() {
     }
 }
 
+
+#[test]
+fn process_termination_during_uncommitted_write_recovers_hot_journal() {
+    for iteration in 0..3 {
+        let (_root, path) = database();
+        let journal_path = rollback_journal_path(&path);
+        let mut writer_process = HeldChild::start(&path, "reserved-write");
+
+        let journal_metadata = fs::metadata(&journal_path)
+            .expect("uncommitted write should create a rollback journal before termination");
+        assert!(
+            journal_metadata.len() > 0,
+            "rollback journal should contain a non-empty recovery record"
+        );
+
+        // A RESERVED writer may coexist with readers. Confirm that its
+        // uncommitted update is not visible before terminating the process.
+        let reader = open_connection(&path);
+        let before_termination: i64 = reader
+            .query_row("SELECT value FROM probe", [], |row| row.get(0))
+            .expect("reader should see the last committed value beside RESERVED writer");
+        assert_eq!(before_termination, 1);
+        drop(reader);
+
+        writer_process.terminate();
+
+        // Opening and reading through a fresh connection must trigger SQLite's
+        // hot-journal recovery before exposing database contents.
+        let recovered = open_connection(&path);
+        let recovered_value: i64 = recovered
+            .query_row("SELECT value FROM probe", [], |row| row.get(0))
+            .expect("fresh connection should recover and read the database");
+        assert_eq!(
+            recovered_value, 1,
+            "iteration {iteration}: killed uncommitted write must not become committed"
+        );
+        assert_integrity(&recovered);
+        assert!(
+            !journal_path.exists(),
+            "iteration {iteration}: successful hot-journal recovery should remove the journal"
+        );
+        drop(recovered);
+
+        // Recovery must be idempotent: reopening an already recovered database
+        // must preserve the same committed value and integrity.
+        let reopened = open_connection(&path);
+        let reopened_value: i64 = reopened
+            .query_row("SELECT value FROM probe", [], |row| row.get(0))
+            .expect("second open should read the recovered database");
+        assert_eq!(reopened_value, 1);
+        assert_integrity(&reopened);
+        assert!(!journal_path.exists());
+    }
+}
 
 #[test]
 fn commit_releases_reserved_lock_and_persists_changes() {

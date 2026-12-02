@@ -798,3 +798,18 @@ The helper command protocol now distinguishes explicit COMMIT, explicit ROLLBACK
 The acceptance criterion remains exact SQLITE_BUSY for expected contention, successful lock acquisition after the relevant release path, correct committed/rolled-back row values, and a successful integrity check. Any unexpected I/O, corruption, child crash outside the intentional kill case, or platform-specific failure blocks the probe; assertions must not be weakened to obtain a green matrix.
 
 **Scope note:** Test harness only. This does not prove crash/power-loss durability, transient PENDING-state observability, WAL/shared-memory behaviour, namespace-safe cleanup, custom VFS correctness, or production Restore readiness. Restore remains internal and unavailable.
+
+
+## 48. Hot rollback-journal recovery after process termination (2026-12-02)
+
+**Status: isolated recovery probe submitted for Windows, Linux, and macOS CI. This is process-crash recovery evidence only; it is not power-loss durability evidence. Restore remains unavailable.**
+
+The cross-process SQLite probe now includes a controlled uncommitted-write termination case. A separate child process begins an IMMEDIATE transaction, updates the fixture row, and remains alive while holding the RESERVED lock. The helper explicitly selects FULL synchronous mode. Before termination, the parent confirms that a non-empty rollback-journal sidecar exists and that a concurrent reader still sees the previous committed value.
+
+The test then forcibly terminates the writer process without COMMIT or ROLLBACK. A fresh SQLite connection must recover the hot rollback journal, expose the original committed value, pass `PRAGMA integrity_check`, and remove the recovered journal. The test repeats this sequence three times per platform and reopens each recovered database a second time to check recovery idempotence.
+
+### Evidence boundary
+
+This demonstrates SQLite's rollback-journal recovery after abrupt process termination on the tested CI runner OS/filesystem. It does **not** simulate power loss, kernel failure, torn writes, storage-controller cache loss, interruption at every commit/fsync boundary, WAL recovery, or arbitrary filesystems. It does not validate the proposed custom VFS, namespace-safe temporary cleanup, production restore transaction, or physical-device recovery. Those remain separate gates; Restore stays internal and unavailable.
+
+**Scope note:** Test helper and isolated probe only. No production database settings, restore code, or UI behaviour are changed.

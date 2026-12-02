@@ -31,6 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?;
+    // Make rollback-journal ordering explicit for the recovery probe.
+    connection.execute_batch("PRAGMA synchronous=FULL;")?;
     connection.busy_timeout(Duration::ZERO)?;
     // The parent fixture creates the database in DELETE mode before launching
     // this process. Verify the mode without attempting to change it while other
