@@ -40,23 +40,21 @@ fn database() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn child_executable() -> PathBuf {
-    // Cargo places integration-test executables in target/<profile>/deps.
-    // The explicitly built helper binary lives one directory above `deps`.
-    let test_executable = std::env::current_exe()
-        .expect("integration test executable path should be available");
-    let deps_dir = test_executable
-        .parent()
-        .expect("integration test executable should have a parent directory");
-    let profile_dir = deps_dir
-        .parent()
-        .expect("Cargo deps directory should have a profile parent");
-    let executable = profile_dir.join(format!(
-        "lock-child{}",
-        std::env::consts::EXE_SUFFIX
-    ));
+    // Cargo's build-script OUT_DIR is not a stable location for the helper:
+    // integration-test executables may themselves live below target/debug/build.
+    // The normal cargo build --bin output is stable at target/debug/lock-child.
+    let package_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let executable = std::env::var_os("MID_SUNDAY_SQLITE_LOCK_CHILD")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            package_root
+                .join("target")
+                .join("debug")
+                .join(format!("lock-child{}", std::env::consts::EXE_SUFFIX))
+        });
     assert!(
         executable.is_file(),
-        "built SQLite lock helper is missing at {}",
+        "built SQLite lock helper is missing at {} (set MID_SUNDAY_SQLITE_LOCK_CHILD to override)",
         executable.display()
     );
     executable
