@@ -115,7 +115,13 @@ fn open_lock_file(data_dir: &Path) -> io::Result<File> {
         // Open the reparse point itself rather than following it. The opened
         // handle is inspected below before it can be used as the lock.
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        // Do not share delete access: while this handle is alive, another
+        // process cannot rename or remove the lock pathname and replace it
+        // with a different file that would bypass the process-wide lock.
+        const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
+        options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ_WRITE);
     }
     let file = options.open(path)?;
     let opened_metadata = file.metadata()?;
@@ -288,6 +294,22 @@ mod tests {
         let result = open_lock_file(data.path());
         assert!(result.is_err(), "a reparse-point lock must not be followed");
         assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_lock_handle_prevents_lock_path_replacement() {
+        let data = TempDir::new().unwrap();
+        let lock_path = data.path().join(LOCK_FILE);
+        let replacement_path = data.path().join(".restore-workspaces.lock.replacement");
+        let lock = open_lock_file(data.path()).unwrap();
+
+        assert!(fs::remove_file(&lock_path).is_err(), "an active Windows lock handle must prevent deleting its pathname");
+        assert!(fs::rename(&lock_path, &replacement_path).is_err(), "an active Windows lock handle must prevent renaming its pathname");
+
+        drop(lock);
+        fs::rename(&lock_path, &replacement_path).unwrap();
+        assert!(replacement_path.is_file());
     }
 
     #[test]
