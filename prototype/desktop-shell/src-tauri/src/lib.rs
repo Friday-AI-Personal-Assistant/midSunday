@@ -77,6 +77,32 @@ fn microphone_mode_conflict(requested: &str, ptt: &str, voice: &str, awareness: 
 }
 
 #[cfg(test)]
+mod worker_error_boundary_tests {
+    use super::{background_worker_failure, pc_file_search_error_message};
+    use crate::pc_file_catalog::PcFileSearchError;
+
+    #[test]
+    fn worker_failures_return_stable_messages_without_internal_error_text() {
+        assert_eq!(
+            background_worker_failure("Local runtime start"),
+            "Local runtime start could not complete. Please try again."
+        );
+    }
+
+    #[test]
+    fn file_operation_errors_use_safe_actionable_categories() {
+        assert_eq!(
+            pc_file_search_error_message(PcFileSearchError::InvalidRoot),
+            "The selected folder is no longer available."
+        );
+        assert_eq!(
+            pc_file_search_error_message(PcFileSearchError::Unavailable),
+            "The file operation is unavailable or could not be completed."
+        );
+    }
+}
+
+#[cfg(test)]
 mod microphone_mode_coordinator_tests {
     use super::microphone_mode_conflict;
     #[test]
@@ -102,6 +128,21 @@ mod microphone_mode_coordinator_tests {
 struct AwarenessAnalysisCandidate { content: String, category: String, knowledge_type: String, confidence: f64, source_message_id: i64 }
 #[derive(Debug, Deserialize)]
 struct AwarenessAnalysisResponse { suggestions: Vec<AwarenessAnalysisCandidate> }
+/// Convert a blocking-task failure into a stable, user-safe message.
+/// Never include the join error: it may contain panic or implementation details.
+fn background_worker_failure(operation: &'static str) -> String {
+    format!("{operation} could not complete. Please try again.")
+}
+
+fn pc_file_search_error_message(error: pc_file_catalog::PcFileSearchError) -> &'static str {
+    match error {
+        pc_file_catalog::PcFileSearchError::InvalidRoot => "The selected folder is no longer available.",
+        pc_file_catalog::PcFileSearchError::InvalidQuery => "The file search request is invalid.",
+        pc_file_catalog::PcFileSearchError::InvalidRelativePath => "The selected file path is invalid.",
+        pc_file_catalog::PcFileSearchError::Unavailable => "The file operation is unavailable or could not be completed.",
+    }
+}
+
 fn parse_awareness_analysis_response(raw: &str) -> Result<Vec<AwarenessAnalysisCandidate>, String> {
     let start = raw.find('{').ok_or_else(|| "The local model did not return the required JSON review format.".to_owned())?;
     let end = raw.rfind('}').ok_or_else(|| "The local model returned incomplete review data.".to_owned())?;
@@ -116,7 +157,7 @@ fn parse_awareness_analysis_response(raw: &str) -> Result<Vec<AwarenessAnalysisC
 async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventory, String> {
     tauri::async_runtime::spawn_blocking(audio_devices::list_input_devices)
         .await
-        .map_err(|error| format!("Audio-device discovery worker failed: {error}"))?
+        .map_err(|_| background_worker_failure("Audio-device discovery"))?
 }
 
 
@@ -157,7 +198,7 @@ async fn start_awareness_capture(manager:State<'_,awareness_capture::AwarenessCa
  tauri::async_runtime::spawn_blocking(move||{let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
   if let Some(message)=microphone_mode_conflict("awareness",&audio.status().status,&voice.status().status,&manager.status().status){return Err(message.to_owned())}
   manager.start(device_id)
- }).await.map_err(|e|format!("Awareness start worker failed: {e}"))?
+ }).await.map_err(|_| background_worker_failure("Awareness start"))?
 }
 #[tauri::command]
 fn stop_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>)->Result<awareness_capture::AwarenessCaptureStatus,String>{manager.stop()}
@@ -181,7 +222,7 @@ async fn start_voice_conversation_capture(
         if let Some(message)=microphone_mode_conflict("voiceConversation",&audio.status().status,"idle",&awareness.status().status){return Err(message.to_owned())}
         let model_lease=speech_models.acquire_selected_model()?;
         manager.start(device_id,Some(model_lease),language_hint)
-    }).await.map_err(|e|format!("Voice Conversation start worker failed: {e}"))?
+    }).await.map_err(|_| background_worker_failure("Voice Conversation start"))?
 }
 #[tauri::command]
 fn stop_voice_conversation_capture(manager:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>)
@@ -206,7 +247,7 @@ async fn start_audio_capture(
         manager.start(device_id, max_duration_seconds.unwrap_or(audio_capture::MAX_CAPTURE_SECONDS))
     })
     .await
-    .map_err(|error| format!("Microphone start worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("Microphone start"))?
 }
 
 #[tauri::command]
@@ -237,7 +278,7 @@ async fn transcribe_completed_audio(
         let (audio, cancel) = manager.take_completed_audio_for_transcription()?
             .ok_or_else(|| "No completed Push-to-Talk audio is available, or microphone privacy / Push-to-Talk is disabled.".to_owned())?;
         whisper_stt::transcribe(&_model_lease.file_path, audio, language_hint.as_deref(), cancel)
-    }).await.map_err(|error| format!("Local transcription worker failed: {error}"))?
+    }).await.map_err(|_| background_worker_failure("Local transcription"))?
 }
 
 #[tauri::command]
@@ -472,13 +513,13 @@ fn save_user_profile(store: State<'_, ConversationStore>, profile: UserProfile) 
 #[tauri::command]
 async fn inspect_gguf_metadata(file_path: String) -> Result<GgufMetadata, String> {
     tauri::async_runtime::spawn_blocking(move || gguf_metadata::inspect(&file_path)).await
-        .map_err(|error| format!("GGUF inspection worker failed: {error}"))?
+        .map_err(|_| background_worker_failure("GGUF inspection"))?
 }
 
 #[tauri::command]
 async fn analyse_gguf_tensor_storage(file_path: String) -> Result<gguf_metadata::TensorStorageAnalysis, String> {
     tauri::async_runtime::spawn_blocking(move || gguf_metadata::analyse_tensor_storage(&file_path)).await
-        .map_err(|error| format!("GGUF tensor analysis worker failed: {error}"))?
+        .map_err(|_| background_worker_failure("GGUF tensor analysis"))?
 }
 
 #[tauri::command]
@@ -486,7 +527,7 @@ async fn estimate_gguf_kv_cache(file_path: String, context_tokens: u64) -> Resul
     tauri::async_runtime::spawn_blocking(move || {
         let metadata = gguf_metadata::inspect(&file_path)?;
         gguf_metadata::estimate_kv_cache(&metadata, context_tokens)
-    }).await.map_err(|error| format!("KV-cache estimation worker failed: {error}"))?
+    }).await.map_err(|_| background_worker_failure("KV-cache estimation"))?
 }
 
 #[tauri::command]
@@ -510,7 +551,7 @@ async fn assess_gguf_memory_evidence(file_path: String, context_tokens: u64) -> 
             lowest_headroom_percent: gpu_headroom.lowest_headroom_percent,
         };
         gguf_metadata::assess_memory_evidence(&metadata, &tensor_analysis, total_memory_bytes, available_memory_bytes, context_tokens, gpu_memory_context)
-    }).await.map_err(|error| format!("Model memory evidence worker failed: {error}"))?
+    }).await.map_err(|_| background_worker_failure("Model memory analysis"))?
 }
 
 #[tauri::command]
@@ -523,7 +564,7 @@ fn get_speech_model_download_status(manager: State<'_, SpeechModelManager>) -> S
 async fn download_speech_model(manager: State<'_, SpeechModelManager>, model_id: String, confirmed: bool) -> Result<SpeechModelCatalogSnapshot, String> {
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || manager.download_model(&model_id, confirmed))
-        .await.map_err(|error| format!("Speech-model download worker failed: {error}"))?
+        .await.map_err(|_| background_worker_failure("Speech-model download"))?
 }
 
 #[tauri::command]
@@ -533,7 +574,7 @@ fn cancel_speech_model_download(manager: State<'_, SpeechModelManager>) -> Resul
 async fn import_speech_model(manager: State<'_, SpeechModelManager>, file_path: String, display_name: String) -> Result<SpeechModelCatalogSnapshot, String> {
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || manager.import_model(&file_path, &display_name))
-        .await.map_err(|error| format!("Speech-model import worker failed: {error}"))?
+        .await.map_err(|_| background_worker_failure("Speech-model import"))?
 }
 
 #[tauri::command]
@@ -546,14 +587,14 @@ fn set_selected_speech_model(manager: State<'_, SpeechModelManager>, model_id: O
 async fn verify_speech_model(manager: State<'_, SpeechModelManager>, id: String) -> Result<SpeechModelVerification, String> {
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || manager.verify_model(&id))
-        .await.map_err(|error| format!("Speech-model verification worker failed: {error}"))?
+        .await.map_err(|_| background_worker_failure("Speech-model verification"))?
 }
 
 #[tauri::command]
 async fn remove_speech_model(manager: State<'_, SpeechModelManager>, id: String, confirmed: bool) -> Result<SpeechModelCatalogSnapshot, String> {
     let manager = manager.inner().clone();
     tauri::async_runtime::spawn_blocking(move || manager.remove_model(&id, confirmed))
-        .await.map_err(|error| format!("Speech-model removal worker failed: {error}"))?
+        .await.map_err(|_| background_worker_failure("Speech-model removal"))?
 }
 
 #[tauri::command]
@@ -577,7 +618,7 @@ async fn audit_local_models(catalog: State<'_, ModelCatalog>) -> Result<ModelAud
     let catalog = catalog.inner().clone();
     tauri::async_runtime::spawn_blocking(move || catalog.audit_all())
         .await
-        .map_err(|error| format!("Model library audit worker failed: {error}"))?
+        .map_err(|_| background_worker_failure("Model library audit"))?
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -978,11 +1019,11 @@ async fn preview_encrypted_database_restore(
 
 #[tauri::command]
 async fn list_speech_output_voices(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<Vec<speech_output::SpeechOutputVoice>, String> {
- let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.list_voices()).await.map_err(|e|format!("Speech voice discovery worker failed: {e}"))?
+ let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.list_voices()).await.map_err(|_| background_worker_failure("Speech voice discovery"))?
 }
 #[tauri::command]
 async fn start_speech_output(manager: State<'_, speech_output::SpeechOutputManager>, text: String, voice_id: Option<String>) -> Result<speech_output::SpeechOutputStatus, String> {
- let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.start(&text,voice_id.as_deref())).await.map_err(|e|format!("Speech-output worker failed: {e}"))?
+ let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.start(&text,voice_id.as_deref())).await.map_err(|_| background_worker_failure("Speech output"))?
 }
 
 #[tauri::command]
@@ -1011,7 +1052,7 @@ async fn get_hardware_snapshot(model_path: Option<String>) -> Result<HardwareSna
 async fn check_local_setup(executable_path: String, model_path: String) -> Result<LocalSetupReadiness, String> {
     tauri::async_runtime::spawn_blocking(move || setup_readiness::check_local_setup(&executable_path, &model_path))
         .await
-        .map_err(|error| format!("Local setup check worker failed: {error}"))
+        .map_err(|_| background_worker_failure("Local setup check"))
 }
 
 #[tauri::command]
@@ -1153,10 +1194,10 @@ async fn search_pc_files(
     let root = folder_scopes.resolve(&scope_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         pc_file_catalog::search_names(&root, &query)
-            .map_err(|error| format!("File discovery could not complete: {error:?}"))
+            .map_err(|error| pc_file_search_error_message(error).to_owned())
     })
     .await
-    .map_err(|error| format!("File-discovery worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("File discovery"))?
 }
 /// Manually previews one text file from the active selected-folder capability.
 /// Requires the separate File preview opt-in and enforces a process-session byte budget.
@@ -1176,10 +1217,10 @@ async fn preview_pc_file(
     let budget = budget.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         budget.preview(&directory, &relative_path)
-            .map_err(|error| format!("File preview could not complete: {error:?}"))
+            .map_err(|error| pc_file_search_error_message(error).to_owned())
     })
     .await
-    .map_err(|error| format!("File-preview worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("File preview"))?
 }
 
 /// Prepares a display-only preview. The returned approval identifier belongs
@@ -1333,7 +1374,7 @@ async fn start_local_runtime(
         manager.snapshot()
     })
     .await
-    .map_err(|error| format!("Runtime worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("Local runtime start"))?
 }
 
 #[tauri::command]
@@ -1354,7 +1395,7 @@ async fn generate_local_response(
         })
     })
     .await
-    .map_err(|error| format!("Generation worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("Local generation"))?
 }
 
 #[tauri::command]
@@ -1388,7 +1429,7 @@ async fn analyze_conversation_for_awareness(manager: State<'_, RuntimeManager>, 
         prompt, history: Vec::new(), max_tokens: 768, temperature: 0.2, top_p: 0.9,
     };
     let manager = manager.inner().clone();
-    let response = tauri::async_runtime::spawn_blocking(move || manager.generate(request)).await.map_err(|error| format!("Local analysis worker failed: {error}"))??;
+    let response = tauri::async_runtime::spawn_blocking(move || manager.generate(request)).await.map_err(|_| background_worker_failure("Local Awareness analysis"))??;
     let candidates = parse_awareness_analysis_response(&response)?;
     let mut created = 0usize;
     for candidate in candidates.into_iter().take(10) {
@@ -1422,7 +1463,7 @@ async fn stop_local_runtime(
         manager.snapshot()
     })
     .await
-    .map_err(|error| format!("Stop worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("Local runtime stop"))?
 }
 
 #[tauri::command]
@@ -1442,7 +1483,7 @@ async fn recover_local_runtime(
         manager.snapshot()
     })
     .await
-    .map_err(|error| format!("Recovery worker failed: {error}"))?
+    .map_err(|_| background_worker_failure("Local runtime recovery"))?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
