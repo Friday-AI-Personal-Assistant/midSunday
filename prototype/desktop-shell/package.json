@@ -27,6 +27,7 @@
   },
   "overrides": {
     "@babel/code-frame": "7.29.7",
+    "@babel/helper-globals": "7.29.7",
     "electron-to-chromium": "1.5.495",
     "rollup": "4.68.9"
   }
