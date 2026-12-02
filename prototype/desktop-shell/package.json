@@ -26,6 +26,7 @@
     "vite": "^6.0.0"
   },
   "overrides": {
+    "electron-to-chromium": "1.5.495",
     "rollup": "4.68.9"
   }
 }
