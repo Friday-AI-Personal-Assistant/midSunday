@@ -14,12 +14,12 @@ pub enum HealthStatus { Ready, Loading }
 #[derive(Debug, PartialEq, Eq)]
 pub enum LlamaClientError {
     InvalidConfiguration, InvalidTimeout, InvalidGenerationRequest,
-    HttpStatus(u16), Transport(String), InvalidResponse, StreamRead(String), Cancelled,
+    HttpStatus(u16), Transport, InvalidResponse, StreamRead, Cancelled,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReadinessError {
-    InvalidTiming, ProcessExited, ProcessStatus(String), Timeout, Client(LlamaClientError),
+    InvalidTiming, ProcessExited, ProcessStatus, Timeout, Client(LlamaClientError),
 }
 
 pub struct LlamaHttpClient { agent: ureq::Agent, base_url: String }
@@ -57,7 +57,7 @@ impl LlamaHttpClient {
             Ok(response) => response,
             Err(ureq::Error::StatusCode(503)) => return Ok(HealthStatus::Loading),
             Err(ureq::Error::StatusCode(code)) => return Err(LlamaClientError::HttpStatus(code)),
-            Err(error) => return Err(LlamaClientError::Transport(error.to_string())),
+            Err(_) => return Err(LlamaClientError::Transport),
         };
         let health = read_bounded_json::<HealthResponse>(
             response.body_mut().as_reader(),
@@ -126,7 +126,7 @@ impl LlamaHttpClient {
             }
 
             let count = reader.read(&mut bytes)
-                .map_err(|error| LlamaClientError::StreamRead(error.to_string()))?;
+                .map_err(|_| LlamaClientError::StreamRead)?;
             if count == 0 {
                 break;
             }
@@ -264,7 +264,7 @@ fn parse_stream_line(line: &[u8]) -> Result<StreamLine, LlamaClientError> {
 fn map_http_error(error: ureq::Error) -> LlamaClientError {
     match error {
         ureq::Error::StatusCode(code) => LlamaClientError::HttpStatus(code),
-        other => LlamaClientError::Transport(other.to_string()),
+        _ => LlamaClientError::Transport,
     }
 }
 
@@ -279,11 +279,11 @@ where F: FnMut() -> io::Result<bool> {
         match is_running() {
             Ok(true) => {}
             Ok(false) => return Err(ReadinessError::ProcessExited),
-            Err(error) => return Err(ReadinessError::ProcessStatus(error.to_string())),
+            Err(_) => return Err(ReadinessError::ProcessStatus),
         }
         match client.health() {
             Ok(HealthStatus::Ready) => return Ok(()),
-            Ok(HealthStatus::Loading) | Err(LlamaClientError::Transport(_)) => {}
+            Ok(HealthStatus::Loading) | Err(LlamaClientError::Transport) => {}
             Err(error) => return Err(ReadinessError::Client(error)),
         }
         let now = Instant::now();
@@ -351,6 +351,13 @@ mod tests {
 
     fn config(port: u16) -> RuntimeConfig {
         RuntimeConfig { host: "127.0.0.1".to_owned(), port, ..RuntimeConfig::default() }
+    }
+
+    #[test]
+    fn transport_and_stream_errors_do_not_retain_low_level_error_text() {
+        assert_eq!(format!("{:?}", LlamaClientError::Transport), "Transport");
+        assert_eq!(format!("{:?}", LlamaClientError::StreamRead), "StreamRead");
+        assert_eq!(format!("{:?}", ReadinessError::ProcessStatus), "ProcessStatus");
     }
 
     #[test]

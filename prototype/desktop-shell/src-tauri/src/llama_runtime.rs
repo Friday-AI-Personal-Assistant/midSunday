@@ -49,10 +49,10 @@ pub enum RuntimeSessionError {
     Readiness(ReadinessError),
     Generation(LlamaClientError),
     Cancelled,
-    ProcessStop(String),
+    ProcessStop,
     InvalidState,
     RecoveryPolicy(RecoveryPolicyError),
-    RecoveryExhausted { attempts: u8, last_error: String },
+    RecoveryExhausted { attempts: u8 },
 }
 
 
@@ -354,22 +354,20 @@ impl LlamaRuntimeSession {
 
         self.process.stop().map_err(|error| {
             let _ = self.lifecycle.transition(RuntimeStatus::Failed);
-            RuntimeSessionError::ProcessStop(error.to_string())
+            RuntimeSessionError::ProcessStop
         })?;
         if self.lifecycle.status() == RuntimeStatus::Failed {
             self.lifecycle.transition(RuntimeStatus::Stopped)
                 .map_err(|_| RuntimeSessionError::InvalidState)?;
         }
 
-        let mut last_error = String::from("recovery did not start");
         for attempt in 1..=policy.max_attempts {
             self.lifecycle.transition(RuntimeStatus::Starting)
                 .map_err(|_| RuntimeSessionError::InvalidState)?;
 
             let mut process = match start_process(&self.config, executable, model) {
                 Ok(process) => process,
-                Err(error) => {
-                    last_error = format!("process start failed: {error:?}");
+                Err(_error) => {
                     self.lifecycle.transition(RuntimeStatus::Failed)
                         .map_err(|_| RuntimeSessionError::InvalidState)?;
                     if attempt < policy.max_attempts {
@@ -392,8 +390,7 @@ impl LlamaRuntimeSession {
                         .map_err(|_| RuntimeSessionError::InvalidState)?;
                     return Ok(());
                 }
-                Err(error) => {
-                    last_error = format!("server did not become ready: {error:?}");
+                Err(_error) => {
                     let _ = process.stop();
                     self.lifecycle.transition(RuntimeStatus::Failed)
                         .map_err(|_| RuntimeSessionError::InvalidState)?;
@@ -410,7 +407,6 @@ impl LlamaRuntimeSession {
 
         Err(RuntimeSessionError::RecoveryExhausted {
             attempts: policy.max_attempts,
-            last_error,
         })
     }
 
