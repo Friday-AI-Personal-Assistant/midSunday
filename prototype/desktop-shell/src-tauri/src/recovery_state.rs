@@ -373,7 +373,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::create_dir(directory.path().join(MARKER_FILE)).unwrap();
         let error = ensure_database_not_blocked(directory.path()).unwrap_err();
-        assert!(error.contains("not a regular file"));
+        assert!(
+            error.contains("not a regular file") || error.contains("could not be read safely"),
+            "a directory marker must be rejected on every platform: {error}",
+        );
     }
 
     #[cfg(unix)]
