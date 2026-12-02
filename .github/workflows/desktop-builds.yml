@@ -166,6 +166,10 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test --manifest-path tools/restore-windows-delete-probe/Cargo.toml -- --nocapture
 
+      - name: Test POSIX descriptor-relative replacement race probe
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: cargo test --manifest-path tools/restore-posix-delete-probe/Cargo.toml -- --nocapture
+
       - name: Package midSunday for this platform
         working-directory: prototype/desktop-shell
         shell: bash

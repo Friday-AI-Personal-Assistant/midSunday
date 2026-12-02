@@ -615,3 +615,38 @@ References:
 - Rust standard library Windows POSIX-delete support notes: https://github.com/rust-lang/rust/blob/main/library/std/src/sys/fs/windows.rs
 
 **Scope note:** This is a Windows-only regular-file experiment. It does not establish namespace-safe opening, directory cleanup, SQLite VFS deletion safety, Linux/macOS safety, crash durability, or production restore readiness.
+
+
+## 39. POSIX descriptor-relative replacement interleaving probe (2026-12-02)
+
+**Status: deterministic test-only experiment added to Linux and macOS CI. It demonstrates a limitation; it is not a deletion solution. Restore remains unavailable.**
+
+A separate package at `tools/restore-posix-delete-probe` exercises the exact distinction between a pinned parent directory and an identity-bound unlink:
+
+1. Open and retain the parent directory descriptor.
+2. Create an original entry and a separate replacement entry in that directory.
+3. Use `fstatat(parent_fd, name, ..., AT_SYMLINK_NOFOLLOW)` to capture the original entry's device/inode identity.
+4. Deterministically interleave a namespace mutation: move the original entry to another name and move the replacement entry into the original name.
+5. Confirm the entry now at the original name has a different device/inode identity.
+6. Call `unlinkat(parent_fd, original_name, 0)` using the retained parent descriptor.
+7. Confirm that the replacement entry was removed, while the original object at its moved name and an unrelated sentinel remain.
+
+The interleaving is deliberately controlled and sequential; it does not depend on winning a probabilistic thread race. It demonstrates that even when the parent directory is pinned and the entry identity was checked, a later name-based `unlinkat` acts on the entry currently occupying that name, not on the previously checked inode.
+
+### Platform evidence
+
+The same test package is run independently by the Linux and macOS CI jobs. Each result is evidence only for the runner kernel and filesystem used by that job. The test does not establish that all Linux distributions, macOS releases, or filesystems behave identically. It also does not use Linux-only `openat2` or assume that such extensions exist on macOS.
+
+### Security conclusion
+
+- A directory descriptor protects the choice of parent directory against a rename/replacement of its pathname.
+- `AT_SYMLINK_NOFOLLOW` can prevent a final symlink from being followed during the metadata lookup.
+- Neither property makes the later `unlinkat` conditional on the identity observed by `fstatat`.
+- This controlled result is not a claim that an outside symlink target is deleted: `unlinkat` removes the directory entry itself. The demonstrated failure is deletion of a different same-directory replacement object.
+- Do not implement POSIX cleanup as check-then-`unlinkat` and describe it as race-free under the active same-user adversary model.
+
+### Next gate
+
+Keep Linux and macOS namespace cleanup blocked unless an actual isolation boundary prevents an untrusted same-user process from mutating the workspace, or the product/security threat model is deliberately revised and approved. Continue separate cross-process SQLite locking probes; passing this namespace experiment does not establish SQLite locking, WAL, or crash durability.
+
+**Scope note:** This test does not change the production restore code, repair the existing workspace cleanup race, implement a VFS, or authorize restore to be enabled or exposed.
