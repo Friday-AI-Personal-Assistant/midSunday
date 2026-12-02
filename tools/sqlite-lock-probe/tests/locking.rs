@@ -51,7 +51,7 @@ fn child_executable() -> PathBuf {
         .parent()
         .expect("Cargo deps directory should have a profile parent");
     let executable = profile_dir.join(format!(
-        "sqlite-lock-child{}",
+        "lock-child{}",
         std::env::consts::EXE_SUFFIX
     ));
     assert!(

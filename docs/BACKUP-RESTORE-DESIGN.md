@@ -743,3 +743,14 @@ The harness now explicitly builds the `sqlite-lock-child` binary before running 
 The next CI run must demonstrate that the helper starts as a separate process and that all lock cases reach their assertions on each platform. A successful helper build alone is not evidence of correct locking. If the next run reveals lock-behaviour failures, those must be investigated independently; do not weaken assertions to make the matrix green.
 
 **Scope note:** This is a test harness and workflow correction only. It does not change production SQLite behaviour, implement a custom VFS, establish WAL or crash durability, resolve namespace cleanup risks, or authorize Restore to be enabled or exposed.
+
+
+## 44. SQLite lock helper target-name correction (2026-12-02)
+
+**Status: corrected Cargo target reference submitted for CI. Cross-process locking remains untested until the helper builds and all assertions execute on each platform. Restore remains unavailable.**
+
+The #549 run failed before the lock tests. Cargo reported that no binary target named `sqlite-lock-child` exists and listed the actual binary target as `lock-child`. The workflow build command and integration-test executable lookup both used the incorrect name.
+
+Both references now use the declared Cargo target name, `lock-child`, while retaining the platform-specific executable suffix and target-profile-relative lookup. The next run must first build this helper and then execute the cross-process test assertions on Windows, Linux, and macOS.
+
+This is a test-harness correction only. It provides no evidence yet about SQLite locking, WAL, crash durability, restore namespace safety, or Restore readiness.

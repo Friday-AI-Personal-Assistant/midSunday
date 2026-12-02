@@ -163,7 +163,7 @@ jobs:
         run: cargo test --manifest-path tools/restore-namespace-probe/Cargo.toml
 
       - name: Build the SQLite lock helper process
-        run: cargo build --manifest-path tools/sqlite-lock-probe/Cargo.toml --bin sqlite-lock-child
+        run: cargo build --manifest-path tools/sqlite-lock-probe/Cargo.toml --bin lock-child
 
       - name: Test cross-process SQLite rollback-journal locking
         run: |
