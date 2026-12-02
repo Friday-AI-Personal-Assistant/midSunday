@@ -109,7 +109,19 @@ fn open_lock_file(data_dir: &Path) -> io::Result<File> {
         compile_error!("restore workspace lock opening needs an audited O_NOFOLLOW value for this Unix target");
         options.mode(0o600).custom_flags(O_NOFOLLOW);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open the reparse point itself rather than following it. The opened
+        // handle is inspected below before it can be used as the lock.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let file = options.open(path)?;
+    let opened_metadata = file.metadata()?;
+    if opened_metadata.file_type().is_symlink() || !opened_metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "opened restore lock is not a regular non-reparse file"));
+    }
 
     #[cfg(unix)]
     {
@@ -202,6 +214,21 @@ mod tests {
 
         let result = open_lock_file(data.path());
         assert!(result.is_err(), "a symlink must not be followed as the restore lock");
+        assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_file_open_rejects_a_reparse_point_without_touching_its_target() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let target = outside.path().join("important.txt");
+        fs::write(&target, b"must remain unchanged").unwrap();
+        std::os::windows::fs::symlink_file(&target, data.path().join(LOCK_FILE))
+            .expect("the Windows CI account must be able to create a file symlink");
+
+        let result = open_lock_file(data.path());
+        assert!(result.is_err(), "a reparse-point lock must not be followed");
         assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
     }
 
