@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 libc = "0.2"
+tempfile = "3"
