@@ -569,3 +569,49 @@ References reviewed:
 - Apple Secure Coding Guide, race conditions: https://developer.apple.com/library/archive/documentation/Security/Conceptual/SecureCodingGuide/Articles/RaceConditions.html
 
 **Scope note:** This is a feasibility and threat-boundary decision. It does not implement deletion, fix the existing workspace cleanup race, provide a persistent VFS, establish crash durability, or authorize restore to be enabled or exposed.
+
+
+## 38. Isolated Windows handle-bound deletion probe (2026-12-02)
+
+**Status: Windows-only test harness added; acceptance depends on the Windows CI result. It is not a production cleanup primitive. Restore remains unavailable.**
+
+A test-only package at `tools/restore-windows-delete-probe` exercises a narrow Windows property using the Win32 APIs directly:
+
+1. Open an existing regular file with `DELETE` and `FILE_READ_ATTRIBUTES` access, share read/write/delete, and `FILE_FLAG_OPEN_REPARSE_POINT`.
+2. Query the file identity from that same handle using `GetFileInformationByHandle` (volume serial number plus file-index high/low parts).
+3. Rename the opened file while retaining its handle, then create a replacement at the original pathname and independently query its identity.
+4. Require the identities to differ.
+5. Call `SetFileInformationByHandle` with `FileDispositionInfoEx`, `FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS`, against the retained original handle.
+6. Close the handle and assert that the renamed original entry is gone, the replacement at the old pathname remains unchanged, and an outside sentinel remains unchanged.
+
+The harness deliberately does not fall back to path-based deletion if the extended disposition request fails. Such a failure is a failed probe and must be investigated; it is not permission to use a weaker API.
+
+### What this can establish
+
+On the Windows CI runner and filesystem used by the test, a successful run is evidence that the tested handle-based disposition operation removes the opened original object after it has been renamed, without deleting the replacement now occupying its former pathname.
+
+The test also uses the reparse-point-open flag and rejects a handle whose attributes identify a reparse point or directory. This is only a regular-file test. It does not prove directory deletion, recursive cleanup, arbitrary reparse-point safety, network-share behaviour, or support on every Windows filesystem.
+
+### What this cannot establish
+
+- It does not pin the parent directory or make the initial pathname open race-free.
+- It does not prove that a SQLite name-only delete callback can identify an earlier object if no handle/identity was retained from its earlier open.
+- It does not prove behaviour on FAT/FAT32, ReFS, SMB, removable media, or other filesystems not used by the runner.
+- It does not prove that all supported Windows 10/11 configurations implement `FileDispositionInfoEx`.
+- It does not solve Linux or macOS deletion races.
+- It does not implement the restore workspace cleanup algorithm or authorize the VFS integration.
+
+### API constraints recorded
+
+Microsoft documents that `SetFileInformationByHandle` requires the appropriate access rights; the disposition operation requires `DELETE` access on the handle. The extended disposition flags include delete and POSIX semantics. The POSIX-style form removes the name from the visible namespace while existing handles may continue to access the file's data. The file identity query combines the volume serial number and file index to compare handles on a local computer. The create/open flags used by the probe open the reparse point itself rather than following it.
+
+The Rust standard library's Windows implementation also documents that POSIX-style disposition requires Windows 10 version 1607 or later and may be unsupported by filesystem drivers such as FAT32. Therefore unsupported responses must remain visible and must never trigger a weaker fallback.
+
+References:
+- `SetFileInformationByHandle` and required access: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle
+- `FILE_DISPOSITION_INFORMATION_EX` flags and POSIX semantics: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_disposition_information_ex
+- `BY_HANDLE_FILE_INFORMATION` identity fields and limitations: https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/ns-fileapi-by_handle_file_information
+- `CreateFileW` reparse-point open behaviour: https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-createfilew
+- Rust standard library Windows POSIX-delete support notes: https://github.com/rust-lang/rust/blob/main/library/std/src/sys/fs/windows.rs
+
+**Scope note:** This is a Windows-only regular-file experiment. It does not establish namespace-safe opening, directory cleanup, SQLite VFS deletion safety, Linux/macOS safety, crash durability, or production restore readiness.

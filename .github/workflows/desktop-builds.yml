@@ -162,6 +162,10 @@ jobs:
       - name: Test the isolated restore namespace probe
         run: cargo test --manifest-path tools/restore-namespace-probe/Cargo.toml
 
+      - name: Test isolated Windows handle-bound restore deletion
+        if: runner.os == 'Windows'
+        run: cargo test --manifest-path tools/restore-windows-delete-probe/Cargo.toml -- --nocapture
+
       - name: Package midSunday for this platform
         working-directory: prototype/desktop-shell
         shell: bash
