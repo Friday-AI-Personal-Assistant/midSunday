@@ -723,3 +723,10 @@ This experiment tests the established SQLite platform VFS, not a proposed custom
 All three platform jobs must pass before comparing their results and deciding the next design experiment. Do not enable WAL, connect this harness to production restore code, or expose Restore. Namespace safety remains independently blocked, especially on POSIX systems under the active same-user adversary model.
 
 **Scope note:** Test-only probe package and CI step. No production SQLite settings or restore behaviour are changed.
+
+
+## 42. Cross-process SQLite probe harness compile correction (2026-12-02)
+
+The first CI attempt for the isolated lock probe did not reach any locking assertions. Windows, Linux, and macOS all exposed the same two harness packaging errors: the integration-test target used `tempfile` without declaring it as a dev-dependency, and it attempted to read Cargo's `CARGO_BIN_EXE_sqlite-lock-child` value with the compile-time `env!` macro. The package now declares `tempfile = "3"` under `[dev-dependencies]` and resolves the child executable path using `std::env::var` at test runtime, as Cargo documents for this integration-test context.
+
+Gitleaks passed in the failed run. No lock-behaviour test executed, so no cross-process locking conclusion can be drawn from that attempt. The corrected harness must pass independently on Windows, Linux, and macOS before its results are interpreted. This correction remains test-only and does not change Restore availability, production SQLite configuration, or WAL policy.

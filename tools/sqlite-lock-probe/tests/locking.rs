@@ -47,7 +47,7 @@ struct HeldChild {
 
 impl HeldChild {
     fn start(path: &PathBuf, mode: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sqlite-lock-child"))
+        let mut child = Command::new(std::env::var("CARGO_BIN_EXE_sqlite-lock-child").expect("Cargo should provide the built child executable path at runtime"))
             .arg(path)
             .arg(mode)
             .stdin(Stdio::piped())
