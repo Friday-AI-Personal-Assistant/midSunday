@@ -32,8 +32,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?;
     connection.busy_timeout(Duration::ZERO)?;
+    // The parent fixture creates the database in DELETE mode before launching
+    // this process. Verify the mode without attempting to change it while other
+    // independent readers may already hold SHARED locks.
     let journal_mode: String =
-        connection.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+        connection.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
     if !journal_mode.eq_ignore_ascii_case("delete") {
         return Err(format!("expected DELETE journal mode, got {journal_mode}").into());
     }
