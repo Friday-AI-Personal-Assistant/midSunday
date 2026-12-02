@@ -154,6 +154,11 @@ jobs:
         working-directory: prototype/desktop-shell
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
+      - name: Verify SQLite VFS registration is visible to rusqlite
+        run: |
+          cargo tree --manifest-path tools/sqlite-vfs-compat/Cargo.toml -i libsqlite3-sys
+          cargo test --manifest-path tools/sqlite-vfs-compat/Cargo.toml
+
       - name: Package midSunday for this platform
         working-directory: prototype/desktop-shell
         shell: bash

@@ -1,0 +1,10 @@
+[package]
+name = "midsunday-sqlite-vfs-compat"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rsqlite-vfs = "=0.2.0"

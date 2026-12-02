@@ -341,3 +341,30 @@ The published `rsqlite-vfs 0.2.0` source was inspected beyond its README and exa
 The FFI review removes one overly broad assumption: the VFS crate's dev-dependency version is not by itself proof of a duplicate runtime SQLite library. However, its own raw FFI and unsafe registration surface make the integration proof more important, not less. Proceed with the isolated smoke test only; do not add the crate to production or relax any restore acceptance gate.
 
 **Scope note:** This is a source-level compatibility checkpoint. It does not prove same-instance integration, implement a filesystem backend, fix the workspace path race, or enable restore.
+
+## 33. Isolated rusqlite/VFS registration smoke test (2026-12-02)
+
+**Status: test harness added; result pending cross-platform CI. The harness is non-production and uses only the candidate crate's memory VFS. Restore remains unavailable.**
+
+A small isolated Rust package now tests the integration question that source review could not settle: can the candidate VFS register itself in SQLite such that a connection opened through this application's rusqlite 0.32 API can select that registered VFS by name?
+
+### Test design
+
+- The package lives under `tools/sqlite-vfs-compat` and is not a dependency of the desktop application.
+- It pins the direct experiment dependencies to `rusqlite = 0.32`, `rsqlite-vfs = 0.2.0`, and `rand = 0.8`.
+- It installs the candidate's built-in `memvfs` on the test thread, then calls `Connection::open_with_flags_and_vfs` with the registered VFS name.
+- It executes a create/insert/read SQL round trip and reports SQLite's runtime version. Successful named-VFS selection is evidence that registration and rusqlite's connection share a usable SQLite VFS registry in this test binary.
+- CI prints the resolved `libsqlite3-sys` dependency tree and runs the same test on Windows, Linux, and macOS.
+
+### Strict interpretation
+
+This is only a registration/callback-routing smoke test. The built-in memory VFS is volatile, single-threaded, and has no-op locks and sync. It does not validate a filesystem backend, durability, crash recovery, cross-process locking, WAL/shared memory, or capability-relative path safety. It is not a restore implementation and must never be used for user backup data.
+
+### Next gates
+
+1. Confirm the smoke test passes on all three CI operating systems and inspect the resolved SQLite dependency graph.
+2. If it fails due to linkage, ABI, or registration visibility, reject this candidate integration and investigate without changing production dependencies.
+3. If it passes, design a separate persistent OS-backed test store with pinned directory handles and real locking/sync semantics. Test rollback-journal and WAL modes independently.
+4. Keep the test package isolated from the shipping app until the full security, durability, and physical-device acceptance criteria are met.
+
+**Scope note:** Adding this harness does not prove it passes yet, does not fix the workspace path race, and does not enable or expose restore.
