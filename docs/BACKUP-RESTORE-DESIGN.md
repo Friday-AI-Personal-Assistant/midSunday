@@ -503,3 +503,69 @@ The rename test records the platform's observable behaviour rather than pretendi
 The test intentionally does **not** remove entries, race concurrent attackers, inspect native file identifiers, implement SQLite locks, exercise WAL, or prove crash durability. It must not be described as identity-safe deletion or as closing the restore workspace cleanup race. The next experiments still need separate, adversarial deletion and cross-process lock probes on all three operating systems.
 
 CI runs this package independently of the shipping Tauri crate. It is not added to the application's dependency graph.
+
+
+## 37. Identity-safe deletion feasibility and adversary boundary (2026-12-02)
+
+**Status: candidate primitives reviewed; no deletion implementation accepted. Restore remains unavailable.**
+
+This review evaluates whether a cleanup or SQLite VFS delete operation can remove the intended object rather than a same-name replacement. The relevant threat includes another process running as the same user and able to mutate the private workspace while cleanup is in progress. A pre-delete metadata check followed by an ordinary path-based removal is not acceptable.
+
+### POSIX: directory-relative deletion still has a residual race
+
+A plausible POSIX pattern is:
+
+1. Retain an open parent-directory descriptor.
+2. Open and retain the target file without following a final symlink; capture its identity using the open descriptor.
+3. Use `fstatat` with no-follow semantics to inspect the current directory entry.
+4. Compare its device/inode identity with the retained file.
+5. Call `unlinkat` relative to the retained parent descriptor.
+6. If durability is required, sync that same parent directory descriptor and report failure if the sync fails.
+
+This is materially stronger than resolving a path again: parent-directory rename does not redirect descriptor-relative operations to a different parent, and retaining the original open file description prevents its inode number from being recycled during the comparison window.
+
+It is nevertheless **not an identity-atomic unlink**. The directory entry can be replaced after the identity check and before `unlinkat`. POSIX does not provide a generally available unlink-by-open-file-descriptor primitive that closes this final name-resolution window. Therefore the pattern narrows the race but does not prove deletion of the previously checked inode under a concurrent same-user attacker.
+
+The reviewed `fmmap 0.5.0` documentation describes this exact residual race and explicitly advises against relying on identity-checked deletion when an active local adversary is in scope. Its implementation is useful research material, not an accepted restore dependency or a security proof for this project.
+
+Linux and macOS must not be treated as interchangeable merely because both expose POSIX-style descriptor-relative operations. Their exact supported flags, filesystem behaviour, and tested guarantees must be recorded independently. No Linux-only extension may be silently assumed to exist on macOS.
+
+### Windows: handle-bound deletion is a candidate, not yet an acceptance
+
+Windows exposes `SetFileInformationByHandle` with `FileDispositionInfo` and, on supported systems/filesystems, `FileDispositionInfoEx`. The extended form supports POSIX-style deletion semantics and an option to ignore the read-only attribute. The operation is issued against an already-open handle with DELETE access, so it is a stronger candidate than closing a handle and calling a path-based delete.
+
+The Windows experiment must still prove all of the following:
+
+- The target is opened with the correct access and sharing flags and with reparse-point traversal prevented.
+- The identity is captured and validated from that same handle; reparse points and unexpected object types are rejected.
+- The disposition request applies to that exact opened object.
+- Unsupported OS/filesystem behaviour is reported as unsupported; there is no fallback to a path-based delete.
+- Directory deletion and recursive cleanup are analysed separately from regular-file deletion.
+- The name-only SQLite delete callback case opens and validates the entry at the time of deletion; it must not claim knowledge of an earlier object identity when no earlier handle/identity was retained.
+- Tests cover open and closed handles, rename/replacement, reparse-point insertion, read-only files, sharing conflicts, and outside sentinels.
+
+The existence of the API is not proof that every supported filesystem or Windows version honours the required semantics. Unsupported behaviour must fail closed.
+
+### Decision
+
+1. **Do not adopt `fmmap` as a restore cleanup solution.** Its documented POSIX residual race conflicts with the current active-local-adversary requirement.
+2. **Do not implement POSIX check-then-unlink as if it were race-free.** It may be reconsidered only if the threat model is deliberately narrowed and the remaining race is explicitly accepted by product/security review. That is not the current decision.
+3. **Continue with a Windows-only, isolated handle-disposition probe** to establish the exact behaviour and failure modes. Keep it test-only and outside the shipping dependency graph.
+4. **Investigate whether the workspace can be made non-mutable by an attacker through a real isolation boundary**, rather than relying only on same-user filesystem permissions. A mode-0700 directory does not isolate processes running as the same user.
+5. If no auditable solution protects the restore namespace on Linux or macOS under the agreed threat model, stop the persistent VFS approach for those platforms or redesign restore staging. Do not weaken the guarantee to achieve feature parity.
+
+### Required next tests
+
+- Windows: open target by handle with reparse-point protection, capture file identity from that handle, apply handle-bound disposition, and verify the original entry disappears while an outside sentinel and replacement entry remain untouched.
+- Windows: repeat for a file whose ordinary application handle has been closed before the delete callback, and distinguish what can and cannot be proven in that name-only case.
+- Linux: build a deliberately instrumented check/unlink experiment to demonstrate and document the residual replacement window; do not label it safe deletion.
+- macOS: independently confirm available descriptor-relative primitives and document whether the same residual race remains; do not infer from Linux tests.
+- All platforms: add deterministic replacement-before-check tests, symlink/reparse-point tests, open/closed-handle cases, and explicit refusal tests for unsupported operations.
+
+References reviewed:
+- Rust `fmmap 0.5.0` design and documented residual races: https://docs.rs/fmmap/0.5.0/fmmap/
+- Windows `FILE_DISPOSITION_INFORMATION_EX` semantics: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_disposition_information_ex
+- Windows handle-based `FILE_DISPOSITION_INFO`: https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info
+- Apple Secure Coding Guide, race conditions: https://developer.apple.com/library/archive/documentation/Security/Conceptual/SecureCodingGuide/Articles/RaceConditions.html
+
+**Scope note:** This is a feasibility and threat-boundary decision. It does not implement deletion, fix the existing workspace cleanup race, provide a persistent VFS, establish crash durability, or authorize restore to be enabled or exposed.
