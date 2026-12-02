@@ -314,3 +314,30 @@ These are reasonable tutorial choices for a single-threaded memory VFS; they are
 The upstream example's use of a raw `libsqlite3_sys` API is not proof that its VFS registration can be safely shared with the SQLite instance bundled by rusqlite. The crate's low-level registration API is unsafe and its safety contract requires matching VFS callback layouts, application data, threading, and resource lifetimes. This boundary needs an executable integration test and code review before any dependency can be approved.
 
 **Scope note:** This review narrows the experiment and explicitly excludes the tutorial memory VFS as a restore backend. It does not implement or fix the restore path race.
+
+## 32. SQLite VFS FFI boundary review (2026-12-02)
+
+**Status: source-level FFI review completed; executable rusqlite compatibility remains unproven. No dependency or production code added. Restore remains unavailable.**
+
+The published `rsqlite-vfs 0.2.0` source was inspected beyond its README and example. It defines its own public `ffi` module containing SQLite C types and uses those declarations throughout its VFS callback and registration implementation. The crate is `no_std` and its published normal dependency list is limited to `thiserror`; `libsqlite3-sys ^0.38.2` is listed as a development dependency, not a normal runtime dependency.
+
+### What this changes—and what it does not
+
+- The earlier version-number comparison alone does not prove that rsqlite-vfs necessarily links a second SQLite library: its FFI module declares the C interface itself, while the repository's rusqlite dependency supplies the bundled SQLite library symbols.
+- Conversely, this source layout does not prove that the VFS registration calls and rusqlite connections reach the same linked SQLite instance in the final application binary. That must be shown by an executable integration test and link/dependency inspection on each target.
+- The crate's registration API is explicitly unsafe. Its documented contract requires matching C layouts, callback tables, app-data types, pointer/resource lifetimes, and SQLite/backend threading and aliasing rules. The registration handle must remain alive while SQLite can call the VFS; explicit unregistration is unsafe and requires all connections/files and callback references to be retired first.
+- The built-in memory VFS remains unsuitable as a restore backend: its own source states that sync and lock operations are no-ops and that it does not coordinate separate connections. It can only be considered as a disposable test fixture for registration/callback routing, never as evidence of persistence, locking, or crash safety.
+
+### Updated smoke-test requirements
+
+1. Build a separate test-only crate or isolated integration target that depends on the exact repository `rusqlite 0.32` configuration and the candidate VFS crate. Do not add the candidate to the desktop shell's production dependency graph.
+2. Register a uniquely named VFS, keep its registration owner alive for the complete connection lifetime, and open the database using `rusqlite::Connection::open_with_flags_and_vfs`.
+3. Use an instrumented test VFS/store and assert that rusqlite-triggered SQL operations reach its callbacks. A memory-only fixture may establish callback routing but must not be reported as an OS filesystem, locking, WAL, or durability test.
+4. Capture the resolved Cargo dependency graph, the final link inputs, and SQLite runtime/source version. Fail the experiment if the registration and connection are not demonstrably using one compatible SQLite instance.
+5. After callback routing is proven, separately test a real capability-backed store, rollback-journal locking, WAL/SHM behaviour, sync semantics, process restart, and adversarial path replacement on Windows, Linux, and macOS.
+
+### Decision
+
+The FFI review removes one overly broad assumption: the VFS crate's dev-dependency version is not by itself proof of a duplicate runtime SQLite library. However, its own raw FFI and unsafe registration surface make the integration proof more important, not less. Proceed with the isolated smoke test only; do not add the crate to production or relax any restore acceptance gate.
+
+**Scope note:** This is a source-level compatibility checkpoint. It does not prove same-instance integration, implement a filesystem backend, fix the workspace path race, or enable restore.
