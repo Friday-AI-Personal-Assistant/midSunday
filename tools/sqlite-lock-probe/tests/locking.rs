@@ -128,10 +128,9 @@ fn open_connection(path: &PathBuf) -> Connection {
     connection
         .busy_timeout(Duration::ZERO)
         .expect("zero busy timeout should be configured");
-    let mode: String = connection
-        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
-        .expect("journal mode should be readable");
-    assert_eq!(mode.to_ascii_lowercase(), "delete");
+    // The database() fixture establishes DELETE mode before any child starts.
+    // Do not issue PRAGMA journal_mode here: even a read-only pragma can try to
+    // coordinate with a writer and would obscure the lock behaviour under test.
     connection
 }
 
@@ -155,10 +154,15 @@ fn independent_processes_can_hold_shared_locks_together() {
     let (_root, path) = database();
     let mut reader_process = HeldChild::start(&path, "shared");
     let connection = open_connection(&path);
+    connection
+        .execute_batch("BEGIN DEFERRED;")
+        .expect("reader transaction should begin");
     let count: i64 = connection
         .query_row("SELECT count(*) FROM probe", [], |row| row.get(0))
         .expect("second process should acquire a shared read lock");
     assert_eq!(count, 1);
+    // Keep the read transaction open while sampling; query_row alone finalizes
+    // its statement and may release SHARED before SQLITE_FCNTL_LOCKSTATE runs.
     if let Some(state) = lock_state(&connection) {
         assert_eq!(state, 1, "SQLite diagnostic should report SHARED");
     } else {
