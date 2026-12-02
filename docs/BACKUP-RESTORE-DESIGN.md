@@ -368,3 +368,62 @@ This is only a registration/callback-routing smoke test. The built-in memory VFS
 4. Keep the test package isolated from the shipping app until the full security, durability, and physical-device acceptance criteria are met.
 
 **Scope note:** Adding this harness does not prove it passes yet, does not fix the workspace path race, and does not enable or expose restore.
+## 34. Persistent capability-backed VFS feasibility review (2026-12-02)
+
+**Status: interface feasibility reviewed; no persistent backend implemented and no production dependency added. Restore remains unavailable.**
+
+The #538 cross-platform smoke test passed on Windows, Linux, and macOS. Its CI dependency graph resolved `rusqlite 0.32.1 -> libsqlite3-sys 0.30.1`; the isolated test selected the registered `memvfs` and completed its SQL round trip on all three targets. This establishes a usable registration path in the test binary. It does not establish filesystem persistence, cross-process locks, or durability.
+
+### Candidate API surface
+
+The published `rsqlite-vfs 0.2.0` traits provide a plausible separation between SQLite callbacks and a platform storage backend:
+
+- `VfsStore::open_file`, `access`, `full_pathname`, and `delete_file` own the named-file namespace and open/close lifecycle.
+- `VfsFile` owns per-open-handle reads, writes, truncation, sync, SQLite lock transitions, and reserved-lock checks.
+- The file handle remains the I/O authority after open; I/O is not supposed to resolve the filename again.
+- The delete callback receives SQLite's directory-sync request. The backend must honor it rather than treating file-data sync as sufficient.
+- `VfsFilesManager` is a separate synchronous namespace-management interface and must not be confused with the callbacks needed by the SQLite pager.
+
+These traits define obligations, not implementations. In particular, the crate does not supply a production OS-backed file store or cross-platform lock manager.
+
+### First scope: rollback-journal mode only
+
+The default `SQLiteIoMethods` table advertises I/O method version 1. Its documented default does not supply WAL shared-memory callbacks; raising the version number without implementing the callbacks is invalid.
+
+A narrowly scoped first experiment may therefore target SQLite rollback-journal mode only, provided executable tests prove all of the following:
+
+1. The VFS is explicitly configured and opened in rollback-journal mode.
+2. A request to switch to WAL is refused or remains in the supported journal mode; it must never silently proceed without required shared-memory coordination.
+3. Main database, rollback journal, temporary files, hot-journal recovery, and journal deletion all use the capability-backed store.
+4. The VFS reports only storage guarantees it actually provides.
+
+This is a research boundary, not a claim that version 1 automatically makes WAL safe or impossible. WAL remains unsupported until a separately reviewed shared-memory implementation exists.
+
+### Required backend architecture
+
+1. **Pinned namespace authority:** acquire and retain an open directory capability for the private restore workspace. Every named open, existence check, delete, and directory sync must be relative to that retained capability. Do not turn a checked pathname back into an ordinary `std::fs` operation.
+2. **Strict logical-name validation:** accept only the exact generated database/journal/temp names allowed by the restore transaction. Reject absolute paths, parent traversal, unexpected separators, alternate streams, URI surprises, symlinks, and reparse-point escapes. SQLite's canonical-name and journal-suffix behaviour must be tested, not guessed.
+3. **Handle-bound I/O:** retain the opened OS file handle from `xOpen` through `xClose`. Reads, writes, truncation, and sync operate on that handle, even if an attacker renames or replaces the directory entry.
+4. **Identity-safe deletion:** DELETEONCLOSE must remove the originally opened object, not a same-name replacement. Directory-entry operations need explicit platform-specific race analysis.
+5. **Real lock manager:** implement SQLite's SHARED, RESERVED, PENDING, and EXCLUSIVE protocol across threads, processes, and all supported operating systems. A process-local mutex is not a substitute. POSIX process-associated lock semantics, Windows byte-range locking, macOS behaviour, handle lifetime, and lock cleanup after process termination all require dedicated tests.
+6. **Durability:** implement file sync for SQLite's requested sync modes and directory sync after namespace changes when requested. Map each platform's APIs explicitly; do not advertise atomic-write or power-loss guarantees without evidence.
+7. **Failure discipline:** convert recoverable backend errors to SQLite VFS errors, never unwind through C callbacks, and ensure partially completed opens/locks/deletes remain recoverable and observable.
+
+### Required test programme before production consideration
+
+- Callback instrumentation proves every database, journal, temporary, access, delete, and sync operation reaches the custom backend.
+- SQL integration tests cover create, update, commit, rollback, reopen, hot-journal recovery, and journal deletion.
+- A WAL-mode request is explicitly tested and rejected as unsupported for this first backend.
+- Cross-process tests prove each lock transition, contention result, reserved-lock check, process-exit cleanup, and absence of lock leakage.
+- Adversarial tests race directory rename/replacement, symlink/reparse-point insertion, path traversal, and same-name file replacement; an outside sentinel must never be read, changed, or deleted.
+- Fault injection covers short writes, disk-full, sync failure, delete failure, and interruption at every transaction boundary.
+- Crash/restart tests verify that the durability claims match observed rollback-journal recovery.
+- Windows, Linux, and macOS CI runs are required, followed by physical-device testing on each OS before any restore exposure.
+
+### Decision and next engineering gate
+
+Proceed with a **test-only rollback-journal backend prototype** only after the namespace and locking primitives are selected and their OS semantics are documented. Keep it outside the desktop application's shipping dependency graph. Do not add WAL support in this prototype. If reliable cross-process locking or identity-safe directory operations cannot be implemented on any supported OS, reject the backend or redesign restore staging rather than weakening the security contract.
+
+The existing `cap_std::fs::Dir` is a useful pinned-directory abstraction, including an important Windows requirement that its underlying handle not share delete access. Its own documentation also warns that handle-oriented recursive directory removal is not guaranteed atomic against concurrent rename. Therefore it is not, by itself, proof that the workspace cleanup race is solved.
+
+**Scope note:** This review maps the candidate interfaces and defines the next proof. It does not implement a persistent VFS, prove a locking or durability backend, fix the restore workspace path race, or authorize restore to be enabled or exposed.
