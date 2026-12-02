@@ -58,16 +58,47 @@ fn destination_parent(destination: &Path) -> &Path {
 }
 
 fn open_regular_file(path: &Path, description: &str) -> Result<File, String> {
-    let metadata = std::fs::metadata(path)
-        .map_err(|_| format!("The {description} could not be opened."))?;
-    if !metadata.is_file() {
-        return Err(format!("The {description} is not a regular file."));
-    }
+    // Inspect the opened handle, not a separate path lookup. The no-follow
+    // flags prevent a final-component symlink/reparse-point from being opened.
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+    };
 
-    let file = File::open(path)
-        .map_err(|_| format!("The {description} could not be opened."))?;
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // OPEN_REPARSE_POINT opens the reparse point itself. Omitting
+        // FILE_SHARE_DELETE keeps the opened source pinned while it is read.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_SHARE_READ_WRITE: u32 = 0x0000_0003;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(path)
+    };
+
+    #[cfg(not(any(unix, windows)))]
+    let file = File::open(path);
+
+    let file = file.map_err(|_| format!("The {description} could not be opened safely."))?;
     let opened_metadata = file.metadata()
         .map_err(|_| format!("The opened {description} could not be inspected."))?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if opened_metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(format!("The {description} must not be a reparse point."));
+        }
+    }
+
     if !opened_metadata.is_file() {
         return Err(format!("The {description} is not a regular file."));
     }
@@ -306,6 +337,27 @@ mod tests {
                 "an orphaned encrypted temporary file must remain owner-only");
         }
         fs::remove_file(&leftovers[0]).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn encryption_and_decryption_reject_symlink_input_paths() {
+        use std::os::unix::fs::symlink;
+        let (plain, encrypted, restored) = paths();
+        let directory = plain.parent().unwrap();
+        let target = directory.join("outside-target.bin");
+        let source_link = directory.join("source-link.bin");
+        let encrypted_link = directory.join("encrypted-link.msbackup");
+        fs::write(&target, b"do not read through a symlink").unwrap();
+        symlink(&target, &source_link).unwrap();
+        symlink(&target, &encrypted_link).unwrap();
+
+        assert!(encrypt_file(&source_link, &encrypted, "a-long-test-backup-password").is_err());
+        assert!(decrypt_file(&encrypted_link, &restored, "a-long-test-backup-password").is_err());
+        assert!(!encrypted.exists());
+        assert!(!restored.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"do not read through a symlink");
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
