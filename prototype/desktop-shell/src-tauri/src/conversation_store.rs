@@ -406,6 +406,18 @@ impl RestoreDatabaseGuard<'_> {
             "Restore was not started because the persistent recovery block could not be saved: {error}"
         ))?;
 
+        // Test-only process interruption after the persistent startup block has
+        // been written, but before the first live-database copy begins.
+        #[cfg(test)]
+        if let Ok(signal_path) = std::env::var("MIDSUNDAY_RESTORE_MARKER_PAUSE_SIGNAL") {
+            use std::{fs::OpenOptions, io::Write, thread, time::Duration};
+            let mut signal = OpenOptions::new().write(true).create_new(true).open(signal_path)
+                .map_err(|error| error.to_string())?;
+            signal.write_all(b"recovery marker persisted; live database copy not started")
+                .and_then(|_| signal.sync_all()).map_err(|error| error.to_string())?;
+            loop { thread::sleep(Duration::from_secs(1)); }
+        }
+
         let restore_result = copy(self, candidate)
             .and_then(|_| verify(self, candidate));
         match restore_result {

@@ -670,3 +670,8 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added an end-to-end child-process interruption test for the actual restore transaction immediately after its verified encrypted pre-restore safety archive is published and before recovery-marker creation or live-database mutation.
 - Verified the published archive remains decryptable, the original live database survives reopening unchanged, no recovery marker is created at this boundary, and startup cleanup removes only the abandoned app-owned plaintext workspace.
 - Added a test-only pause hook; production restore behaviour and encryption format are unchanged. The separately staged encrypted temporary archive still has its own cleanup policy. Restore remains unavailable pending remaining transaction-boundary and physical-device validation.
+
+## 2026-12-02 — Batch #516
+- Added an end-to-end child-process interruption test for the actual restore transaction immediately after the persistent recovery marker is written and before the first live-database copy.
+- Verified a fresh process is blocked by the marker, the original database remains unchanged after reopening, the encrypted safety archive is retained, and startup cleanup removes only the abandoned plaintext workspace.
+- Added a test-only pause hook; production restore behaviour is unchanged. Restore remains unavailable pending remaining transaction-boundary and physical-device validation.
