@@ -781,3 +781,20 @@ The child helper now reads `PRAGMA journal_mode` without assigning `=DELETE`, av
 These changes preserve the intended assertions: the exclusive writer must exclude a reader, and two independent processes must be able to retain compatible SHARED locks. No assertion was weakened. The next run must verify all eight tests independently on all three platforms and retain the other existing checks.
 
 **Scope note:** Test harness only. No production SQLite VFS, WAL behaviour, durability, restore namespace guarantees, or Restore availability changes.
+
+## 47. SQLite rollback-journal commit, rollback, close, and termination release probe (2026-12-02)
+
+**Status: expanded test-only acceptance matrix submitted for Windows, Linux, and macOS CI. No production VFS or Restore behaviour changes.**
+
+The cross-process probe now extends beyond contention acquisition to verify how locks and uncommitted work are released:
+
+- **Commit:** a separate child process updates the fixture while holding RESERVED; a competing writer is excluded until the child commits; the committed value must then be visible.
+- **Rollback:** the child performs the same update but rolls back; the competing writer must become eligible afterward and the original value must remain.
+- **Connection close:** closing a child connection with an uncommitted RESERVED transaction must release its lock and discard its update. Closing a child SHARED reader connection must allow a competing writer to obtain EXCLUSIVE.
+- **Process termination:** the probe forcibly terminates child processes while they hold SHARED, RESERVED, and EXCLUSIVE locks. After each child exits, a fresh connection must obtain the corresponding lock/read access and the database must pass the integrity check.
+
+The helper command protocol now distinguishes explicit COMMIT, explicit ROLLBACK, and connection close. A close is not reported as a successful commit: SQLite connection destruction is expected to roll back an active transaction. The process-termination cases use a fresh parent connection for the post-exit assertion so the deliberately failed pre-termination contention attempt cannot contaminate the retry.
+
+The acceptance criterion remains exact SQLITE_BUSY for expected contention, successful lock acquisition after the relevant release path, correct committed/rolled-back row values, and a successful integrity check. Any unexpected I/O, corruption, child crash outside the intentional kill case, or platform-specific failure blocks the probe; assertions must not be weakened to obtain a green matrix.
+
+**Scope note:** Test harness only. This does not prove crash/power-loss durability, transient PENDING-state observability, WAL/shared-memory behaviour, namespace-safe cleanup, custom VFS correctness, or production Restore readiness. Restore remains internal and unavailable.

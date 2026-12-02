@@ -50,6 +50,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             connection.execute_batch("BEGIN IMMEDIATE;")?;
             let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
         }
+        "reserved-write" => {
+            connection.execute_batch(
+                "BEGIN IMMEDIATE;
+                 UPDATE probe SET value = 2;",
+            )?;
+        }
         "exclusive" => {
             connection.execute_batch("BEGIN EXCLUSIVE;")?;
             let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
@@ -74,6 +80,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "ROLLBACK" => {
                 connection.execute_batch("ROLLBACK;")?;
                 println!("ROLLED_BACK");
+                io::stdout().flush()?;
+                return Ok(());
+            }
+            "CLOSE" => {
+                drop(connection);
+                println!("CLOSED");
                 io::stdout().flush()?;
                 return Ok(());
             }

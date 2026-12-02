@@ -95,16 +95,28 @@ impl HeldChild {
         held
     }
 
-    fn release(&mut self) {
-        writeln!(self.stdin, "RELEASE").expect("release command should be sent");
-        self.stdin.flush().expect("release command should flush");
+    fn finish(&mut self, command: &str, expected: &str) {
+        writeln!(self.stdin, "{command}").expect("child command should be sent");
+        self.stdin.flush().expect("child command should flush");
         let mut response = String::new();
         self.stdout
             .read_line(&mut response)
-            .expect("release response should be readable");
-        assert_eq!(response.trim(), "RELEASED");
+            .expect("child response should be readable");
+        assert_eq!(response.trim(), expected);
         let status = self.child.wait().expect("child should exit");
-        assert!(status.success(), "child release should exit successfully");
+        assert!(status.success(), "child command should exit successfully");
+    }
+
+    fn release(&mut self) {
+        self.finish("RELEASE", "RELEASED");
+    }
+
+    fn rollback(&mut self) {
+        self.finish("ROLLBACK", "ROLLED_BACK");
+    }
+
+    fn close_connection(&mut self) {
+        self.finish("CLOSE", "CLOSED");
     }
 
     fn terminate(&mut self) {
@@ -228,22 +240,146 @@ fn read_to_write_upgrade_reports_busy_when_another_process_is_reserved() {
 }
 
 #[test]
-fn process_termination_releases_its_os_owned_database_lock() {
+fn process_termination_releases_shared_reserved_and_exclusive_locks() {
+    for mode in ["shared", "reserved", "exclusive"] {
+        let (_root, path) = database();
+        let mut lock_holder = HeldChild::start(&path, mode);
+        let before_termination = open_connection(&path);
+
+        match mode {
+            "shared" => assert_busy(
+                before_termination
+                    .execute_batch("BEGIN EXCLUSIVE;")
+                    .expect_err("live SHARED reader must exclude an EXCLUSIVE writer"),
+                "exclusive writer before SHARED-holder termination",
+            ),
+            "reserved" => assert_busy(
+                before_termination
+                    .execute_batch("BEGIN IMMEDIATE;")
+                    .expect_err("live RESERVED writer must exclude a second writer"),
+                "second writer before RESERVED-holder termination",
+            ),
+            "exclusive" => assert_busy(
+                before_termination
+                    .query_row("SELECT count(*) FROM probe", [], |row| row.get::<_, i64>(0))
+                    .expect_err("live EXCLUSIVE writer must exclude readers"),
+                "reader before EXCLUSIVE-holder termination",
+            ),
+            _ => unreachable!("test modes are fixed"),
+        }
+
+        lock_holder.terminate();
+
+        // Use a fresh connection after process death so no state from the
+        // deliberately failed contention attempt can influence the retry.
+        let after_termination = open_connection(&path);
+        match mode {
+            "shared" => after_termination
+                .execute_batch("BEGIN EXCLUSIVE; ROLLBACK;")
+                .expect("EXCLUSIVE lock should be available after SHARED-holder death"),
+            "reserved" => after_termination
+                .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
+                .expect("RESERVED lock should be available after writer death"),
+            "exclusive" => {
+                let count: i64 = after_termination
+                    .query_row("SELECT count(*) FROM probe", [], |row| row.get(0))
+                    .expect("reader should proceed after EXCLUSIVE-holder death");
+                assert_eq!(count, 1);
+            }
+            _ => unreachable!("test modes are fixed"),
+        }
+        assert_integrity(&after_termination);
+    }
+}
+
+
+#[test]
+fn commit_releases_reserved_lock_and_persists_changes() {
     let (_root, path) = database();
-    let mut writer_process = HeldChild::start(&path, "reserved");
+    let mut writer_process = HeldChild::start(&path, "reserved-write");
     let connection = open_connection(&path);
     assert_busy(
         connection
             .execute_batch("BEGIN IMMEDIATE;")
-            .expect_err("live child must retain RESERVED"),
-        "writer before child termination",
+            .expect_err("child must retain RESERVED before commit"),
+        "second writer before child commit",
     );
 
-    writer_process.terminate();
+    writer_process.release();
     connection
         .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
-        .expect("OS lock should be released after child process termination");
+        .expect("RESERVED lock should be available after commit");
+    let value: i64 = connection
+        .query_row("SELECT value FROM probe", [], |row| row.get(0))
+        .expect("committed value should be readable");
+    assert_eq!(value, 2, "child commit must persist its update");
     assert_integrity(&connection);
+}
+
+#[test]
+fn rollback_releases_reserved_lock_and_discards_changes() {
+    let (_root, path) = database();
+    let mut writer_process = HeldChild::start(&path, "reserved-write");
+    let connection = open_connection(&path);
+    assert_busy(
+        connection
+            .execute_batch("BEGIN IMMEDIATE;")
+            .expect_err("child must retain RESERVED before rollback"),
+        "second writer before child rollback",
+    );
+
+    writer_process.rollback();
+    connection
+        .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
+        .expect("RESERVED lock should be available after rollback");
+    let value: i64 = connection
+        .query_row("SELECT value FROM probe", [], |row| row.get(0))
+        .expect("rolled-back value should be readable");
+    assert_eq!(value, 1, "child rollback must discard its update");
+    assert_integrity(&connection);
+}
+
+#[test]
+fn closing_reserved_connection_releases_lock_and_rolls_back_changes() {
+    let (_root, path) = database();
+    let mut writer_process = HeldChild::start(&path, "reserved-write");
+    let connection = open_connection(&path);
+    assert_busy(
+        connection
+            .execute_batch("BEGIN IMMEDIATE;")
+            .expect_err("child must retain RESERVED before connection close"),
+        "second writer before child connection close",
+    );
+
+    writer_process.close_connection();
+    connection
+        .execute_batch("BEGIN IMMEDIATE; ROLLBACK;")
+        .expect("RESERVED lock should be available after connection close");
+    let value: i64 = connection
+        .query_row("SELECT value FROM probe", [], |row| row.get(0))
+        .expect("database should remain readable after implicit rollback");
+    assert_eq!(value, 1, "closing an uncommitted connection must roll back");
+    assert_integrity(&connection);
+}
+
+#[test]
+fn closing_shared_reader_connection_allows_exclusive_writer() {
+    let (_root, path) = database();
+    let mut reader_process = HeldChild::start(&path, "shared");
+    let connection = open_connection(&path);
+    assert_busy(
+        connection
+            .execute_batch("BEGIN EXCLUSIVE;")
+            .expect_err("child SHARED lock must exclude EXCLUSIVE writer"),
+        "exclusive writer before reader connection close",
+    );
+
+    reader_process.close_connection();
+    let after_close = open_connection(&path);
+    after_close
+        .execute_batch("BEGIN EXCLUSIVE; ROLLBACK;")
+        .expect("EXCLUSIVE lock should be available after reader connection close");
+    assert_integrity(&after_close);
 }
 
 #[test]
