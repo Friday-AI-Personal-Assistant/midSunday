@@ -427,3 +427,63 @@ Proceed with a **test-only rollback-journal backend prototype** only after the n
 The existing `cap_std::fs::Dir` is a useful pinned-directory abstraction, including an important Windows requirement that its underlying handle not share delete access. Its own documentation also warns that handle-oriented recursive directory removal is not guaranteed atomic against concurrent rename. Therefore it is not, by itself, proof that the workspace cleanup race is solved.
 
 **Scope note:** This review maps the candidate interfaces and defines the next proof. It does not implement a persistent VFS, prove a locking or durability backend, fix the restore workspace path race, or authorize restore to be enabled or exposed.
+
+
+## 35. Cross-platform namespace, deletion, and lock primitive audit (2026-12-02)
+
+**Status: platform constraints documented; no persistent VFS backend or production code added. Restore remains unavailable.**
+
+The next experiment must not begin by wrapping ordinary path operations in a directory-capability type. The existing restore workspace code still performs cleanup and temporary-directory creation through ordinary paths after checking the root. The VFS prototype needs a stronger, explicitly tested contract.
+
+### Directory capabilities: useful but incomplete
+
+The `cap-std 4.x` API provides a useful pinned directory handle. Its documentation states that `Dir::from_std_file` must receive a Windows handle opened without `FILE_SHARE_DELETE`, and its relative open/create/remove operations are rooted at that handle. However, the same API explicitly says that `remove_open_dir` and `remove_open_dir_all` are not guaranteed atomic against a concurrent rename.
+
+Consequences:
+
+- A retained `cap_std::fs::Dir` is a candidate namespace authority for opening and operating on children, not a complete proof of race-free workspace cleanup.
+- Windows directory handles must retain the no-delete-sharing property for the lifetime required by the design.
+- The prototype must not claim that handle-relative recursive removal is identity-safe under concurrent rename.
+- The exact operation used to remove a file or directory entry must be reviewed separately on Unix and Windows. A pre-delete identity check followed by a name-based delete is not acceptable unless the race between those operations is closed by the platform primitive.
+
+Reference: https://docs.rs/cap-std/latest/cap_std/fs/struct.Dir.html
+
+### Required platform-specific deletion proof
+
+Before implementing `VfsStore::delete_file` or `DELETEONCLOSE`, produce and test a platform-specific operation that removes the originally opened object or safely refuses:
+
+| Platform | Required proof | Current decision |
+| --- | --- | --- |
+| Linux | Directory-relative open and namespace operations; demonstrate how deletion remains bound to the intended object under same-name replacement and concurrent rename | Not yet selected |
+| macOS | Equivalent directory-relative operations and a demonstrated identity-safe deletion strategy; do not assume Linux-specific primitives are available | Not yet selected |
+| Windows | Retain a directory handle without delete sharing; demonstrate deletion of the intended opened object without dropping into a vulnerable path-based remove/reopen sequence | Not yet selected |
+
+The test must race rename/replacement and symlink or reparse-point insertion while checking an outside sentinel. It must also cover deletion when SQLite has already closed the file handle, because the VFS delete callback is name-based and cannot assume a live file handle is always available.
+
+### SQLite locking is a separate backend
+
+The `rsqlite-vfs 0.2.0` `VfsFile` contract requires real `lock`, `unlock`, and `check_reserved_lock` behaviour. It explicitly requires reserved-lock checks to account for other connections and, where relevant, other processes. A process-local mutex is insufficient.
+
+The prototype must implement and test SQLite's complete rollback-journal lock transitions (SHARED, RESERVED, PENDING, EXCLUSIVE), including contention, failed upgrades, downgrade, process exit, and reserved-lock queries. A generic Rust file-lock crate must not be accepted merely because it compiles: its exact OS primitive and semantics must be inspected for each target, including whether locks are process-associated or open-handle-associated and how duplicate handles, fork/process exit, and concurrent connections interact.
+
+The test harness must launch separate processes. Thread-only tests cannot establish cross-process correctness. Until a single lock design is demonstrated on Windows, Linux, and macOS, the VFS backend must not advertise multi-process safety.
+
+References:
+- https://docs.rs/rsqlite-vfs/0.2.0/rsqlite_vfs/trait.VfsFile.html
+- https://docs.rs/rsqlite-vfs/0.2.0/rsqlite_vfs/trait.VfsStore.html
+- https://www.sqlite.org/lockingv3.html
+
+### Required next experiment order
+
+1. Write a small platform probe for directory-handle acquisition and child-file open, recording the actual opened-file identity without resolving the path again.
+2. Separately prototype identity-safe deletion on each OS. Include both an open-file case and a closed-file/name-only case.
+3. Separately prototype SQLite rollback-journal byte-range lock transitions across two processes and multiple connections on each OS.
+4. Add fault injection for failed open, partial write, failed sync, failed delete, and process termination while locks are held.
+5. Only after all three operating systems pass the namespace and lock probes, combine them behind the `VfsStore`/`VfsFile` traits and begin SQLite SQL integration tests.
+6. Keep WAL unsupported. Do not raise the SQLite I/O-method version or claim shared-memory support until a separately reviewed WAL implementation exists.
+
+### Stop conditions
+
+If any supported OS cannot provide identity-safe namespace deletion or correct cross-process SQLite locking through an auditable implementation, stop the persistent VFS approach for that OS and redesign the restore staging architecture. Do not substitute path-prefix checks, process-local mutexes, no-op locks, or best-effort cleanup.
+
+**Scope note:** This is a platform primitive audit and experiment order. It does not fix the existing restore workspace path race, implement a VFS, establish durability, or authorize restore to be enabled or exposed.
