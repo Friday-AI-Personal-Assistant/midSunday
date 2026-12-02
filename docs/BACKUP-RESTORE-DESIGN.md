@@ -247,3 +247,39 @@ The current restore workspace manager holds a cross-process lock, but its worksp
 - Physical Windows 10/11, Linux, and macOS crash/restart validation is completed before restore can be enabled.
 
 **Scope note:** This record is an engineering decision and research checkpoint. It does not claim that the race is fixed, does not enable restore, and does not authorize a new restore command or UI.
+
+
+## 30. SQLite VFS proof-of-concept compatibility gate (2026-12-02)
+
+**Status: candidate API investigated; no VFS dependency or production code added. Restore remains unavailable.**
+
+The first candidate review has narrowed the work but has not yet established that a custom VFS can safely serve this application's existing rusqlite connection and backup flow.
+
+### Repository baseline
+
+- The desktop shell currently declares `rusqlite = 0.32` with `bundled` and `backup`.
+- No `Cargo.lock` is present at `prototype/desktop-shell/src-tauri/Cargo.lock`. Therefore, the exact resolved transitive SQLite binding is not pinned in the repository and must be established by a controlled dependency-resolution step before claiming ABI compatibility.
+- The published rusqlite 0.32 line uses the libsqlite3-sys 0.30 generation. This is materially different from treating the current VFS toolkit's development dependency on libsqlite3-sys 0.38.2 as proof of compatibility.
+
+### Candidate review: rsqlite-vfs 0.2.0
+
+The current published `rsqlite-vfs` crate is a low-level toolkit, not a ready-made capability-backed filesystem. It exposes a `VfsStore` abstraction and callback traits, including operations for open, delete, access checks, sync, and locking. Its implementation uses unsafe SQLite C callbacks and its public documentation has limited coverage. The crate's own API warns that WAL requires shared-memory overrides; the memory VFS is explicitly single-threaded and is not a persistence backend.
+
+This means a real proof must implement an OS-backed store that opens every file relative to a retained directory capability, holds opened handles, rejects traversal/reparse points, and supplies correct SQLite lock and shared-memory behaviour. A pathname-prefix check followed by ordinary `std::fs` calls would reproduce the original weakness and is not acceptable.
+
+The VFS crate's internal SQLite FFI declarations and callback registration must be proven to operate against the exact SQLite library linked by rusqlite. A successful Rust compile alone is insufficient: duplicate SQLite linkage, ABI mismatch, incompatible SQLite compile options, or registration against a different SQLite instance would invalidate the result.
+
+### Decision and next experiment
+
+1. Do not add `rsqlite-vfs`, `sqlite-vfs`, or a second SQLite binding to production dependencies in this checkpoint.
+2. Establish and pin the exact resolved `rusqlite` / `libsqlite3-sys` / bundled SQLite versions for the experiment. Review whether adding a lockfile is appropriate for this desktop application and its cross-platform CI.
+3. Create an isolated, non-production experiment that registers a custom VFS against the same linked SQLite instance used by rusqlite, then opens a database through rusqlite's explicit VFS selection API.
+4. Prove the VFS receives the primary database and every required rollback-journal or WAL/SHM, temporary-file, delete, access, sync, and lock operation. Force rollback-journal and WAL modes separately; do not infer WAL correctness from a journal-mode default.
+5. Implement the backend with pinned directory capabilities and OS-native handle-relative operations. Add adversarial concurrent rename/replacement tests and verify an outside sentinel is never modified.
+6. Run the experiment on Windows, Linux, and macOS. Review unsafe callback boundaries, dependency maintenance, licenses, and exact SQLite compile options before considering production integration.
+
+### Stop conditions
+
+Stop and reject this candidate if it requires two independently linked SQLite libraries, cannot share the exact SQLite instance with rusqlite, lacks a correct cross-platform WAL/shared-memory and lock implementation, or needs unauditable unsafe pathname handling. If rejected, evaluate a small application-owned VFS layer against the same test contract or redesign restore staging; do not weaken the path-race acceptance criteria.
+
+**Scope note:** This is a compatibility and experiment plan, not a completed VFS, not a path-race fix, and not authorization to expose or enable restore.
