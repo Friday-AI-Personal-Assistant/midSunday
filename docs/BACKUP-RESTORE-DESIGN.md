@@ -487,3 +487,19 @@ References:
 If any supported OS cannot provide identity-safe namespace deletion or correct cross-process SQLite locking through an auditable implementation, stop the persistent VFS approach for that OS and redesign the restore staging architecture. Do not substitute path-prefix checks, process-local mutexes, no-op locks, or best-effort cleanup.
 
 **Scope note:** This is a platform primitive audit and experiment order. It does not fix the existing restore workspace path race, implement a VFS, establish durability, or authorize restore to be enabled or exposed.
+
+
+## 36. Test-only capability namespace probe (2026-12-02)
+
+**Status: isolated experiment added to CI; not a deletion proof and not a restore implementation.**
+
+A separate package at `tools/restore-namespace-probe` exercises two narrow properties of the current `cap-std` candidate on the same Windows, Linux, and macOS runners used by the desktop build:
+
+1. A retained directory capability continues to address the directory object it opened after the parent namespace is renamed (where the OS permits that rename), rather than silently following a replacement at the old pathname.
+2. Relative access rejects parent traversal and, on Unix-like platforms, a symlink that points outside the capability root.
+
+The rename test records the platform's observable behaviour rather than pretending the platforms are identical: on Linux/macOS it renames the opened directory, creates a replacement at the original name, and checks that the capability still reads the original marker; on Windows it verifies that the rename is refused while the directory handle remains open. The Windows result is evidence about this particular handle/share-mode scenario only.
+
+The test intentionally does **not** remove entries, race concurrent attackers, inspect native file identifiers, implement SQLite locks, exercise WAL, or prove crash durability. It must not be described as identity-safe deletion or as closing the restore workspace cleanup race. The next experiments still need separate, adversarial deletion and cross-process lock probes on all three operating systems.
+
+CI runs this package independently of the shipping Tauri crate. It is not added to the application's dependency graph.

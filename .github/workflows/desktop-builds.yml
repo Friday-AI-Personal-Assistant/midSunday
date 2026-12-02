@@ -159,6 +159,9 @@ jobs:
           cargo tree --manifest-path tools/sqlite-vfs-compat/Cargo.toml -i libsqlite3-sys
           cargo test --manifest-path tools/sqlite-vfs-compat/Cargo.toml
 
+      - name: Test the isolated restore namespace probe
+        run: cargo test --manifest-path tools/restore-namespace-probe/Cargo.toml
+
       - name: Package midSunday for this platform
         working-directory: prototype/desktop-shell
         shell: bash
