@@ -766,3 +766,18 @@ The test now resolves the helper from `CARGO_MANIFEST_DIR/target/debug/lock-chil
 The #550 failure was still a harness discovery failure: seven cross-process tests could not launch the helper, while the same-process control passed. No cross-process lock behavior was established on Windows or Linux, and macOS was cancelled. The next run must confirm helper launch and all lock assertions independently on all three operating systems. Do not weaken assertions or interpret a successful helper build as locking evidence.
 
 **Scope note:** Test-harness path correction only. No production code, SQLite VFS, WAL policy, Restore availability, or namespace-safety guarantee is changed.
+
+## 46. SQLite lock probe transaction-state sampling correction (2026-12-02)
+
+**Status: test-only correction submitted for CI. Cross-process lock results remain provisional until all eight tests pass on Windows, Linux, and macOS. Restore remains unavailable.**
+
+The #551 and #552 runs successfully launched the helper process on all three operating systems. Six of eight tests passed on each platform. Two failures had test-harness causes:
+
+- `open_connection()` issued `PRAGMA journal_mode` before the EXCLUSIVE-reader assertion. Under an active EXCLUSIVE lock, that pragma itself returned `SQLITE_BUSY`, so the test failed before attempting its intended `SELECT`. The connection helper now only opens the connection and configures a zero busy timeout; the fixture already establishes DELETE journal mode before any child is started.
+- The shared-lock diagnostic sampled `SQLITE_FCNTL_LOCKSTATE` after `query_row()` had finalized its statement. That can release the transient SHARED lock, correctly yielding lock state NONE (`0`). The test now explicitly begins a deferred read transaction and keeps it open while sampling the lock state.
+
+The child helper now reads `PRAGMA journal_mode` without assigning `=DELETE`, avoiding an unnecessary journal-mode change while another process may already hold a shared lock. The parent fixture remains responsible for establishing DELETE mode before process contention begins.
+
+These changes preserve the intended assertions: the exclusive writer must exclude a reader, and two independent processes must be able to retain compatible SHARED locks. No assertion was weakened. The next run must verify all eight tests independently on all three platforms and retain the other existing checks.
+
+**Scope note:** Test harness only. No production SQLite VFS, WAL behaviour, durability, restore namespace guarantees, or Restore availability changes.
