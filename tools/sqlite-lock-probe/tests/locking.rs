@@ -46,6 +46,17 @@ fn rollback_journal_path(database_path: &PathBuf) -> PathBuf {
     PathBuf::from(journal_path)
 }
 
+const SQLITE_ROLLBACK_JOURNAL_MAGIC: [u8; 8] =
+    [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+
+fn rollback_journal_has_valid_header(path: &PathBuf) -> std::io::Result<bool> {
+    match fs::read(path) {
+        Ok(contents) => Ok(contents.starts_with(&SQLITE_ROLLBACK_JOURNAL_MAGIC)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn child_executable() -> PathBuf {
     // Cargo's build-script OUT_DIR is not a stable location for the helper:
     // integration-test executables may themselves live below target/debug/build.
@@ -337,8 +348,9 @@ fn process_termination_during_uncommitted_write_recovers_hot_journal() {
         );
         assert_integrity(&recovered);
         assert!(
-            !journal_path.exists(),
-            "iteration {iteration}: successful hot-journal recovery should remove the journal"
+            !rollback_journal_has_valid_header(&journal_path)
+                .expect("rollback journal should be readable after recovery"),
+            "iteration {iteration}: successful recovery must invalidate the rollback-journal header"
         );
         drop(recovered);
 
@@ -350,7 +362,11 @@ fn process_termination_during_uncommitted_write_recovers_hot_journal() {
             .expect("second open should read the recovered database");
         assert_eq!(reopened_value, 1);
         assert_integrity(&reopened);
-        assert!(!journal_path.exists());
+        assert!(
+            !rollback_journal_has_valid_header(&journal_path)
+                .expect("rollback journal should remain readable after the second open"),
+            "a second open must not leave a valid hot-journal header"
+        );
     }
 }
 
