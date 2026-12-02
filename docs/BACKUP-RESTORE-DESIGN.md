@@ -215,3 +215,35 @@ This is process-termination coverage only. It does not simulate power loss, stor
 ## 28. Explicit permissions for restore workspaces
 
 Restore workspace creation now explicitly sets both the plaintext snapshot workspace and encrypted archive workspace to owner-only mode 0700 on Unix before any database snapshot or encrypted archive bytes are written. If either permission change fails, the transaction stops before writing sensitive data. This avoids depending on the process umask or library defaults. On non-Unix platforms, the implementation still relies on the platform's temporary-directory security model; Windows ACL behaviour and macOS/Linux physical-device behaviour require validation. This does not solve orphan cleanup after abrupt termination.
+## 29. Restore workspace path-race investigation and implementation decision (2026-12-02)
+
+**Status: investigation recorded; production implementation not yet approved. Restore remains unavailable.**
+
+The current restore workspace manager holds a cross-process lock, but its workspace-root preparation, enumeration, deletion, and temporary-directory creation still use ordinary path-based filesystem operations. The restore transaction also passes ordinary filesystem paths to encryption/decryption and rusqlite snapshot, candidate, and verification operations. A capability-backed cleanup implementation alone would therefore not close the transaction's full path-substitution boundary.
+
+### Findings
+
+- cap-std's filesystem Dir represents an already-open directory and provides directory-relative file and child-directory operations. On Windows, constructing a Dir from a standard file requires that the handle was opened without FILE_SHARE_DELETE; this is relevant to pinning the workspace root.
+- The Dir API documentation explicitly warns that even handle-oriented remove_open_dir and remove_open_dir_all are not guaranteed atomic against a concurrent rename. Cleanup must not treat a directory handle as a universal atomic-delete guarantee.
+- The current rusqlite connection-opening and backup APIs accept filesystem paths. They do not provide a safe, portable way to pass an already-open directory-relative file handle directly to SQLite.
+- SQLite's VFS boundary is the technically appropriate integration point if SQLite must open, create, delete, lock, and sync files relative to pinned capabilities. A correct implementation must cover the database file and SQLite sidecars/journal/temp files, not only the primary database pathname.
+- The available Rust VFS candidates need a dedicated compatibility and security proof. In particular, rsqlite-vfs is a low-level VFS implementation toolkit with limited documented API coverage in its current published documentation, and its documented dev dependency on libsqlite3-sys does not itself establish compatibility with this repository's rusqlite/libsqlite3-sys versions. The older sqlite-vfs project describes itself as a prototype, lacks WAL support in its stated limitations, and is not suitable as an assumed production solution.
+
+### Decision
+
+1. Do not add either VFS crate as a production dependency based only on its existence or a successful compile.
+2. Build an isolated proof of concept against the exact SQLite and rusqlite versions selected by this repository. The prototype must demonstrate the required file operations and locking semantics on Windows, Linux, and macOS.
+3. Before any production integration, document and test handling for the main database, rollback journal or WAL/SHM files as configured, temporary files, file deletion/access checks, directory syncing, lock transitions, and crash/restart behaviour.
+4. In parallel, refactor workspace-root ownership and workspace lifecycle around pinned directory capabilities, with adversarial rename/reparse-point/symlink tests. This is defence in depth, not a substitute for SQLite VFS integration.
+5. If a portable, auditable VFS cannot be demonstrated without unacceptable unsafe-code or maintenance risk, keep restore unavailable and reconsider the restore staging architecture rather than weakening the path-safety requirement.
+
+### Acceptance gates
+
+- A malicious concurrent rename or replacement cannot redirect any plaintext snapshot, candidate, verification, journal, or cleanup operation outside the pinned app-owned workspace.
+- All SQLite-required file operations and lock semantics are covered by integration tests on all three desktop operating systems.
+- Adversarial tests verify that symlinks/reparse points and path traversal are rejected and that unrelated files outside the workspace remain unchanged.
+- Forced process termination at each transaction boundary leaves the live database structurally recoverable and the persistent recovery marker blocks normal startup where required.
+- The implementation has a reviewed dependency/license/maintenance assessment and introduces no required network service or paid component.
+- Physical Windows 10/11, Linux, and macOS crash/restart validation is completed before restore can be enabled.
+
+**Scope note:** This record is an engineering decision and research checkpoint. It does not claim that the race is fixed, does not enable restore, and does not authorize a new restore command or UI.
