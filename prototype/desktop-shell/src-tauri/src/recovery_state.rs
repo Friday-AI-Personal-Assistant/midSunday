@@ -20,6 +20,43 @@ struct RecoveryMarker {
     created_at: u64,
 }
 
+
+/// Opens the recovery marker without following a final-component symlink or
+/// Windows reparse point. Metadata is checked on the returned handle.
+fn open_marker_for_read(path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+    };
+
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let opened = OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if opened.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "recovery marker is a reparse point",
+            ));
+        }
+        Ok(opened)
+    };
+
+    #[cfg(not(any(unix, windows)))]
+    let file = File::open(path);
+
+    file
+}
+
 /// A durable fail-closed marker kept outside SQLite so it remains readable even
 /// when the database itself cannot be trusted.
 pub(crate) struct RecoveryState {
@@ -94,17 +131,20 @@ impl RecoveryState {
     }
 
     fn validate_existing_marker(&self) -> Result<(), String> {
-        let metadata = fs::symlink_metadata(&self.marker_path)
-            .map_err(|_| "A database recovery marker exists but could not be inspected. Preserve the encrypted safety archive and do not continue using this database.".to_owned())?;
-        if !metadata.file_type().is_file() {
+        // Open without following the final path component, then validate the
+        // opened handle. A separate metadata(path) check followed by File::open
+        // would leave a check/open race for symlinks and reparse points.
+        let file = open_marker_for_read(&self.marker_path)
+            .map_err(|_| "A database recovery marker exists but could not be read safely. Preserve the encrypted safety archive and do not continue using this database.".to_owned())?;
+        let metadata = file.metadata()
+            .map_err(|_| "The opened database recovery marker could not be inspected. Preserve the encrypted safety archive and do not continue using this database.".to_owned())?;
+        if !metadata.is_file() {
             return Err("The database recovery marker is not a regular file. Preserve the encrypted safety archive; normal database startup is blocked.".to_owned());
         }
         if metadata.len() > MAX_MARKER_BYTES {
             return Err("The database recovery marker exceeds the supported size. Preserve the encrypted safety archive; normal database startup is blocked.".to_owned());
         }
 
-        let file = OpenOptions::new().read(true).open(&self.marker_path)
-            .map_err(|_| "A database recovery marker exists but could not be read. Preserve the encrypted safety archive and do not continue using this database.".to_owned())?;
         let mut encoded = Vec::new();
         file.take(MAX_MARKER_BYTES + 1).read_to_end(&mut encoded)
             .map_err(|_| "A database recovery marker exists but could not be read. Preserve the encrypted safety archive and do not continue using this database.".to_owned())?;
@@ -334,6 +374,47 @@ mod tests {
         fs::create_dir(directory.path().join(MARKER_FILE)).unwrap();
         let error = ensure_database_not_blocked(directory.path()).unwrap_err();
         assert!(error.contains("not a regular file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_marker_read_rejects_symlink_without_following_its_target() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("valid-marker.json");
+        let encoded = serde_json::to_vec(&RecoveryMarker {
+            format_version: MARKER_VERSION,
+            reason_code: RECOVERY_REASON.to_owned(),
+            created_at: 1,
+        }).unwrap();
+        fs::write(&target, &encoded).unwrap();
+        symlink(&target, directory.path().join(MARKER_FILE)).unwrap();
+
+        let error = ensure_database_not_blocked(directory.path()).unwrap_err();
+        assert!(error.contains("could not be read safely"));
+        assert_eq!(fs::read(&target).unwrap(), encoded);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovery_marker_read_rejects_file_reparse_point_without_following_target() {
+        use std::os::windows::fs::symlink_file;
+        let directory = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("valid-marker.json");
+        let encoded = serde_json::to_vec(&RecoveryMarker {
+            format_version: MARKER_VERSION,
+            reason_code: RECOVERY_REASON.to_owned(),
+            created_at: 1,
+        }).unwrap();
+        fs::write(&target, &encoded).unwrap();
+        symlink_file(&target, directory.path().join(MARKER_FILE))
+            .expect("Windows CI must permit file symlink creation");
+
+        let error = ensure_database_not_blocked(directory.path()).unwrap_err();
+        assert!(error.contains("could not be read safely"));
+        assert_eq!(fs::read(&target).unwrap(), encoded);
     }
 
     #[test]
