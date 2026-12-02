@@ -754,3 +754,15 @@ The #549 run failed before the lock tests. Cargo reported that no binary target 
 Both references now use the declared Cargo target name, `lock-child`, while retaining the platform-specific executable suffix and target-profile-relative lookup. The next run must first build this helper and then execute the cross-process test assertions on Windows, Linux, and macOS.
 
 This is a test-harness correction only. It provides no evidence yet about SQLite locking, WAL, crash durability, restore namespace safety, or Restore readiness.
+
+## 45. SQLite lock helper stable target-path correction (2026-12-02)
+
+**Status: corrected executable discovery submitted for CI. The seven cross-process lock assertions have still not executed; Restore remains unavailable.**
+
+The #550 run exposed a second path assumption in the test harness. Cargo placed the integration-test executable under a package-specific `target/debug/build/.../out` directory, so walking up from `current_exe()` did not reach the normal package profile directory. The helper itself is built explicitly by the preceding workflow step and is expected at the package's normal `target/debug/lock-child` path (with the platform executable suffix).
+
+The test now resolves the helper from `CARGO_MANIFEST_DIR/target/debug/lock-child`, rather than inferring its location from the integration-test executable. An optional `MID_SUNDAY_SQLITE_LOCK_CHILD` environment override is supported for environments that deliberately customize the helper location. The workflow's existing explicit `cargo build --bin lock-child` step remains in place.
+
+The #550 failure was still a harness discovery failure: seven cross-process tests could not launch the helper, while the same-process control passed. No cross-process lock behavior was established on Windows or Linux, and macOS was cancelled. The next run must confirm helper launch and all lock assertions independently on all three operating systems. Do not weaken assertions or interpret a successful helper build as locking evidence.
+
+**Scope note:** Test-harness path correction only. No production code, SQLite VFS, WAL policy, Restore availability, or namespace-safety guarantee is changed.
