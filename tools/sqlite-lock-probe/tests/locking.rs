@@ -39,6 +39,29 @@ fn database() -> (tempfile::TempDir, PathBuf) {
     (root, path)
 }
 
+fn child_executable() -> PathBuf {
+    // Cargo places integration-test executables in target/<profile>/deps.
+    // The explicitly built helper binary lives one directory above `deps`.
+    let test_executable = std::env::current_exe()
+        .expect("integration test executable path should be available");
+    let deps_dir = test_executable
+        .parent()
+        .expect("integration test executable should have a parent directory");
+    let profile_dir = deps_dir
+        .parent()
+        .expect("Cargo deps directory should have a profile parent");
+    let executable = profile_dir.join(format!(
+        "sqlite-lock-child{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    assert!(
+        executable.is_file(),
+        "built SQLite lock helper is missing at {}",
+        executable.display()
+    );
+    executable
+}
+
 struct HeldChild {
     child: Child,
     stdin: ChildStdin,
@@ -47,7 +70,7 @@ struct HeldChild {
 
 impl HeldChild {
     fn start(path: &PathBuf, mode: &str) -> Self {
-        let mut child = Command::new(std::env::var("CARGO_BIN_EXE_sqlite-lock-child").expect("Cargo should provide the built child executable path at runtime"))
+        let mut child = Command::new(child_executable())
             .arg(path)
             .arg(mode)
             .stdin(Stdio::piped())

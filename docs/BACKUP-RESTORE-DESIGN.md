@@ -730,3 +730,16 @@ All three platform jobs must pass before comparing their results and deciding th
 The first CI attempt for the isolated lock probe did not reach any locking assertions. Windows, Linux, and macOS all exposed the same two harness packaging errors: the integration-test target used `tempfile` without declaring it as a dev-dependency, and it attempted to read Cargo's `CARGO_BIN_EXE_sqlite-lock-child` value with the compile-time `env!` macro. The package now declares `tempfile = "3"` under `[dev-dependencies]` and resolves the child executable path using `std::env::var` at test runtime, as Cargo documents for this integration-test context.
 
 Gitleaks passed in the failed run. No lock-behaviour test executed, so no cross-process locking conclusion can be drawn from that attempt. The corrected harness must pass independently on Windows, Linux, and macOS before its results are interpreted. This correction remains test-only and does not change Restore availability, production SQLite configuration, or WAL policy.
+
+
+## 43. SQLite lock helper executable discovery correction (2026-12-02)
+
+**Status: corrected test harness submitted for cross-platform CI. No locking result is accepted until all three operating-system jobs execute the assertions successfully. Restore remains unavailable.**
+
+The #548 run showed that the integration-test process did not receive `CARGO_BIN_EXE_sqlite-lock-child` at runtime on Windows, Linux, or macOS. The previous correction therefore fixed the compile-time macro error but still left the child process unlaunchable; seven cross-process cases failed before entering their lock assertions, while the same-process control passed.
+
+The harness now explicitly builds the `sqlite-lock-child` binary before running the integration tests. The integration test locates that binary relative to its own Cargo `target/<profile>/deps` executable, using the platform executable suffix. This avoids relying on an environment variable that was absent in the actual runner context.
+
+The next CI run must demonstrate that the helper starts as a separate process and that all lock cases reach their assertions on each platform. A successful helper build alone is not evidence of correct locking. If the next run reveals lock-behaviour failures, those must be investigated independently; do not weaken assertions to make the matrix green.
+
+**Scope note:** This is a test harness and workflow correction only. It does not change production SQLite behaviour, implement a custom VFS, establish WAL or crash durability, resolve namespace cleanup risks, or authorize Restore to be enabled or exposed.
