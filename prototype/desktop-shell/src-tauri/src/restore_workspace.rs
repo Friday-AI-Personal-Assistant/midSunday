@@ -205,6 +205,64 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn workspace_root_rejects_a_symlink_without_touching_its_target() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let sentinel = outside.path().join("keep.txt");
+        fs::write(&sentinel, b"outside data").unwrap();
+        std::os::unix::fs::symlink(outside.path(), data.path().join(WORKSPACE_ROOT)).unwrap();
+        assert!(prepare_workspace_root(data.path()).is_err());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn workspace_root_rejects_a_directory_reparse_point_without_touching_its_target() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let sentinel = outside.path().join("keep.txt");
+        fs::write(&sentinel, b"outside data").unwrap();
+        std::os::windows::fs::symlink_dir(outside.path(), data.path().join(WORKSPACE_ROOT))
+            .expect("Windows CI must permit directory symlink creation");
+        assert!(prepare_workspace_root(data.path()).is_err());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_ignores_matching_workspace_symlinks() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let sentinel = outside.path().join("keep.txt");
+        fs::write(&sentinel, b"outside data").unwrap();
+        let root = data.path().join(WORKSPACE_ROOT);
+        fs::create_dir(&root).unwrap();
+        let link = root.join(format!("{WORKSPACE_PREFIX}link"));
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        cleanup_workspace_root(&root).unwrap();
+        assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
+        assert!(link.is_symlink());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cleanup_ignores_matching_workspace_directory_reparse_points() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let sentinel = outside.path().join("keep.txt");
+        fs::write(&sentinel, b"outside data").unwrap();
+        let root = data.path().join(WORKSPACE_ROOT);
+        fs::create_dir(&root).unwrap();
+        let link = root.join(format!("{WORKSPACE_PREFIX}link"));
+        std::os::windows::fs::symlink_dir(outside.path(), &link)
+            .expect("Windows CI must permit directory symlink creation");
+        cleanup_workspace_root(&root).unwrap();
+        assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn lock_file_open_rejects_a_symlink_without_touching_its_target() {
         let data = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
