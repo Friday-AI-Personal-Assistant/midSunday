@@ -283,3 +283,34 @@ The VFS crate's internal SQLite FFI declarations and callback registration must 
 Stop and reject this candidate if it requires two independently linked SQLite libraries, cannot share the exact SQLite instance with rusqlite, lacks a correct cross-platform WAL/shared-memory and lock implementation, or needs unauditable unsafe pathname handling. If rejected, evaluate a small application-owned VFS layer against the same test contract or redesign restore staging; do not weaken the path-race acceptance criteria.
 
 **Scope note:** This is a compatibility and experiment plan, not a completed VFS, not a path-race fix, and not authorization to expose or enable restore.
+
+
+## 31. rsqlite-vfs upstream example review (2026-12-02)
+
+**Status: API example reviewed; candidate is not yet compatible with the application's production requirements. No dependency added. Restore remains unavailable.**
+
+The upstream `implement-a-vfs` example was reviewed rather than relying only on the crate summary. It demonstrates the trait surface, but it is a tutorial memory VFS and must not be mistaken for a filesystem-backed implementation.
+
+### What the example actually proves
+
+- It registers a VFS and opens a database using raw `libsqlite3_sys::sqlite3_open_v2`; it does not demonstrate opening the VFS through this application's `rusqlite::Connection`.
+- Its file store is an in-memory `HashMap` of byte vectors, not an OS filesystem backend and not a pinned-directory capability implementation.
+- Its lock and unlock callbacks are no-ops, and its comments explicitly state that they do not coordinate transactions between SQLite connections.
+- Its storage sync callback is a no-op because the example is memory-only.
+- The example demonstrates ordinary named-file operations, but does not establish a persistent, cross-process locking, WAL/shared-memory, crash-consistent backend.
+
+These are reasonable tutorial choices for a single-threaded memory VFS; they are disqualifying assumptions for restore staging.
+
+### Revised proof-of-concept order
+
+1. First build a tiny compatibility smoke test that uses the same `rusqlite 0.32` connection API and the same linked bundled SQLite instance as the desktop shell. Register a uniquely named test VFS and prove that `Connection::open_with_flags_and_vfs` actually reaches its callbacks.
+2. Record the resolved `libsqlite3-sys` package and SQLite source version from Cargo's dependency graph/build output. Do not infer runtime identity from crate version strings alone.
+3. Instrument and assert callbacks for database open, journal creation/deletion, access checks, sync, and locking in rollback-journal mode. Then separately force WAL mode and assert shared-memory and WAL callbacks.
+4. Only after that smoke test succeeds, implement a persistent OS-backed test store using directory-relative handles. Keep the test backend independent of restore transaction code until it meets the adversarial path-race contract.
+5. Reject any design that routes rusqlite through one SQLite instance while registering the VFS with a different instance, or that uses tutorial no-op lock/sync implementations.
+
+### Compatibility caveat
+
+The upstream example's use of a raw `libsqlite3_sys` API is not proof that its VFS registration can be safely shared with the SQLite instance bundled by rusqlite. The crate's low-level registration API is unsafe and its safety contract requires matching VFS callback layouts, application data, threading, and resource lifetimes. This boundary needs an executable integration test and code review before any dependency can be approved.
+
+**Scope note:** This review narrows the experiment and explicitly excludes the tutorial memory VFS as a restore backend. It does not implement or fix the restore path race.
