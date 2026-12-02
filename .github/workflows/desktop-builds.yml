@@ -162,6 +162,11 @@ jobs:
       - name: Test the isolated restore namespace probe
         run: cargo test --manifest-path tools/restore-namespace-probe/Cargo.toml
 
+      - name: Test cross-process SQLite rollback-journal locking
+        run: |
+          cargo tree --manifest-path tools/sqlite-lock-probe/Cargo.toml -i libsqlite3-sys
+          cargo test --manifest-path tools/sqlite-lock-probe/Cargo.toml -- --nocapture
+
       - name: Test isolated Windows handle-bound restore deletion
         if: runner.os == 'Windows'
         run: cargo test --manifest-path tools/restore-windows-delete-probe/Cargo.toml -- --nocapture

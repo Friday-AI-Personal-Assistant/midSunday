@@ -1,0 +1,84 @@
+use rusqlite::{Connection, OpenFlags};
+use std::env;
+use std::io::{self, BufRead, Write};
+use std::time::Duration;
+
+const SQLITE_FCNTL_LOCKSTATE: i32 = 1;
+
+fn lock_state(connection: &Connection) -> Option<i32> {
+    let mut state = -1_i32;
+    let database = unsafe { connection.handle() };
+    let result = unsafe {
+        rusqlite::ffi::sqlite3_file_control(
+            database,
+            b"main\0".as_ptr().cast(),
+            SQLITE_FCNTL_LOCKSTATE,
+            (&mut state as *mut i32).cast(),
+        )
+    };
+    (result == rusqlite::ffi::SQLITE_OK).then_some(state)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = env::args().skip(1);
+    let path = args.next().ok_or("database path required")?;
+    let mode = args.next().ok_or("lock mode required")?;
+    if args.next().is_some() {
+        return Err("unexpected arguments".into());
+    }
+
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    connection.busy_timeout(Duration::ZERO)?;
+    let journal_mode: String =
+        connection.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+    if !journal_mode.eq_ignore_ascii_case("delete") {
+        return Err(format!("expected DELETE journal mode, got {journal_mode}").into());
+    }
+
+    match mode.as_str() {
+        "shared" => {
+            connection.execute_batch("BEGIN DEFERRED;")?;
+            let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
+        }
+        "reserved" => {
+            connection.execute_batch("BEGIN IMMEDIATE;")?;
+            let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
+        }
+        "exclusive" => {
+            connection.execute_batch("BEGIN EXCLUSIVE;")?;
+            let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
+        }
+        _ => return Err(format!("unsupported lock mode: {mode}").into()),
+    }
+
+    let version: String =
+        connection.query_row("SELECT sqlite_version()", [], |row| row.get(0))?;
+    println!("READY\t{mode}\t{version}\t{:?}", lock_state(&connection));
+    io::stdout().flush()?;
+
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        match line?.as_str() {
+            "RELEASE" => {
+                connection.execute_batch("COMMIT;")?;
+                println!("RELEASED");
+                io::stdout().flush()?;
+                return Ok(());
+            }
+            "ROLLBACK" => {
+                connection.execute_batch("ROLLBACK;")?;
+                println!("ROLLED_BACK");
+                io::stdout().flush()?;
+                return Ok(());
+            }
+            _ => return Err("unexpected child command".into()),
+        }
+    }
+
+    // EOF is not a successful release protocol; dropping the connection still
+    // lets SQLite and the OS release locks when the process exits.
+    Ok(())
+}

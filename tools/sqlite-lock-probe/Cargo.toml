@@ -1,0 +1,8 @@
+[package]
+name = "midsunday-sqlite-lock-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }

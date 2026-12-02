@@ -696,3 +696,30 @@ The harness must observe SQLite's lock state using SQLite's own supported test/d
 Only after all three OS jobs pass the same rollback-journal matrix should the project decide whether to build a VFS file/locking adapter or redesign restore storage. Any platform-specific failure blocks that platform; do not weaken the test or silently substitute process-local synchronization to preserve feature parity.
 
 **Scope note:** This section records the next experiment's acceptance criteria. It adds no runtime code, does not change SQLite settings in the app, and does not authorize restore or WAL.
+
+
+## 41. Isolated cross-process SQLite rollback-journal probe (2026-12-02)
+
+**Status: test harness added; platform acceptance is pending the Windows, Linux, and macOS Actions results. It is not a custom VFS and does not enable Restore.**
+
+A standalone package at `tools/sqlite-lock-probe` exercises SQLite's existing bundled platform VFS through the same rusqlite 0.32 dependency line used by the desktop application. A helper executable owns locks in a genuinely separate operating-system process; the integration tests coordinate readiness and release through stdin/stdout pipes rather than timing-only sleeps.
+
+The harness creates a fresh local database for each case, explicitly selects and verifies rollback-journal `DELETE` mode, uses a zero busy timeout for contention cases, and checks the SQLite runtime version. It uses `SQLITE_FCNTL_LOCKSTATE` where the selected VFS exposes it; an unavailable diagnostic is reported rather than treated as a guessed lock state.
+
+### Implemented cases
+
+- Two independent processes hold compatible SHARED read locks.
+- A RESERVED writer coexists with readers but excludes a second writer.
+- An EXCLUSIVE writer excludes readers until release.
+- A reader-to-writer upgrade while another process owns RESERVED returns SQLITE_BUSY.
+- Forced termination of a lock-owning child releases its OS-owned lock; the database remains readable and passes `PRAGMA integrity_check`.
+- Same-process two-connection control, plus eight repeated independent-process contention cycles.
+- A post-contention lock-state sample is recorded for an EXCLUSIVE-upgrade attempt, but it is explicitly not treated as proof that the transient PENDING state was observed.
+
+### Boundaries and next decision
+
+This experiment tests the established SQLite platform VFS, not a proposed custom VFS. Passing demonstrates only the tested runner OS/filesystem and tested rollback-journal interleavings. It does not validate a custom VFS lock state machine, WAL shared-memory coordination, crash/power-loss durability, namespace-safe deletion, directory cleanup, or arbitrary filesystems. The PENDING lock remains a distinct observability question: the diagnostic is sampled after the failed operation and may miss a transient state.
+
+All three platform jobs must pass before comparing their results and deciding the next design experiment. Do not enable WAL, connect this harness to production restore code, or expose Restore. Namespace safety remains independently blocked, especially on POSIX systems under the active same-user adversary model.
+
+**Scope note:** Test-only probe package and CI step. No production SQLite settings or restore behaviour are changed.
