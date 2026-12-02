@@ -352,7 +352,7 @@ impl LlamaRuntimeSession {
             _ => return Err(RuntimeSessionError::InvalidState),
         }
 
-        self.process.stop().map_err(|error| {
+        self.process.stop().map_err(|_error| {
             let _ = self.lifecycle.transition(RuntimeStatus::Failed);
             RuntimeSessionError::ProcessStop
         })?;
@@ -417,7 +417,7 @@ impl LlamaRuntimeSession {
 
         if let Err(error) = self.process.stop() {
             let _ = self.lifecycle.transition(RuntimeStatus::Failed);
-            return Err(RuntimeSessionError::ProcessStop(error.to_string()));
+            return Err(RuntimeSessionError::ProcessStop);
         }
 
         self.lifecycle.transition(RuntimeStatus::Stopped)
@@ -429,6 +429,15 @@ impl LlamaRuntimeSession {
 #[cfg(test)]
 mod recovery_policy_tests {
     use super::*;
+
+    #[test]
+    fn process_and_recovery_errors_do_not_retain_low_level_details() {
+        assert_eq!(format!("{:?}", RuntimeSessionError::ProcessStop), "ProcessStop");
+        assert_eq!(
+            format!("{:?}", RuntimeSessionError::RecoveryExhausted { attempts: 2 }),
+            "RecoveryExhausted { attempts: 2 }"
+        );
+    }
 
     #[test]
     fn default_recovery_policy_is_bounded_and_valid() {

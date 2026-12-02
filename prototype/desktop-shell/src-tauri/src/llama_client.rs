@@ -193,7 +193,7 @@ fn read_bounded_json<T: DeserializeOwned>(
     let mut bytes = Vec::with_capacity(max_bytes.min(8 * 1024));
     reader.take(read_limit)
         .read_to_end(&mut bytes)
-        .map_err(|error| LlamaClientError::StreamRead(error.to_string()))?;
+        .map_err(|_| LlamaClientError::StreamRead)?;
     if bytes.len() > max_bytes {
         return Err(LlamaClientError::InvalidResponse);
     }
