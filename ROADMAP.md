@@ -5,7 +5,7 @@
 > **Roadmap version:** 0.1  
 > **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-12-01  
+> **Last updated:** 2026-12-02  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
@@ -53,6 +53,45 @@ The following reflect decisions and priorities already expressed by the product 
 - A low-end **4 GB RAM** experience is an aspiration to investigate and benchmark, not yet a verified minimum requirement.
 - Higher-memory profiles should offer better capability without excluding basic machines unnecessarily.
 - No surprise costs, mandatory subscriptions, or unapproved paid services.
+
+### API interfaces, credentials, and cloud-cost safeguards
+
+The word **API** can describe two different things and must not be treated as synonymous with a secret key:
+
+- An **API/interface** is a defined way for software components to communicate. A local interface used by midSunday to talk to a local llama.cpp server is not, by itself, a paid cloud service and does not require a provider secret key.
+- A **secret API key / access token** is a credential that authorises access to an account or service. If stolen, it may allow unauthorised use and charges against the credential owner's account.
+
+These are mandatory design and release requirements. This section records requirements; it does not claim that every safeguard has already been implemented or audited.
+
+**Core product and local interfaces**
+
+- Core chat, local model use, local memory, and local voice must not depend on a developer-owned paid API key, shared cloud account, or mandatory hosted backend.
+- Local model communication should remain on the device. A local HTTP server (including a llama.cpp server, if selected) must bind to loopback by default; it must not expose an unauthenticated API to the LAN or internet.
+- Validate local endpoint configuration and reject non-loopback destinations by default. Any advanced remote endpoint option must be a deliberate user choice with a clear security and privacy warning.
+- A local API connection does not make a local model or runtime an internet service. Explain the distinction in user-facing documentation.
+
+**Optional cloud providers and BYOK**
+
+- Cloud model/provider integrations are optional, disabled by default, and never a prerequisite for core functionality.
+- BYOK credentials belong to the user. Never embed developer, shared, or test secrets in source code, frontend bundles, desktop binaries, installers, default configuration, public repositories, release assets, test fixtures, logs, crash reports, or diagnostics.
+- Store user-supplied credentials in the operating system's secure credential facility where supported (Windows Credential Manager, macOS Keychain, and an appropriate Linux Secret Service/keyring). Do not store them as ordinary plaintext settings or sync them in backups by default. Mask credentials in the interface and provide a clear disconnect/delete control.
+- Before first use of a provider, identify the provider, explain what prompt/context/data will leave the device, link to relevant provider privacy/retention terms, and disclose that the provider may charge the user. Obtain explicit consent.
+- Never silently fall back from a local model to a cloud provider, silently change providers, or enable a paid feature when local execution fails. Stop and explain the problem; let the user decide whether to enable an optional cloud route.
+- Revoke and rotate any credential suspected of exposure. Removing a key from the latest source revision is not sufficient if it was ever committed: treat it as compromised and rotate it.
+
+**If a midSunday-operated backend is ever introduced**
+
+- It must be justified, optional where possible, and disclosed before use; it must not turn core offline functionality into a hosted dependency.
+- Provider master keys must remain server-side and must never be shipped to desktop clients. Any proxy must authenticate clients, scope permissions, apply per-user rate limits and abuse controls, and enforce transparent usage quotas or spending ceilings.
+- Do not promise zero cost or unlimited use for a service that can incur provider charges. Show limits and cost responsibility clearly before activation.
+
+**Repository, build, and release safeguards**
+
+- Run secret scanning on changes and before releases, and inspect distributable packages for accidentally bundled credentials. Use free CI-compatible scanning where practical.
+- Keep example configuration limited to clearly fake placeholders; tests must not contain live credentials.
+- Add automated checks for secret redaction, cloud-disabled defaults, no silent cloud fallback, local loopback restrictions, and explicit provider/cost consent as the corresponding features are implemented.
+- Review provider terms, data handling, retention, and pricing before adding each integration. Document the decision and keep optional network features individually controllable.
+- No analytics, telemetry, or other background data transfer by default. Any future diagnostics or telemetry must be disclosed, minimised, and separately opt-in.
 
 ### Proposed, not yet approved, technical starting points
 
