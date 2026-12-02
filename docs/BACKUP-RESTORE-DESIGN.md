@@ -650,3 +650,49 @@ The same test package is run independently by the Linux and macOS CI jobs. Each 
 Keep Linux and macOS namespace cleanup blocked unless an actual isolation boundary prevents an untrusted same-user process from mutating the workspace, or the product/security threat model is deliberately revised and approved. Continue separate cross-process SQLite locking probes; passing this namespace experiment does not establish SQLite locking, WAL, or crash durability.
 
 **Scope note:** This test does not change the production restore code, repair the existing workspace cleanup race, implement a VFS, or authorize restore to be enabled or exposed.
+
+
+## 40. Cross-process SQLite rollback-journal locking probe plan (2026-12-02)
+
+**Status: test design only. No custom SQLite VFS lock implementation has been accepted. Restore remains unavailable.**
+
+The next isolated experiment will test the locking contract SQLite actually requires before any persistent VFS work is attempted. It must use independent OS processes, not only threads or multiple connections inside one process. A process-local mutex is not evidence of cross-process correctness.
+
+### Scope and mode
+
+- Start with SQLite rollback-journal mode only. Explicitly set and verify `PRAGMA journal_mode=DELETE`; record the effective mode in every test.
+- Use the exact dependency line resolved by the desktop project (currently rusqlite 0.32.1 with bundled SQLite and libsqlite3-sys 0.30.1). CI must print the resolved dependency tree and SQLite runtime/source version used by the probe.
+- Do not enable WAL. WAL shared-memory coordination is a separate design and test gate.
+- Use a fresh local temporary directory and database per test. Do not treat network filesystems or arbitrary removable media as covered.
+- Launch a helper executable as a separate child process and coordinate deterministic phases through pipes or explicit ready/release files. Avoid timing-only sleeps as the synchronization mechanism.
+- Use zero/short busy timeouts where contention is the subject of the test. A timeout result must be distinguished from an unexpected I/O or corruption error.
+
+### Required lock behaviour matrix
+
+The harness must observe SQLite's lock state using SQLite's own supported test/diagnostic interface where available, and must not infer lock states solely from whether a SQL statement happened to block.
+
+1. **SHARED:** one process holds a read transaction; another reader can also obtain a shared read lock.
+2. **RESERVED:** one writer has begun a write transaction while existing readers remain able to read; a second writer cannot also obtain the reserved writer slot.
+3. **PENDING:** a writer attempting to become exclusive prevents new readers while waiting for already-existing readers to finish. The test must establish whether the selected SQLite build exposes this state reliably; otherwise document the observability limitation instead of fabricating a passing assertion.
+4. **EXCLUSIVE:** after readers release their shared locks, the writer obtains exclusive access and commits; competing readers/writers cannot enter the protected interval.
+5. **Upgrade contention:** a reader attempting to upgrade while another connection owns RESERVED must receive the expected busy/locked result without corrupting or silently committing partial work.
+6. **Downgrade/release:** commit, rollback, and connection close release the expected locks; a later process can acquire the required locks.
+7. **Process termination:** terminate a lock-owning child at each held-lock phase and verify the OS/SQLite lock is released after process exit and the database remains readable and passes integrity checks.
+8. **Repeated contention:** repeat interleavings across fresh processes and connections; ensure no test relies on a single lucky scheduling order.
+9. **Same-process controls:** include a comparison test with two connections in one process, but never use it as a substitute for the cross-process cases.
+10. **Failure classification:** distinguish SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR, SQLITE_CORRUPT, and child-process crashes. Unexpected I/O/corruption must fail the probe.
+
+### VFS acceptance requirements
+
+- Prefer delegating to SQLite's established platform VFS locking implementation unless there is a concrete, documented reason it cannot satisfy the capability-based namespace design.
+- If a custom VFS is proposed, specify and test the full lock state machine, lock ownership per open file, reserved-lock checks, unlock/downgrade rules, pending-lock reader exclusion, and process-death cleanup.
+- A Rust mutex, in-process map, or no-op lock callback is categorically insufficient.
+- Test duplicated file handles, multiple database connections, separate processes, and process exit on Windows, Linux, and macOS independently.
+- Do not implement WAL until the VFS separately implements and validates the shared-memory methods and WAL lock protocol.
+- Passing the probe does not prove namespace-safe deletion, crash/power-loss durability, directory cleanup, or production restore readiness.
+
+### Exit gate
+
+Only after all three OS jobs pass the same rollback-journal matrix should the project decide whether to build a VFS file/locking adapter or redesign restore storage. Any platform-specific failure blocks that platform; do not weaken the test or silently substitute process-local synchronization to preserve feature parity.
+
+**Scope note:** This section records the next experiment's acceptance criteria. It adds no runtime code, does not change SQLite settings in the app, and does not authorize restore or WAL.
