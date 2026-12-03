@@ -835,3 +835,20 @@ The earlier lock matrix intentionally did not claim that a post-call `SQLITE_FCN
 A separate process holds a SHARED read transaction. A second process obtains RESERVED, modifies the fixture, and is instructed to COMMIT with a bounded busy timeout. It emits a pipe signal immediately before entering the COMMIT call. While the existing reader remains active and the writer is waiting, the parent attempts a fresh read from another connection. That new reader must receive SQLITE_BUSY. After the original reader releases SHARED, the writer must complete COMMIT, and a fresh connection must observe the committed value and pass integrity_check.
 
 **Interpretation boundary:** This verifies the observable reader-exclusion behaviour required during a pending exclusive upgrade; it does not claim direct sampling of SQLite internal PENDING state or prove every platform VFS implementation detail. If a platform does not retain the exclusion during the controlled wait, its job must fail and the VFS design must be revisited. The test uses the established bundled SQLite platform VFS, not the proposed custom VFS. No production SQLite settings, WAL behaviour, restore code, or Restore availability are changed.
+
+
+## 51. Native identity sampling from a capability-opened child file (2026-12-03)
+
+**Status: isolated identity probe submitted for Windows, Linux, and macOS CI. It is not an identity-safe deletion implementation. Restore remains unavailable.**
+
+The namespace probe now opens a child file through a retained directory capability and obtains native identity from metadata on that already-open file handle:
+
+- On Linux and macOS, record the opened file's device and inode values.
+- On Windows, record the opened file's volume serial number and file index.
+- Rename the original child to another name and create a replacement at the original relative name.
+- Sample identity again from the retained original handle, open the replacement through the same directory capability, and require distinct identities.
+- Read both handles and verify that the retained handle still addresses the original contents while the new handle addresses the replacement contents.
+
+The probe deliberately avoids re-resolving the original pathname to obtain the original object's identity. It tests handle-derived identity and capability-relative child opening on the three CI operating systems.
+
+**Evidence boundary:** This establishes that the tested Rust/platform APIs can report distinct native identities from the opened handles in this controlled rename/replacement scenario. It does not make a later name-based delete atomic, prove identity stability across filesystems or remounts, solve parent-directory replacement, implement SQLite VFS operations, or establish power-loss durability. The existing POSIX check-then-unlink race remains unresolved, and Windows handle-bound deletion remains a separate candidate requiring broader filesystem and name-only callback analysis. Restore remains unavailable.

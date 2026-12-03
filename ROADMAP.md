@@ -3500,3 +3500,14 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Run the same behavioural probe on Windows, Linux, and macOS CI.
 
 **Evidence boundary:** Tests externally observable reader exclusion during a blocked writer upgrade using SQLite’s established platform VFS. It does not directly sample transient PENDING state, validate a custom VFS, prove power-loss durability, or enable Restore.
+
+
+### 2026-12-03 — Batch #568: sample native identity from capability-opened child files
+
+- [ ] Open a child file through the retained directory capability and obtain its native identity from metadata on the already-open handle.
+- [ ] On Linux/macOS, record device and inode; on Windows, record volume serial number and file index.
+- [ ] Rename the original child, create a replacement at its former relative name, and prove the retained handle still reports the original identity.
+- [ ] Open the replacement through the same capability and require a distinct native identity.
+- [ ] Read both handles and verify each still refers to the expected contents on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** This is a native identity-observation probe only. It does not close the POSIX check-then-unlink race, prove identity-safe deletion, validate SQLite VFS behaviour, or enable Restore.
