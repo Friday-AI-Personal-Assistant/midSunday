@@ -151,6 +151,9 @@ impl HeldChild {
         writeln!(self.stdin, "COMMIT_WAIT").expect("commit command should be sent");
         self.stdin.flush().expect("commit command should flush");
         let mut response = String::new();
+        self.stdout.read_line(&mut response).expect("commit-start signal should be readable");
+        assert_eq!(response.trim(), "COMMITTING");
+        response.clear();
         self.stdout.read_line(&mut response).expect("SQLite busy-handler signal should be readable");
         assert_eq!(response.trim(), "PENDING");
     }
