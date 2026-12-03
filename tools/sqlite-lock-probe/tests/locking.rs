@@ -525,68 +525,55 @@ fn repeated_independent_process_contention_is_stable() {
 }
 
 #[test]
-fn hot_journal_recovery_waits_for_existing_reader_then_completes() {
+fn surviving_reader_keeps_committed_snapshot_after_reserved_writer_termination() {
     let (_root, path) = database();
-    let journal_path = rollback_journal_path(&path);
 
-    // Keep a SHARED reader active before the writer starts. SQLite permits a
-    // RESERVED writer alongside readers, so its uncommitted update can create
-    // a rollback journal without first forcing the reader to recover it.
+    // A SHARED reader can coexist with a RESERVED writer. Keep both a child
+    // reader and this connection's read transaction alive while the writer
+    // makes an uncommitted update.
     let mut surviving_reader = HeldChild::start(&path, "shared");
+    let reader = open_connection(&path);
+    reader
+        .execute_batch("BEGIN DEFERRED;")
+        .expect("surviving read transaction should begin");
+    let initial_value: i64 = reader
+        .query_row("SELECT value FROM probe", [], |row| row.get(0))
+        .expect("reader should establish its committed snapshot");
+    assert_eq!(initial_value, 1);
+
     let mut interrupted_writer = HeldChild::start(&path, "reserved-write");
+    let value_during_write: i64 = reader
+        .query_row("SELECT value FROM probe", [], |row| row.get(0))
+        .expect("existing reader should continue alongside RESERVED writer");
+    assert_eq!(value_during_write, 1);
+
+    // Terminating a RESERVED writer releases its lock and discards its
+    // uncommitted cache changes. It cannot have produced a hot rollback
+    // journal while a SHARED reader prevented the EXCLUSIVE commit phase.
     interrupted_writer.terminate();
 
-    // The journal becomes hot only after the writer process exits without
-    // committing. Check its real header now, while the independent reader
-    // still holds SHARED and prevents recovery from obtaining EXCLUSIVE.
-    assert!(
-        rollback_journal_has_valid_header(&journal_path)
-            .expect("rollback journal should be readable after writer termination"),
-        "terminated uncommitted writer should leave a valid hot-journal header"
-    );
-
-    // Recovery needs an EXCLUSIVE lock. The surviving reader must prevent the
-    // new connection from completing recovery, and the hot journal must remain
-    // available for a later retry rather than being treated as recovered.
-    let blocked_recovery = open_connection(&path);
-    let error = blocked_recovery
-        .query_row("SELECT value FROM probe", [], |row| row.get::<_, i64>(0))
-        .expect_err("hot-journal recovery must wait while another process holds SHARED");
-    assert_busy(error, "hot-journal recovery while a reader remains active");
-    assert!(
-        rollback_journal_has_valid_header(&journal_path)
-            .expect("hot journal should remain readable after blocked recovery"),
-        "blocked recovery must not invalidate the hot-journal header"
-    );
-    drop(blocked_recovery);
-
-    // Once the reader releases SHARED, a fresh connection must recover the
-    // original committed value, pass integrity_check, and invalidate the
-    // journal header. A second reopen confirms recovery is stable.
-    surviving_reader.release();
-
-    let recovered = open_connection(&path);
-    let value: i64 = recovered
+    let value_after_termination: i64 = reader
         .query_row("SELECT value FROM probe", [], |row| row.get(0))
-        .expect("recovery should complete after the surviving reader releases");
-    assert_eq!(value, 1, "the interrupted uncommitted value must be rolled back");
-    assert_integrity(&recovered);
-    assert!(
-        !rollback_journal_has_valid_header(&journal_path)
-            .expect("rollback journal should be readable after recovery"),
-        "successful recovery must invalidate the hot-journal header"
+        .expect("surviving reader should remain usable after writer termination");
+    assert_eq!(
+        value_after_termination, 1,
+        "an interrupted RESERVED writer must not expose its uncommitted update"
     );
-    drop(recovered);
 
+    surviving_reader.release();
+    reader
+        .execute_batch("COMMIT;")
+        .expect("surviving read transaction should finish cleanly");
+    drop(reader);
+
+    // The next connection must observe the original committed value and a
+    // healthy database. The separate process_termination_during_uncommitted_write
+    // test covers the distinct case where a genuinely hot journal is created
+    // after SQLite has acquired EXCLUSIVE and synced its rollback journal.
     let reopened = open_connection(&path);
     let reopened_value: i64 = reopened
         .query_row("SELECT value FROM probe", [], |row| row.get(0))
-        .expect("a second connection should read the recovered database");
+        .expect("database should reopen after the interrupted RESERVED writer");
     assert_eq!(reopened_value, 1);
     assert_integrity(&reopened);
-    assert!(
-        !rollback_journal_has_valid_header(&journal_path)
-            .expect("rollback journal should remain readable after second reopen"),
-        "a second open must not restore a valid hot-journal header"
-    );
 }
