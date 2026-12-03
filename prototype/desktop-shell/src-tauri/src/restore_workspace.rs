@@ -155,7 +155,10 @@ fn open_workspace_root(data_dir: &Path) -> io::Result<(Dir, PathBuf)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        root.set_permissions(".", fs::Permissions::from_mode(0o700))?;
+        root.set_permissions(
+            ".",
+            cap_std::fs::Permissions::from_std(fs::Permissions::from_mode(0o700)),
+        )?;
     }
 
     Ok((root, data_dir.join(WORKSPACE_ROOT)))
