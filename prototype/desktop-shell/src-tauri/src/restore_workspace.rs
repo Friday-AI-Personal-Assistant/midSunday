@@ -85,13 +85,16 @@ impl RestoreWorkspaceManager {
                 Ok(()) => {
                     let path = self.root.join(&name);
                     #[cfg(unix)]
-                    self._root.set_permissions(
-                        &name,
-                        cap_std::fs::Permissions::from_std(fs::Permissions::from_mode(0o700)),
-                    ).map_err(|_| {
-                        let _ = self._root.remove_dir_all(&name);
-                        "The plaintext restore workspace could not be restricted to its owner. Restore was stopped before writing database data.".to_owned()
-                    })?;
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        self._root.set_permissions(
+                            &name,
+                            cap_std::fs::Permissions::from_std(fs::Permissions::from_mode(0o700)),
+                        ).map_err(|_| {
+                            let _ = self._root.remove_dir_all(&name);
+                            "The plaintext restore workspace could not be restricted to its owner. Restore was stopped before writing database data.".to_owned()
+                        })?;
+                    }
 
                     let root = self._root.open_dir(".").map_err(|_| {
                         let _ = self._root.remove_dir_all(&name);
@@ -419,25 +422,25 @@ mod tests {
         }
 
         let workspace = manager.create_workspace().unwrap();
+        let workspace_name = workspace.path().file_name().unwrap().to_os_string();
         assert!(workspace.path().starts_with(&original_root));
+
         #[cfg(unix)]
         {
-            assert!(workspace.path().is_dir(), "the legacy path should identify the created workspace in the original root before substitution");
-            assert_eq!(fs::read(original_root.join("replacement-sentinel")).unwrap(), b"must-survive");
-            assert!(moved_root.join(workspace.path().file_name().unwrap()).is_dir(),
+            assert!(moved_root.join(&workspace_name).is_dir(),
                 "capability-relative creation must occur in the moved original root");
-            assert!(!original_root.join(workspace.path().file_name().unwrap()).exists(),
+            assert!(!original_root.join(&workspace_name).exists(),
                 "the replacement root must not receive the workspace");
+            assert_eq!(fs::read(original_root.join("replacement-sentinel")).unwrap(), b"must-survive");
         }
+
+        #[cfg(windows)]
+        assert!(workspace.path().is_dir(), "the pinned root remains at its original path");
+
         workspace.close().unwrap();
         #[cfg(unix)]
-        assert!(!moved_root.join(workspace_name_from_path(&original_root)).exists());
-    }
-
-    fn workspace_name_from_path(root: &Path) -> OsString {
-        // This helper is intentionally unused for production; cleanup is verified
-        // by the explicit workspace close result above.
-        root.file_name().unwrap_or_default().to_os_string()
+        assert!(!moved_root.join(&workspace_name).exists(),
+            "explicit workspace cleanup must remove the directory through the retained capability");
     }
 
     #[test]
