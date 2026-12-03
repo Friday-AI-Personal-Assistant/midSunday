@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn startup_cleanup_removes_only_matching_real_workspace_directories() {
         let data = TempDir::new().unwrap();
-        let (root_capability, root) = open_workspace_root(data.path()).unwrap();
+        let (_root_capability, root) = open_workspace_root(data.path()).unwrap();
         let abandoned = root.join(format!("{WORKSPACE_PREFIX}stale"));
         fs::create_dir(&abandoned).unwrap();
         fs::write(abandoned.join("pre-restore.sqlite3"), b"plaintext").unwrap();
@@ -246,8 +246,7 @@ mod tests {
         let outside = TempDir::new().unwrap();
         let sentinel = outside.path().join("keep.txt");
         fs::write(&sentinel, b"outside data").unwrap();
-        let root = data.path().join(WORKSPACE_ROOT);
-        fs::create_dir(&root).unwrap();
+        let (root_capability, root) = open_workspace_root(data.path()).unwrap();
         let link = root.join(format!("{WORKSPACE_PREFIX}link"));
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         cleanup_workspace_root(&root_capability).unwrap();
@@ -262,8 +261,7 @@ mod tests {
         let outside = TempDir::new().unwrap();
         let sentinel = outside.path().join("keep.txt");
         fs::write(&sentinel, b"outside data").unwrap();
-        let root = data.path().join(WORKSPACE_ROOT);
-        fs::create_dir(&root).unwrap();
+        let (root_capability, root) = open_workspace_root(data.path()).unwrap();
         let link = root.join(format!("{WORKSPACE_PREFIX}link"));
         std::os::windows::fs::symlink_dir(outside.path(), &link)
             .expect("Windows CI must permit directory symlink creation");
