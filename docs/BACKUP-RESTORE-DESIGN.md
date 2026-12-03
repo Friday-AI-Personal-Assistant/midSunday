@@ -813,3 +813,15 @@ The test then forcibly terminates the writer process without COMMIT or ROLLBACK.
 This demonstrates SQLite's rollback-journal recovery after abrupt process termination on the tested CI runner OS/filesystem. It does **not** simulate power loss, kernel failure, torn writes, storage-controller cache loss, interruption at every commit/fsync boundary, WAL recovery, or arbitrary filesystems. It does not validate the proposed custom VFS, namespace-safe temporary cleanup, production restore transaction, or physical-device recovery. Those remain separate gates; Restore stays internal and unavailable.
 
 **Scope note:** Test helper and isolated probe only. No production database settings, restore code, or UI behaviour are changed.
+
+## 49. Hot-journal recovery after forced cache spill (2026-12-03)
+
+**Status: test-only acceptance probe added for Windows, Linux, and macOS CI. Restore remains internal and unavailable.**
+
+The previous interrupted-write test established process-termination behaviour around an uncommitted RESERVED writer, but it did not independently prove that modified database pages had been spilled to disk under a valid rollback-journal header before termination. This probe closes that evidence gap without changing production SQLite configuration.
+
+A dedicated fixture creates 128 payload rows, each spanning approximately one SQLite page. The child process sets a one-page cache with cache spilling enabled, begins an EXCLUSIVE transaction, and updates every payload to random data. The parent waits until the child reports that the transaction is active, then verifies the rollback-journal magic header while the writer is alive. It forcibly terminates the child without COMMIT or ROLLBACK and verifies that the valid journal header remains.
+
+A fresh connection must recover the journal before exposing data. The test checks the original committed value, confirms every payload equals its pre-transaction zero-filled content, runs SQLite integrity_check, and confirms the journal header is invalidated. A second open repeats the data and integrity checks. The complete sequence runs three times per CI operating system.
+
+**Evidence boundary:** This demonstrates rollback-journal recovery after process termination when SQLite has been forced to spill modified pages while holding EXCLUSIVE on the tested CI runner OS/filesystem. It does not simulate power loss, kernel failure, torn writes, storage-controller cache loss, WAL/shared-memory recovery, arbitrary filesystems, the proposed custom VFS, or physical-device recovery. It does not change production database settings, modify live user data, or authorize Restore to be enabled or exposed.

@@ -40,6 +40,28 @@ fn database() -> (tempfile::TempDir, PathBuf) {
     (root, path)
 }
 
+fn database_with_spill_pages() -> (tempfile::TempDir, PathBuf) {
+    let (root, path) = database();
+    let connection = Connection::open(&path).expect("spill database should open");
+    connection
+        .execute_batch(
+            "CREATE TABLE spill_probe (id INTEGER PRIMARY KEY, payload BLOB NOT NULL);
+             WITH RECURSIVE sequence(value) AS (
+                 VALUES(1)
+                 UNION ALL
+                 SELECT value + 1 FROM sequence WHERE value < 128
+             )
+             INSERT INTO spill_probe(id, payload)
+             SELECT value, zeroblob(3500) FROM sequence;",
+        )
+        .expect("multi-page rollback fixture should be created");
+    let page_count: i64 = connection
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .expect("fixture page count should be readable");
+    assert!(page_count >= 128, "fixture must span enough pages to force cache spill");
+    drop(connection);
+    (root, path)
+}
 fn rollback_journal_path(database_path: &PathBuf) -> PathBuf {
     let mut journal_path = database_path.as_os_str().to_os_string();
     journal_path.push("-journal");
@@ -370,6 +392,65 @@ fn process_termination_during_uncommitted_write_recovers_hot_journal() {
     }
 }
 
+#[test]
+fn process_termination_after_exclusive_cache_spill_recovers_a_valid_hot_journal() {
+    for iteration in 0..3 {
+        let (_root, path) = database_with_spill_pages();
+        let journal_path = rollback_journal_path(&path);
+        let mut writer_process = HeldChild::start(&path, "exclusive-spill-write");
+
+        // The child has updated enough distinct pages with a one-page cache
+        // to force rollback-journal spill while it holds EXCLUSIVE.
+        assert!(
+            rollback_journal_has_valid_header(&journal_path)
+                .expect("rollback journal should be readable while writer is alive"),
+            "iteration {iteration}: cache spill must write a valid rollback-journal header before termination"
+        );
+
+        writer_process.terminate();
+
+        // With the writer gone and no RESERVED lock remaining, the valid
+        // journal is genuinely hot. Recovery must roll every spilled page back.
+        assert!(
+            rollback_journal_has_valid_header(&journal_path)
+                .expect("rollback journal should remain readable after termination"),
+            "iteration {iteration}: terminated EXCLUSIVE writer must leave a valid hot-journal header"
+        );
+
+        let recovered = open_connection(&path);
+        let committed_value: i64 = recovered
+            .query_row("SELECT value FROM probe", [], |row| row.get(0))
+            .expect("recovery should restore the original probe row");
+        assert_eq!(committed_value, 1);
+        let changed_pages: i64 = recovered
+            .query_row(
+                "SELECT count(*) FROM spill_probe WHERE payload != zeroblob(3500)",
+                [],
+                |row| row.get(0),
+            )
+            .expect("recovery should restore every spilled payload page");
+        assert_eq!(changed_pages, 0, "iteration {iteration}: no uncommitted payload page may survive recovery");
+        assert_integrity(&recovered);
+        assert!(
+            !rollback_journal_has_valid_header(&journal_path)
+                .expect("journal should be readable after successful recovery"),
+            "iteration {iteration}: recovery must invalidate the hot-journal header"
+        );
+        drop(recovered);
+
+        let reopened = open_connection(&path);
+        let remaining_changes: i64 = reopened
+            .query_row(
+                "SELECT count(*) FROM spill_probe WHERE payload != zeroblob(3500)",
+                [],
+                |row| row.get(0),
+            )
+            .expect("reopened database should retain recovered payloads");
+        assert_eq!(remaining_changes, 0);
+        assert_integrity(&reopened);
+        assert!(!rollback_journal_has_valid_header(&journal_path).expect("journal should remain readable on a second open"));
+    }
+}
 #[test]
 fn commit_releases_reserved_lock_and_persists_changes() {
     let (_root, path) = database();

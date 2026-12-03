@@ -3480,3 +3480,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Validate lock, ACL, and permission behaviour on physical Windows 10/11, Linux, and macOS.
 
 **Boundary:** This closes the final-component symlink check/open race for the Unix lock-file open on the explicitly supported Linux/macOS targets. It does not harden parent-directory traversal, workspace-root replacement races, Windows reparse points, or same-user interference. Restore remains unavailable.
+
+### 2026-12-03 — Batch #566: prove hot-journal recovery after forced cache spill
+
+- [x] Add a multi-page SQLite fixture that forces rollback-journal cache spill with a one-page cache.
+- [x] Hold an EXCLUSIVE writer transaction while updating 128 payload pages, then terminate the writer without COMMIT or ROLLBACK.
+- [x] Verify a valid rollback-journal header exists before termination and remains valid after the writer exits.
+- [x] Require a fresh connection to restore every original payload page, preserve the committed row, pass SQLite integrity checks, and invalidate the hot-journal header.
+- [x] Repeat the crash/recovery/idempotent-reopen sequence three times on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** This is stronger process-termination evidence for rollback-journal recovery after SQLite has spilled modified database pages while holding EXCLUSIVE. It remains CI-runner/filesystem evidence, not power-loss, kernel-crash, storage-cache, WAL, custom-VFS, or physical-device validation. It does not change production database settings or enable Restore.

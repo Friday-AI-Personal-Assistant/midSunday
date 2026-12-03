@@ -58,6 +58,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                  UPDATE probe SET value = 2;",
             )?;
         }
+        "exclusive-spill-write" => {
+            connection.execute_batch(
+                "PRAGMA cache_size=1;
+                 PRAGMA cache_spill=ON;
+                 BEGIN EXCLUSIVE;
+                 UPDATE spill_probe SET payload = randomblob(3500);",
+            )?;
+        }
         "exclusive" => {
             connection.execute_batch("BEGIN EXCLUSIVE;")?;
             let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
