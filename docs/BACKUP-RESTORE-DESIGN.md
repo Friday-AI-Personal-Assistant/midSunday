@@ -942,3 +942,18 @@ The startup cleanup path is being changed from ambient path traversal to a retai
 - Add an integration regression that renames the opened root and creates a replacement at the old pathname on Unix; cleanup must remove the stale workspace from the moved original root and preserve the replacement sentinel. On Windows, the retained directory handle must prevent root replacement during the operation.
 
 **Evidence boundary:** This change targets abandoned-workspace startup cleanup only. The existing tempfile-based workspace creator still receives the ambient root pathname, and the restore transaction still passes ordinary filesystem paths to SQLite, encryption, and verification. Those operations can re-resolve pathnames and sidecars; this batch does not establish capability-safe workspace creation, custom SQLite VFS correctness, race-free deletion under a concurrent same-user adversary, power-loss durability, or physical-device validation. Restore remains unavailable.
+
+
+## 57. Capability-relative creation and cleanup of plaintext restore workspaces (2026-12-03)
+
+**Status: implementation submitted for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The plaintext workspace creator no longer asks tempfile to create a directory through the ambient workspace-root pathname. It now:
+
+- Generates a 128-bit unpredictable suffix using the existing OS-backed random dependency.
+- Creates the directory exclusively through the retained workspace-root capability, with a bounded retry count for name collisions.
+- Applies Unix owner-only permissions through that same capability before returning the workspace.
+- Returns an RAII workspace handle whose explicit close and drop cleanup remove the directory relative to a retained root capability.
+- Exercises root-path substitution: on Unix, creation must land in the moved original root and leave the replacement root untouched; on Windows, the retained directory handle must prevent root replacement.
+
+**Evidence boundary:** The workspace directory's creation and RAII removal are capability-relative in the controlled tests. The transaction still receives an ordinary path for SQLite, encryption, and verification; those consumers can re-resolve it. This does not validate a custom SQLite VFS, protect against every concurrent same-user namespace attack, establish power-loss durability, or enable Restore.

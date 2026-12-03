@@ -3570,12 +3570,25 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-03 — Batch #574: pin the production restore cleanup root
 
-- [ ] Open the app-owned data directory, then open the restore-workspace root relative to that retained directory capability.
-- [ ] Keep the workspace-root capability alive for the complete manager lifetime.
-- [ ] Enumerate eligible stale workspaces through the retained capability and inspect directory entries without following links.
-- [ ] Remove matching stale directories only through capability-relative recursive deletion.
-- [ ] Add production-helper regression tests for root symlink/reparse-point rejection, nested-link preservation, and root-path substitution.
-- [ ] Keep tempfile-based workspace creation and SQLite path access explicitly out of the security claim; design their capability/VFS migration separately.
+- [x] Open the app-owned data directory, then open the restore-workspace root relative to that retained directory capability.
+- [x] Keep the workspace-root capability alive for the complete manager lifetime.
+- [x] Enumerate eligible stale workspaces through the retained capability and inspect directory entries without following links.
+- [x] Remove matching stale directories only through capability-relative recursive deletion.
+- [x] Add production-helper regression tests for root symlink/reparse-point rejection, nested-link preservation, and root-path substitution.
+- [x] Keep transaction SQLite path access explicitly out of the security claim; design its capability/VFS migration separately.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This batch hardens startup cleanup only. It does not make transaction SQLite paths/sidecars or same-user concurrent namespace mutation safe. Restore remains unavailable.
+
+
+### 2026-12-03 — Batch #575: create plaintext workspaces through the pinned directory capability
+
+- [x] Replace ambient-path tempfile workspace creation with exclusive directory creation relative to the retained workspace-root capability.
+- [x] Generate unpredictable workspace names using the existing OS-backed random-number dependency and retry bounded name collisions.
+- [x] Apply Unix owner-only permissions through the retained capability before returning the workspace.
+- [x] Return an RAII workspace handle whose explicit close and drop cleanup remain capability-relative.
+- [x] Add a root-path-substitution regression proving creation targets the originally opened root on Unix and remains valid with the retained Windows directory handle.
+- [x] Keep the legacy path available only for existing transaction consumers and explicitly retain the SQLite/encryption path-re-resolution limitation.
 - [ ] Run Windows, Linux, macOS, and Gitleaks CI.
 
-**Evidence boundary:** This batch is intended to harden startup cleanup only. It does not make tempfile-based workspace creation, transaction SQLite paths/sidecars, or same-user concurrent namespace mutation safe. Restore remains unavailable.
+**Evidence boundary:** This batch makes workspace directory creation and RAII removal relative to the pinned root capability in the tested scenarios. The transaction still passes an ordinary path to SQLite, encryption, and verification; if the root namespace is replaced after creation, those consumers may re-resolve the pathname. This is not a custom SQLite VFS, does not establish same-user concurrent namespace safety or power-loss durability, and does not enable Restore.

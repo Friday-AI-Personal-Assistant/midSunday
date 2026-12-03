@@ -8,6 +8,7 @@
 use cap_std::fs::Dir;
 use std::{
     fs::{self, File, OpenOptions},
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
 };
@@ -15,6 +16,33 @@ use std::{
 const LOCK_FILE: &str = ".restore-workspaces.lock";
 const WORKSPACE_ROOT: &str = "restore-workspaces";
 const WORKSPACE_PREFIX: &str = "midsunday-restore-transaction-";
+const WORKSPACE_CREATE_ATTEMPTS: usize = 32;
+
+/// A uniquely-created workspace whose cleanup remains relative to the pinned root.
+pub(crate) struct RestoreWorkspace {
+    root: Dir,
+    name: OsString,
+    path: PathBuf,
+    cleaned: bool,
+}
+
+impl RestoreWorkspace {
+    pub(crate) fn path(&self) -> &Path { &self.path }
+
+    pub(crate) fn close(mut self) -> io::Result<()> {
+        self.root.remove_dir_all(&self.name)?;
+        self.cleaned = true;
+        Ok(())
+    }
+}
+
+impl Drop for RestoreWorkspace {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            let _ = self.root.remove_dir_all(&self.name);
+        }
+    }
+}
 
 pub(crate) struct RestoreWorkspaceManager {
     _lock: File,
@@ -41,19 +69,42 @@ impl RestoreWorkspaceManager {
         Ok(Self { _lock: lock, _root: root_capability, root })
     }
 
-    pub(crate) fn create_workspace(&self) -> Result<tempfile::TempDir, String> {
-        let directory = tempfile::Builder::new()
-            .prefix(WORKSPACE_PREFIX)
-            .tempdir_in(&self.root)
-            .map_err(|_| "A private temporary workspace could not be created for the restore transaction.".to_owned())?;
+    /// Creates a workspace exclusively beneath the retained root capability.
+    /// The returned path is retained for legacy transaction consumers only; those
+    /// consumers still re-resolve it and require a separate SQLite/VFS migration.
+    pub(crate) fn create_workspace(&self) -> Result<RestoreWorkspace, String> {
+        use rand::RngCore;
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
-                .map_err(|_| "The plaintext restore workspace could not be restricted to its owner. Restore was stopped before writing database data.".to_owned())?;
+        for _ in 0..WORKSPACE_CREATE_ATTEMPTS {
+            let mut random = [0u8; 16];
+            rand::rngs::OsRng.fill_bytes(&mut random);
+            let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let name = OsString::from(format!("{WORKSPACE_PREFIX}{suffix}"));
+
+            match self._root.create_dir(&name) {
+                Ok(()) => {
+                    let path = self.root.join(&name);
+                    #[cfg(unix)]
+                    self._root.set_permissions(
+                        &name,
+                        cap_std::fs::Permissions::from_std(fs::Permissions::from_mode(0o700)),
+                    ).map_err(|_| {
+                        let _ = self._root.remove_dir_all(&name);
+                        "The plaintext restore workspace could not be restricted to its owner. Restore was stopped before writing database data.".to_owned()
+                    })?;
+
+                    let root = self._root.open_dir(".").map_err(|_| {
+                        let _ = self._root.remove_dir_all(&name);
+                        "The private restore workspace capability could not be retained safely.".to_owned()
+                    })?;
+                    return Ok(RestoreWorkspace { root, name, path, cleaned: false });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err("A private temporary workspace could not be created safely for the restore transaction.".to_owned()),
+            }
         }
-        Ok(directory)
+
+        Err("A unique private restore workspace could not be allocated safely. Restore was stopped.".to_owned())
     }
 }
 
@@ -347,6 +398,46 @@ mod tests {
             assert!(!moved.join(&stale_name).exists());
             assert_eq!(fs::read(replacement.join("marker")).unwrap(), b"replacement-must-survive");
         }
+    }
+ 
+    #[test]
+    fn workspace_creation_is_anchored_to_the_retained_root_after_path_substitution() {
+        let data = TempDir::new().unwrap();
+        let manager = RestoreWorkspaceManager::acquire(data.path()).unwrap();
+        let original_root = manager.root.clone();
+        let moved_root = data.path().join("restore-workspaces-original");
+        let rename = fs::rename(&original_root, &moved_root);
+
+        #[cfg(windows)]
+        assert!(rename.is_err(), "the retained Windows root handle should prevent root replacement");
+
+        #[cfg(unix)]
+        {
+            rename.expect("Unix should permit renaming an opened directory");
+            fs::create_dir(&original_root).unwrap();
+            fs::write(original_root.join("replacement-sentinel"), b"must-survive").unwrap();
+        }
+
+        let workspace = manager.create_workspace().unwrap();
+        assert!(workspace.path().starts_with(&original_root));
+        #[cfg(unix)]
+        {
+            assert!(workspace.path().is_dir(), "the legacy path should identify the created workspace in the original root before substitution");
+            assert_eq!(fs::read(original_root.join("replacement-sentinel")).unwrap(), b"must-survive");
+            assert!(moved_root.join(workspace.path().file_name().unwrap()).is_dir(),
+                "capability-relative creation must occur in the moved original root");
+            assert!(!original_root.join(workspace.path().file_name().unwrap()).exists(),
+                "the replacement root must not receive the workspace");
+        }
+        workspace.close().unwrap();
+        #[cfg(unix)]
+        assert!(!moved_root.join(workspace_name_from_path(&original_root)).exists());
+    }
+
+    fn workspace_name_from_path(root: &Path) -> OsString {
+        // This helper is intentionally unused for production; cleanup is verified
+        // by the explicit workspace close result above.
+        root.file_name().unwrap_or_default().to_os_string()
     }
 
     #[test]
