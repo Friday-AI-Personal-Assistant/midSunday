@@ -242,3 +242,57 @@ fn directory_capability_writes_remain_anchored_after_root_path_substitution() {
         );
     }
 }
+
+
+#[cfg(unix)]
+#[test]
+fn capability_mutations_cannot_escape_through_directory_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let parent = tempdir().expect("temporary parent should be created");
+    let workspace = parent.path().join("workspace");
+    let outside = parent.path().join("outside");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("sentinel"), b"untouched").unwrap();
+    symlink(&outside, workspace.join("escape")).expect("directory symlink should be created");
+
+    let capability = open_capability(&workspace).expect("workspace capability should open");
+    assert!(
+        capability.write("escape/sentinel", b"overwritten").is_err(),
+        "capability-relative write must not follow a symlink outside the workspace"
+    );
+    assert!(
+        capability.create_dir_all("escape/created").is_err(),
+        "directory creation must not traverse a symlink outside the workspace"
+    );
+
+    assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"untouched");
+    assert!(!outside.join("created").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn capability_mutations_cannot_escape_through_directory_reparse_points() {
+    let parent = tempdir().expect("temporary parent should be created");
+    let workspace = parent.path().join("workspace");
+    let outside = parent.path().join("outside");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("sentinel"), b"untouched").unwrap();
+    std::os::windows::fs::symlink_dir(&outside, workspace.join("escape"))
+        .expect("Windows CI must permit directory symlink creation");
+
+    let capability = open_capability(&workspace).expect("workspace capability should open");
+    assert!(
+        capability.write("escape/sentinel", b"overwritten").is_err(),
+        "capability-relative write must not follow a directory reparse point outside the workspace"
+    );
+    assert!(
+        capability.create_dir_all("escape/created").is_err(),
+        "directory creation must not traverse a directory reparse point outside the workspace"
+    );
+
+    assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"untouched");
+    assert!(!outside.join("created").exists());
+}

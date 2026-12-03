@@ -879,3 +879,18 @@ The existing namespace probe established that a retained directory capability co
 - On Windows, require the retained directory handle to prevent the rename/replacement while the same capability-relative creation and write operations succeed.
 
 **Evidence boundary:** This demonstrates capability-relative directory creation and file writing in the controlled CI scenario. It does not prove the production restore workspace manager is capability-based, establish safe deletion or cleanup, eliminate the POSIX check-then-unlink race, validate SQLite VFS sidecars/locking, or establish physical-device/crash durability. Restore remains internal and unavailable.
+
+
+## 53. Capability-relative mutation rejection for directory-link escapes (2026-12-03)
+
+**Status: test-only acceptance probe submitted for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The earlier capability escape probe checked that opening a file through a directory symlink did not escape the capability root. This follow-up applies the same boundary to mutating operations:
+
+- Create a workspace capability and an outside directory containing a sentinel file.
+- Place a directory symlink/reparse point inside the workspace that targets the outside directory.
+- Attempt to overwrite the outside sentinel through the capability-relative path.
+- Attempt to create a new directory through the same link.
+- Require both operations to fail and verify that the sentinel and outside directory remain unchanged.
+
+**Evidence boundary:** A passing test demonstrates rejection by the exercised cap-std mutation APIs in this controlled setup. It does not prove race-free behaviour under concurrent namespace mutation, establish safe recursive deletion, validate the production restore workspace manager, cover every filesystem/reparse-point type, validate SQLite VFS sidecars/locking, or establish physical-device durability. Restore remains unavailable.

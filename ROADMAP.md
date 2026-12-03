@@ -3527,10 +3527,23 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-03 — Batch #570: verify directory-capability writes survive workspace-root substitution
 
-- [ ] Retain an opened workspace directory capability, then rename the original directory and create a replacement at its former path on Unix.
-- [ ] Create a child directory and write a marker using only capability-relative operations.
-- [ ] Verify the new child and marker appear in the original opened directory, not in the replacement path.
-- [ ] On Windows, verify the retained directory handle prevents the root rename/replacement while capability-relative writes still work.
-- [ ] Run the probe on Windows, Linux, and macOS CI.
+- [x] Retain an opened workspace directory capability, then rename the original directory and create a replacement at its former path on Unix.
+- [x] Create a child directory and write a marker using only capability-relative operations.
+- [x] Verify the new child and marker appear in the original opened directory, not in the replacement path.
+- [x] On Windows, verify the retained directory handle prevents the root rename/replacement while capability-relative writes still work.
+- [x] Run the probe on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** The passing CI probe demonstrates capability-relative directory creation and writing in the controlled path-substitution scenario. It does not make cleanup/deletion race-free, prove the production workspace manager uses capabilities, validate SQLite VFS sidecars/locking, or establish physical-device/crash durability.
 
 **Evidence boundary:** This tests directory-relative creation and writing after a controlled workspace-root path substitution. It does not make cleanup/deletion race-free, prove the application workspace manager uses capabilities, validate SQLite VFS behaviour, or enable Restore.
+
+
+### 2026-12-03 — Batch #571: reject symlink/reparse-point escapes for capability-relative mutations
+
+- [ ] Create an outside directory containing a sentinel file and link to it from inside the capability root.
+- [ ] Require capability-relative file writes through the link to fail.
+- [ ] Require capability-relative directory creation through the link to fail.
+- [ ] Verify the outside sentinel remains unchanged and no outside directory is created.
+- [ ] Run the mutation-escape probe on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** This tests the selected cap-std mutation APIs against a controlled directory symlink/reparse-point escape. It does not establish race-free deletion, harden ambient parent-directory traversal, validate production cleanup, prove custom SQLite VFS correctness, or enable Restore.
