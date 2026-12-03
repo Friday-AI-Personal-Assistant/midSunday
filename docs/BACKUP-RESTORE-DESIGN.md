@@ -926,3 +926,19 @@ The probe exercises recursive deletion through a retained directory capability a
 
 **Evidence boundary:** A passing test demonstrates that the exercised capability-relative recursive-removal operation remains anchored in these controlled path-substitution scenarios. It does not establish race-free deletion under concurrent namespace mutation, make the production path-based cleanup implementation safe, validate all filesystem semantics, validate SQLite VFS sidecars/locking, or establish physical-device durability. Restore remains unavailable.
 
+
+
+## 56. Production restore-workspace cleanup uses a pinned directory capability (2026-12-03)
+
+**Status: implementation submitted for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The startup cleanup path is being changed from ambient path traversal to a retained cap-std directory capability:
+
+- Open the app-owned data directory, then open or create the dedicated workspace root relative to that directory capability.
+- Keep the opened workspace-root capability alive for the manager lifetime.
+- Enumerate immediate children relative to the retained root.
+- Inspect each directory entry without following a symbolic link/reparse point.
+- Remove only exact app-generated workspace-prefix directories through capability-relative recursive deletion.
+- Add an integration regression that renames the opened root and creates a replacement at the old pathname on Unix; cleanup must remove the stale workspace from the moved original root and preserve the replacement sentinel. On Windows, the retained directory handle must prevent root replacement during the operation.
+
+**Evidence boundary:** This change targets abandoned-workspace startup cleanup only. The existing tempfile-based workspace creator still receives the ambient root pathname, and the restore transaction still passes ordinary filesystem paths to SQLite, encryption, and verification. Those operations can re-resolve pathnames and sidecars; this batch does not establish capability-safe workspace creation, custom SQLite VFS correctness, race-free deletion under a concurrent same-user adversary, power-loss durability, or physical-device validation. Restore remains unavailable.

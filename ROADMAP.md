@@ -3560,10 +3560,22 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-03 — Batch #573: verify capability-relative recursive cleanup survives root-path substitution
 
-- [ ] Open a directory capability containing a cleanup tree, then rename the original root and create a replacement at its former path on Unix.
-- [ ] Remove the cleanup tree using only the retained capability-relative path.
-- [ ] Verify deletion occurs in the original opened directory, not the replacement path.
-- [ ] On Windows, verify the open directory handle prevents root replacement and capability-relative deletion still targets the original root.
-- [ ] Preserve replacement-directory sentinels and run the probe on Windows, Linux, and macOS CI.
+- [x] Open a directory capability containing a cleanup tree, then rename the original root and create a replacement at its former path on Unix.
+- [x] Remove the cleanup tree using only the retained capability-relative path.
+- [x] Verify deletion occurs in the original opened directory, not the replacement path.
+- [x] On Windows, verify the open directory handle prevents root replacement and capability-relative deletion still targets the original root.
+- [x] Preserve replacement-directory sentinels and run the probe on Windows, Linux, and macOS CI.
 
-**Evidence boundary:** This tests capability-relative recursive deletion after a controlled root-path substitution. It does not prove race-free deletion during concurrent namespace mutation, harden production cleanup, validate custom SQLite VFS correctness, or enable Restore.
+**Evidence boundary:** The isolated capability probe passed on Windows, Linux, and macOS CI. It does not prove race-free deletion during concurrent namespace mutation, harden production cleanup, validate custom SQLite VFS correctness, or enable Restore.
+
+### 2026-12-03 — Batch #574: pin the production restore cleanup root
+
+- [ ] Open the app-owned data directory, then open the restore-workspace root relative to that retained directory capability.
+- [ ] Keep the workspace-root capability alive for the complete manager lifetime.
+- [ ] Enumerate eligible stale workspaces through the retained capability and inspect directory entries without following links.
+- [ ] Remove matching stale directories only through capability-relative recursive deletion.
+- [ ] Add production-helper regression tests for root symlink/reparse-point rejection, nested-link preservation, and root-path substitution.
+- [ ] Keep tempfile-based workspace creation and SQLite path access explicitly out of the security claim; design their capability/VFS migration separately.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This batch is intended to harden startup cleanup only. It does not make tempfile-based workspace creation, transaction SQLite paths/sidecars, or same-user concurrent namespace mutation safe. Restore remains unavailable.

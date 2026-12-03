@@ -5,6 +5,7 @@
 //! another live midSunday process. Only exact app-generated directories under
 //! the dedicated app-data root are eligible for removal.
 
+use cap_std::fs::Dir;
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -17,6 +18,8 @@ const WORKSPACE_PREFIX: &str = "midsunday-restore-transaction-";
 
 pub(crate) struct RestoreWorkspaceManager {
     _lock: File,
+    // Retain the opened directory object for capability-relative startup cleanup.
+    _root: Dir,
     root: PathBuf,
 }
 
@@ -30,12 +33,12 @@ impl RestoreWorkspaceManager {
         lock.try_lock()
             .map_err(|_| "Another midSunday process is already using restore workspaces. Close the other instance and try again.".to_owned())?;
 
-        let root = prepare_workspace_root(data_dir)
+        let (root_capability, root) = open_workspace_root(data_dir)
             .map_err(|_| "The private restore workspace directory could not be prepared safely.".to_owned())?;
-        cleanup_workspace_root(&root)
+        cleanup_workspace_root(&root_capability)
             .map_err(|_| "An abandoned plaintext restore workspace could not be cleaned safely. Restore was stopped.".to_owned())?;
 
-        Ok(Self { _lock: lock, root })
+        Ok(Self { _lock: lock, _root: root_capability, root })
     }
 
     pub(crate) fn create_workspace(&self) -> Result<tempfile::TempDir, String> {
@@ -67,12 +70,9 @@ pub(crate) fn cleanup_abandoned(data_dir: &Path) -> Result<bool, String> {
         }
     }
 
-    let root = match prepare_workspace_root(data_dir) {
-        Ok(root) => root,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-        Err(_) => return Err("The private restore workspace directory could not be inspected safely.".to_owned()),
-    };
-    cleanup_workspace_root(&root)
+    let (root_capability, _root_path) = open_workspace_root(data_dir)
+        .map_err(|_| "The private restore workspace directory could not be inspected safely.".to_owned())?;
+    cleanup_workspace_root(&root_capability)
         .map_err(|_| "An abandoned plaintext restore workspace could not be removed safely.".to_owned())?;
     Ok(true)
 }
@@ -137,36 +137,42 @@ fn open_lock_file(data_dir: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn prepare_workspace_root(data_dir: &Path) -> io::Result<PathBuf> {
-    let root = data_dir.join(WORKSPACE_ROOT);
-    match fs::symlink_metadata(&root) {
-        Ok(metadata) if metadata.file_type().is_dir() => {}
-        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "workspace root is not a real directory")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&root)?,
+/// Opens the app-owned workspace root relative to the already-open data
+/// directory. The returned capability pins the directory object for cleanup;
+/// the path is retained only for the existing tempfile-based workspace creator.
+fn open_workspace_root(data_dir: &Path) -> io::Result<(Dir, PathBuf)> {
+    fs::create_dir_all(data_dir)?;
+    let parent = Dir::open_ambient_dir(data_dir, cap_std::ambient_authority())?;
+    let root = match parent.open_dir(WORKSPACE_ROOT) {
+        Ok(root) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            parent.create_dir(WORKSPACE_ROOT)?;
+            parent.open_dir(WORKSPACE_ROOT)?
+        }
         Err(error) => return Err(error),
-    }
+    };
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+        root.set_permissions(".", fs::Permissions::from_mode(0o700))?;
     }
-    Ok(root)
+
+    Ok((root, data_dir.join(WORKSPACE_ROOT)))
 }
 
-fn cleanup_workspace_root(root: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(root)? {
+/// Removes only exact app-generated child directories using the retained
+/// directory capability. Entry inspection does not follow links, and recursive
+/// deletion remains relative to the pinned root rather than its ambient path.
+fn cleanup_workspace_root(root: &Dir) -> io::Result<()> {
+    for entry in root.read_dir(".")? {
         let entry = entry?;
         let name = entry.file_name();
         if !name.to_string_lossy().starts_with(WORKSPACE_PREFIX) {
             continue;
         }
-
-        let path = entry.path();
-        let metadata = fs::symlink_metadata(&path)?;
-        // Never follow or remove a symlink masquerading as a workspace.
-        if metadata.file_type().is_dir() {
-            fs::remove_dir_all(path)?;
+        if entry.file_type()?.is_dir() {
+            root.remove_dir_all(&name)?;
         }
     }
     Ok(())
@@ -180,8 +186,7 @@ mod tests {
     #[test]
     fn startup_cleanup_removes_only_matching_real_workspace_directories() {
         let data = TempDir::new().unwrap();
-        let root = data.path().join(WORKSPACE_ROOT);
-        fs::create_dir_all(&root).unwrap();
+        let (root_capability, root) = open_workspace_root(data.path()).unwrap();
         let abandoned = root.join(format!("{WORKSPACE_PREFIX}stale"));
         fs::create_dir(&abandoned).unwrap();
         fs::write(abandoned.join("pre-restore.sqlite3"), b"plaintext").unwrap();
@@ -217,7 +222,7 @@ mod tests {
         let sentinel = outside.path().join("keep.txt");
         fs::write(&sentinel, b"outside data").unwrap();
         std::os::unix::fs::symlink(outside.path(), data.path().join(WORKSPACE_ROOT)).unwrap();
-        assert!(prepare_workspace_root(data.path()).is_err());
+        assert!(open_workspace_root(data.path()).is_err());
         assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
     }
 
@@ -230,7 +235,7 @@ mod tests {
         fs::write(&sentinel, b"outside data").unwrap();
         std::os::windows::fs::symlink_dir(outside.path(), data.path().join(WORKSPACE_ROOT))
             .expect("Windows CI must permit directory symlink creation");
-        assert!(prepare_workspace_root(data.path()).is_err());
+        assert!(open_workspace_root(data.path()).is_err());
         assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
     }
 
@@ -245,7 +250,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let link = root.join(format!("{WORKSPACE_PREFIX}link"));
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
-        cleanup_workspace_root(&root).unwrap();
+        cleanup_workspace_root(&root_capability).unwrap();
         assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
         assert!(link.is_symlink());
     }
@@ -262,7 +267,7 @@ mod tests {
         let link = root.join(format!("{WORKSPACE_PREFIX}link"));
         std::os::windows::fs::symlink_dir(outside.path(), &link)
             .expect("Windows CI must permit directory symlink creation");
-        cleanup_workspace_root(&root).unwrap();
+        cleanup_workspace_root(&root_capability).unwrap();
         assert_eq!(fs::read(&sentinel).unwrap(), b"outside data");
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     }
@@ -310,6 +315,37 @@ mod tests {
         drop(lock);
         fs::rename(&lock_path, &replacement_path).unwrap();
         assert!(replacement_path.is_file());
+    }
+
+    #[test]
+    fn startup_cleanup_remains_anchored_after_workspace_root_path_substitution() {
+        let data = TempDir::new().unwrap();
+        let (root_capability, root) = open_workspace_root(data.path()).unwrap();
+        let stale_name = format!("{WORKSPACE_PREFIX}stale");
+        let stale = root.join(&stale_name);
+        fs::create_dir(&stale).unwrap();
+        fs::write(stale.join("marker"), b"original-stale-workspace").unwrap();
+        let moved = data.path().join("restore-workspaces-original");
+        let rename = fs::rename(&root, &moved);
+
+        #[cfg(windows)]
+        {
+            assert!(rename.is_err(), "the retained root capability should prevent Windows root replacement");
+            cleanup_workspace_root(&root_capability).unwrap();
+            assert!(!stale.exists());
+        }
+
+        #[cfg(unix)]
+        {
+            rename.expect("Unix should permit renaming an opened directory");
+            fs::create_dir(&root).unwrap();
+            let replacement = root.join(&stale_name);
+            fs::create_dir(&replacement).unwrap();
+            fs::write(replacement.join("marker"), b"replacement-must-survive").unwrap();
+            cleanup_workspace_root(&root_capability).unwrap();
+            assert!(!moved.join(&stale_name).exists());
+            assert_eq!(fs::read(replacement.join("marker")).unwrap(), b"replacement-must-survive");
+        }
     }
 
     #[test]
