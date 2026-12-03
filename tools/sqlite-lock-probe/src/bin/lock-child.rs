@@ -82,6 +82,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("READY\t{mode}\t{version}\t{:?}", lock_state(&connection));
     io::stdout().flush()?;
 
+    if mode == "pending-writer" {
+        connection.busy_handler(Some(|attempt| {
+            if attempt == 0 {
+                println!("PENDING");
+                let _ = io::stdout().flush();
+            }
+            true
+        }))?;
+    }
+
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         match line?.as_str() {
