@@ -177,3 +177,68 @@ fn child_file_identity_comes_from_open_handle_not_re_resolved_path() {
         .expect("replacement handle should read the replacement contents");
     assert_eq!(replacement_contents, "replacement-object");
 }
+
+
+#[test]
+fn directory_capability_writes_remain_anchored_after_root_path_substitution() {
+    let parent = tempdir().expect("temporary parent should be created");
+    let workspace = parent.path().join("workspace");
+    let moved = parent.path().join("workspace-original");
+
+    fs::create_dir(&workspace).expect("workspace should be created");
+    let capability = open_capability(&workspace).expect("workspace capability should open");
+
+    let rename = fs::rename(&workspace, &moved);
+
+    #[cfg(windows)]
+    {
+        assert!(
+            rename.is_err(),
+            "the retained directory handle should prevent replacement while it is open"
+        );
+        capability
+            .create_dir("capability-created")
+            .expect("directory should be created relative to the retained capability");
+        capability
+            .write("capability-created/marker", b"anchored")
+            .expect("file should be written relative to the retained capability");
+        assert_eq!(
+            fs::read(moved.join("capability-created/marker")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            fs::read(workspace.join("capability-created/marker"))
+                .expect("the original workspace remains at its path"),
+            b"anchored"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        rename.expect("Unix-like runner should permit renaming the open directory");
+        fs::create_dir(&workspace).expect("replacement workspace should be created");
+        fs::write(workspace.join("replacement-marker"), b"replacement")
+            .expect("replacement marker should be written");
+
+        capability
+            .create_dir("capability-created")
+            .expect("directory should be created inside the originally opened directory");
+        capability
+            .write("capability-created/marker", b"anchored")
+            .expect("file should be written through the retained directory capability");
+
+        assert_eq!(
+            fs::read(moved.join("capability-created/marker"))
+                .expect("capability write must land in the original directory"),
+            b"anchored"
+        );
+        assert!(
+            !workspace.join("capability-created").exists(),
+            "the replacement path must not receive capability-relative writes"
+        );
+        assert_eq!(
+            fs::read(workspace.join("replacement-marker")).unwrap(),
+            b"replacement"
+        );
+    }
+}

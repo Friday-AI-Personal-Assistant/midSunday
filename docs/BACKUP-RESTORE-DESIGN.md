@@ -864,3 +864,18 @@ The corrected probe now:
 - Treats native identity lookup failure as a test failure; it does not substitute path-based metadata.
 
 This is an implementation correction to the same Batch #568 test, not a reduction in its assertions or evidence boundary.
+
+
+## 52. Directory-capability writes after workspace-root path substitution (2026-12-03)
+
+**Status: test-only acceptance probe submitted for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The existing namespace probe established that a retained directory capability continues to read from the originally opened directory after its Unix pathname is renamed and replaced. This follow-up exercises mutating operations without resolving the replaced ambient path:
+
+- Open the workspace directory as a capability.
+- On Unix, rename the original directory and create a different directory at its former path.
+- Create a child directory and write a marker using capability-relative operations.
+- Verify that the marker appears under the moved original directory and that the replacement directory remains untouched.
+- On Windows, require the retained directory handle to prevent the rename/replacement while the same capability-relative creation and write operations succeed.
+
+**Evidence boundary:** This demonstrates capability-relative directory creation and file writing in the controlled CI scenario. It does not prove the production restore workspace manager is capability-based, establish safe deletion or cleanup, eliminate the POSIX check-then-unlink race, validate SQLite VFS sidecars/locking, or establish physical-device/crash durability. Restore remains internal and unavailable.

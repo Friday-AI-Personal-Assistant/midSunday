@@ -3504,13 +3504,33 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-03 — Batch #568: sample native identity from capability-opened child files
 
-- [ ] Open a child file through the retained directory capability and obtain its native identity from metadata on the already-open handle.
-- [ ] On Linux/macOS, record device and inode; on Windows, record volume serial number and file index.
-- [ ] Rename the original child, create a replacement at its former relative name, and prove the retained handle still reports the original identity.
-- [ ] Open the replacement through the same capability and require a distinct native identity.
-- [ ] Read both handles and verify each still refers to the expected contents on Windows, Linux, and macOS CI.
+- [x] Open a child file through the retained directory capability and obtain its native identity from metadata on the already-open handle.
+- [x] On Linux/macOS, record device and inode; on Windows, record volume serial number and file index.
+- [x] Rename the original child, create a replacement at its former relative name, and prove the retained handle still reports the original identity.
+- [x] Open the replacement through the same capability and require a distinct native identity.
+- [x] Read both handles and verify each still refers to the expected contents on Windows, Linux, and macOS CI.
 
 **Evidence boundary:** This is a native identity-observation probe only. It does not close the POSIX check-then-unlink race, prove identity-safe deletion, validate SQLite VFS behaviour, or enable Restore.
 
 
 **Batch #568 implementation correction:** The Unix implementation uses capability metadata extensions; Windows uses `GetFileInformationByHandle` through the retained file handle because the attempted standard-library accessors are unstable on the stable CI toolchain. Native identity lookup remains mandatory; no path-based fallback is permitted.
+
+
+### 2026-12-03 — Batch #569: restore stable native identity APIs across platforms
+
+- [x] Use capability metadata extensions to read Unix device/inode values from the opened handle.
+- [x] Use the stable Win32 handle-information API for Windows volume serial and file index.
+- [x] Keep identity lookup mandatory and fail the probe rather than falling back to path metadata.
+- [x] Pass Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a compile/API correction and successful execution of the #568 handle-identity probe. It does not establish identity-safe deletion or close the POSIX check-then-unlink race. Restore remains unavailable.
+
+### 2026-12-03 — Batch #570: verify directory-capability writes survive workspace-root substitution
+
+- [ ] Retain an opened workspace directory capability, then rename the original directory and create a replacement at its former path on Unix.
+- [ ] Create a child directory and write a marker using only capability-relative operations.
+- [ ] Verify the new child and marker appear in the original opened directory, not in the replacement path.
+- [ ] On Windows, verify the retained directory handle prevents the root rename/replacement while capability-relative writes still work.
+- [ ] Run the probe on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** This tests directory-relative creation and writing after a controlled workspace-root path substitution. It does not make cleanup/deletion race-free, prove the application workspace manager uses capabilities, validate SQLite VFS behaviour, or enable Restore.
