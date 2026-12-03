@@ -529,17 +529,21 @@ fn hot_journal_recovery_waits_for_existing_reader_then_completes() {
     let (_root, path) = database();
     let journal_path = rollback_journal_path(&path);
 
-    // First process leaves a real hot rollback journal by dying after an
-    // uncommitted update. A second process then keeps a SHARED read lock alive.
+    // Keep a SHARED reader active before the writer starts. SQLite permits a
+    // RESERVED writer alongside readers, so its uncommitted update can create
+    // a rollback journal without first forcing the reader to recover it.
+    let mut surviving_reader = HeldChild::start(&path, "shared");
     let mut interrupted_writer = HeldChild::start(&path, "reserved-write");
+    interrupted_writer.terminate();
+
+    // The journal becomes hot only after the writer process exits without
+    // committing. Check its real header now, while the independent reader
+    // still holds SHARED and prevents recovery from obtaining EXCLUSIVE.
     assert!(
         rollback_journal_has_valid_header(&journal_path)
-            .expect("rollback journal should be readable before interruption"),
-        "uncommitted update should produce a valid rollback-journal header"
+            .expect("rollback journal should be readable after writer termination"),
+        "terminated uncommitted writer should leave a valid hot-journal header"
     );
-
-    let mut surviving_reader = HeldChild::start(&path, "shared");
-    interrupted_writer.terminate();
 
     // Recovery needs an EXCLUSIVE lock. The surviving reader must prevent the
     // new connection from completing recovery, and the hot journal must remain
