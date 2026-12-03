@@ -296,3 +296,62 @@ fn capability_mutations_cannot_escape_through_directory_reparse_points() {
     assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"untouched");
     assert!(!outside.join("created").exists());
 }
+
+
+#[cfg(unix)]
+#[test]
+fn capability_recursive_cleanup_removes_nested_links_without_following_targets() {
+    use std::os::unix::fs::symlink;
+
+    let parent = tempdir().expect("temporary parent should be created");
+    let workspace = parent.path().join("workspace");
+    let outside_dir = parent.path().join("outside-dir");
+    let outside_file = parent.path().join("outside-file.txt");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&outside_dir).unwrap();
+    fs::write(outside_dir.join("directory-sentinel"), b"outside-directory-data").unwrap();
+    fs::write(&outside_file, b"outside-file-data").unwrap();
+
+    let cleanup = workspace.join("cleanup");
+    fs::create_dir(&cleanup).unwrap();
+    symlink(&outside_dir, cleanup.join("directory-link")).unwrap();
+    symlink(&outside_file, cleanup.join("file-link")).unwrap();
+
+    let capability = open_capability(&workspace).expect("workspace capability should open");
+    capability
+        .remove_dir_all("cleanup")
+        .expect("recursive cleanup should remove the tree and its link entries");
+
+    assert!(!cleanup.exists(), "the capability-owned cleanup tree should be removed");
+    assert_eq!(fs::read(outside_dir.join("directory-sentinel")).unwrap(), b"outside-directory-data");
+    assert_eq!(fs::read(&outside_file).unwrap(), b"outside-file-data");
+}
+
+#[cfg(windows)]
+#[test]
+fn capability_recursive_cleanup_removes_nested_reparse_points_without_following_targets() {
+    let parent = tempdir().expect("temporary parent should be created");
+    let workspace = parent.path().join("workspace");
+    let outside_dir = parent.path().join("outside-dir");
+    let outside_file = parent.path().join("outside-file.txt");
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(&outside_dir).unwrap();
+    fs::write(outside_dir.join("directory-sentinel"), b"outside-directory-data").unwrap();
+    fs::write(&outside_file, b"outside-file-data").unwrap();
+
+    let cleanup = workspace.join("cleanup");
+    fs::create_dir(&cleanup).unwrap();
+    std::os::windows::fs::symlink_dir(&outside_dir, cleanup.join("directory-link"))
+        .expect("Windows CI must permit directory symlink creation");
+    std::os::windows::fs::symlink_file(&outside_file, cleanup.join("file-link"))
+        .expect("Windows CI must permit file symlink creation");
+
+    let capability = open_capability(&workspace).expect("workspace capability should open");
+    capability
+        .remove_dir_all("cleanup")
+        .expect("recursive cleanup should remove the tree and its reparse-point entries");
+
+    assert!(!cleanup.exists(), "the capability-owned cleanup tree should be removed");
+    assert_eq!(fs::read(outside_dir.join("directory-sentinel")).unwrap(), b"outside-directory-data");
+    assert_eq!(fs::read(&outside_file).unwrap(), b"outside-file-data");
+}

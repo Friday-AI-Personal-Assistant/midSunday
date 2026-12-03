@@ -894,3 +894,19 @@ The earlier capability escape probe checked that opening a file through a direct
 - Require both operations to fail and verify that the sentinel and outside directory remain unchanged.
 
 **Evidence boundary:** A passing test demonstrates rejection by the exercised cap-std mutation APIs in this controlled setup. It does not prove race-free behaviour under concurrent namespace mutation, establish safe recursive deletion, validate the production restore workspace manager, cover every filesystem/reparse-point type, validate SQLite VFS sidecars/locking, or establish physical-device durability. Restore remains unavailable.
+
+
+## 54. Capability-relative recursive cleanup does not follow nested links (2026-12-03)
+
+**Status: isolated test-only acceptance probe submitted for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The capability probe now exercises deletion semantics separately from the earlier read/write/create tests:
+
+- Create a cleanup directory beneath an opened directory capability.
+- Place a directory symlink/reparse point to an outside directory and a file symlink/reparse point to an outside sentinel file inside that cleanup tree.
+- Invoke recursive removal through the retained capability.
+- Require the cleanup tree and both link entries to disappear.
+- Verify that the outside directory and file targets remain present and unchanged.
+
+**Evidence boundary:** A passing test demonstrates the selected cap-std recursive-removal behaviour for these controlled nested-link cases. It does not establish race-free deletion under concurrent namespace mutation, make the production path-based cleanup implementation safe, cover every filesystem/reparse-point type, validate SQLite VFS sidecars/locking, or establish physical-device durability. Restore remains unavailable.
+

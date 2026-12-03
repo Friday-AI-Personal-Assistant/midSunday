@@ -3540,10 +3540,20 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-03 — Batch #571: reject symlink/reparse-point escapes for capability-relative mutations
 
-- [ ] Create an outside directory containing a sentinel file and link to it from inside the capability root.
-- [ ] Require capability-relative file writes through the link to fail.
-- [ ] Require capability-relative directory creation through the link to fail.
-- [ ] Verify the outside sentinel remains unchanged and no outside directory is created.
-- [ ] Run the mutation-escape probe on Windows, Linux, and macOS CI.
+- [x] Create an outside directory containing a sentinel file and link to it from inside the capability root.
+- [x] Require capability-relative file writes through the link to fail.
+- [x] Require capability-relative directory creation through the link to fail.
+- [x] Verify the outside sentinel remains unchanged and no outside directory is created.
+- [x] Run the mutation-escape probe on Windows, Linux, and macOS CI.
 
 **Evidence boundary:** This tests the selected cap-std mutation APIs against a controlled directory symlink/reparse-point escape. It does not establish race-free deletion, harden ambient parent-directory traversal, validate production cleanup, prove custom SQLite VFS correctness, or enable Restore.
+
+### 2026-12-03 — Batch #572: verify capability-relative recursive cleanup does not follow links
+
+- [ ] Create an outside directory and file containing sentinel data, then place directory and file symlinks/reparse points inside a capability-owned cleanup tree.
+- [ ] Remove the cleanup tree using the capability-relative recursive deletion API.
+- [ ] Require both link entries and the containing cleanup tree to be removed.
+- [ ] Verify outside directory and file targets remain present and byte-for-byte unchanged.
+- [ ] Run the cleanup probe on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** This tests the selected cap-std removal APIs against controlled nested links. It does not prove race-free deletion during concurrent namespace mutation, harden the production path-based cleanup implementation, validate custom SQLite VFS correctness, or enable Restore.
