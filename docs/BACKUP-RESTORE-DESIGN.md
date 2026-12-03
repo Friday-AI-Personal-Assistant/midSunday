@@ -852,3 +852,15 @@ The namespace probe now opens a child file through a retained directory capabili
 The probe deliberately avoids re-resolving the original pathname to obtain the original object's identity. It tests handle-derived identity and capability-relative child opening on the three CI operating systems.
 
 **Evidence boundary:** This establishes that the tested Rust/platform APIs can report distinct native identities from the opened handles in this controlled rename/replacement scenario. It does not make a later name-based delete atomic, prove identity stability across filesystems or remounts, solve parent-directory replacement, implement SQLite VFS operations, or establish power-loss durability. The existing POSIX check-then-unlink race remains unresolved, and Windows handle-bound deletion remains a separate candidate requiring broader filesystem and name-only callback analysis. Restore remains unavailable.
+
+
+### Batch #568 correction — stable handle identity APIs
+
+The first CI attempt exposed two compile-time API mismatches in the probe: `cap_std::fs::File::metadata()` returns `cap_std::fs::Metadata`, not `std::fs::Metadata`, and the selected Windows standard-library metadata accessors are unstable on the pinned stable toolchain.
+
+The corrected probe now:
+- Uses `cap_std::fs::MetadataExt` on Unix to read device and inode from metadata returned by the already-open capability file.
+- Uses the stable Win32 `GetFileInformationByHandle` API on the already-open file handle to obtain volume serial number and file index on Windows.
+- Treats native identity lookup failure as a test failure; it does not substitute path-based metadata.
+
+This is an implementation correction to the same Batch #568 test, not a reduction in its assertions or evidence boundary.

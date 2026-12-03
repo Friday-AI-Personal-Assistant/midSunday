@@ -95,22 +95,33 @@ fn capability_rejects_symlink_escape() {
 
 
 #[cfg(unix)]
-fn opened_file_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
-    (metadata.dev(), metadata.ino())
+fn opened_file_identity(file: &cap_std::fs::File) -> io::Result<(u64, u64)> {
+    use cap_std::fs::MetadataExt;
+
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(windows)]
-fn opened_file_identity(metadata: &std::fs::Metadata) -> (u32, u64) {
-    use std::os::windows::fs::MetadataExt;
-    (
-        metadata
-            .volume_serial_number()
-            .expect("opened file volume identity should be available"),
-        metadata
-            .file_index()
-            .expect("opened file index should be available"),
-    )
+fn opened_file_identity(file: &cap_std::fs::File) -> io::Result<(u32, u64)> {
+    use std::mem::MaybeUninit;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let mut information = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+    let succeeded = unsafe {
+        GetFileInformationByHandle(file.as_raw_handle() as _, information.as_mut_ptr())
+    };
+    if succeeded == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    let information = unsafe { information.assume_init() };
+    let file_index =
+        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
+    Ok((information.dwVolumeSerialNumber, file_index))
 }
 
 #[test]
@@ -128,9 +139,7 @@ fn child_file_identity_comes_from_open_handle_not_re_resolved_path() {
     let opened = capability
         .open("child.txt")
         .expect("child should open relative to the retained directory capability");
-    let original_identity = opened_file_identity(
-        &opened.metadata().expect("metadata should come from the opened child handle"),
-    );
+    let original_identity = opened_file_identity(&opened).expect("native identity should come from the opened handle");
 
     // Move the original object out of the old name, then put a different file
     // at that name. The retained handle must continue to identify the original.
@@ -139,11 +148,7 @@ fn child_file_identity_comes_from_open_handle_not_re_resolved_path() {
     fs::write(workspace.join("child.txt"), b"replacement-object")
         .expect("replacement child should be written");
 
-    let still_open_identity = opened_file_identity(
-        &opened
-            .metadata()
-            .expect("identity must be sampled from the already-open handle"),
-    );
+    let still_open_identity = opened_file_identity(&opened).expect("identity must be sampled from the retained handle");
     assert_eq!(
         still_open_identity, original_identity,
         "metadata from the retained handle must continue to identify the original object"
@@ -152,11 +157,7 @@ fn child_file_identity_comes_from_open_handle_not_re_resolved_path() {
     let replacement = capability
         .open("child.txt")
         .expect("replacement should open through the same pinned directory capability");
-    let replacement_identity = opened_file_identity(
-        &replacement
-            .metadata()
-            .expect("replacement identity should come from its opened handle"),
-    );
+    let replacement_identity = opened_file_identity(&replacement).expect("replacement identity should come from its opened handle");
     assert_ne!(
         original_identity, replacement_identity,
         "replacement must have a distinct native file identity"

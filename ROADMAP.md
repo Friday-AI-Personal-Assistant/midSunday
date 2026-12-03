@@ -3511,3 +3511,6 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Read both handles and verify each still refers to the expected contents on Windows, Linux, and macOS CI.
 
 **Evidence boundary:** This is a native identity-observation probe only. It does not close the POSIX check-then-unlink race, prove identity-safe deletion, validate SQLite VFS behaviour, or enable Restore.
+
+
+**Batch #568 implementation correction:** The Unix implementation uses capability metadata extensions; Windows uses `GetFileInformationByHandle` through the retained file handle because the attempted standard-library accessors are unstable on the stable CI toolchain. Native identity lookup remains mandatory; no path-based fallback is permitted.
