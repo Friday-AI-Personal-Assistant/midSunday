@@ -147,6 +147,22 @@ impl HeldChild {
         assert!(status.success(), "child command should exit successfully");
     }
 
+    fn begin_commit_wait(&mut self) {
+        writeln!(self.stdin, "COMMIT_WAIT").expect("commit command should be sent");
+        self.stdin.flush().expect("commit command should flush");
+        let mut response = String::new();
+        self.stdout.read_line(&mut response).expect("commit-start signal should be readable");
+        assert_eq!(response.trim(), "COMMITTING");
+    }
+
+    fn finish_waiting_commit(&mut self) {
+        let mut response = String::new();
+        self.stdout.read_line(&mut response).expect("commit completion should be readable");
+        assert_eq!(response.trim(), "COMMITTED");
+        let status = self.child.wait().expect("pending writer should exit");
+        assert!(status.success(), "pending writer commit should succeed after readers release");
+    }
+
     fn release(&mut self) {
         self.finish("RELEASE", "RELEASED");
     }
@@ -563,6 +579,33 @@ fn pending_lock_diagnostic_is_recorded_without_fabricating_a_state_assertion() {
     reader_process.release();
 }
 
+#[test]
+fn pending_writer_blocks_new_readers_until_existing_reader_releases() {
+    let (_root, path) = database();
+    let mut existing_reader = HeldChild::start(&path, "shared");
+    let mut writer_process = HeldChild::start(&path, "pending-writer");
+
+    // The writer owns RESERVED. Its COMMIT must wait for the existing SHARED
+    // reader; SQLite emits this signal immediately before attempting EXCLUSIVE.
+    writer_process.begin_commit_wait();
+
+    // A new reader must not enter while the writer is waiting to obtain EXCLUSIVE.
+    let new_reader = open_connection(&path);
+    let error = new_reader
+        .query_row("SELECT value FROM probe", [], |row| row.get::<_, i64>(0))
+        .expect_err("a new reader must be excluded while a writer is pending");
+    assert_busy(error, "new reader during pending writer");
+
+    existing_reader.release();
+    writer_process.finish_waiting_commit();
+
+    let verification = open_connection(&path);
+    let committed: i64 = verification
+        .query_row("SELECT value FROM probe", [], |row| row.get(0))
+        .expect("committed value should be visible after pending writer completes");
+    assert_eq!(committed, 2);
+    assert_integrity(&verification);
+}
 #[test]
 fn same_process_two_connection_control_still_obeys_reserved_exclusion() {
     let (_root, path) = database();

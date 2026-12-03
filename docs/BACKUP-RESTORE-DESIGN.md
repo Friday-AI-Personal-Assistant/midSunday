@@ -825,3 +825,13 @@ A dedicated fixture creates 128 payload rows, each spanning approximately one SQ
 A fresh connection must recover the journal before exposing data. The test checks the original committed value, confirms every payload equals its pre-transaction zero-filled content, runs SQLite integrity_check, and confirms the journal header is invalidated. A second open repeats the data and integrity checks. The complete sequence runs three times per CI operating system.
 
 **Evidence boundary:** This demonstrates rollback-journal recovery after process termination when SQLite has been forced to spill modified pages while holding EXCLUSIVE on the tested CI runner OS/filesystem. It does not simulate power loss, kernel failure, torn writes, storage-controller cache loss, WAL/shared-memory recovery, arbitrary filesystems, the proposed custom VFS, or physical-device recovery. It does not change production database settings, modify live user data, or authorize Restore to be enabled or exposed.
+
+## 50. Pending-lock reader exclusion under cross-process contention (2026-12-03)
+
+**Status: deterministic behavioural probe added for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The earlier lock matrix intentionally did not claim that a post-call `SQLITE_FCNTL_LOCKSTATE` sample observed the transient PENDING state. This experiment instead tests the externally required behaviour while a writer is blocked from obtaining EXCLUSIVE.
+
+A separate process holds a SHARED read transaction. A second process obtains RESERVED, modifies the fixture, and is instructed to COMMIT with a bounded busy timeout. It emits a pipe signal immediately before entering the COMMIT call. While the existing reader remains active and the writer is waiting, the parent attempts a fresh read from another connection. That new reader must receive SQLITE_BUSY. After the original reader releases SHARED, the writer must complete COMMIT, and a fresh connection must observe the committed value and pass integrity_check.
+
+**Interpretation boundary:** This verifies the observable reader-exclusion behaviour required during a pending exclusive upgrade; it does not claim direct sampling of SQLite internal PENDING state or prove every platform VFS implementation detail. If a platform does not retain the exclusion during the controlled wait, its job must fail and the VFS design must be revisited. The test uses the established bundled SQLite platform VFS, not the proposed custom VFS. No production SQLite settings, WAL behaviour, restore code, or Restore availability are changed.

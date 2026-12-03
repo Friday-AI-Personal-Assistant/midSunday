@@ -3490,3 +3490,13 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Repeat the crash/recovery/idempotent-reopen sequence three times on Windows, Linux, and macOS CI.
 
 **Evidence boundary:** This is stronger process-termination evidence for rollback-journal recovery after SQLite has spilled modified database pages while holding EXCLUSIVE. It remains CI-runner/filesystem evidence, not power-loss, kernel-crash, storage-cache, WAL, custom-VFS, or physical-device validation. It does not change production database settings or enable Restore.
+
+### 2026-12-03 — Batch #567: verify pending-writer exclusion of new readers
+
+- [x] Hold an existing SHARED reader in an independent process.
+- [x] Start a separate RESERVED writer and begin a bounded COMMIT attempt that must wait for the existing reader.
+- [x] Attempt a new read while the writer is waiting; require SQLITE_BUSY rather than allowing the new reader to enter.
+- [x] Release the original reader, require the writer to commit, and verify the committed value plus SQLite integrity.
+- [x] Run the same behavioural probe on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** Tests externally observable reader exclusion during a blocked writer upgrade using SQLite’s established platform VFS. It does not directly sample transient PENDING state, validate a custom VFS, prove power-loss durability, or enable Restore.

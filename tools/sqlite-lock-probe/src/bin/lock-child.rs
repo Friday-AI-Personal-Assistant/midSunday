@@ -33,7 +33,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     // Make rollback-journal ordering explicit for the recovery probe.
     connection.execute_batch("PRAGMA synchronous=FULL;")?;
-    connection.busy_timeout(Duration::ZERO)?;
+    let busy_timeout = if mode == "pending-writer" { Duration::from_secs(15) } else { Duration::ZERO };
+    connection.busy_timeout(busy_timeout)?;
     // The parent fixture creates the database in DELETE mode before launching
     // this process. Verify the mode without attempting to change it while other
     // independent readers may already hold SHARED locks.
@@ -51,6 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "reserved" => {
             connection.execute_batch("BEGIN IMMEDIATE;")?;
             let _: i64 = connection.query_row("SELECT count(*) FROM probe", [], |row| row.get(0))?;
+        }
+        "pending-writer" => {
+            connection.execute_batch("BEGIN IMMEDIATE; UPDATE probe SET value = 2;")?;
         }
         "reserved-write" => {
             connection.execute_batch(
@@ -81,6 +85,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         match line?.as_str() {
+            "COMMIT_WAIT" => {
+                println!("COMMITTING");
+                io::stdout().flush()?;
+                connection.execute_batch("COMMIT;")?;
+                println!("COMMITTED");
+                io::stdout().flush()?;
+                return Ok(());
+            }
             "RELEASE" => {
                 connection.execute_batch("COMMIT;")?;
                 println!("RELEASED");
