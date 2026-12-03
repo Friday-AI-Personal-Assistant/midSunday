@@ -910,3 +910,19 @@ The capability probe now exercises deletion semantics separately from the earlie
 
 **Evidence boundary:** A passing test demonstrates the selected cap-std recursive-removal behaviour for these controlled nested-link cases. It does not establish race-free deletion under concurrent namespace mutation, make the production path-based cleanup implementation safe, cover every filesystem/reparse-point type, validate SQLite VFS sidecars/locking, or establish physical-device durability. Restore remains unavailable.
 
+
+
+## 55. Capability-relative recursive cleanup remains anchored after root-path substitution (2026-12-03)
+
+**Status: isolated test-only acceptance probe submitted for Windows, Linux, and macOS CI. Restore remains unavailable.**
+
+The probe exercises recursive deletion through a retained directory capability after the original workspace root's ambient pathname is challenged:
+
+- Create a cleanup subtree with a marker beneath a workspace root and open a directory capability to that root.
+- On Unix, rename the original root and create a replacement directory at the old pathname with its own sentinel subtree.
+- Invoke recursive removal only through the retained capability.
+- Require the cleanup subtree to disappear from the moved original directory while the replacement sentinel remains unchanged.
+- On Windows, require the retained directory handle to prevent root rename/replacement, then verify capability-relative removal and preservation of a separate sentinel in the original root.
+
+**Evidence boundary:** A passing test demonstrates that the exercised capability-relative recursive-removal operation remains anchored in these controlled path-substitution scenarios. It does not establish race-free deletion under concurrent namespace mutation, make the production path-based cleanup implementation safe, validate all filesystem semantics, validate SQLite VFS sidecars/locking, or establish physical-device durability. Restore remains unavailable.
+

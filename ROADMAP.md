@@ -3550,10 +3550,20 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-03 — Batch #572: verify capability-relative recursive cleanup does not follow links
 
-- [ ] Create an outside directory and file containing sentinel data, then place directory and file symlinks/reparse points inside a capability-owned cleanup tree.
-- [ ] Remove the cleanup tree using the capability-relative recursive deletion API.
-- [ ] Require both link entries and the containing cleanup tree to be removed.
-- [ ] Verify outside directory and file targets remain present and byte-for-byte unchanged.
-- [ ] Run the cleanup probe on Windows, Linux, and macOS CI.
+- [x] Create an outside directory and file containing sentinel data, then place directory and file symlinks/reparse points inside a capability-owned cleanup tree.
+- [x] Remove the cleanup tree using the capability-relative recursive deletion API.
+- [x] Require both link entries and the containing cleanup tree to be removed.
+- [x] Verify outside directory and file targets remain present and byte-for-byte unchanged.
+- [x] Run the cleanup probe on Windows, Linux, and macOS CI.
 
 **Evidence boundary:** This tests the selected cap-std removal APIs against controlled nested links. It does not prove race-free deletion during concurrent namespace mutation, harden the production path-based cleanup implementation, validate custom SQLite VFS correctness, or enable Restore.
+
+### 2026-12-03 — Batch #573: verify capability-relative recursive cleanup survives root-path substitution
+
+- [ ] Open a directory capability containing a cleanup tree, then rename the original root and create a replacement at its former path on Unix.
+- [ ] Remove the cleanup tree using only the retained capability-relative path.
+- [ ] Verify deletion occurs in the original opened directory, not the replacement path.
+- [ ] On Windows, verify the open directory handle prevents root replacement and capability-relative deletion still targets the original root.
+- [ ] Preserve replacement-directory sentinels and run the probe on Windows, Linux, and macOS CI.
+
+**Evidence boundary:** This tests capability-relative recursive deletion after a controlled root-path substitution. It does not prove race-free deletion during concurrent namespace mutation, harden production cleanup, validate custom SQLite VFS correctness, or enable Restore.

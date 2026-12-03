@@ -355,3 +355,63 @@ fn capability_recursive_cleanup_removes_nested_reparse_points_without_following_
     assert_eq!(fs::read(outside_dir.join("directory-sentinel")).unwrap(), b"outside-directory-data");
     assert_eq!(fs::read(&outside_file).unwrap(), b"outside-file-data");
 }
+
+
+#[test]
+fn capability_recursive_cleanup_remains_anchored_after_root_path_substitution() {
+    let parent = tempdir().expect("temporary parent should be created");
+    let workspace = parent.path().join("workspace");
+    let moved = parent.path().join("workspace-original");
+    fs::create_dir(&workspace).expect("workspace should be created");
+    let cleanup = workspace.join("cleanup");
+    fs::create_dir(&cleanup).expect("cleanup subtree should be created");
+    fs::write(cleanup.join("marker"), b"original-cleanup")
+        .expect("original cleanup marker should be written");
+
+    let capability = open_capability(&workspace).expect("workspace capability should open");
+    let rename = fs::rename(&workspace, &moved);
+
+    #[cfg(windows)]
+    {
+        assert!(
+            rename.is_err(),
+            "the retained directory handle should prevent root rename while it is open"
+        );
+        fs::create_dir(workspace.join("replacement-sentinel"))
+            .expect("sentinel directory should be created in the still-pinned root");
+        capability
+            .remove_dir_all("cleanup")
+            .expect("cleanup should be removed relative to the retained directory capability");
+        assert!(!workspace.join("cleanup").exists());
+        assert!(
+            workspace.join("replacement-sentinel").is_dir(),
+            "unrelated data in the pinned root must remain"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        rename.expect("Unix-like runner should permit renaming the open directory");
+        fs::create_dir(&workspace).expect("replacement workspace should be created");
+        fs::create_dir(workspace.join("replacement-cleanup"))
+            .expect("replacement cleanup directory should be created");
+        fs::write(
+            workspace.join("replacement-cleanup/marker"),
+            b"replacement-must-survive",
+        )
+        .expect("replacement marker should be written");
+
+        capability
+            .remove_dir_all("cleanup")
+            .expect("cleanup should be removed inside the originally opened directory");
+        assert!(
+            !moved.join("cleanup").exists(),
+            "the original cleanup subtree should be removed"
+        );
+        assert_eq!(
+            fs::read(workspace.join("replacement-cleanup/marker")).unwrap(),
+            b"replacement-must-survive",
+            "the replacement path must not be affected by capability-relative deletion"
+        );
+    }
+}
