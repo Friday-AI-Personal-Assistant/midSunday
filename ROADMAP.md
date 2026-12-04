@@ -3816,12 +3816,25 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #601: add native Windows AppContainer profile identity probe
 
-- [ ] Add a Windows-only test crate using pinned Windows API bindings to create or resolve a stable, zero-capability AppContainer profile.
-- [ ] Accept only successful profile creation or the exact already-exists HRESULT; fail closed on every other result.
-- [ ] Validate the returned SID, independently derive it by profile moniker, and prove both SIDs are identical.
-- [ ] Release every returned SID with the documented allocator and test repeat execution against the persistent per-user profile.
-- [ ] Run the native profile probe on Windows CI while preserving Linux/macOS build compatibility.
-- [ ] Document that this stage does not launch an AppContainer process, establish private staging, verify hostile same-user denial, or enable Restore.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Add a Windows-only test crate using pinned Windows API bindings to create or resolve a stable, zero-capability AppContainer profile.
+- [x] Accept only successful profile creation or the exact already-exists HRESULT; fail closed on every other result.
+- [x] Validate the returned SID, independently derive it by profile moniker, and prove both SIDs are identical.
+- [x] Release every returned SID with the documented allocator and test repeat execution against the persistent per-user profile.
+- [x] Run the native profile probe on Windows CI while preserving Linux/macOS build compatibility.
+- [x] Document that this stage does not launch an AppContainer process, establish private staging, verify hostile same-user denial, or enable Restore.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a first native profile-identity API probe, not process isolation. It does not prove the child token, Job Object containment, ACL protection, handle minimization, or packaged-app behavior. Restore remains unavailable on all platforms.
+
+### 2026-12-04 — Batch #602: prove suspended Windows AppContainer process launch
+
+- [ ] Build a separate fixture executable for the native process-launch test.
+- [ ] Create the fixture through PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES with the stable profile SID and zero capabilities.
+- [ ] Use CREATE_SUSPENDED and verify TokenIsAppContainer, exact TokenAppContainerSid, and an empty TokenCapabilities list before resuming.
+- [ ] Configure a kill-on-close Job Object, assign the suspended process, and verify membership before resuming its primary thread.
+- [ ] Prove the fixture remains suspended until verification completes and that closing the Job Object terminates it within a bounded wait.
+- [ ] Keep handle inheritance disabled and fail closed on every setup, token, assignment, resume, or cleanup failure.
+- [ ] Document the remaining private-staging, hostile same-user, brokered-handle, packaged-installer, and production-integration gates.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** #602 is a test-only native process-launch and ordering proof. It does not establish private staging or hostile same-user denial, broker resources, prove all descendant escape cases, validate the signed installer, integrate production Restore, or enable Restore on any platform.
