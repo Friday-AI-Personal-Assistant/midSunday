@@ -160,6 +160,20 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
     Ok(response)
 }
 
+/// Best-effort cleanup for every parent-side failure after spawn. Always reap
+/// the direct child before joining the stdout reader so the reader can observe
+/// EOF and release its thread.
+fn terminate_child_and_join(
+    child: &mut std::process::Child,
+    output_reader: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+) {
+    let _ = child.kill();
+    let _ = child.wait();
+    if let Some(reader) = output_reader {
+        let _ = reader.join();
+    }
+}
+
 fn encode_bounded<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
     let bytes = serde_json::to_vec(value).map_err(|_| ProtocolError::MalformedMessage)?;
     if bytes.len() > MAX_MESSAGE_BYTES {
@@ -306,6 +320,7 @@ pub enum TransportError {
     OutputRead(std::io::Error),
     OutputReaderPanicked,
     Timeout,
+    InvalidTimeout,
     WorkerFailed,
     InvalidResponse(ProtocolError),
 }
@@ -319,6 +334,7 @@ impl fmt::Display for TransportError {
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
             Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
             Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
+            Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
             Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
             Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
         }
@@ -354,6 +370,9 @@ pub fn exchange_with_worker_timeout(
     use std::time::Instant;
 
     let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
+    if Instant::now().checked_add(timeout).is_none() {
+        return Err(TransportError::InvalidTimeout);
+    }
     let mut child = Command::new(executable)
         .args(args)
         .stdin(Stdio::piped())
@@ -361,33 +380,47 @@ pub fn exchange_with_worker_timeout(
         .stderr(Stdio::null())
         .spawn()
         .map_err(TransportError::Spawn)?;
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or(TransportError::InvalidTimeout)?;
 
     // Drain stdout concurrently so a noisy child cannot block on a full pipe.
     // Retain at most MAX_MESSAGE_BYTES + 1 bytes; any further output is discarded.
-    let stdout = child.stdout.take().ok_or(TransportError::WorkerFailed)?;
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            terminate_child_and_join(&mut child, None);
+            return Err(TransportError::WorkerFailed);
+        }
+    };
     let output_reader = std::thread::spawn(move || read_bounded_output(stdout));
 
-    let mut stdin = child.stdin.take().ok_or(TransportError::WorkerFailed)?;
+    let mut stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            terminate_child_and_join(&mut child, Some(output_reader));
+            return Err(TransportError::WorkerFailed);
+        }
+    };
     if let Err(error) = stdin.write_all(&payload) {
         drop(stdin);
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = output_reader.join();
+        terminate_child_and_join(&mut child, Some(output_reader));
         return Err(TransportError::Write(error));
     }
     drop(stdin);
 
     let status = loop {
-        match child.try_wait().map_err(TransportError::Wait)? {
-            Some(status) => break status,
-            None if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = output_reader.join();
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                terminate_child_and_join(&mut child, Some(output_reader));
                 return Err(TransportError::Timeout);
             }
-            None => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(error) => {
+                terminate_child_and_join(&mut child, Some(output_reader));
+                return Err(TransportError::Wait(error));
+            }
         }
     };
     let output = output_reader

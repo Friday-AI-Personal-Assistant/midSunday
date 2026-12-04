@@ -84,6 +84,20 @@ fn worker_timeout_fixture() {
 }
 
 #[test]
+fn unrepresentable_deadline_is_rejected_before_spawning() {
+    use std::time::Duration;
+
+    let error = exchange_with_worker_timeout(
+        worker(),
+        &[],
+        &request(Operation::Ping),
+        Duration::MAX,
+    )
+    .expect_err("an unrepresentable deadline must fail before spawning");
+    assert!(matches!(error, TransportError::InvalidTimeout));
+}
+
+#[test]
 fn hung_child_is_killed_and_reaped_at_the_deadline() {
     use std::ffi::OsStr;
     use std::time::{Duration, Instant};

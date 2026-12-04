@@ -3690,10 +3690,22 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #589: enforce Restore Worker execution deadlines
 
-- [ ] Add a finite default deadline and an explicit timeout-capable transport entry point.
-- [ ] Poll child completion without blocking indefinitely; kill and reap the child when the deadline expires.
-- [ ] On request-write failure, terminate/reap the child and join the stdout reader rather than leaving a worker behind.
-- [ ] Add a cross-platform hanging-child fixture and verify timeout returns promptly with a typed error.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Add a finite default deadline and an explicit timeout-capable transport entry point.
+- [x] Poll child completion without blocking indefinitely; kill and reap the child when the deadline expires.
+- [x] On request-write failure, terminate/reap the child and join the stdout reader rather than leaving a worker behind.
+- [x] Add a cross-platform hanging-child fixture and verify timeout returns promptly with a typed error.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The deadline applies to the direct worker process after spawn and protects the parent from waiting forever for that process. It does not supervise grandchildren or establish a sandbox, OS identity, private directory, cancellation UI, resource handoff, database access, or production Restore integration. Restore remains unavailable.
+
+
+
+### 2026-12-04 — Batch #590: close Restore Worker parent-side cleanup gaps
+
+- [ ] Reject deadlines that cannot be represented by the platform monotonic clock before spawning a child.
+- [ ] Route missing-pipe, request-write, timeout, and child-status polling failures through one best-effort kill/reap/stdout-reader-join cleanup path.
+- [ ] Ensure a child-status polling error cannot return while leaving the direct worker process or stdout reader unmanaged.
+- [ ] Add a regression test proving an unrepresentable deadline fails before worker launch.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens parent cleanup for the direct child and its stdout reader on the handled error paths. Cleanup remains best-effort if the operating system itself refuses termination or reaping. It does not supervise descendants, establish OS isolation, implement user cancellation or crash recovery, transfer resources, access the database, or enable production Restore. Restore remains unavailable.

@@ -1340,3 +1340,21 @@ This protects parent memory from unbounded stdout accumulation and avoids pipe b
 ### Evidence boundary and remaining gates
 
 This deadline governs the direct worker process after it has been spawned. It does not supervise or terminate descendants, and it is not a sandbox or OS identity boundary. It does not yet provide user-driven cancellation, a parent-shutdown supervisor, crash recovery, resource handoff, private staging, database ownership, VFS integration, or production Restore behaviour. Restore remains unavailable on all platforms.
+
+
+
+## 67. Restore Worker parent-side cleanup hardening (Batch #590, 2026-12-04)
+
+**Purpose:** Ensure ordinary parent-side failures after spawning a Restore Worker do not abandon the direct child or its stdout-draining thread.
+
+### Implemented guard
+
+- Reject a timeout duration that cannot be represented by the monotonic clock before creating a child process.
+- Use one cleanup routine for missing piped handles, request-write failures, deadline expiry, and child-status polling errors.
+- The cleanup routine attempts to kill and reap the direct child before joining the stdout reader.
+- Preserve the original typed transport error when cleanup is attempted.
+- Add a regression test proving an unrepresentable deadline is rejected before worker launch.
+
+### Evidence boundary and remaining gates
+
+Cleanup is best-effort: an operating-system failure that prevents termination or reaping cannot be converted into a guarantee. The helper manages only the direct child and its stdout reader; it does not supervise descendants or provide user-driven cancellation, parent-shutdown supervision, crash recovery, an OS identity, a sandbox, a private worker directory, resource handoff, database ownership, VFS integration, or production Restore behaviour. Restore remains unavailable on all platforms.
