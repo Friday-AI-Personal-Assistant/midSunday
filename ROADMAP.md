@@ -3679,10 +3679,21 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #588: bound Restore Worker child output memory
 
-- [ ] Drain worker stdout concurrently with process execution so a full pipe cannot deadlock the parent.
-- [ ] Retain no more than the protocol maximum plus one byte; discard excess output while continuing to drain until EOF.
-- [ ] Reject oversized child responses before JSON decoding and preserve fail-closed handling for unsuccessful workers.
-- [ ] Add regression coverage proving large output streams cannot grow the retained response buffer beyond the fixed bound.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Drain worker stdout concurrently with process execution so a full pipe cannot deadlock the parent.
+- [x] Retain no more than the protocol maximum plus one byte; discard excess output while continuing to drain until EOF.
+- [x] Reject oversized child responses before JSON decoding and preserve fail-closed handling for unsuccessful workers.
+- [x] Add regression coverage proving large output streams cannot grow the retained response buffer beyond the fixed bound.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This bounds memory retained for child stdout and prevents a noisy worker from blocking solely because its stdout pipe fills. It does not impose a process execution deadline: a worker that never exits or never closes stdout can still keep the exchange waiting. Timeout, cancellation, and reliable child termination remain separate lifecycle gates. No OS identity, sandbox, resource handoff, database access, or production Restore integration is added; Restore remains unavailable.
+
+
+### 2026-12-04 — Batch #589: enforce Restore Worker execution deadlines
+
+- [ ] Add a finite default deadline and an explicit timeout-capable transport entry point.
+- [ ] Poll child completion without blocking indefinitely; kill and reap the child when the deadline expires.
+- [ ] On request-write failure, terminate/reap the child and join the stdout reader rather than leaving a worker behind.
+- [ ] Add a cross-platform hanging-child fixture and verify timeout returns promptly with a typed error.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The deadline applies to the direct worker process after spawn and protects the parent from waiting forever for that process. It does not supervise grandchildren or establish a sandbox, OS identity, private directory, cancellation UI, resource handoff, database access, or production Restore integration. Restore remains unavailable.

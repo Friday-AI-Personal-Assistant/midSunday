@@ -1,5 +1,5 @@
 use midsunday_restore_worker_protocol::{
-    exchange_with_worker, Operation, Request, ResultCode, Response, TransportError,
+    exchange_with_worker, exchange_with_worker_timeout, Operation, Request, ResultCode, Response, TransportError,
 };
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -74,4 +74,35 @@ fn missing_worker_executable_is_reported_without_fallback() {
         exchange_with_worker(missing, &request),
         Err(TransportError::Spawn(_))
     ));
+}
+
+
+#[test]
+#[ignore = "launched as a child-process fixture by the timeout regression test"]
+fn worker_timeout_fixture() {
+    std::thread::sleep(std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn hung_child_is_killed_and_reaped_at_the_deadline() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+
+    let executable = std::env::current_exe().expect("test executable path should exist");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_timeout_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(
+        &executable,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_millis(250),
+    )
+    .expect_err("hung child must hit the deadline");
+    assert!(matches!(error, TransportError::Timeout));
+    assert!(started.elapsed() < Duration::from_secs(5), "timeout should be enforced promptly");
 }

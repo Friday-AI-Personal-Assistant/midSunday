@@ -1323,3 +1323,20 @@ The child runs under the same OS identity and permissions as its parent. This is
 ### Evidence boundary and remaining gates
 
 This protects parent memory from unbounded stdout accumulation and avoids pipe back-pressure deadlock caused solely by the parent not reading. It does **not** impose a deadline or terminate a hung worker: a child that never exits or never closes stdout can still keep the exchange waiting. Timeout, cancellation, child termination on parent-side I/O errors, and crash recovery remain separate lifecycle work. No OS identity, sandbox, private worker directory, resource transfer, database access, VFS, installer, or production Restore integration is implemented. Restore remains unavailable on all platforms.
+
+
+## 66. Restore Worker execution deadline — direct-child lifecycle guard (Batch #589, 2026-12-04)
+
+**Purpose:** Prevent a non-responsive direct worker process from holding the parent exchange open indefinitely.
+
+### Implemented lifecycle guard
+
+- The transport has a finite 10-second default deadline and an explicit timeout-capable entry point for tests and controlled callers.
+- The parent polls direct-child completion using nonblocking process status checks.
+- If the deadline expires, the parent kills and reaps the direct child, joins the stdout reader, and returns a typed timeout error.
+- If request delivery fails, the parent attempts to kill and reap the child and joins the output reader before returning the write error.
+- A cross-platform integration test launches the test harness itself as a deliberately sleeping child and verifies a short deadline returns promptly.
+
+### Evidence boundary and remaining gates
+
+This deadline governs the direct worker process after it has been spawned. It does not supervise or terminate descendants, and it is not a sandbox or OS identity boundary. It does not yet provide user-driven cancellation, a parent-shutdown supervisor, crash recovery, resource handoff, private staging, database ownership, VFS integration, or production Restore behaviour. Restore remains unavailable on all platforms.

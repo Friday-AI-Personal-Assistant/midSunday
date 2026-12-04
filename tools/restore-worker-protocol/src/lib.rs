@@ -305,6 +305,7 @@ pub enum TransportError {
     Wait(std::io::Error),
     OutputRead(std::io::Error),
     OutputReaderPanicked,
+    Timeout,
     WorkerFailed,
     InvalidResponse(ProtocolError),
 }
@@ -317,6 +318,7 @@ impl fmt::Display for TransportError {
             Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
             Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
+            Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
             Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
             Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
         }
@@ -325,26 +327,41 @@ impl fmt::Display for TransportError {
 
 impl std::error::Error for TransportError {}
 
-/// Run one request against a dedicated child process.
-///
-/// The child receives exactly one bounded request over stdin and returns one
-/// bounded response over stdout. Stderr is discarded so diagnostics cannot
-/// contaminate the protocol channel. This is transport plumbing only: the
-/// child runs under the current user's identity and is not sandboxed.
+/// Default maximum time allowed for one worker exchange.
+pub const DEFAULT_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run one request against a dedicated child process using the default deadline.
 pub fn exchange_with_worker(
     executable: &std::path::Path,
     request: &Request,
 ) -> Result<Response, TransportError> {
+    exchange_with_worker_timeout(executable, &[], request, DEFAULT_WORKER_TIMEOUT)
+}
+
+/// Run one request against a dedicated child process with an explicit deadline.
+///
+/// The deadline covers request delivery and process execution after spawn. If
+/// the child does not exit in time, it is killed and reaped before returning.
+/// This is lifecycle protection, not an OS sandbox; descendants are not managed.
+pub fn exchange_with_worker_timeout(
+    executable: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+    request: &Request,
+    timeout: std::time::Duration,
+) -> Result<Response, TransportError> {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    use std::time::Instant;
 
     let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
     let mut child = Command::new(executable)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(TransportError::Spawn)?;
+    let deadline = Instant::now() + timeout;
 
     // Drain stdout concurrently so a noisy child cannot block on a full pipe.
     // Retain at most MAX_MESSAGE_BYTES + 1 bytes; any further output is discarded.
@@ -352,10 +369,27 @@ pub fn exchange_with_worker(
     let output_reader = std::thread::spawn(move || read_bounded_output(stdout));
 
     let mut stdin = child.stdin.take().ok_or(TransportError::WorkerFailed)?;
-    stdin.write_all(&payload).map_err(TransportError::Write)?;
+    if let Err(error) = stdin.write_all(&payload) {
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = output_reader.join();
+        return Err(TransportError::Write(error));
+    }
     drop(stdin);
 
-    let status = child.wait().map_err(TransportError::Wait)?;
+    let status = loop {
+        match child.try_wait().map_err(TransportError::Wait)? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = output_reader.join();
+                return Err(TransportError::Timeout);
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    };
     let output = output_reader
         .join()
         .map_err(|_| TransportError::OutputReaderPanicked)?
