@@ -202,3 +202,69 @@ fn deadline_covers_descendant_inheriting_worker_stdout() {
     assert!(matches!(error, TransportError::Timeout));
     assert!(started.elapsed() < Duration::from_secs(5));
 }
+
+
+/// The grandchild deliberately leaves the worker's process group on Unix.
+/// On Windows it remains in the Job Object, which should still contain it.
+#[test]
+#[ignore = "launched by escaped-descendant deadline regression"]
+fn worker_escaped_descendant_pipe_holder_fixture() {
+    let exe = std::env::current_exe().expect("test executable path");
+    let mut grandchild = Command::new(exe);
+    grandchild
+        .args(["--exact", "worker_escaped_grandchild_sleep_fixture", "--ignored", "--nocapture"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A new process group in the same session is enough to escape the
+        // parent's kill(-pgid, ...) operation.
+        grandchild.process_group(0);
+    }
+    let _grandchild = grandchild.spawn().expect("grandchild fixture should start");
+}
+
+#[test]
+#[ignore = "launched by worker_escaped_descendant_pipe_holder_fixture"]
+fn worker_escaped_grandchild_sleep_fixture() {
+    // Keep the escaped pipe open long enough to exercise bounded cleanup,
+    // but do not leave a long-lived orphan in CI.
+    std::thread::sleep(std::time::Duration::from_millis(1800));
+}
+
+#[test]
+fn escaped_descendant_cannot_hold_parent_past_bounded_cleanup() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_escaped_descendant_pipe_holder_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(
+        &exe,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_millis(400),
+    )
+    .expect_err("the descendant keeps stdout open beyond the worker deadline");
+    #[cfg(unix)]
+    assert!(
+        matches!(error, TransportError::ContainmentCleanupFailed),
+        "an escaped Unix descendant must be reported as incomplete containment"
+    );
+    #[cfg(windows)]
+    assert!(
+        matches!(error, TransportError::Timeout),
+        "a descendant retained in the Windows Job Object should be terminated"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "escaped descendants must not make the parent wait indefinitely"
+    );
+}

@@ -3744,35 +3744,47 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #595: specify Restore Worker descendant and inherited-pipe containment
 
-- [ ] Audit the full worker lifecycle after direct-child exit, including stdout EOF, writer/reader thread joins, and inherited pipe handles.
-- [ ] Define and test a hostile fixture where the direct worker exits while a descendant retains the stdout pipe; the parent must not wait indefinitely beyond its deadline.
-- [ ] Select an OS-specific process-tree containment design for Windows, Linux, and macOS, with assignment-before-execution or an equally strong no-escape guarantee.
-- [ ] Define cleanup and fail-closed behaviour when containment cannot be established, including descendants that outlive or detach from the direct worker.
-- [ ] Keep the same-user hostile-process threat model unchanged and document platform-specific evidence and limitations.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Audit the full worker lifecycle after direct-child exit, including stdout EOF, writer/reader thread joins, and inherited pipe handles.
+- [x] Define and test a hostile fixture where the direct worker exits while a descendant retains the stdout pipe; the parent must not wait indefinitely beyond its deadline.
+- [x] Select an OS-specific process-tree containment design for Windows, Linux, and macOS, with assignment-before-execution or an equally strong no-escape guarantee.
+- [x] Define cleanup and fail-closed behaviour when containment cannot be established, including descendants that outlive or detach from the direct worker.
+- [x] Keep the same-user hostile-process threat model unchanged and document platform-specific evidence and limitations.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Stop gate:** The current transport deadline supervises the direct child only. Once that child exits, joining the stdout-reader can still wait for EOF if a descendant inherited the pipe. #595 must close this lifecycle gap before the worker is treated as a dependable boundary. No production Restore or sandbox guarantee is implied.
 
 
 ### 2026-12-04 — Batch #596: prove cross-platform Restore Worker process-group containment primitive
 
-- [ ] Add a pinned, audited process-group dependency with Windows Job Object and Unix process-group implementations.
-- [ ] Add a hostile cross-platform fixture where the direct child exits while a grandchild retains inherited stdout.
-- [ ] Prove group liveness remains active after leader exit, group termination stops the descendant, and stdout reaches EOF.
-- [ ] Run the process-group probe on Windows, Linux, and macOS, plus Gitleaks.
-- [ ] Document that Unix descendants can escape a process group with `setsid`/group changes; this primitive is not a sandbox and does not satisfy the hostile same-user isolation gate.
-- [ ] Keep production Restore Worker transport integration and bounded handling of escaped descendants as subsequent gates.
+- [x] Add a pinned, audited process-group dependency with Windows Job Object and Unix process-group implementations.
+- [x] Add a hostile cross-platform fixture where the direct child exits while a grandchild retains inherited stdout.
+- [x] Prove group liveness remains active after leader exit, group termination stops the descendant, and stdout reaches EOF.
+- [x] Run the process-group probe on Windows, Linux, and macOS, plus Gitleaks.
+- [x] Document that Unix descendants can escape a process group with `setsid`/group changes; this primitive is not a sandbox and does not satisfy the hostile same-user isolation gate.
+- [x] Keep production Restore Worker transport integration and bounded handling of escaped descendants as subsequent gates.
 
 **Evidence boundary:** This batch validates the process-group library primitive in isolation. It does not yet replace the production transport's direct-child supervision, prove protection against Unix process-group escape, establish a worker identity or sandbox, or enable production Restore. Restore remains unavailable on all platforms.
 
 
 ### 2026-12-04 — Batch #597: integrate process-group supervision into Restore Worker transport
 
-- [ ] Replace direct-child spawning and polling with the pinned process-group API in the prototype transport.
-- [ ] Supervise bounded request delivery while requiring both complete group exit and stdout EOF before accepting a response.
-- [ ] Apply cancellation and the execution deadline to the contained group, not only its leader.
-- [ ] Bound cleanup; if a Unix descendant escapes and retains a pipe, detach the blocked reader and return a typed containment-cleanup failure.
-- [ ] Add a cross-platform inherited-stdout descendant regression proving the parent returns promptly at its deadline.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Replace direct-child spawning and polling with the pinned process-group API in the prototype transport.
+- [x] Supervise bounded request delivery while requiring both complete group exit and stdout EOF before accepting a response.
+- [x] Apply cancellation and the execution deadline to the contained group, not only its leader.
+- [x] Bound cleanup; if a Unix descendant escapes and retains a pipe, detach the blocked reader and return a typed containment-cleanup failure.
+- [x] Add a cross-platform inherited-stdout descendant regression proving the parent returns promptly at its deadline.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This integrates Windows Job Object / Unix process-group lifecycle supervision into the prototype transport. Unix process groups remain escapable by descendants that change session or group; bounded reader detachment cannot terminate an escaped process. This is not a sandbox, does not establish a distinct worker identity or private staging boundary, and does not enable production Restore. Restore remains unavailable.
+
+
+### 2026-12-04 — Batch #598: prove escaped-descendant cleanup fails closed
+
+- [ ] Add a Unix fixture whose grandchild deliberately changes process group while retaining the worker's stdout pipe.
+- [ ] Prove timeout cleanup returns a typed containment failure within a strict bound rather than joining the escaped descendant's reader indefinitely.
+- [ ] On Windows, verify Job Object containment still terminates the descendant and returns the normal timeout result.
+- [ ] Keep the escaped fixture short-lived so CI does not accumulate orphan processes.
+- [ ] Document that Unix process groups are lifecycle containment only and cannot terminate a descendant that escapes its group.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a negative security test for the process-group transport. On Unix it demonstrates detection of incomplete cleanup and bounded parent return, not termination of an escaped process. On Windows it checks the Job Object containment path. Neither result establishes a hostile-same-user sandbox or enables production Restore.

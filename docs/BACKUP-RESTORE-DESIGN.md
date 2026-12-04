@@ -1471,3 +1471,20 @@ Windows Job Object assignment-before-execution and kill-on-close behaviour remai
 ### Evidence boundary
 
 This batch integrates process-group lifecycle supervision into the prototype transport and tests the inherited-stdout descendant deadline on all CI platforms. It does not establish a hostile-same-user sandbox, AppContainer, macOS sandbox/XPC entitlement, Linux user/mount namespace, worker-private staging, resource handoff, database ownership, VFS integration, or production Restore. Restore remains unavailable on all platforms.
+
+
+## 74. Escaped-descendant cleanup regression (Batch #598, 2026-12-04)
+
+### Test objective
+
+Exercise the explicit process-group escape limitation rather than treating it as a theoretical caveat. The worker fixture starts a grandchild that inherits stdout and, on Unix, creates a separate process group before the worker leader exits.
+
+### Expected behaviour
+
+- On Linux and macOS, the worker's original process-group termination must not be represented as successful cleanup while the escaped grandchild still owns stdout. The bounded cleanup path must detach the reader and return `ContainmentCleanupFailed`, not hang the parent or misreport a normal timeout.
+- On Windows, the grandchild remains in the Job Object even if it has a distinct console/process group; the Job Object should terminate it and the transport should return the ordinary `Timeout`.
+- The escaped fixture has a short finite lifetime to avoid leaving long-running orphan processes in hosted CI.
+
+### Evidence boundary
+
+This regression tests the known platform difference and the fail-closed response to incomplete Unix cleanup. It does not kill escaped Unix descendants, prove protection against a hostile same-user process, establish an OS sandbox, or enable production Restore. Restore remains unavailable.
