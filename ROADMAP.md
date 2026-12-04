@@ -3641,3 +3641,15 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Keep the study documentation-only: no runtime code, installer, SQLite VFS, restore transaction, or Restore availability changes.
 
 **Decision/evidence boundary:** This is a documented feasibility comparison, not proof that any sandbox is configured or secure in midSunday. No architecture is selected. The same-user namespace threat model remains unchanged, and Restore remains unavailable on every platform. See [Backup & Restore Safety Design, Section 61](docs/BACKUP-RESTORE-DESIGN.md#61-cross-platform-isolation-feasibility-study-for-restore-batch-584-2026-12-04).
+
+
+### 2026-12-04 — Batch #585: isolated Restore Worker candidate architecture
+
+- [x] Select a dedicated OS-isolated Restore Worker as the lead architecture to prototype, while keeping platform acceptance independent and Restore disabled.
+- [x] Define the desktop-app/worker/hostile-process trust boundaries and the worker's exclusive responsibility for private staging and the complete restore operation.
+- [x] Specify a bounded, versioned, deny-by-default IPC contract, explicit resource handoff, one-shot secret handling, and non-sensitive responses.
+- [x] Define the restore lifecycle, database quiescence and ownership handoff, crash recovery constraints, and no-path-fallback rule.
+- [x] Record separate Windows AppContainer, macOS sandboxed helper/XPC, and Linux mapped-identity/user-namespace hypotheses with packaging-specific stop conditions.
+- [x] Define phased launcher, resource-transfer, lifecycle, and database-integration prototypes with same-user hostile-process acceptance tests.
+
+**Decision/evidence boundary:** This selects only a lead architecture for prototyping. No worker, IPC, sandbox, installer, VFS, or production restore behaviour is implemented. The same-user threat model is unchanged and Restore remains unavailable on every platform. See [Backup & Restore Safety Design, Section 62](docs/BACKUP-RESTORE-DESIGN.md#62-isolated-restore-worker--candidate-architecture-and-protocol-batch-585-2026-12-04).

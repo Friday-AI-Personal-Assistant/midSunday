@@ -1151,3 +1151,110 @@ Only after an isolation boundary and native process-shared rollback-journal lock
 - Microsoft, Application isolation in the Windows security book: https://learn.microsoft.com/en-us/windows/security/book/application-security-application-isolation
 - Linux man-pages, user_namespaces(7): https://man7.org/linux/man-pages/man7/user_namespaces.7.html
 - Linux man-pages, mount_namespaces(7): https://man7.org/linux/man-pages/man7/mount_namespaces.7.html
+
+
+## 62. Isolated Restore Worker — candidate architecture and protocol (Batch #585, 2026-12-04)
+
+**Decision:** Select a dedicated, OS-isolated Restore Worker as the lead architecture to prototype. This is an architecture direction, not platform acceptance or production approval. If a platform cannot prove the required isolation with its supported packaging and without silently requiring administrator/root privileges, Restore remains unavailable on that platform. The same-user threat model is unchanged.
+
+### Why this candidate leads
+
+The application-wide sandbox candidate would affect the whole midSunday product: local model access, PC Control, microphone access, user-selected files, and existing desktop packaging. A dedicated worker is a narrower experiment: keep the normal desktop application outside the restore trust boundary, and move sensitive restore staging, validation, and database mutation into a worker whose private storage and process identity are restricted by the operating system.
+
+This is a lead candidate because it limits the scope of the experiment, not because it is already proven easier or safer. A helper process running as the same unrestricted user with ordinary file permissions is explicitly rejected.
+
+### Trust boundaries and responsibilities
+
+**Desktop application (untrusted with respect to worker-private staging):**
+- Presents the restore UI and obtains explicit user consent.
+- Quiesces the application database and closes every application-owned SQLite connection before the worker starts mutating it.
+- Sends one bounded, versioned request and only the explicitly authorised input/output resources.
+- Does not receive or retain the worker's private staging path.
+- Reopens the database only after an authenticated success/failure response and a completed worker shutdown/ownership handoff.
+- Never silently retries through the existing in-process or pathname-based restore implementation.
+
+**Isolated Restore Worker (sole owner of the restore operation):**
+- Starts under a platform-specific OS-enforced identity/sandbox.
+- Creates and owns its private plaintext staging workspace.
+- Validates archive format, authentication, integrity, size limits, and destination compatibility before touching the live database.
+- Owns the complete restore transaction, including journal/sidecar handling and final commit/rollback.
+- Performs cleanup using resources it owns and native operations accepted for that platform.
+- Returns a bounded result code and non-sensitive diagnostic identifier, not plaintext, database contents, passwords, or staging paths.
+- Fails closed if isolation, required file access, locking, or cleanup guarantees cannot be established.
+
+**Same-user hostile process:** Must be unable to list, read, modify, rename, replace, or delete worker-private plaintext staging while the worker is active, and must not be able to redirect worker operations by mutating its private namespace. The worker must not gain ambient access to unrelated user files.
+
+### Proposed request lifecycle
+
+1. **Consent and preflight:** The UI explains that Restore replaces application data, obtains explicit confirmation, checks available disk space, and validates the selected archive's basic metadata without extracting plaintext.
+2. **Quiesce:** The app stops background writers, memory/awareness persistence, and any service that may hold the database. It closes all SQLite connections and confirms no app-owned connection remains.
+3. **Establish isolation:** The launcher creates or derives the worker identity, private workspace, ACL/entitlements/namespace, and IPC channel. Any missing capability is a hard failure; no ordinary-user fallback is permitted.
+4. **Authorise resources:** The app grants only the selected backup input and exact database resources needed for the transaction. The worker does not accept arbitrary filesystem paths supplied in request text.
+5. **Stage and validate:** The worker copies/reads the input into its private boundary, authenticates and decrypts only inside that boundary, validates all database structures and limits, and prepares the replacement without exposing plaintext to the app.
+6. **Commit or rollback:** The worker applies the restore using a transaction design that has passed native locking, deletion, crash-recovery, and same-user interference tests. On any uncertainty it preserves the original database and reports failure.
+7. **Handoff:** The worker closes all handles, completes cleanup, and sends a bounded result. The app verifies worker exit and the expected database state before reopening its own connections.
+8. **Recovery:** After a crash, startup recovery may clean only resources whose ownership and isolation state can be proven. Unknown or ambiguous resources are preserved for safe manual recovery rather than deleted by name.
+
+This lifecycle is a target protocol. The current implementation does not yet meet it.
+
+### IPC contract — proposed, versioned, and deny-by-default
+
+The first implementation must define a small typed protocol with:
+- A protocol version and explicit operation enum; no arbitrary command or shell execution.
+- A cryptographically random request nonce and unique request identifier to reject stale/replayed responses.
+- Strict maximum message size, bounded strings, bounded resource count, and explicit timeouts/cancellation semantics.
+- A one-shot user authorisation signal tied to the exact selected backup and destination.
+- Explicit resource transfer through OS-supported handles/file descriptors or narrowly scoped system grants; never trust a path string as proof of object identity.
+- A one-time secret handoff for an archive password through a protected IPC mechanism, never command-line arguments, environment variables, logs, crash reports, or persistent settings. Secret buffers must be zeroized where practical and never echoed in diagnostics.
+- A bounded response enum (success, validation failure, authentication failure, insufficient space, unsupported format, isolation unavailable, lock unavailable, transaction failure, cancelled, internal failure) and a non-sensitive diagnostic ID.
+- No worker-controlled arbitrary path, URL, plugin, model, or PC Control request.
+- Protocol rejection for unknown versions, unknown enum values, oversized fields, duplicate requests, invalid handles, unexpected message order, and responses from the wrong worker instance.
+
+A path may be used internally by a platform launcher only after it has been resolved into a specific OS-authorised resource. It is not an IPC authority token.
+
+### Platform-specific transport and isolation hypotheses
+
+These are hypotheses to test, not accepted implementation instructions:
+
+- **Windows / NSIS:** A dedicated AppContainer identity with restrictive ACLs is the candidate boundary. Test whether the worker can receive the selected backup and the exact database resources using supported handle transfer/duplication and access rights, while an unrelated same-user process is denied access to private staging. Confirm the design works without converting the installer to MSIX and across supported Windows 10 22H2/Windows 11 configurations. If NSIS cannot establish and maintain the required identity/ACL safely, stop this platform path.
+- **macOS / DMG:** A signed sandboxed helper/XPC service with a dedicated container and narrowly scoped resource grants is the candidate boundary. Test the actual signed helper, entitlements, security-scoped input access, helper update identity, and whether an unrelated same-user process is denied access to private staging. A bookmark or a second process alone is not sufficient.
+- **Linux / AppImage and DEB:** A dedicated worker with a distinct mapped identity plus private mount namespace is the candidate boundary. Test whether unprivileged user namespaces and subordinate UID/GID mappings are available on supported distributions without root or a privileged daemon, and whether host-side same-user processes are actually denied access to worker-owned staging. A mount namespace alone, or a namespace mapping files to the invoking user's host UID, is not sufficient.
+
+No platform-specific transport or isolation hypothesis is accepted until the actual packaged build passes hostile same-user tests. Platform availability may differ.
+
+### Non-negotiable transaction constraints
+
+- The worker must own the full database mutation interval; the desktop app must not keep a live SQLite connection open concurrently.
+- No persistent SQLite VFS is implied by this architecture decision. The existing default VFS and path-based transaction code cannot be assumed safe merely because a worker process exists.
+- Native process-shared rollback-journal lock semantics, delete-on-close behaviour, sidecar handling, and crash recovery remain separate acceptance gates.
+- WAL remains out of scope until shared-memory callbacks and WAL lock semantics are independently implemented and tested.
+- If a worker cannot safely access the live database without exposing its private staging or granting broad same-user access, this candidate fails and must be redesigned.
+- No fallback to in-process restore, pathname deletion, weakened permissions, or a relaxed same-user threat model is allowed.
+
+### Prototype phases and stop conditions
+
+**Phase A — launcher and identity only:** Create the worker under the candidate OS identity, establish a private directory, and exchange a versioned ping/nonce over bounded IPC. Do not open archives or databases. An independent same-user hostile process attempts list/read/write/rename/replace/delete operations. Verify worker access is restricted to its declared resources.
+
+**Phase B — resource handoff:** Transfer a harmless test file using the platform's supported handle/grant mechanism. Verify the worker can read only the intended resource and the host process cannot access the worker-private copy. Test invalid, duplicated, stale, and revoked resources.
+
+**Phase C — lifecycle:** Exercise cancellation, worker crash, parent crash, timeout, duplicate requests, malformed IPC, and startup recovery. Do not delete ambiguous resources.
+
+**Phase D — database integration design:** Only after A–C pass on a platform, evaluate database access and transaction ownership. Do not implement a production VFS until all independent lock/deletion gates pass.
+
+Stop a platform path if it requires silent root/admin elevation, broad user-folder permissions, an unrestricted same-user helper, an unsafe path fallback, or any relaxation of the product's stated privacy promise. Record a platform-specific no-go rather than forcing parity.
+
+### Acceptance evidence required
+
+- Actual NSIS, AppImage/DEB, and signed DMG artifacts tested; development-only tests are insufficient.
+- Independent same-user hostile-process denial tests for list/read/write/rename/replace/delete.
+- Worker-only access to explicitly authorised resources, including negative tests for every ungranted resource.
+- IPC fuzz/negative tests for malformed, oversized, stale, replayed, duplicate, and out-of-order messages.
+- Secret-handling tests confirming no password in argv, environment, logs, crash reports, or persistent storage.
+- Parent/worker crash and cancellation tests proving safe handoff and no premature database reopen.
+- Native database lock, sidecar, deletion, rollback, and recovery evidence on each platform.
+- Fail-closed behaviour when sandboxing, identity mapping, entitlements, ACLs, or resource transfer is unavailable.
+- Explicitly documented supported OS versions, filesystem types, packaging/signing requirements, and platform-specific limitations.
+
+### Decision boundary
+
+Batch #585 chooses the isolated worker as the lead prototype architecture only. It does not implement a worker, create an IPC endpoint, change packaging, alter production database access, create a SQLite VFS, or enable Restore. Each OS remains independently unaccepted until its packaged hostile-process and resource-handoff tests pass. Restore remains unavailable on Windows, Linux, and macOS.
