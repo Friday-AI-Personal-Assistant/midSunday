@@ -3733,10 +3733,22 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #594: make Restore Worker request delivery cancellable
 
-- [ ] Move bounded stdin delivery to a dedicated writer thread so the parent can continue supervising cancellation and the deadline while a pipe write is pending.
-- [ ] On cancellation, timeout, or child-status failure, terminate/reap the direct child before joining both request-writer and stdout-reader threads.
-- [ ] Preserve typed request-write failures and report a writer-thread panic without silently accepting an incomplete request.
-- [ ] Exercise cancellation against a child that deliberately does not read its request, and retain the existing timeout and transport regression coverage.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Move bounded stdin delivery to a dedicated writer thread so the parent can continue supervising cancellation and the deadline while a pipe write is pending.
+- [x] On cancellation, timeout, or child-status failure, terminate/reap the direct child before joining both request-writer and stdout-reader threads.
+- [x] Preserve typed request-write failures and report a writer-thread panic without silently accepting an incomplete request.
+- [x] Exercise cancellation against a child that deliberately does not read its request, and retain the existing timeout and transport regression coverage.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The writer thread allows the parent supervisor to remain responsive while request delivery is pending; killing the direct child closes the pipe so the writer can be joined on handled cancellation/timeout paths. This still does not guarantee process-tree termination, interrupt arbitrary OS failures, establish OS identity or sandboxing, or enable production Restore. Restore remains unavailable.
+
+
+### 2026-12-04 — Batch #595: specify Restore Worker descendant and inherited-pipe containment
+
+- [ ] Audit the full worker lifecycle after direct-child exit, including stdout EOF, writer/reader thread joins, and inherited pipe handles.
+- [ ] Define and test a hostile fixture where the direct worker exits while a descendant retains the stdout pipe; the parent must not wait indefinitely beyond its deadline.
+- [ ] Select an OS-specific process-tree containment design for Windows, Linux, and macOS, with assignment-before-execution or an equally strong no-escape guarantee.
+- [ ] Define cleanup and fail-closed behaviour when containment cannot be established, including descendants that outlive or detach from the direct worker.
+- [ ] Keep the same-user hostile-process threat model unchanged and document platform-specific evidence and limitations.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Stop gate:** The current transport deadline supervises the direct child only. Once that child exits, joining the stdout-reader can still wait for EOF if a descendant inherited the pipe. #595 must close this lifecycle gap before the worker is treated as a dependable boundary. No production Restore or sandbox guarantee is implied.

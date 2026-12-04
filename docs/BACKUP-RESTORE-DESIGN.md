@@ -1408,3 +1408,21 @@ This closes cancellation windows before request delivery. It does not interrupt 
 ### Evidence boundary and remaining gates
 
 The parent no longer performs a synchronous stdin write that prevents it from checking cancellation or the deadline. The request remains bounded by the protocol's 4 KiB maximum. Terminating the direct child is expected to close its pipe endpoint and release the writer, but cleanup remains best-effort under OS-level failures. This does not supervise descendants, guarantee process-tree termination, establish an OS identity or sandbox, implement private worker staging or resource handoff, access the database, or enable production Restore. Restore remains unavailable on every platform.
+
+
+## 71. Restore Worker descendant and inherited-pipe lifecycle stop gate (Batch #595, 2026-12-04)
+
+**Finding:** The current 10-second deadline and cancellation loop supervise the direct child while it is running. When `try_wait()` reports that the direct child has exited, the transport then joins the stdout-reader thread. A descendant that inherited the child's stdout handle can keep the pipe open after the direct child exits, leaving that join waiting beyond the deadline. The current cleanup helper also kills/reaps only the direct child; it does not establish process-tree containment.
+
+### Required design outcome
+
+- Establish an OS-level containment boundary before the worker is allowed to execute untrusted or complex restore work.
+- Windows must use a Job Object configured for kill-on-close and must prevent a worker from creating descendants before job assignment (or prove an equivalent race-free launch sequence).
+- Linux and macOS must use an audited process-group/session or stronger containment mechanism, with explicit treatment of descendants that change groups, create sessions, or otherwise detach. A process group alone must not be described as a sandbox or as protection from a hostile same-user process.
+- The parent deadline must cover both direct-child completion and complete protocol-pipe EOF/reader completion. A direct-child exit is not sufficient evidence that the exchange has finished.
+- On cancellation, timeout, parent shutdown, or protocol failure, cleanup must terminate the contained process tree and reap the direct child; failure to establish or clean up containment must fail closed.
+- Tests must include a direct worker that exits while a descendant deliberately retains stdout, plus cancellation/timeout cleanup and checks that no fixture descendants remain.
+
+### Evidence boundary
+
+This is a documented stop gate, not an implementation. The current worker still runs as the same OS user as midSunday, process descendants are not supervised, and stdout-reader joining can outlive the direct-child deadline when a descendant retains the pipe. No AppContainer, macOS sandbox/XPC entitlement, Linux user/mount namespace, worker-private staging, resource handoff, database access, or production Restore integration is established. Restore remains unavailable on all platforms.
