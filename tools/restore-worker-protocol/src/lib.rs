@@ -411,6 +411,12 @@ pub fn exchange_with_worker_cancellable(
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
+    // Cancellation takes precedence over request preparation and must not
+    // launch a worker or perform other exchange work.
+    if cancellation.is_cancelled() {
+        return Err(TransportError::Cancelled);
+    }
+
     let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
     // Compute the deadline exactly once and before spawning. No deadline
     // arithmetic can fail after a child has been created.
@@ -449,6 +455,13 @@ pub fn exchange_with_worker_cancellable(
             return Err(TransportError::WorkerFailed);
         }
     };
+    // Cancellation may arrive while the OS is creating the child or while
+    // the parent is wiring its pipes. Recheck before sending any request bytes.
+    if cancellation.is_cancelled() {
+        drop(stdin);
+        terminate_child_and_join(&mut child, Some(output_reader));
+        return Err(TransportError::Cancelled);
+    }
     if let Err(error) = stdin.write_all(&payload) {
         drop(stdin);
         terminate_child_and_join(&mut child, Some(output_reader));

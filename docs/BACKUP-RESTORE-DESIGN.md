@@ -1376,3 +1376,18 @@ Cleanup is best-effort: an operating-system failure that prevents termination or
 ### Evidence boundary and remaining gates
 
 Cancellation is cooperative at the parent polling boundary. It does not interrupt a blocked synchronous request write, supervise descendants, guarantee process-tree termination, or create an OS identity, sandbox, private worker directory, resource handoff, database ownership, VFS integration, or production Restore behaviour. Restore remains unavailable on all platforms.
+
+
+## 69. Restore Worker cancellation setup-window hardening (Batch #593, 2026-12-04)
+
+**Purpose:** Make cancellation authoritative before any exchange work and close the race where a caller cancels while the operating system is creating the direct worker or the parent is wiring its pipes.
+
+### Implemented guard
+
+- Check the cancellation token before request encoding and deadline calculation. A pre-cancelled call returns the typed cancellation error without trying to resolve or launch the executable.
+- Check again after spawn and pipe setup but before writing request bytes. If cancellation arrived during startup, drop the request pipe, kill and reap the direct child, join the stdout reader, and return the typed cancellation error.
+- Add a regression test combining a pre-cancelled token, a nonexistent executable, and an unrepresentable timeout. The expected cancellation result proves cancellation is handled before spawn/deadline errors.
+
+### Evidence boundary and remaining gates
+
+This closes cancellation windows before request delivery. It does not interrupt a synchronous request write already in progress, supervise descendants, guarantee process-tree termination, provide parent-shutdown supervision or crash recovery, establish an OS identity or sandbox, transfer resources, access the database, or enable production Restore. Restore remains unavailable on all platforms.

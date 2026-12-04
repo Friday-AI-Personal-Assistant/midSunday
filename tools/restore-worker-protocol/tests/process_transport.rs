@@ -153,3 +153,22 @@ fn hung_child_is_killed_and_reaped_at_the_deadline() {
     assert!(matches!(error, TransportError::Timeout));
     assert!(started.elapsed() < Duration::from_secs(5), "timeout should be enforced promptly");
 }
+
+
+#[test]
+fn pre_cancelled_exchange_returns_cancelled_without_trying_to_spawn() {
+    use std::time::Duration;
+
+    let cancellation = WorkerCancellation::new();
+    cancellation.cancel();
+    let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");
+    let error = exchange_with_worker_cancellable(
+        missing,
+        &[],
+        &request(Operation::Ping),
+        Duration::MAX,
+        &cancellation,
+    )
+    .expect_err("pre-cancelled exchange must stop before deadline or spawn checks");
+    assert!(matches!(error, TransportError::Cancelled));
+}

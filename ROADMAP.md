@@ -3712,11 +3712,21 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #591: add caller-driven Restore Worker cancellation
 
-- [ ] Add a cloneable cancellation signal that can be triggered by the owning caller.
-- [ ] Add a cancellable transport entry point while preserving the existing timeout/default APIs.
-- [ ] Check cancellation during child supervision and use the shared kill/reap/stdout-reader-join path.
-- [ ] Compute the monotonic deadline exactly once before spawning, eliminating any post-spawn deadline arithmetic failure.
-- [ ] Add a cross-platform hanging-child test proving caller cancellation returns promptly with a typed error.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Add a cloneable cancellation signal that can be triggered by the owning caller.
+- [x] Add a cancellable transport entry point while preserving the existing timeout/default APIs.
+- [x] Check cancellation during child supervision and use the shared kill/reap/stdout-reader-join path.
+- [x] Compute the monotonic deadline exactly once before spawning, eliminating any post-spawn deadline arithmetic failure.
+- [x] Add a cross-platform hanging-child test proving caller cancellation returns promptly with a typed error.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** Cancellation is cooperative at the parent transport polling boundary and terminates only the direct child. It does not interrupt a blocked synchronous request write, supervise descendants, provide a process-tree/job-object guarantee, establish OS identity or sandboxing, or enable production Restore. Restore remains unavailable.
+
+
+### 2026-12-04 — Batch #593: close Restore Worker cancellation setup windows
+
+- [ ] Give an already-cancelled caller precedence before request encoding, deadline calculation, or process creation.
+- [ ] Recheck cancellation after process creation and pipe setup but before sending request bytes; terminate/reap the direct child and join stdout on this path.
+- [ ] Add a regression test proving a pre-cancelled exchange returns the typed cancellation error even when the executable is missing and the timeout is unrepresentable.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This closes cancellation windows before request delivery. Cancellation remains cooperative during process supervision and still cannot interrupt a synchronous write already in progress, supervise descendants, guarantee process-tree termination, establish OS identity or sandboxing, or enable production Restore. Restore remains unavailable.
