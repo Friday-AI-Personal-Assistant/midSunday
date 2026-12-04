@@ -1002,3 +1002,26 @@ The parent must observe all of the following:
 The child probe is inert during ordinary test-suite execution unless both private test-only environment variables are supplied. It does not use a process-local mutex as a substitute for the OS lock.
 
 **Evidence boundary:** A passing Windows/Linux/macOS CI matrix demonstrates cross-process exclusion and operating-system lock release after process termination for the tested environments. It does not prove SQLite byte-range locking, Windows handle duplication, lock behaviour on every filesystem/network mount, custom VFS correctness, POSIX handle-bound deletion, power-loss durability, or physical-device behaviour. Restore remains unavailable.
+
+
+## 60. POSIX handle-bound deletion feasibility decision (Batch #583, 2026-12-04)
+
+### Evidence reviewed
+
+Run #582 executed the isolated deletion probes as part of the ordinary platform jobs:
+
+- **Linux:** `linux_fstatat_then_unlinkat_is_not_identity_atomic` passed. The deterministic interleaving inspected the original `(device, inode)`, moved that object aside, installed a different object at the checked name, then called `unlinkat` relative to the still-open parent directory. The replacement at that name was removed; the previously inspected object remained. This demonstrates that a pinned parent directory and a prior identity comparison do not make the final name-based unlink identity-atomic.
+- **macOS:** `macos_fstatat_then_unlinkat_is_not_identity_atomic` passed with the same result and evidence boundary.
+- **Windows:** `disposition_removes_opened_original_not_same_name_replacement` passed on the hosted Windows CI filesystem. The test retained a handle to a regular file, renamed the opened object, created a different file at its former pathname, requested `FILE_DISPOSITION_INFO_EX` with POSIX deletion semantics on the retained handle, and verified that the opened original was removed while the replacement and unrelated sentinel survived. If the filesystem rejects the disposition request, the test fails; there is no pathname fallback.
+
+### Decision
+
+Do not implement a POSIX persistent SQLite VFS deletion callback by performing `fstatat`/identity comparison followed by `unlinkat`, even when `unlinkat` is relative to a retained directory descriptor. The controlled interleaving proves that the final unlink acts on the current directory entry, not the inode previously inspected. Do not disguise this as handle-bound deletion, and do not fall back to ordinary pathname deletion when a stronger operation is unavailable.
+
+The Windows result is a promising, narrowly scoped regular-file primitive, not cross-platform acceptance. It does not yet prove directory-tree deletion, every supported Windows filesystem, network-share behaviour, handle duplication, physical-device behaviour, or the complete SQLite VFS delete-on-close contract. A future implementation must fail closed where the required native operation is unsupported.
+
+### Required redesign before proceeding
+
+The POSIX result closes the current approach, not every conceivable POSIX storage architecture. Before a persistent VFS can proceed, design and test a different restore storage/trust boundary that meets the stated same-user namespace threat model without relying on a check-then-unlink race or silently weakening the guarantee. Reassess Linux and macOS independently. Only after the deletion design and native process-shared SQLite lock protocol pass their own acceptance gates may a persistent rollback-journal VFS be prototyped. WAL remains separately out of scope until shared-memory callbacks and WAL lock semantics are implemented and tested.
+
+**Production status:** This batch changes documentation and roadmap evidence only. It does not modify workspace cleanup, SQLite, backups, restore transactions, or application UI. Restore remains unavailable on Windows, Linux, and macOS.

@@ -3611,9 +3611,22 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #582: prove restore-workspace lock exclusion across processes
 
-- [ ] Add an independent child-process probe that acquires the actual OS-backed restore-workspace lock and signals the parent only after acquisition.
-- [ ] While the child remains alive, create a stale workspace and prove parent-process startup cleanup refuses to proceed and preserves it.
-- [ ] Terminate the lock-owning child and prove the OS releases the lock so startup cleanup can remove the abandoned workspace.
-- [ ] Run the probe through the normal Rust test suite on Windows, Linux, and macOS, plus Gitleaks.
+- [x] Add an independent child-process probe that acquires the actual OS-backed restore-workspace lock and signals the parent only after acquisition.
+- [x] While the child remains alive, create a stale workspace and prove parent-process startup cleanup refuses to proceed and preserves it.
+- [x] Terminate the lock-owning child and prove the OS releases the lock so startup cleanup can remove the abandoned workspace.
+- [x] Run the probe through the normal Rust test suite on Windows, Linux, and macOS, plus Gitleaks (Run #582 passed all four jobs).
 
 **Evidence boundary:** This is a process-lifecycle test of the existing File::try_lock-based workspace lock. It demonstrates cross-process exclusion and release after process termination in the tested CI environments. It does not establish SQLite's byte-range locking protocol, prove Windows handle-duplication semantics, validate custom VFS locking, solve POSIX handle-bound deletion, or establish crash/power-loss durability. Restore remains unavailable.
+
+
+### 2026-12-04 — Batch #583: close the POSIX handle-bound deletion feasibility gate
+
+- [x] Review the Linux and macOS deterministic replacement-interleaving probes and their passing CI logs from Run #582.
+- [x] Confirm that descriptor-relative `fstatat` identity inspection followed by name-based `unlinkat` can remove a different inode installed at the same name between the two operations.
+- [x] Review the Windows regular-file `SetFileInformationByHandle(FileDispositionInfoEx)` probe: on the hosted Windows CI filesystem, deletion followed the retained handle and preserved the same-name replacement; unsupported disposition fails the test rather than falling back to pathname deletion.
+- [x] Record the distinct evidence scope and prohibit presenting the Windows regular-file result as proof for directory-tree deletion, all Windows filesystems, network shares, or physical-device behaviour.
+- [x] Make an explicit stop decision: do not implement or integrate a persistent SQLite VFS on POSIX using check-then-unlink, pathname fallback, or a weakened same-user namespace threat model.
+- [ ] Evaluate a redesigned restore storage/trust boundary that can meet the required deletion guarantee on Linux and macOS without weakening the security promise.
+- [ ] Revisit persistent VFS implementation only after the cross-platform deletion design and native lock protocol have independently passed their acceptance gates.
+
+**Decision/evidence boundary:** Run #582 confirms the controlled POSIX replacement race on Linux and macOS and confirms the narrow Windows regular-file handle-disposition experiment on the hosted runner. This is sufficient to reject the current POSIX name-based deletion approach for the stated threat model, not to prove that every possible POSIX architecture is impossible. No production code, SQLite VFS, restore transaction, or Restore availability changed. Restore remains unavailable on every platform until a coherent cross-platform design is proven.
