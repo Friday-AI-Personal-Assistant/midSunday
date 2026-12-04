@@ -1,0 +1,115 @@
+# Windows Restore Worker AppContainer launch design
+
+**Status:** Batch #600 engineering design and proof plan. This document is not an implementation and does not enable Restore.
+
+## 1. Objective and security boundary
+
+The Windows candidate combines two independent mechanisms:
+
+- **AppContainer identity at process creation** restricts the worker's access to files, registry, devices, processes, windows, and network resources unless explicitly granted.
+- **A Job Object** supervises the worker and its descendants, with kill-on-close and no breakaway configuration.
+
+The AppContainer must be established by the operating system when the worker process is created. Assigning an ordinary child to a Job Object after it starts does not establish an AppContainer identity and is not an acceptable substitute.
+
+The existing `command-group` transport remains a prototype only. Its Windows Job Object behavior is not yet a verified AppContainer launcher, and it must not be treated as one.
+
+## 2. Required native launch sequence
+
+The future Windows launch adapter must implement and audit the following sequence. Any failed step aborts the operation; there is no unsandboxed fallback.
+
+### A. Resolve a stable, per-user AppContainer profile
+
+1. Use a stable, application-specific profile moniker with a documented versioning policy. Do not derive it from an untrusted request, archive name, or arbitrary path.
+2. Call `CreateAppContainerProfile` with an empty capability list for the first prototype. The worker does not need network, camera, microphone, location, or broad device capabilities.
+3. If the profile already exists, resolve its SID using `DeriveAppContainerSidFromAppContainerName`; do not treat every profile-creation error as "already exists".
+4. Validate the returned SID and retain its allocation for the full launch/ACL operation. Free SID and profile-related allocations with the matching Windows APIs.
+5. Profile creation denial, malformed SID, unsupported API, or unexpected HRESULT is a hard failure.
+
+The profile is per user and per application. Its persistent lifecycle and cleanup policy must be explicit; do not delete/recreate it during every worker exchange.
+
+### B. Prepare private staging and brokered IPC
+
+1. Create a fresh, unpredictable staging location before launching the worker.
+2. Construct and inspect the security descriptor/DACL using the exact AppContainer package SID. Grant only the minimum file and directory rights needed by the worker.
+3. Do not assume that adding an AppContainer allow ACE alone defeats an unrelated process running as the interactive user. Windows access checks involve both the user/group and AppContainer identities, and owner rights can affect the result.
+4. Prove with a separate ordinary same-user process that staging cannot be opened, listed, read, written, renamed, replaced, or deleted. Include tests for inherited ACLs, parent-directory traversal, owner rights, reparse points, and handles opened before ACL changes.
+5. The broker must retain only the handles needed for cleanup and transaction coordination. The worker must not receive ambient access to the user's profile or arbitrary path authority.
+6. The existing worker protocol deliberately has no path or password fields. Preserve that property. Transfer selected archive/destination authority through narrowly scoped handles or another documented brokered grant, not a path string alone.
+
+If the required private staging ACL cannot be created and independently verified, do not launch the worker.
+
+### C. Create the AppContainer process before any worker code runs
+
+1. Build a `SECURITY_CAPABILITIES` structure containing the AppContainer SID and zero capabilities for the initial prototype.
+2. Allocate and initialize a `PROC_THREAD_ATTRIBUTE_LIST`; add `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`.
+3. Configure standard I/O only through an explicit, minimal inherited-handle list if the protocol requires redirected pipes. Do not inherit the broker's ambient handles. Validate handle inheritance flags and the exact handle list.
+4. Call `CreateProcessW` for the pinned worker executable with `EXTENDED_STARTUPINFO_PRESENT` and `CREATE_SUSPENDED`. The security-capabilities attribute must be present on this creation call; do not launch normally and attempt to lower the token afterward.
+5. Immediately open/query the new process token and verify `TokenIsAppContainer` and `TokenAppContainerSid` match the expected profile SID. Verify the effective capability set is exactly the approved empty set.
+6. Keep the primary thread suspended until Job Object assignment and all launch invariants are verified.
+
+The attribute list, security-capabilities structure, SID, capability array, command line, and handle list must remain valid for the full `CreateProcessW` call. The worker executable path must be resolved from trusted installation metadata, not user-controlled input.
+
+### D. Assign lifecycle containment before resuming
+
+1. Create a Job Object with a restrictive security descriptor.
+2. Set `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; do not set breakaway or silent-breakaway flags.
+3. Assign the still-suspended process to the Job Object.
+4. Query the process/job state and verify assignment succeeded. If the process is already constrained by an incompatible parent job, or nested-job assignment is unavailable, abort.
+5. Only after AppContainer token verification and Job Object assignment succeed may the broker resume the primary thread.
+6. On timeout, cancellation, broker crash, explicit shutdown, or protocol failure, close/terminate the Job Object and verify the complete process tree has exited within a bounded cleanup deadline.
+
+A Job Object is lifecycle containment, not the filesystem/identity sandbox. AppContainer and Job Object acceptance must be measured separately.
+
+## 3. Required native proof harness
+
+Add a Windows-only integration probe before modifying the production transport. It should launch a dedicated fixture executable through the exact native sequence above and expose test-only modes:
+
+- **Identity report:** return only the process's AppContainer flag, package SID, integrity level, and effective capability SIDs. The parent compares these against the expected profile.
+- **No-network check:** attempt a controlled network operation and require denial when no network capability is granted. A network denial alone is not proof of filesystem isolation.
+- **Private-staging access:** worker can access its explicitly granted staging; a separately launched ordinary same-user process cannot access it.
+- **Handle minimization:** worker can use only the explicitly inherited/brokered IPC handles; unrelated inheritable parent handles are absent.
+- **Descendant containment:** worker creates a descendant that retains an inherited pipe and then exits. Timeout/cancel/Job Object close must terminate both and release the pipe.
+- **Pre-execution ordering:** fixture writes a marker immediately on its first instruction. The parent proves the process was already in the expected AppContainer and Job Object before that marker can be produced.
+- **Failure injection:** profile creation failure, invalid SID, ACL failure, attribute-list failure, process creation failure, token mismatch, Job Object creation/assignment failure, resume failure, and cleanup timeout all fail closed.
+
+The harness must use a separately built fixture binary, not only an ignored Rust test running inside the test harness process. Tests must run on supported Windows 10 and Windows 11 environments where possible. Hosted Windows CI is useful for API regression coverage, but it does not replace packaged-installer verification.
+
+## 4. Windows-specific hazards and explicit stop gates
+
+- **Same-user access is the decisive test.** A package SID on a DACL is not by itself evidence that an unrelated process under the interactive user cannot reach staging. Test the actual effective access using a separate ordinary process and adversarial directory operations.
+- **Owner rights must be examined.** The staging owner and parent-directory ACL may allow the interactive user to rewrite permissions or replace the directory. The design must establish a safe owner/ACL arrangement without requiring undocumented assumptions or broad administrator privileges.
+- **Inherited handles are authority.** Default handle inheritance is prohibited. Any IPC handle list must be explicit, minimal, and tested.
+- **No network capability by default.** Do not add capabilities merely to make tests or worker startup pass.
+- **No post-start token conversion.** The process must be created as an AppContainer through the security-capabilities process attribute.
+- **No breakaway.** Job Object breakaway flags are prohibited. Descendant creation and nested-job behavior must be tested.
+- **No fallback.** If AppContainer creation, private staging, token validation, Job Object assignment, or cleanup fails, Restore is unavailable for that operation.
+- **Actual package matters.** The final proof must inspect the signed/installed Windows application and the worker executable it launches. An unsandboxed CI test process cannot certify the packaged product.
+
+## 5. Acceptance checklist
+
+A Windows prototype is accepted only when all of these are independently demonstrated:
+
+1. The worker is created with the expected AppContainer SID before its first instruction.
+2. Its capability set is the explicitly approved minimum (initially empty).
+3. An unrelated same-user process is denied all access to private staging and control handles.
+4. The worker can access only the validated resources explicitly brokered to it.
+5. The worker and every descendant remain in the Job Object and are terminated on timeout, cancellation, broker crash, and shutdown.
+6. The broker never accepts a response until the worker group has exited and all protocol pipes have reached EOF.
+7. Every setup, validation, or cleanup uncertainty returns a typed failure and leaves Restore disabled.
+8. The same checks pass against the signed/installed Windows package, not just a development executable.
+
+## 6. Current decision
+
+Windows is the first platform for a native AppContainer proof because the operating system exposes a documented process-creation attribute for AppContainer identity and a separate Job Object lifecycle mechanism. This is a prioritization decision, not evidence that the boundary has been achieved.
+
+No production launcher, AppContainer profile, staging ACL, brokered resource transfer, or native Restore transaction is implemented by this design. Linux and macOS remain subject to their separate platform-specific gates. Restore remains unavailable on Windows, Linux, and macOS.
+
+## 7. Primary Microsoft references
+
+- [Launch an AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) — profile creation, SID, security capabilities, and process launch sequence.
+- [CreateAppContainerProfile](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-createappcontainerprofile) — per-user profile and returned package SID.
+- [UpdateProcThreadAttribute](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) — `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`.
+- [SECURITY_CAPABILITIES](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-security_capabilities) — AppContainer SID and capability list.
+- [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw) — extended startup information and process creation.
+- [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) — file, process, and network isolation properties.
+- [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) — descendant lifecycle and kill-on-close configuration.
