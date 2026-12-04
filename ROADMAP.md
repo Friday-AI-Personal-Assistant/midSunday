@@ -3607,3 +3607,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Implement a persistent rollback-journal VFS prototype only after the deletion and locking primitives pass those platform gates.
 
 **Evidence boundary:** This is a source/API feasibility audit and explicit stop gate, not a persistent VFS implementation. It does not prove capability-safe SQLite file access, lock correctness, delete-on-close safety, crash durability, WAL support, or physical-device behaviour. Restore remains unavailable.
+
+
+### 2026-12-04 — Batch #582: prove restore-workspace lock exclusion across processes
+
+- [ ] Add an independent child-process probe that acquires the actual OS-backed restore-workspace lock and signals the parent only after acquisition.
+- [ ] While the child remains alive, create a stale workspace and prove parent-process startup cleanup refuses to proceed and preserves it.
+- [ ] Terminate the lock-owning child and prove the OS releases the lock so startup cleanup can remove the abandoned workspace.
+- [ ] Run the probe through the normal Rust test suite on Windows, Linux, and macOS, plus Gitleaks.
+
+**Evidence boundary:** This is a process-lifecycle test of the existing File::try_lock-based workspace lock. It demonstrates cross-process exclusion and release after process termination in the tested CI environments. It does not establish SQLite's byte-range locking protocol, prove Windows handle-duplication semantics, validate custom VFS locking, solve POSIX handle-bound deletion, or establish crash/power-loss durability. Restore remains unavailable.

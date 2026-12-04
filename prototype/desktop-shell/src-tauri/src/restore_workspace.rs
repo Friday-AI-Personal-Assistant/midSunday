@@ -455,4 +455,94 @@ mod tests {
             assert_eq!(fs::metadata(data.path().join(LOCK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
         }
     }
+
+    // Child-process probe: hold the real workspace lock until the parent kills
+    // this process. The environment gate keeps this test inert in normal runs.
+    #[test]
+    fn restore_lock_child_process_probe() {
+        let (Ok(data_dir), Ok(signal)) = (
+            std::env::var("MIDSUNDAY_RESTORE_LOCK_CHILD_DATA_DIR"),
+            std::env::var("MIDSUNDAY_RESTORE_LOCK_CHILD_SIGNAL"),
+        ) else {
+            return;
+        };
+        let _manager = RestoreWorkspaceManager::acquire(Path::new(&data_dir))
+            .expect("the child process should acquire the workspace lock");
+        fs::write(signal, b"restore workspace lock held")
+            .expect("the parent should receive the lock-held signal");
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn independent_process_lock_blocks_cleanup_and_is_released_after_process_death() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let data = TempDir::new().unwrap();
+        let signal = data.path().join("child-lock-held.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_workspace::tests::restore_lock_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_LOCK_CHILD_DATA_DIR", data.path())
+            .env("MIDSUNDAY_RESTORE_LOCK_CHILD_SIGNAL", &signal)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the independent lock-holder process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("lock-holder child exited before acquiring the lock: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "child did not signal lock acquisition. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        // Create an abandoned workspace only after the child owns the lock.
+        let root = data.path().join(WORKSPACE_ROOT);
+        let stale = root.join(format!("{WORKSPACE_PREFIX}child-held"));
+        fs::create_dir(&stale).unwrap();
+        fs::write(stale.join("marker"), b"must survive while child owns lock").unwrap();
+
+        assert!(
+            !cleanup_abandoned(data.path()).unwrap(),
+            "a separate process holding the lock must prevent startup cleanup"
+        );
+        assert!(
+            stale.is_dir(),
+            "cleanup must leave the workspace untouched while the child is alive"
+        );
+
+        child.kill().expect("the parent must terminate the lock-holder process");
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            !output.status.success(),
+            "the child should have been forcibly terminated"
+        );
+
+        assert!(
+            cleanup_abandoned(data.path()).unwrap(),
+            "the OS lock must become available after the owning process exits"
+        );
+        assert!(
+            !stale.exists(),
+            "startup cleanup should remove the abandoned workspace after lock release"
+        );
+    }
+
 }

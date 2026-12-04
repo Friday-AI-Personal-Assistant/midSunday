@@ -984,3 +984,21 @@ The source/API review establishes the following:
 4. Keep WAL disabled until shared-memory methods and the WAL lock protocol pass a separate test matrix.
 
 **Evidence boundary:** This section is a source/API audit and design stop gate. It adds no runtime code and provides no new evidence of persistent storage, namespace-safe deletion, SQLite lock correctness, crash/power-loss durability, WAL behaviour, or physical-device validation. Restore remains unavailable.
+
+
+## 59. Cross-process restore-workspace lock lifecycle probe (Batch #582)
+
+The restore-workspace lock is now exercised from an independent operating-system process rather than only through two managers in one test process.
+
+The regression test launches the current Rust test executable as a child. The child acquires RestoreWorkspaceManager, which opens the real lock file and holds the existing OS-backed File::try_lock guard for its lifetime. It then creates a test-only signal file. Only after receiving that signal does the parent create a stale workspace and call the same cleanup_abandoned entry point used by application startup.
+
+The parent must observe all of the following:
+
+- Startup cleanup reports that it did not acquire the lock while the child is alive.
+- The stale workspace and its marker remain untouched during that contention.
+- The parent forcibly terminates the child process.
+- After the child exits, startup cleanup acquires the lock and removes the abandoned workspace.
+
+The child probe is inert during ordinary test-suite execution unless both private test-only environment variables are supplied. It does not use a process-local mutex as a substitute for the OS lock.
+
+**Evidence boundary:** A passing Windows/Linux/macOS CI matrix demonstrates cross-process exclusion and operating-system lock release after process termination for the tested environments. It does not prove SQLite byte-range locking, Windows handle duplication, lock behaviour on every filesystem/network mount, custom VFS correctness, POSIX handle-bound deletion, power-loss durability, or physical-device behaviour. Restore remains unavailable.
