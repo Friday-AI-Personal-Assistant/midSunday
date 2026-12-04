@@ -3780,11 +3780,24 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #598: prove escaped-descendant cleanup fails closed
 
-- [ ] Add a Unix fixture whose grandchild deliberately changes process group while retaining the worker's stdout pipe.
-- [ ] Prove timeout cleanup returns a typed containment failure within a strict bound rather than joining the escaped descendant's reader indefinitely.
-- [ ] On Windows, verify Job Object containment still terminates the descendant and returns the normal timeout result.
-- [ ] Keep the escaped fixture short-lived so CI does not accumulate orphan processes.
-- [ ] Document that Unix process groups are lifecycle containment only and cannot terminate a descendant that escapes its group.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Add a Unix fixture whose grandchild deliberately changes process group while retaining the worker's stdout pipe.
+- [x] Prove timeout cleanup returns a typed containment failure within a strict bound rather than joining the escaped descendant's reader indefinitely.
+- [x] On Windows, verify Job Object containment still terminates the descendant and returns the normal timeout result.
+- [x] Keep the escaped fixture short-lived so CI does not accumulate orphan processes.
+- [x] Document that Unix process groups are lifecycle containment only and cannot terminate a descendant that escapes its group.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a negative security test for the process-group transport. On Unix it demonstrates detection of incomplete cleanup and bounded parent return, not termination of an escaped process. On Windows it checks the Job Object containment path. Neither result establishes a hostile-same-user sandbox or enables production Restore.
+
+
+### 2026-12-04 — Batch #599: evaluate stronger per-platform Restore Worker isolation
+
+- [ ] Compare process-lifecycle containment separately from filesystem/identity isolation; do not treat a process group or Job Object alone as a sandbox.
+- [ ] Evaluate Windows AppContainer process creation and private-staging ACLs together with Job Object kill-on-close containment.
+- [ ] Evaluate macOS signed XPC service isolation with per-service App Sandbox entitlements and service-private staging; reject direct helper launch as a distinct-privilege boundary when it merely inherits the app sandbox.
+- [ ] Evaluate Linux cgroup v2 subtree lifecycle control (including cgroup.kill) separately from a distinct mapped worker identity and private mount/user namespace; record delegation and availability constraints.
+- [ ] Define per-platform launch-before-execution, descendant termination, hostile same-user staging denial, resource handoff, parent-crash, and fail-closed acceptance tests.
+- [ ] Keep any platform without a proven boundary unavailable for Restore; do not silently fall back to process groups or same-user directory permissions.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Decision/evidence boundary:** This is a platform architecture and feasibility gate based on primary OS documentation, not implementation or proof. AppContainer, XPC/App Sandbox, cgroup v2, mapped identities, namespaces, private staging, or resource handoff are not configured by this batch. The Linux path remains especially conditional on obtaining a non-escapable cgroup control boundary and a genuinely distinct worker identity without an unacceptable privilege requirement. Restore remains unavailable on every platform. See [Backup & Restore Safety Design, Section 75](docs/BACKUP-RESTORE-DESIGN.md#75-stronger-platform-isolation-candidates-and-acceptance-gates-batch-599-2026-12-04).

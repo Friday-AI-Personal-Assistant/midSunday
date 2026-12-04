@@ -1488,3 +1488,61 @@ Exercise the explicit process-group escape limitation rather than treating it as
 ### Evidence boundary
 
 This regression tests the known platform difference and the fail-closed response to incomplete Unix cleanup. It does not kill escaped Unix descendants, prove protection against a hostile same-user process, establish an OS sandbox, or enable production Restore. Restore remains unavailable.
+
+
+## 75. Stronger platform isolation candidates and acceptance gates (Batch #599, 2026-12-04)
+
+**Purpose:** Move beyond process-group lifecycle management and evaluate concrete OS-enforced containment paths for the dedicated Restore Worker. Process-tree termination and protection of worker-private staging are separate properties; each platform must prove both. The hostile same-user threat model is unchanged.
+
+### Windows — AppContainer plus Job Object
+
+**Candidate:** Launch the worker in a dedicated AppContainer identity with an explicit minimum capability set and private staging ACLs that grant access to the AppContainer SID, not the interactive user's broad identity. Combine this with a Job Object configured for kill-on-close and no breakaway. The worker must be created suspended, assigned to the Job Object, and only then resumed; AppContainer identity and filesystem access must already be in force at process creation.
+
+Microsoft documents AppContainer process creation for packaged and unpackaged processes using a profile, capability SIDs, STARTUPINFOEX, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, and CreateProcess. AppContainer is the filesystem/security boundary candidate; the Job Object is the descendant-lifecycle mechanism. Neither property substitutes for the other.
+
+**Stop conditions:** Do not accept a normal same-user child with only a Job Object. Verify the actual token/package SID, deny access from an unrelated process running as the interactive user, deny unapproved network/filesystem access, prove descendants remain in the Job Object, prove kill-on-close, and prove assignment occurs before any worker code executes. Audit the pinned process-launch implementation rather than inferring these properties from command-group.
+
+### macOS — signed XPC service with its own App Sandbox
+
+**Candidate:** Package the Restore Worker as a signed XPC service with its own minimal App Sandbox entitlements and service-private container. Use XPC for the narrow request/response boundary and explicit, narrowly scoped resource grants for the selected archive and restore destination. Keep sensitive staging inside the service's container; do not pass arbitrary path strings as authority.
+
+Apple documents XPC services as separately launched helper processes with privilege-isolation use cases. Apple's App Sandbox guidance specifically warns that a helper launched directly using Process or fork/exec inherits the launching app's sandbox capabilities; use an XPC service, login item, or helper app when different capability sets are required. A second executable alone is therefore not evidence of isolation.
+
+**Stop conditions:** Validate the actual signed DMG and embedded service, entitlements, designated code identity, container ownership, user-selected resource access, service restart/termination behaviour, and denial of private-staging access by an unrelated same-user process. Confirm that the service can complete the restore transaction without broadening its entitlements or exposing staging through a shared app-group container. If the packaging/signing path cannot deliver the required service sandbox, macOS Restore stays unavailable.
+
+### Linux — cgroup v2 lifecycle control plus a distinct worker identity
+
+**Candidate:** Use a dedicated cgroup v2 subtree for worker lifecycle. The kernel documents that writing 1 to a non-root cgroup's cgroup.kill kills processes in that cgroup and its descendants, including handling concurrent forks and migrations. This is stronger lifecycle coverage than a Unix process group because setsid and process-group changes do not change cgroup membership.
+
+However, cgroup membership alone is not the required same-user security boundary. The cgroup must be created and controlled so the worker cannot migrate itself outside the protected subtree, and unrelated same-user processes must not receive write access to the controlling parent/subtree files. systemd delegation is conditional: a delegated service receives a writable subtree, and systemd refrains from moving processes across the delegation boundary, but the actual ownership and permissions must be audited for the chosen user/system service arrangement. Do not assume that an ordinary user process can create a suitably protected cgroup on every distribution.
+
+Separately, the worker needs a genuinely distinct host-visible identity and a private mount/filesystem view. User namespaces, subordinate UID/GID mappings, and mount namespaces are candidates, but availability and policy vary by distribution and administrator configuration. A user namespace that maps the worker back to the same host UID, a mount namespace without a distinct identity, or a cgroup without protected control files does not satisfy the threat model.
+
+**Stop conditions:** Probe cgroup v2 presence, delegated subtree creation, write permissions, cgroup identity and parent ownership, cgroup.kill, process-tree population reaching zero, and resistance to worker/peer migration. Independently prove the worker's host-visible UID differs as required, its staging is inaccessible to an unrelated same-user process, and its mount view exposes only explicitly brokered resources. Do not require root or silently degrade to process groups; if a supported no-root configuration cannot establish the boundary, Linux Restore remains unavailable.
+
+### Cross-platform acceptance gates
+
+A platform is not accepted from documentation or CI compilation alone. Before Restore can be enabled, each platform must demonstrate all of the following with native integration tests against the actual packaged helper:
+
+1. **Pre-execution containment:** The OS identity, sandbox and lifecycle container are established before worker-controlled code runs.
+2. **No descendant escape:** A hostile worker that forks, changes session/group, double-forks, or retains inherited pipes remains inside the OS lifecycle boundary and is terminated on timeout, cancellation, parent crash, and explicit shutdown.
+3. **Hostile same-user denial:** An unrelated process under the interactive user's ordinary identity cannot read, replace, rename, or delete worker-private staging or access its control handles.
+4. **Least-authority handoff:** The worker receives only validated open handles or equivalent brokered grants for the selected archive and destination; arbitrary path strings do not grant authority.
+5. **Fail-closed setup and cleanup:** Missing entitlements, unsupported kernels/filesystems, unavailable delegation, ACL failures, signing errors, or cleanup uncertainty prevent the operation. There is no fallback to process groups, ordinary same-user temporary directories, or broader permissions.
+6. **Packaged proof:** Tests inspect the signed/installed application and helper, not only an unsandboxed CI test executable. Evidence is recorded separately for Windows, Linux, and macOS.
+
+### Evidence boundary and current decision
+
+This section selects engineering candidates for the next prototype investigations; it does not select a production implementation or claim any platform passes. Windows AppContainer plus Job Object is the clearest combined candidate in the current evidence. macOS XPC with a separately sandboxed service is viable only with correct signing and resource handoff. Linux cgroup v2 is a promising lifecycle mechanism, but the distinct-identity and protected-delegation requirements remain unresolved across ordinary distributions.
+
+The existing command-group process-group transport remains a bounded prototype and regression harness only. It is not promoted to a security boundary. No OS sandbox, private staging, identity transition, brokered resource transfer, production transaction, VFS integration, or Restore UI is enabled. Restore remains unavailable on Windows, Linux, and macOS.
+
+### Primary platform references
+
+- Microsoft, [Launch an AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) — AppContainer profile, capability SIDs, STARTUPINFOEX, and process creation.
+- Microsoft, [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) — process-tree lifecycle management.
+- Apple, [XPC](https://developer.apple.com/documentation/XPC) — XPC service process and privilege-isolation model.
+- Apple, [Discovering and diagnosing App Sandbox violations](https://developer.apple.com/documentation/security/discovering-and-diagnosing-app-sandbox-violations) — direct child helpers inherit the launching app's sandbox; XPC is a distinct option.
+- Apple, [Embedding a command-line tool in a sandboxed app](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app) — signed helper packaging and sandbox inheritance.
+- Linux kernel, [Control Group v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html) — cgroup membership and cgroup.kill.
+- systemd, [Control Group Interface](https://systemd.io/CONTROL_GROUP_INTERFACE/) — delegated subtree ownership and process-movement boundary.
