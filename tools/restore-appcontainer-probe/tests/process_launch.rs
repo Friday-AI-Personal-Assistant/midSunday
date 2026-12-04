@@ -57,6 +57,31 @@ impl Drop for AttributeList {
     fn drop(&mut self) { let _keep_storage_alive = &self.storage; unsafe { DeleteProcThreadAttributeList(self.raw); } }
 }
 
+// TokenAppContainerSid and TokenCapabilities return variable-sized token
+// information. Query the required size first instead of assuming the fixed
+// header alone is sufficient; Windows reports ERROR_INSUFFICIENT_BUFFER (122).
+fn token_information_buffer(token: HANDLE, class: windows_sys::Win32::Security::TOKEN_INFORMATION_CLASS, label: &str) -> io::Result<(Vec<usize>, u32)> {
+    let mut needed = 0u32;
+    let first = unsafe { GetTokenInformation(token, class, ptr::null_mut(), 0, &mut needed) };
+    if first != 0 || unsafe { GetLastError() } != 122 {
+        return Err(io::Error::new(io::ErrorKind::Other, format!("{label} sizing query did not return ERROR_INSUFFICIENT_BUFFER (result={first}, error={})", unsafe { GetLastError() })));
+    }
+    if needed < size_of::<u32>() as u32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{label} returned an invalid buffer size: {needed}")));
+    }
+    let words = (needed as usize + size_of::<usize>() - 1) / size_of::<usize>();
+    let mut buffer = vec![0usize; words];
+    let capacity = (buffer.len() * size_of::<usize>()) as u32;
+    let mut returned = 0u32;
+    if unsafe { GetTokenInformation(token, class, buffer.as_mut_ptr() as *mut c_void, capacity, &mut returned) } == 0 {
+        return Err(io::Error::new(io::ErrorKind::Other, format!("{label} retrieval failed: {}", io::Error::last_os_error())));
+    }
+    if returned > capacity || returned < size_of::<u32>() as u32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{label} returned an invalid data length: {returned}")));
+    }
+    Ok((buffer, returned))
+}
+
 fn verify_child_token(process: HANDLE, expected_sid: &midsunday_restore_appcontainer_probe::OwnedSid) -> io::Result<()> {
     let mut raw_token: HANDLE = ptr::null_mut();
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw_token) } == 0 { return Err(io::Error::last_os_error()); }
@@ -65,26 +90,24 @@ fn verify_child_token(process: HANDLE, expected_sid: &midsunday_restore_appconta
     let mut is_app_container = 0u32;
     let mut returned = 0u32;
     if unsafe { GetTokenInformation(token.raw(), TokenIsAppContainer, &mut is_app_container as *mut _ as *mut c_void, size_of::<u32>() as u32, &mut returned) } == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(io::Error::new(io::ErrorKind::Other, format!("TokenIsAppContainer query failed: {}", io::Error::last_os_error())));
     }
     if is_app_container != 1 { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "child token is not an AppContainer")); }
 
-    let mut app_info: TOKEN_APPCONTAINER_INFORMATION = unsafe { zeroed() };
-    if unsafe { GetTokenInformation(token.raw(), TokenAppContainerSid, &mut app_info as *mut _ as *mut c_void, size_of::<TOKEN_APPCONTAINER_INFORMATION>() as u32, &mut returned) } == 0 {
-        return Err(io::Error::last_os_error());
+    let (app_buffer, app_returned) = token_information_buffer(token.raw(), TokenAppContainerSid, "TokenAppContainerSid")?;
+    if app_returned < size_of::<TOKEN_APPCONTAINER_INFORMATION>() as u32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "TokenAppContainerSid returned a truncated structure"));
     }
+    let app_info = unsafe { ptr::read_unaligned(app_buffer.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION) };
     if app_info.TokenAppContainer.is_null() || unsafe { EqualSid(app_info.TokenAppContainer, expected_sid.as_ptr()) } == 0 {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "child AppContainer SID does not match the expected profile"));
     }
 
-    let mut needed = 0u32;
-    unsafe { GetTokenInformation(token.raw(), TokenCapabilities, ptr::null_mut(), 0, &mut needed); }
-    if needed < size_of::<u32>() as u32 { return Err(io::Error::new(io::ErrorKind::InvalidData, "TokenCapabilities returned an invalid buffer size")); }
-    let mut buffer = vec![0usize; (needed as usize + size_of::<usize>() - 1) / size_of::<usize>()];
-    if unsafe { GetTokenInformation(token.raw(), TokenCapabilities, buffer.as_mut_ptr() as *mut c_void, needed, &mut returned) } == 0 {
-        return Err(io::Error::last_os_error());
+    let (capability_buffer, capability_returned) = token_information_buffer(token.raw(), TokenCapabilities, "TokenCapabilities")?;
+    if capability_returned < size_of::<u32>() as u32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "TokenCapabilities returned a truncated group count"));
     }
-    let group_count = unsafe { *(buffer.as_ptr() as *const u32) };
+    let group_count = unsafe { *(capability_buffer.as_ptr() as *const u32) };
     if group_count != 0 { return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("expected zero capabilities, found {group_count}"))); }
     Ok(())
 }
