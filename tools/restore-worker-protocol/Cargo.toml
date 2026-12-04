@@ -8,3 +8,7 @@ publish = false
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[[bin]]
+name = "restore-worker"
+path = "src/bin/restore-worker.rs"

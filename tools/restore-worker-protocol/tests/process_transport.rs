@@ -1,0 +1,77 @@
+use midsunday_restore_worker_protocol::{
+    exchange_with_worker, Operation, Request, ResultCode, Response, TransportError,
+};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn worker() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_BIN_EXE_restore-worker"))
+}
+
+fn request(operation: Operation) -> Request {
+    let mut request = Request::new_ping().expect("OS randomness should be available");
+    request.operation = operation;
+    request
+}
+
+#[test]
+fn real_child_process_answers_ping_and_correlates_response() {
+    let request = request(Operation::Ping);
+    let response = exchange_with_worker(worker(), &request).expect("worker should answer ping");
+    assert_eq!(response, Response::for_request(&request, ResultCode::Pong));
+}
+
+#[test]
+fn real_child_process_accepts_one_shot_shutdown() {
+    let request = request(Operation::Shutdown);
+    let response = exchange_with_worker(worker(), &request).expect("worker should accept shutdown");
+    assert_eq!(
+        response,
+        Response::for_request(&request, ResultCode::ShuttingDown)
+    );
+}
+
+#[test]
+fn malformed_and_oversized_input_fails_closed_without_protocol_output() {
+    for payload in [
+        b"{not-json}".to_vec(),
+        vec![b' '; midsunday_restore_worker_protocol::MAX_MESSAGE_BYTES + 1],
+    ] {
+        let mut child = Command::new(worker())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker process should start");
+        child
+            .stdin
+            .take()
+            .expect("worker stdin should be piped")
+            .write_all(&payload)
+            .expect("test payload should be sent");
+        let output = child.wait_with_output().expect("worker should exit");
+        assert!(!output.status.success(), "invalid input must fail closed");
+        assert!(output.stdout.is_empty(), "invalid input must not emit a response");
+    }
+}
+
+#[test]
+fn response_from_unrelated_request_is_rejected_by_client_validation() {
+    let request = request(Operation::Ping);
+    let mut response = Response::for_request(&request, ResultCode::Pong);
+    response.nonce[0] ^= 0x80;
+    assert!(matches!(
+        response.validate_for(&request),
+        Err(midsunday_restore_worker_protocol::ProtocolError::ResponseMismatch)
+    ));
+}
+
+#[test]
+fn missing_worker_executable_is_reported_without_fallback() {
+    let request = request(Operation::Ping);
+    let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");
+    assert!(matches!(
+        exchange_with_worker(missing, &request),
+        Err(TransportError::Spawn(_))
+    ));
+}

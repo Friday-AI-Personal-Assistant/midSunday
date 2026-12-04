@@ -1286,3 +1286,24 @@ A standalone Rust crate, `tools/restore-worker-protocol`, defines:
 ### Evidence boundary
 
 Batch #586 implements protocol data types, encoding/decoding, and unit tests only. It does not start a worker process, create an IPC endpoint, establish an OS identity, create a private worker directory, prove nonce freshness across a process boundary, enforce message timeouts, transfer resources, or configure any sandbox. No production Restore code, database transaction, SQLite VFS, installer, or UI is changed. The same-user threat model is unchanged and Restore remains unavailable on Windows, Linux, and macOS.
+
+
+## 64. Restore Worker child-process transport — Phase-A process boundary (Batch #587, 2026-12-04)
+
+**Purpose:** Move the bounded protocol from in-process unit tests to a real child process, while keeping the transport small enough to audit and portable across the existing Windows, Linux, and macOS CI matrix.
+
+### Implemented transport
+
+- A dedicated `restore-worker` executable accepts exactly one bounded request from stdin and emits one bounded response to stdout.
+- The parent launches the executable directly (no shell), sends one encoded request, closes stdin, waits for process completion, decodes the bounded response, and checks both request ID and nonce.
+- Stderr is not part of the protocol channel; malformed input and oversized input fail closed with a non-zero child exit and no protocol response.
+- The initial operation set remains limited to ping and shutdown.
+- The parent reports spawn, write, wait, unsuccessful-child, and invalid-response failures without falling back to another executable or transport.
+
+### Tests
+
+Real child-process tests cover ping, shutdown, malformed input, oversized input, response correlation, and a missing executable. The existing CI job runs these tests on Windows, Linux, and macOS.
+
+### Evidence boundary and remaining gates
+
+The child runs under the same OS identity and permissions as its parent. This is **not** an OS sandbox and does not protect private staging from a hostile process running as the same user. No worker-private directory, distinct identity, AppContainer, macOS sandbox/XPC entitlement, Linux namespace, resource-handle transfer, timeout enforcement, cancellation, crash recovery, database access, VFS, installer, or production Restore integration is implemented. The process transport is a prototype boundary only. Restore remains unavailable on all platforms.

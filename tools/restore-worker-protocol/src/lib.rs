@@ -266,3 +266,65 @@ mod tests {
         assert!(!encoded.contains("command"));
     }
 }
+
+
+/// Errors returned by the real child-process transport.
+#[derive(Debug)]
+pub enum TransportError {
+    Spawn(std::io::Error),
+    Write(std::io::Error),
+    Wait(std::io::Error),
+    WorkerFailed,
+    InvalidResponse(ProtocolError),
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawn(_) => formatter.write_str("Restore Worker could not be started"),
+            Self::Write(_) => formatter.write_str("Restore Worker request could not be sent"),
+            Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
+            Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
+            Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
+        }
+    }
+}
+
+impl std::error::Error for TransportError {}
+
+/// Run one request against a dedicated child process.
+///
+/// The child receives exactly one bounded request over stdin and returns one
+/// bounded response over stdout. Stderr is discarded so diagnostics cannot
+/// contaminate the protocol channel. This is transport plumbing only: the
+/// child runs under the current user's identity and is not sandboxed.
+pub fn exchange_with_worker(
+    executable: &std::path::Path,
+    request: &Request,
+) -> Result<Response, TransportError> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
+    let mut child = Command::new(executable)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(TransportError::Spawn)?;
+
+    let mut stdin = child.stdin.take().ok_or(TransportError::WorkerFailed)?;
+    stdin.write_all(&payload).map_err(TransportError::Write)?;
+    drop(stdin);
+
+    let output = child.wait_with_output().map_err(TransportError::Wait)?;
+    if !output.status.success() {
+        return Err(TransportError::WorkerFailed);
+    }
+
+    let response = decode_response(&output.stdout).map_err(TransportError::InvalidResponse)?;
+    response
+        .validate_for(request)
+        .map_err(TransportError::InvalidResponse)?;
+    Ok(response)
+}
