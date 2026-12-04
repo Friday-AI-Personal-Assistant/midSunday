@@ -1,5 +1,6 @@
 use midsunday_restore_worker_protocol::{
-    exchange_with_worker, exchange_with_worker_timeout, Operation, Request, ResultCode, Response, TransportError,
+    exchange_with_worker, exchange_with_worker_cancellable, exchange_with_worker_timeout,
+    Operation, Request, ResultCode, Response, TransportError, WorkerCancellation,
 };
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -95,6 +96,38 @@ fn unrepresentable_deadline_is_rejected_before_spawning() {
     )
     .expect_err("an unrepresentable deadline must fail before spawning");
     assert!(matches!(error, TransportError::InvalidTimeout));
+}
+
+#[test]
+fn caller_cancellation_kills_and_reaps_the_direct_child() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+
+    let executable = std::env::current_exe().expect("test executable path should exist");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_timeout_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let cancellation = WorkerCancellation::new();
+    let signal = cancellation.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        signal.cancel();
+    });
+    let started = Instant::now();
+    let error = exchange_with_worker_cancellable(
+        &executable,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_secs(10),
+        &cancellation,
+    )
+    .expect_err("caller cancellation must stop a hung worker");
+    canceller.join().expect("cancellation thread should finish");
+    assert!(matches!(error, TransportError::Cancelled));
+    assert!(started.elapsed() < Duration::from_secs(5), "cancellation should be prompt");
 }
 
 #[test]

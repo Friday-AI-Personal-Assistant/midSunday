@@ -1358,3 +1358,21 @@ This deadline governs the direct worker process after it has been spawned. It do
 ### Evidence boundary and remaining gates
 
 Cleanup is best-effort: an operating-system failure that prevents termination or reaping cannot be converted into a guarantee. The helper manages only the direct child and its stdout reader; it does not supervise descendants or provide user-driven cancellation, parent-shutdown supervision, crash recovery, an OS identity, a sandbox, a private worker directory, resource handoff, database ownership, VFS integration, or production Restore behaviour. Restore remains unavailable on all platforms.
+
+
+## 68. Restore Worker caller-driven cancellation (Batch #591, 2026-12-04)
+
+**Purpose:** Give the owning application a controlled way to stop a running direct Restore Worker exchange before its maximum deadline.
+
+### Implemented guard
+
+- Add a cloneable cancellation signal backed by a thread-safe atomic flag.
+- Add a cancellable transport entry point while preserving the existing default and timeout-only entry points.
+- Poll the cancellation signal during child supervision; on cancellation, attempt to kill and reap the direct child and join the stdout reader.
+- Return a typed cancellation error distinct from timeout.
+- Compute the monotonic deadline once before spawning, so deadline arithmetic cannot fail after a child exists.
+- Add a cross-platform integration test using a deliberately sleeping child and a separate cancellation thread.
+
+### Evidence boundary and remaining gates
+
+Cancellation is cooperative at the parent polling boundary. It does not interrupt a blocked synchronous request write, supervise descendants, guarantee process-tree termination, or create an OS identity, sandbox, private worker directory, resource handoff, database ownership, VFS integration, or production Restore behaviour. Restore remains unavailable on all platforms.

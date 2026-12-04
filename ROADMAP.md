@@ -3702,10 +3702,21 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #590: close Restore Worker parent-side cleanup gaps
 
-- [ ] Reject deadlines that cannot be represented by the platform monotonic clock before spawning a child.
-- [ ] Route missing-pipe, request-write, timeout, and child-status polling failures through one best-effort kill/reap/stdout-reader-join cleanup path.
-- [ ] Ensure a child-status polling error cannot return while leaving the direct worker process or stdout reader unmanaged.
-- [ ] Add a regression test proving an unrepresentable deadline fails before worker launch.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Reject deadlines that cannot be represented by the platform monotonic clock before spawning a child.
+- [x] Route missing-pipe, request-write, timeout, and child-status polling failures through one best-effort kill/reap/stdout-reader-join cleanup path.
+- [x] Ensure a child-status polling error cannot return while leaving the direct worker process or stdout reader unmanaged.
+- [x] Add a regression test proving an unrepresentable deadline fails before worker launch.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens parent cleanup for the direct child and its stdout reader on the handled error paths. Cleanup remains best-effort if the operating system itself refuses termination or reaping. It does not supervise descendants, establish OS isolation, implement user cancellation or crash recovery, transfer resources, access the database, or enable production Restore. Restore remains unavailable.
+
+### 2026-12-04 — Batch #591: add caller-driven Restore Worker cancellation
+
+- [ ] Add a cloneable cancellation signal that can be triggered by the owning caller.
+- [ ] Add a cancellable transport entry point while preserving the existing timeout/default APIs.
+- [ ] Check cancellation during child supervision and use the shared kill/reap/stdout-reader-join path.
+- [ ] Compute the monotonic deadline exactly once before spawning, eliminating any post-spawn deadline arithmetic failure.
+- [ ] Add a cross-platform hanging-child test proving caller cancellation returns promptly with a typed error.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** Cancellation is cooperative at the parent transport polling boundary and terminates only the direct child. It does not interrupt a blocked synchronous request write, supervise descendants, provide a process-tree/job-object guarantee, establish OS identity or sandboxing, or enable production Restore. Restore remains unavailable.

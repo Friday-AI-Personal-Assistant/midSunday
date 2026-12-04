@@ -320,6 +320,7 @@ pub enum TransportError {
     OutputRead(std::io::Error),
     OutputReaderPanicked,
     Timeout,
+    Cancelled,
     InvalidTimeout,
     WorkerFailed,
     InvalidResponse(ProtocolError),
@@ -334,6 +335,7 @@ impl fmt::Display for TransportError {
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
             Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
             Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
+            Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
             Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
             Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
             Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
@@ -365,21 +367,53 @@ pub fn exchange_with_worker_timeout(
     request: &Request,
     timeout: std::time::Duration,
 ) -> Result<Response, TransportError> {
+    exchange_with_worker_cancellable(
+        executable,
+        args,
+        request,
+        timeout,
+        &WorkerCancellation::new(),
+    )
+}
+
+/// A cloneable, cooperative cancellation signal for one worker exchange.
+/// Cancelling it asks the parent transport to terminate its direct child.
+#[derive(Clone, Default)]
+pub struct WorkerCancellation {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl WorkerCancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// Run one request with both a finite deadline and caller-driven cancellation.
+/// Cancellation and timeout terminate/reap the direct child and join stdout.
+/// Descendants are not supervised; this is not an OS sandbox.
+pub fn exchange_with_worker_cancellable(
+    executable: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+    request: &Request,
+    timeout: std::time::Duration,
+    cancellation: &WorkerCancellation,
+) -> Result<Response, TransportError> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
     let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
-    if Instant::now().checked_add(timeout).is_none() {
-        return Err(TransportError::InvalidTimeout);
-    }
-    let mut child = Command::new(executable)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(TransportError::Spawn)?;
+    // Compute the deadline exactly once and before spawning. No deadline
+    // arithmetic can fail after a child has been created.
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or(TransportError::InvalidTimeout)?;
@@ -410,6 +444,10 @@ pub fn exchange_with_worker_timeout(
     drop(stdin);
 
     let status = loop {
+        if cancellation.is_cancelled() {
+            terminate_child_and_join(&mut child, Some(output_reader));
+            return Err(TransportError::Cancelled);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
