@@ -3752,3 +3752,15 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Stop gate:** The current transport deadline supervises the direct child only. Once that child exits, joining the stdout-reader can still wait for EOF if a descendant inherited the pipe. #595 must close this lifecycle gap before the worker is treated as a dependable boundary. No production Restore or sandbox guarantee is implied.
+
+
+### 2026-12-04 — Batch #596: prove cross-platform Restore Worker process-group containment primitive
+
+- [ ] Add a pinned, audited process-group dependency with Windows Job Object and Unix process-group implementations.
+- [ ] Add a hostile cross-platform fixture where the direct child exits while a grandchild retains inherited stdout.
+- [ ] Prove group liveness remains active after leader exit, group termination stops the descendant, and stdout reaches EOF.
+- [ ] Run the process-group probe on Windows, Linux, and macOS, plus Gitleaks.
+- [ ] Document that Unix descendants can escape a process group with `setsid`/group changes; this primitive is not a sandbox and does not satisfy the hostile same-user isolation gate.
+- [ ] Keep production Restore Worker transport integration and bounded handling of escaped descendants as subsequent gates.
+
+**Evidence boundary:** This batch validates the process-group library primitive in isolation. It does not yet replace the production transport's direct-child supervision, prove protection against Unix process-group escape, establish a worker identity or sandbox, or enable production Restore. Restore remains unavailable on all platforms.

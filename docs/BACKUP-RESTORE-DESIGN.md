@@ -1426,3 +1426,27 @@ The parent no longer performs a synchronous stdin write that prevents it from ch
 ### Evidence boundary
 
 This is a documented stop gate, not an implementation. The current worker still runs as the same OS user as midSunday, process descendants are not supervised, and stdout-reader joining can outlive the direct-child deadline when a descendant retains the pipe. No AppContainer, macOS sandbox/XPC entitlement, Linux user/mount namespace, worker-private staging, resource handoff, database access, or production Restore integration is established. Restore remains unavailable on all platforms.
+
+
+## 72. Cross-platform process-group containment primitive probe (Batch #596, 2026-12-04)
+
+**Decision:** Use the pinned `command-group` crate as the first process-tree supervision candidate for a narrowly scoped cross-platform probe. Its standard-library command wrapper creates a Windows Job Object on Windows and a process group on Unix; its group handle exposes group-aware wait and termination operations.
+
+### Probe contract
+
+- Launch a direct child through the group API rather than spawning with `std::process::Command::spawn` directly.
+- Have the direct child launch a grandchild that inherits stdout and then exit.
+- Prove that the group remains live after the leader exits while the grandchild retains the pipe.
+- Terminate and wait for the group, then prove the inherited stdout reader reaches EOF.
+- Run this exact fixture on Windows, Linux, and macOS in CI.
+- Pin the dependency version so changes to its process-creation and cleanup implementation require an explicit audit.
+
+### Platform limits
+
+- Windows uses a Job Object. The dependency source creates the child suspended, assigns it to the job, and resumes its threads after assignment; this is the required ordering to prevent a fast-spawning child from escaping before assignment. The job's kill-on-close behaviour is part of the dependency implementation and must remain under audit.
+- Linux and macOS use Unix process-group semantics. Ordinary descendants inherit the group, but a descendant that successfully calls `setsid` or changes process group can escape. The process-group primitive is therefore not an unbreakable boundary against hostile same-user code and is not a sandbox.
+- A passing probe demonstrates the inherited-pipe case for descendants that remain in the group. It does not prove cleanup of escaped descendants or full hostile same-user isolation.
+
+### Evidence boundary and remaining gates
+
+This is a dependency and primitive probe only. Production Restore Worker transport still uses direct-child supervision until a later integration batch replaces it. The probe does not establish AppContainer, macOS sandbox/XPC, Linux user/mount namespaces, worker-private staging, resource handoff, database ownership, VFS integration, or production Restore. Restore remains unavailable on all platforms.
