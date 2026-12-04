@@ -162,6 +162,9 @@ jobs:
       - name: Test pinned restore namespace and opened-file identity
         run: cargo test --manifest-path tools/restore-namespace-probe/Cargo.toml -- --nocapture
 
+      - name: Test bounded Restore Worker protocol contract
+        run: cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml -- --nocapture
+
       - name: Build the SQLite lock helper process
         run: cargo build --manifest-path tools/sqlite-lock-probe/Cargo.toml --bin lock-child
 

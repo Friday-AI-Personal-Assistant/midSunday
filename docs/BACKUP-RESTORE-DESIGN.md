@@ -1258,3 +1258,31 @@ Stop a platform path if it requires silent root/admin elevation, broad user-fold
 ### Decision boundary
 
 Batch #585 chooses the isolated worker as the lead prototype architecture only. It does not implement a worker, create an IPC endpoint, change packaging, alter production database access, create a SQLite VFS, or enable Restore. Each OS remains independently unaccepted until its packaged hostile-process and resource-handoff tests pass. Restore remains unavailable on Windows, Linux, and macOS.
+
+
+## 63. Restore Worker protocol core — bounded Phase-A contract (Batch #586, 2026-12-04)
+
+**Purpose:** Implement the first executable slice of the selected worker architecture: a small, versioned, deny-by-default message contract that can be tested independently on Windows, Linux, and macOS before any OS-specific launcher or sandbox is introduced.
+
+### Protocol core
+
+A standalone Rust crate, `tools/restore-worker-protocol`, defines:
+- Protocol version 1 and a strict 4 KiB maximum encoded message size.
+- A deliberately narrow operation enum containing only `ping` and `shutdown`; no shell, arbitrary command, URL, plugin, model, or restore operation.
+- A fixed 128-bit request identifier and 256-bit nonce generated from the operating system's secure random source.
+- Typed bounded response codes; no arbitrary diagnostic strings.
+- Strict JSON decoding that rejects unknown fields, unknown operations, malformed messages, unsupported versions, and oversized messages.
+- Response correlation against both the active request identifier and nonce.
+- No filesystem paths, passwords, archive bytes, database contents, or worker staging location in the protocol types.
+
+### Required next work
+
+- Implement a real child process and bounded transport around this contract.
+- Establish and verify a platform-specific OS identity and worker-private directory.
+- Prove that an independent hostile process running as the same user cannot list/read/write/rename/replace/delete the private directory.
+- Add worker lifecycle, timeout, cancellation, replay, malformed-message, and crash tests.
+- Keep platform acceptance independent and fail closed where a supported isolation primitive is unavailable.
+
+### Evidence boundary
+
+Batch #586 implements protocol data types, encoding/decoding, and unit tests only. It does not start a worker process, create an IPC endpoint, establish an OS identity, create a private worker directory, prove nonce freshness across a process boundary, enforce message timeouts, transfer resources, or configure any sandbox. No production Restore code, database transaction, SQLite VFS, installer, or UI is changed. The same-user threat model is unchanged and Restore remains unavailable on Windows, Linux, and macOS.

@@ -3653,3 +3653,14 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Define phased launcher, resource-transfer, lifecycle, and database-integration prototypes with same-user hostile-process acceptance tests.
 
 **Decision/evidence boundary:** This selects only a lead architecture for prototyping. No worker, IPC, sandbox, installer, VFS, or production restore behaviour is implemented. The same-user threat model is unchanged and Restore remains unavailable on every platform. See [Backup & Restore Safety Design, Section 62](docs/BACKUP-RESTORE-DESIGN.md#62-isolated-restore-worker--candidate-architecture-and-protocol-batch-585-2026-12-04).
+
+
+### 2026-12-04 — Batch #586: bounded Restore Worker protocol core
+
+- [ ] Define a standalone, versioned protocol crate with a strict maximum message size and deny-by-default decoding.
+- [ ] Restrict Phase-A operations to ping/shutdown and bounded result codes; exclude arbitrary commands, paths, secrets, archive bytes, and database contents.
+- [ ] Generate request identifiers and nonces using the OS secure random source and require exact response correlation.
+- [ ] Test malformed, oversized, unknown-field, unknown-operation, unsupported-version, empty-correlation, and stale-response cases on all CI platforms.
+- [ ] Keep the protocol independent of production Restore, filesystem access, worker launching, and sandbox configuration.
+
+**Evidence boundary:** This is the protocol contract only. No child process, IPC endpoint, OS identity, private worker directory, timeout, resource handoff, or sandbox is implemented. Restore remains unavailable on all platforms. See [Backup & Restore Safety Design, Section 63](docs/BACKUP-RESTORE-DESIGN.md#63-restore-worker-protocol-core--bounded-phase-a-contract-batch-586-2026-12-04).
