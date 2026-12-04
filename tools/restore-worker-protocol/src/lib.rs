@@ -163,15 +163,31 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
 /// Best-effort cleanup for every parent-side failure after spawn. Always reap
 /// the direct child before joining the stdout reader so the reader can observe
 /// EOF and release its thread.
-fn terminate_child_and_join(
-    child: &mut std::process::Child,
-    output_reader: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
-) {
-    let _ = child.kill();
-    let _ = child.wait();
-    if let Some(reader) = output_reader {
-        let _ = reader.join();
+fn terminate_group_bounded(
+    group: &mut command_group::GroupChild,
+    output_rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    output_reader: std::thread::JoinHandle<()>,
+    request_writer: std::thread::JoinHandle<()>,
+) -> bool {
+    use std::time::{Duration, Instant};
+    let _ = group.kill();
+    let until = Instant::now() + Duration::from_millis(500);
+    let mut group_exited = false;
+    while Instant::now() < until {
+        match group.try_wait() {
+            Ok(Some(_)) => { group_exited = true; break; }
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => break,
+        }
     }
+    while !request_writer.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let writer_done = request_writer.is_finished();
+    if writer_done { let _ = request_writer.join(); }
+    let reader_done = output_rx.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok();
+    if reader_done { let _ = output_reader.join(); }
+    group_exited && writer_done && reader_done
 }
 
 fn encode_bounded<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
@@ -319,8 +335,10 @@ pub enum TransportError {
     Wait(std::io::Error),
     OutputRead(std::io::Error),
     OutputReaderPanicked,
+    WriterPanicked,
     Timeout,
     Cancelled,
+    ContainmentCleanupFailed,
     InvalidTimeout,
     WorkerFailed,
     InvalidResponse(ProtocolError),
@@ -334,6 +352,8 @@ impl fmt::Display for TransportError {
             Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
             Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
+            Self::WriterPanicked => formatter.write_str("Restore Worker request writer failed"),
+            Self::ContainmentCleanupFailed => formatter.write_str("Restore Worker process containment could not be cleaned up safely"),
             Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
             Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
             Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
@@ -397,9 +417,10 @@ impl WorkerCancellation {
     }
 }
 
-/// Run one request with both a finite deadline and caller-driven cancellation.
-/// Cancellation and timeout terminate/reap the direct child and join stdout.
-/// Descendants are not supervised; this is not an OS sandbox.
+/// Process-group supervision covers the leader and ordinary descendants.
+/// Unix descendants can escape with setsid/setpgid; this is not a sandbox.
+/// If an escaped descendant retains stdout, cleanup detaches the reader and
+/// fails closed instead of blocking the parent indefinitely.
 pub fn exchange_with_worker_cancellable(
     executable: &std::path::Path,
     args: &[&std::ffi::OsStr],
@@ -407,100 +428,99 @@ pub fn exchange_with_worker_cancellable(
     timeout: std::time::Duration,
     cancellation: &WorkerCancellation,
 ) -> Result<Response, TransportError> {
+    use command_group::CommandGroup;
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::time::Instant;
+    use std::process::Stdio;
+    use std::sync::mpsc::{sync_channel, TryRecvError};
+    use std::time::{Duration, Instant};
 
-    // Cancellation takes precedence over request preparation and must not
-    // launch a worker or perform other exchange work.
-    if cancellation.is_cancelled() {
-        return Err(TransportError::Cancelled);
-    }
-
+    if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
     let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
-    // Compute the deadline exactly once and before spawning. No deadline
-    // arithmetic can fail after a child has been created.
-    let deadline = Instant::now()
-        .checked_add(timeout)
-        .ok_or(TransportError::InvalidTimeout)?;
+    let deadline = Instant::now().checked_add(timeout).ok_or(TransportError::InvalidTimeout)?;
+    if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
 
-    // Avoid launching a worker when the caller has already cancelled.
-    if cancellation.is_cancelled() {
-        return Err(TransportError::Cancelled);
-    }
-
-    let mut child = Command::new(executable)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(TransportError::Spawn)?;
-
-    // Drain stdout concurrently so a noisy child cannot block on a full pipe.
-    // Retain at most MAX_MESSAGE_BYTES + 1 bytes; any further output is discarded.
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            terminate_child_and_join(&mut child, None);
-            return Err(TransportError::WorkerFailed);
-        }
+    let mut command = std::process::Command::new(executable);
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut group = command.group_spawn().map_err(TransportError::Spawn)?;
+    let (stdout, stdin) = {
+        let child = group.inner();
+        (child.stdout.take(), child.stdin.take())
     };
-    let output_reader = std::thread::spawn(move || read_bounded_output(stdout));
-
-    let mut stdin = match child.stdin.take() {
-        Some(stdin) => stdin,
-        None => {
-            terminate_child_and_join(&mut child, Some(output_reader));
-            return Err(TransportError::WorkerFailed);
-        }
+    let stdout = match stdout {
+        Some(pipe) => pipe,
+        None => { let _ = group.kill(); let _ = group.wait(); return Err(TransportError::WorkerFailed); }
     };
-    // Cancellation may arrive while the OS is creating the child or while
-    // the parent is wiring its pipes. Recheck before sending any request bytes.
-    if cancellation.is_cancelled() {
-        drop(stdin);
-        terminate_child_and_join(&mut child, Some(output_reader));
-        return Err(TransportError::Cancelled);
-    }
-    if let Err(error) = stdin.write_all(&payload) {
-        drop(stdin);
-        terminate_child_and_join(&mut child, Some(output_reader));
-        return Err(TransportError::Write(error));
-    }
-    drop(stdin);
+    let stdin = match stdin {
+        Some(pipe) => pipe,
+        None => { let _ = group.kill(); let _ = group.wait(); return Err(TransportError::WorkerFailed); }
+    };
 
-    let status = loop {
-        if cancellation.is_cancelled() {
-            terminate_child_and_join(&mut child, Some(output_reader));
-            return Err(TransportError::Cancelled);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                terminate_child_and_join(&mut child, Some(output_reader));
-                return Err(TransportError::Timeout);
+    let (out_tx, out_rx) = sync_channel::<std::io::Result<Vec<u8>>>(1);
+    let reader = std::thread::spawn(move || { let _ = out_tx.send(read_bounded_output(stdout)); });
+    let (write_tx, write_rx) = sync_channel::<std::io::Result<()>>(1);
+    let writer = std::thread::spawn(move || {
+        let mut pipe = stdin;
+        let result = pipe.write_all(&payload);
+        drop(pipe);
+        let _ = write_tx.send(result);
+    });
+
+    let mut status = None;
+    let mut wrote = false;
+    let mut output = None;
+    loop {
+        if cancellation.is_cancelled() || Instant::now() >= deadline {
+            let was_cancelled = cancellation.is_cancelled();
+            if !terminate_group_bounded(&mut group, &out_rx, reader, writer) {
+                return Err(TransportError::ContainmentCleanupFailed);
             }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
-            Err(error) => {
-                terminate_child_and_join(&mut child, Some(output_reader));
-                return Err(TransportError::Wait(error));
+            return Err(if was_cancelled { TransportError::Cancelled } else { TransportError::Timeout });
+        }
+
+        if !wrote {
+            match write_rx.try_recv() {
+                Ok(Ok(())) => wrote = true,
+                Ok(Err(error)) => {
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer) { return Err(TransportError::ContainmentCleanupFailed); }
+                    return Err(TransportError::Write(error));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer) { return Err(TransportError::ContainmentCleanupFailed); }
+                    return Err(TransportError::WriterPanicked);
+                }
+                Err(TryRecvError::Empty) => {}
             }
         }
-    };
-    let output = output_reader
-        .join()
-        .map_err(|_| TransportError::OutputReaderPanicked)?
-        .map_err(TransportError::OutputRead)?;
-    if !status.success() {
-        return Err(TransportError::WorkerFailed);
-    }
-    if output.len() > MAX_MESSAGE_BYTES {
-        return Err(TransportError::InvalidResponse(ProtocolError::MessageTooLarge));
+
+        if status.is_none() {
+            match group.try_wait() {
+                Ok(Some(exit)) => status = Some(exit),
+                Ok(None) => {}
+                Err(error) => {
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer) { return Err(TransportError::ContainmentCleanupFailed); }
+                    return Err(TransportError::Wait(error));
+                }
+            }
+        }
+
+        if status.is_some() && output.is_none() {
+            match out_rx.try_recv() {
+                Ok(Ok(bytes)) => output = Some(bytes),
+                Ok(Err(error)) => { let _ = writer.join(); let _ = reader.join(); return Err(TransportError::OutputRead(error)); }
+                Err(TryRecvError::Disconnected) => { let _ = writer.join(); let _ = reader.join(); return Err(TransportError::OutputReaderPanicked); }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if status.is_some() && wrote && output.is_some() { break; }
+        std::thread::sleep(Duration::from_millis(10));
     }
 
-    let response = decode_response(&output).map_err(TransportError::InvalidResponse)?;
-    response
-        .validate_for(request)
-        .map_err(TransportError::InvalidResponse)?;
+    let _ = writer.join();
+    reader.join().map_err(|_| TransportError::OutputReaderPanicked)?;
+    if !status.expect("group completion observed").success() { return Err(TransportError::WorkerFailed); }
+    let bytes = output.expect("stdout EOF observed");
+    if bytes.len() > MAX_MESSAGE_BYTES { return Err(TransportError::InvalidResponse(ProtocolError::MessageTooLarge)); }
+    let response = decode_response(&bytes).map_err(TransportError::InvalidResponse)?;
+    response.validate_for(request).map_err(TransportError::InvalidResponse)?;
     Ok(response)
 }

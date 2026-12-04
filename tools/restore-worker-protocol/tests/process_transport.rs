@@ -172,3 +172,33 @@ fn pre_cancelled_exchange_returns_cancelled_without_trying_to_spawn() {
     .expect_err("pre-cancelled exchange must stop before deadline or spawn checks");
     assert!(matches!(error, TransportError::Cancelled));
 }
+
+
+#[test]
+#[ignore = "launched by descendant deadline regression"]
+fn worker_descendant_pipe_holder_fixture() {
+    let exe = std::env::current_exe().expect("test executable path");
+    let _grandchild = Command::new(exe)
+        .args(["--exact", "worker_grandchild_sleep_fixture", "--ignored", "--nocapture"])
+        .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::null())
+        .spawn().expect("grandchild starts");
+}
+
+#[test]
+#[ignore = "launched by worker_descendant_pipe_holder_fixture"]
+fn worker_grandchild_sleep_fixture() {
+    std::thread::sleep(std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn deadline_covers_descendant_inheriting_worker_stdout() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [OsStr::new("--exact"), OsStr::new("worker_descendant_pipe_holder_fixture"), OsStr::new("--ignored"), OsStr::new("--nocapture")];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(&exe, &args, &request(Operation::Ping), Duration::from_millis(400))
+        .expect_err("descendant-held stdout must not outlive deadline");
+    assert!(matches!(error, TransportError::Timeout));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

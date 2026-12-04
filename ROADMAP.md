@@ -3764,3 +3764,15 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Keep production Restore Worker transport integration and bounded handling of escaped descendants as subsequent gates.
 
 **Evidence boundary:** This batch validates the process-group library primitive in isolation. It does not yet replace the production transport's direct-child supervision, prove protection against Unix process-group escape, establish a worker identity or sandbox, or enable production Restore. Restore remains unavailable on all platforms.
+
+
+### 2026-12-04 — Batch #597: integrate process-group supervision into Restore Worker transport
+
+- [ ] Replace direct-child spawning and polling with the pinned process-group API in the prototype transport.
+- [ ] Supervise bounded request delivery while requiring both complete group exit and stdout EOF before accepting a response.
+- [ ] Apply cancellation and the execution deadline to the contained group, not only its leader.
+- [ ] Bound cleanup; if a Unix descendant escapes and retains a pipe, detach the blocked reader and return a typed containment-cleanup failure.
+- [ ] Add a cross-platform inherited-stdout descendant regression proving the parent returns promptly at its deadline.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This integrates Windows Job Object / Unix process-group lifecycle supervision into the prototype transport. Unix process groups remain escapable by descendants that change session or group; bounded reader detachment cannot terminate an escaped process. This is not a sandbox, does not establish a distinct worker identity or private staging boundary, and does not enable production Restore. Restore remains unavailable.

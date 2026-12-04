@@ -1450,3 +1450,24 @@ This is a documented stop gate, not an implementation. The current worker still 
 ### Evidence boundary and remaining gates
 
 This is a dependency and primitive probe only. Production Restore Worker transport still uses direct-child supervision until a later integration batch replaces it. The probe does not establish AppContainer, macOS sandbox/XPC, Linux user/mount namespaces, worker-private staging, resource handoff, database ownership, VFS integration, or production Restore. Restore remains unavailable on all platforms.
+
+
+## 73. Restore Worker process-group transport integration (Batch #597, 2026-12-04)
+
+**Purpose:** Replace direct-child-only supervision in the prototype with the pinned cross-platform process-group primitive while ensuring inherited pipes cannot hold the parent indefinitely.
+
+### Implemented lifecycle
+
+- Launch through the pinned command-group API, using a Windows Job Object or Unix process group.
+- Take stdin/stdout handles before invoking group lifecycle methods.
+- Deliver the bounded request on a dedicated writer thread while the parent supervises cancellation, deadline, and group completion.
+- Accept a response only after group exit, writer completion, and stdout EOF.
+- On cancellation, timeout, or transport failure, terminate the group and bound cleanup. If stdout remains open after the group is gone, detach the reader rather than joining indefinitely and return a typed containment-cleanup failure.
+
+### Platform limits
+
+Windows Job Object assignment-before-execution and kill-on-close behaviour remain dependent on the pinned crate implementation and must be audited when the dependency changes. Unix process groups contain ordinary descendants but can be escaped by a descendant that successfully calls setsid or changes process group. Bounded reader detachment prevents the parent from hanging; it does not kill an escaped process and may leave a reader thread and pipe handle alive until that process closes the pipe.
+
+### Evidence boundary
+
+This batch integrates process-group lifecycle supervision into the prototype transport and tests the inherited-stdout descendant deadline on all CI platforms. It does not establish a hostile-same-user sandbox, AppContainer, macOS sandbox/XPC entitlement, Linux user/mount namespace, worker-private staging, resource handoff, database ownership, VFS integration, or production Restore. Restore remains unavailable on all platforms.
