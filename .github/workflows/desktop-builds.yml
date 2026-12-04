@@ -168,6 +168,10 @@ jobs:
       - name: Test cross-platform Restore Worker process-group containment probe
         run: cargo test --manifest-path tools/restore-process-group-probe/Cargo.toml -- --nocapture
 
+      - name: Test native Windows AppContainer profile identity probe
+        if: runner.os == 'Windows'
+        run: cargo test --manifest-path tools/restore-appcontainer-probe/Cargo.toml -- --nocapture
+
       - name: Build the SQLite lock helper process
         run: cargo build --manifest-path tools/sqlite-lock-probe/Cargo.toml --bin lock-child
 

@@ -3792,12 +3792,36 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #599: evaluate stronger per-platform Restore Worker isolation
 
-- [ ] Compare process-lifecycle containment separately from filesystem/identity isolation; do not treat a process group or Job Object alone as a sandbox.
-- [ ] Evaluate Windows AppContainer process creation and private-staging ACLs together with Job Object kill-on-close containment.
-- [ ] Evaluate macOS signed XPC service isolation with per-service App Sandbox entitlements and service-private staging; reject direct helper launch as a distinct-privilege boundary when it merely inherits the app sandbox.
-- [ ] Evaluate Linux cgroup v2 subtree lifecycle control (including cgroup.kill) separately from a distinct mapped worker identity and private mount/user namespace; record delegation and availability constraints.
-- [ ] Define per-platform launch-before-execution, descendant termination, hostile same-user staging denial, resource handoff, parent-crash, and fail-closed acceptance tests.
-- [ ] Keep any platform without a proven boundary unavailable for Restore; do not silently fall back to process groups or same-user directory permissions.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Compare process-lifecycle containment separately from filesystem/identity isolation; do not treat a process group or Job Object alone as a sandbox.
+- [x] Evaluate Windows AppContainer process creation and private-staging ACLs together with Job Object kill-on-close containment.
+- [x] Evaluate macOS signed XPC service isolation with per-service App Sandbox entitlements and service-private staging; reject direct helper launch as a distinct-privilege boundary when it merely inherits the app sandbox.
+- [x] Evaluate Linux cgroup v2 subtree lifecycle control (including cgroup.kill) separately from a distinct mapped worker identity and private mount/user namespace; record delegation and availability constraints.
+- [x] Define per-platform launch-before-execution, descendant termination, hostile same-user staging denial, resource handoff, parent-crash, and fail-closed acceptance tests.
+- [x] Keep any platform without a proven boundary unavailable for Restore; do not silently fall back to process groups or same-user directory permissions.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Decision/evidence boundary:** This is a platform architecture and feasibility gate based on primary OS documentation, not implementation or proof. AppContainer, XPC/App Sandbox, cgroup v2, mapped identities, namespaces, private staging, or resource handoff are not configured by this batch. The Linux path remains especially conditional on obtaining a non-escapable cgroup control boundary and a genuinely distinct worker identity without an unacceptable privilege requirement. Restore remains unavailable on every platform. See [Backup & Restore Safety Design, Section 75](docs/BACKUP-RESTORE-DESIGN.md#75-stronger-platform-isolation-candidates-and-acceptance-gates-batch-599-2026-12-04).
+
+
+### 2026-12-04 — Batch #600: specify the native Windows AppContainer proof sequence
+
+- [x] Define stable per-user AppContainer profile creation and SID resolution, including strict handling of the already-exists result.
+- [x] Specify process creation with `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` before any worker code executes.
+- [x] Specify suspended process creation, token verification, Job Object assignment, and resume ordering.
+- [x] Define hostile same-user private-staging ACL tests, explicit handle inheritance, descendant cleanup, and fail-closed stop gates.
+- [x] Keep the work explicitly at design/proof-plan level; do not enable Restore or claim a production sandbox.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** #600 established a native Windows AppContainer proof plan only. No AppContainer profile, process launcher, private staging ACL, brokered handle transfer, or production Restore behavior was implemented. Restore remains unavailable.
+
+### 2026-12-04 — Batch #601: add native Windows AppContainer profile identity probe
+
+- [ ] Add a Windows-only test crate using pinned Windows API bindings to create or resolve a stable, zero-capability AppContainer profile.
+- [ ] Accept only successful profile creation or the exact already-exists HRESULT; fail closed on every other result.
+- [ ] Validate the returned SID, independently derive it by profile moniker, and prove both SIDs are identical.
+- [ ] Release every returned SID with the documented allocator and test repeat execution against the persistent per-user profile.
+- [ ] Run the native profile probe on Windows CI while preserving Linux/macOS build compatibility.
+- [ ] Document that this stage does not launch an AppContainer process, establish private staging, verify hostile same-user denial, or enable Restore.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a first native profile-identity API probe, not process isolation. It does not prove the child token, Job Object containment, ACL protection, handle minimization, or packaged-app behavior. Restore remains unavailable on all platforms.
