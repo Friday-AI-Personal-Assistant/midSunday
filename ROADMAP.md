@@ -5,7 +5,7 @@
 > **Roadmap version:** 0.1  
 > **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-12-02  
+> **Last updated:** 2026-12-04  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
@@ -3630,3 +3630,14 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Revisit persistent VFS implementation only after the cross-platform deletion design and native lock protocol have independently passed their acceptance gates.
 
 **Decision/evidence boundary:** Run #582 confirms the controlled POSIX replacement race on Linux and macOS and confirms the narrow Windows regular-file handle-disposition experiment on the hosted runner. This is sufficient to reject the current POSIX name-based deletion approach for the stated threat model, not to prove that every possible POSIX architecture is impossible. No production code, SQLite VFS, restore transaction, or Restore availability changed. Restore remains unavailable on every platform until a coherent cross-platform design is proven.
+
+
+### 2026-12-04 — Batch #584: cross-platform isolation feasibility study for Restore
+
+- [x] Inspect the current Windows NSIS, Linux AppImage/DEB, and macOS DMG packaging configuration and identify the absence of a currently configured restore sandbox.
+- [x] Compare documented Windows AppContainer, macOS App Sandbox, and Linux user/mount namespace facilities without treating their existence as application-level proof.
+- [x] Record application-wide sandboxing, a dedicated isolated restore worker, per-platform Restore availability, and threat-model revision as distinct candidates.
+- [x] Define same-user hostile-process acceptance tests, fail-closed behaviour, packaging validation, and the requirement for explicit approval before weakening the threat model.
+- [x] Keep the study documentation-only: no runtime code, installer, SQLite VFS, restore transaction, or Restore availability changes.
+
+**Decision/evidence boundary:** This is a documented feasibility comparison, not proof that any sandbox is configured or secure in midSunday. No architecture is selected. The same-user namespace threat model remains unchanged, and Restore remains unavailable on every platform. See [Backup & Restore Safety Design, Section 61](docs/BACKUP-RESTORE-DESIGN.md#61-cross-platform-isolation-feasibility-study-for-restore-batch-584-2026-12-04).

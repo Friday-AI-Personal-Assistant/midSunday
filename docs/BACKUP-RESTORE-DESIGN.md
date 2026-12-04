@@ -1,7 +1,7 @@
 # midSunday Backup & Restore — Safety Design
 
 **Status:** Restore design and implementation gates  
-**Last updated:** 2026-11-28  
+**Last updated:** 2026-12-04  
 **Scope:** Local SQLite database backups in `.sqlite3` and authenticated encrypted `.msbackup` containers. This document does not enable restore.
 
 ## 1. Current verified behaviour
@@ -1025,3 +1025,129 @@ The Windows result is a promising, narrowly scoped regular-file primitive, not c
 The POSIX result closes the current approach, not every conceivable POSIX storage architecture. Before a persistent VFS can proceed, design and test a different restore storage/trust boundary that meets the stated same-user namespace threat model without relying on a check-then-unlink race or silently weakening the guarantee. Reassess Linux and macOS independently. Only after the deletion design and native process-shared SQLite lock protocol pass their own acceptance gates may a persistent rollback-journal VFS be prototyped. WAL remains separately out of scope until shared-memory callbacks and WAL lock semantics are implemented and tested.
 
 **Production status:** This batch changes documentation and roadmap evidence only. It does not modify workspace cleanup, SQLite, backups, restore transactions, or application UI. Restore remains unavailable on Windows, Linux, and macOS.
+
+
+## 61. Cross-platform isolation feasibility study for Restore (Batch #584, 2026-12-04)
+
+**Status: design study complete. No isolation mechanism selected or accepted. No production code, SQLite VFS, restore transaction, installer, or Restore availability changed.**
+
+### Why this study is required
+
+Batch #583 rejected the current POSIX check-then-unlink approach under the existing same-user namespace threat model. A private directory mode such as Unix 0700 is useful against other user accounts, but it is not a security boundary against another process running with the same user identity. A retained directory capability protects which directory an operation addresses; it does not make a later name-based unlink conditional on the identity previously inspected.
+
+The next design must establish a real operating-system isolation boundary or keep Restore unavailable. It must not relabel ordinary permissions, a process-local mutex, a helper process running with the same unrestricted identity, or a pathname convention as isolation.
+
+### Current packaging baseline inspected
+
+The current Tauri configuration and workflow establish this packaging baseline:
+
+- Windows installer output is NSIS.
+- Linux CI produces AppImage and DEB packages.
+- macOS CI produces a DMG.
+- The Tauri configuration does not currently declare MSIX packaging.
+- The checked-in macOS Info.plist contains the microphone usage description; no App Sandbox entitlement configuration was found in the inspected application bundle configuration.
+- No application-wide sandbox, restore-specific sandbox identity, or isolated restore worker is currently implemented.
+
+This is a repository configuration observation, not a claim about every possible downstream packaging or signing configuration. A future isolation design must be validated against the actual signed release artifacts, not only a development build.
+
+### Platform feasibility comparison
+
+#### Windows — AppContainer candidate
+
+Microsoft documents AppContainer as a process-isolation boundary with a distinct application package identity and capability SIDs. Access to protected files is governed by the intersection of the user's permissions and the AppContainer/capability permissions. Packaged MSIX applications are the straightforward path, but Microsoft also documents launching AppContainer processes without relying on MSIX packaging.
+
+Potential design:
+- Run a narrowly scoped restore worker under a dedicated AppContainer identity.
+- Create its private workspace with an ACL granting access to the intended AppContainer SID and no broad same-user write permission.
+- Grant only the exact source, destination, and application data access required by the restore protocol.
+- Use authenticated, bounded IPC and pass only explicitly authorised resources.
+- Fail closed if the required AppContainer identity, ACL, or file access cannot be established.
+
+Open questions:
+- Can the existing NSIS distribution create and launch the required AppContainer worker reliably on every supported Windows 10 22H2 and Windows 11 target?
+- Can the worker access the required database and user-selected archive without broadening access to the ordinary medium-integrity user process?
+- Does the chosen design preserve the intended access boundary when another process runs as the same Windows user?
+- How are worker identity, ACLs, process lifetime, crash cleanup, and installer upgrades handled?
+- Does the design work on supported filesystems, and does it still avoid pathname fallback for delete-on-close?
+
+The existence of AppContainer APIs is not proof that this application has configured or validated such a boundary.
+
+#### macOS — App Sandbox candidate
+
+Apple documents App Sandbox as a kernel-enforced restriction on an app's access to files, network resources, and other protected resources. A sandboxed app receives access to its container; access to user-selected documents and folders is granted through explicit system-mediated mechanisms. Apple also documents sandbox-related handling for helper tools, app groups, and security-scoped bookmarks.
+
+Potential design:
+- Evaluate a sandboxed restore helper or a sandboxed application architecture whose private container is inaccessible to an unrelated same-user process.
+- Keep user-selected backup access explicit and narrowly scoped.
+- Evaluate whether an XPC/helper boundary can own sensitive staging and cleanup without granting the ordinary app process broad access to the helper's private workspace.
+- Treat code-signing identity, entitlements, helper packaging, app-group access, and release updates as part of the security design.
+
+Open questions:
+- Which helper type and signing identity provide an actual separate access boundary rather than simply another process sharing the same user's file permissions?
+- Can the helper receive the selected backup and the required application data without granting a broad security-scoped folder?
+- Does the helper's private workspace remain inaccessible to an unrelated process running as the same user?
+- Can the current Tauri DMG distribution be signed and packaged with the required entitlements and helper relationship?
+- How are development builds, upgrades, and changed signing identities handled?
+
+A security-scoped bookmark is an explicit resource-access mechanism; it is not, by itself, proof that the helper's own workspace is protected from every same-user process.
+
+#### Linux — user and mount namespace candidate
+
+Linux user namespaces can isolate user and group identifiers and capabilities within a namespace. Mount namespaces provide a distinct view of the mount hierarchy. These primitives may support a restricted restore worker, but a namespace alone must not be assumed to protect a file from a host process with the same effective outer user identity.
+
+Potential design:
+- Evaluate a dedicated worker using an unprivileged user namespace, a deliberately mapped identity, and a private mount namespace.
+- Determine whether the workspace can be created with ownership and access controls that prevent an ordinary host-side process running as the desktop user from reading, replacing, or deleting it.
+- Expose only the required input/output resources to the worker, and keep the rest of the host filesystem unavailable.
+- Detect unavailable or administratively disabled namespace features and fail closed rather than silently running without isolation.
+
+Open questions:
+- Which supported Linux distributions and configurations permit the required unprivileged user-namespace setup?
+- Can a subordinate or otherwise distinct mapped identity be established without requiring root, administrator intervention, or a privileged daemon?
+- What ownership and permission values are visible from the host namespace, and can a same-user host process still access the worker's files?
+- Can the worker safely receive user-selected backup files and interact with the app-owned database while preserving the boundary?
+- How are AppImage and DEB launches, desktop portals, process cleanup, and distribution-specific security policies handled?
+
+A mount namespace changes the worker's view of mounts; it does not automatically establish a separate file owner or prevent host-side access. User-namespace support and mapping behaviour must be tested on real target distributions.
+
+### Candidate architectures — not yet selected
+
+1. **Application-wide sandbox:** The complete desktop application runs inside an OS-enforced sandbox. This may provide the clearest boundary, but it has broad consequences for local model execution, PC Control, user-selected files, microphone access, and cross-platform packaging.
+2. **Dedicated isolated restore worker:** A narrowly privileged worker owns sensitive staging and cleanup, with an explicit IPC protocol and narrowly granted file access. This is more targeted, but must prove that the worker's private storage is inaccessible to the ordinary same-user process and that the live-database transaction can be completed without bypassing the boundary.
+3. **Platform-specific Restore availability:** If a platform cannot provide the required isolation, Restore remains unavailable on that platform. Cross-platform feature parity is not a reason to weaken the security requirement.
+4. **Threat-model revision:** Excluding an active same-user process from the threat model would materially weaken the current promise. This is not approved and must not be implemented without an explicit product-owner decision and updated user-facing security documentation.
+
+No candidate is accepted by this study. A helper process that merely runs under the same unrestricted user identity is not an isolation solution.
+
+### Required acceptance tests for any future candidate
+
+A candidate must be tested using the actual packaged application and an independent hostile test process running as the same ordinary user:
+
+- The hostile process cannot list, read, modify, rename, replace, or delete the worker's private plaintext workspace.
+- The worker cannot access files outside its explicitly granted inputs, outputs, and required application resources.
+- A path-replacement attempt cannot redirect a database, journal, temporary file, or cleanup operation to an attacker-controlled object.
+- The worker fails closed if its sandbox, identity, ACL, entitlement, namespace, or required native operation is unavailable.
+- Process termination releases the worker's locks; subsequent startup cleanup removes only verified abandoned resources.
+- The protocol handles malformed IPC, unexpected worker exit, duplicate requests, and partial output without exposing plaintext or modifying the live database prematurely.
+- The same-user hostile-process tests run on Windows, Linux, and macOS, with supported OS versions and representative filesystems documented separately.
+- Release signing, installer upgrades, and the actual NSIS, AppImage/DEB, and DMG artifacts are included in the validation plan.
+- No administrator/root requirement, paid service, or broad persistent file permission is introduced silently. Any unavoidable requirement needs explicit product review.
+
+### Decision and next gate
+
+Do not implement a persistent SQLite VFS, alter the same-user threat model, or enable Restore as a result of this research alone. First choose a candidate architecture only after its packaging, permissions, and data-flow consequences are understood. Then build a minimal isolated-worker proof on each target OS and run the same-user hostile-process acceptance tests. Reassess each platform independently.
+
+Only after an isolation boundary and native process-shared rollback-journal locking are independently accepted may the project revisit a persistent rollback-journal VFS. WAL remains a separate future gate requiring shared-memory callbacks and WAL lock tests.
+
+**Evidence boundary:** This study compares documented OS facilities with the repository's current packaging configuration. It does not create an OS sandbox, prove isolation on any platform, validate physical devices, or change Restore availability. Restore remains unavailable on Windows, Linux, and macOS.
+
+### Primary platform references
+
+- Apple, Accessing files from the macOS App Sandbox: https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox
+- Apple, Configuring the macOS App Sandbox: https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox
+- Apple, App Sandbox overview: https://developer.apple.com/documentation/security/app-sandbox
+- Microsoft, AppContainer isolation: https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation
+- Microsoft, Launch an AppContainer: https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
+- Microsoft, Application isolation in the Windows security book: https://learn.microsoft.com/en-us/windows/security/book/application-security-application-isolation
+- Linux man-pages, user_namespaces(7): https://man7.org/linux/man-pages/man7/user_namespaces.7.html
+- Linux man-pages, mount_namespaces(7): https://man7.org/linux/man-pages/man7/mount_namespaces.7.html
