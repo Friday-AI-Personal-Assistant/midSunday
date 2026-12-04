@@ -1391,3 +1391,20 @@ Cancellation is cooperative at the parent polling boundary. It does not interrup
 ### Evidence boundary and remaining gates
 
 This closes cancellation windows before request delivery. It does not interrupt a synchronous request write already in progress, supervise descendants, guarantee process-tree termination, provide parent-shutdown supervision or crash recovery, establish an OS identity or sandbox, transfer resources, access the database, or enable production Restore. Restore remains unavailable on all platforms.
+
+
+## 70. Cancellable Restore Worker request delivery (Batch #594, 2026-12-04)
+
+**Purpose:** Remove the remaining synchronous request-write interval from the parent thread's cancellation and deadline supervision loop.
+
+### Implemented guard
+
+- Move the already-bounded stdin payload to a dedicated writer thread and close stdin after the write attempt.
+- Keep the parent thread polling direct-child completion, caller cancellation, and the existing monotonic deadline while request delivery is pending.
+- On cancellation, timeout, or child-status polling failure, attempt to kill and reap the direct child first, then join both the request writer and stdout reader.
+- Preserve a typed write error and add a distinct typed error if the writer thread panics.
+- Reuse the existing hanging-child cancellation fixture, which deliberately does not read stdin, to exercise cancellation while the child is alive and the writer lifecycle is supervised.
+
+### Evidence boundary and remaining gates
+
+The parent no longer performs a synchronous stdin write that prevents it from checking cancellation or the deadline. The request remains bounded by the protocol's 4 KiB maximum. Terminating the direct child is expected to close its pipe endpoint and release the writer, but cleanup remains best-effort under OS-level failures. This does not supervise descendants, guarantee process-tree termination, establish an OS identity or sandbox, implement private worker staging or resource handoff, access the database, or enable production Restore. Restore remains unavailable on every platform.

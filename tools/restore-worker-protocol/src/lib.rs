@@ -165,10 +165,16 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
 /// EOF and release its thread.
 fn terminate_child_and_join(
     child: &mut std::process::Child,
+    request_writer: Option<std::thread::JoinHandle<std::io::Result<()>>>,
     output_reader: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
 ) {
     let _ = child.kill();
     let _ = child.wait();
+    // Killing the child closes its pipe ends, allowing a blocked parent-side
+    // request writer to finish before its thread is joined.
+    if let Some(writer) = request_writer {
+        let _ = writer.join();
+    }
     if let Some(reader) = output_reader {
         let _ = reader.join();
     }
@@ -319,6 +325,7 @@ pub enum TransportError {
     Wait(std::io::Error),
     OutputRead(std::io::Error),
     OutputReaderPanicked,
+    WriterPanicked,
     Timeout,
     Cancelled,
     InvalidTimeout,
@@ -334,6 +341,7 @@ impl fmt::Display for TransportError {
             Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
             Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
+            Self::WriterPanicked => formatter.write_str("Restore Worker request writer failed"),
             Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
             Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
             Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
@@ -442,7 +450,7 @@ pub fn exchange_with_worker_cancellable(
     let stdout = match child.stdout.take() {
         Some(stdout) => stdout,
         None => {
-            terminate_child_and_join(&mut child, None);
+            terminate_child_and_join(&mut child, None, None);
             return Err(TransportError::WorkerFailed);
         }
     };
@@ -451,7 +459,7 @@ pub fn exchange_with_worker_cancellable(
     let mut stdin = match child.stdin.take() {
         Some(stdin) => stdin,
         None => {
-            terminate_child_and_join(&mut child, Some(output_reader));
+            terminate_child_and_join(&mut child, None, Some(output_reader));
             return Err(TransportError::WorkerFailed);
         }
     };
@@ -459,34 +467,43 @@ pub fn exchange_with_worker_cancellable(
     // the parent is wiring its pipes. Recheck before sending any request bytes.
     if cancellation.is_cancelled() {
         drop(stdin);
-        terminate_child_and_join(&mut child, Some(output_reader));
+        terminate_child_and_join(&mut child, None, Some(output_reader));
         return Err(TransportError::Cancelled);
     }
-    if let Err(error) = stdin.write_all(&payload) {
+    // Deliver the bounded request on a dedicated thread. The supervisor can
+    // continue observing cancellation and the deadline even if the OS pipe
+    // temporarily blocks the write. Killing the child closes the pipe and
+    // releases the writer so cleanup can join it.
+    let request_writer = std::thread::spawn(move || {
+        let result = stdin.write_all(&payload);
         drop(stdin);
-        terminate_child_and_join(&mut child, Some(output_reader));
-        return Err(TransportError::Write(error));
-    }
-    drop(stdin);
+        result
+    });
 
     let status = loop {
-        if cancellation.is_cancelled() {
-            terminate_child_and_join(&mut child, Some(output_reader));
-            return Err(TransportError::Cancelled);
-        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if cancellation.is_cancelled() => {
+                terminate_child_and_join(&mut child, Some(request_writer), Some(output_reader));
+                return Err(TransportError::Cancelled);
+            }
             Ok(None) if Instant::now() >= deadline => {
-                terminate_child_and_join(&mut child, Some(output_reader));
+                terminate_child_and_join(&mut child, Some(request_writer), Some(output_reader));
                 return Err(TransportError::Timeout);
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
             Err(error) => {
-                terminate_child_and_join(&mut child, Some(output_reader));
+                terminate_child_and_join(&mut child, Some(request_writer), Some(output_reader));
                 return Err(TransportError::Wait(error));
             }
         }
     };
+
+    match request_writer.join() {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Err(TransportError::Write(error)),
+        Err(_) => return Err(TransportError::WriterPanicked),
+    }
     let output = output_reader
         .join()
         .map_err(|_| TransportError::OutputReaderPanicked)?

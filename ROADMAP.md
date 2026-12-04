@@ -3724,9 +3724,19 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #593: close Restore Worker cancellation setup windows
 
-- [ ] Give an already-cancelled caller precedence before request encoding, deadline calculation, or process creation.
-- [ ] Recheck cancellation after process creation and pipe setup but before sending request bytes; terminate/reap the direct child and join stdout on this path.
-- [ ] Add a regression test proving a pre-cancelled exchange returns the typed cancellation error even when the executable is missing and the timeout is unrepresentable.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Give an already-cancelled caller precedence before request encoding, deadline calculation, or process creation.
+- [x] Recheck cancellation after process creation and pipe setup but before sending request bytes; terminate/reap the direct child and join stdout on this path.
+- [x] Add a regression test proving a pre-cancelled exchange returns the typed cancellation error even when the executable is missing and the timeout is unrepresentable.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This closes cancellation windows before request delivery. Cancellation remains cooperative during process supervision and still cannot interrupt a synchronous write already in progress, supervise descendants, guarantee process-tree termination, establish OS identity or sandboxing, or enable production Restore. Restore remains unavailable.
+
+### 2026-12-04 — Batch #594: make Restore Worker request delivery cancellable
+
+- [ ] Move bounded stdin delivery to a dedicated writer thread so the parent can continue supervising cancellation and the deadline while a pipe write is pending.
+- [ ] On cancellation, timeout, or child-status failure, terminate/reap the direct child before joining both request-writer and stdout-reader threads.
+- [ ] Preserve typed request-write failures and report a writer-thread panic without silently accepting an incomplete request.
+- [ ] Exercise cancellation against a child that deliberately does not read its request, and retain the existing timeout and transport regression coverage.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The writer thread allows the parent supervisor to remain responsive while request delivery is pending; killing the direct child closes the pipe so the writer can be joined on handled cancellation/timeout paths. This still does not guarantee process-tree termination, interrupt arbitrary OS failures, establish OS identity or sandboxing, or enable production Restore. Restore remains unavailable.
