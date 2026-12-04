@@ -418,6 +418,19 @@ pub fn exchange_with_worker_cancellable(
         .checked_add(timeout)
         .ok_or(TransportError::InvalidTimeout)?;
 
+    // Avoid launching a worker when the caller has already cancelled.
+    if cancellation.is_cancelled() {
+        return Err(TransportError::Cancelled);
+    }
+
+    let mut child = Command::new(executable)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(TransportError::Spawn)?;
+
     // Drain stdout concurrently so a noisy child cannot block on a full pipe.
     // Retain at most MAX_MESSAGE_BYTES + 1 bytes; any further output is discarded.
     let stdout = match child.stdout.take() {
