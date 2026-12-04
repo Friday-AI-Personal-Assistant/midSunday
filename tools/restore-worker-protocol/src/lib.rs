@@ -257,6 +257,14 @@ mod tests {
     }
 
     #[test]
+    fn child_output_capture_retains_only_one_byte_over_the_protocol_limit() {
+        let noisy = vec![b'x'; MAX_MESSAGE_BYTES * 1024];
+        let retained = read_bounded_output(std::io::Cursor::new(noisy))
+            .expect("in-memory output stream should be readable");
+        assert_eq!(retained.len(), MAX_MESSAGE_BYTES + 1);
+    }
+
+    #[test]
     fn protocol_has_no_path_or_secret_payload_fields() {
         let request = Request::new_ping().unwrap();
         let encoded = String::from_utf8(encode_request(&request).unwrap()).unwrap();
@@ -268,12 +276,35 @@ mod tests {
 }
 
 
+/// Read a child output stream to EOF while retaining no more than one byte
+/// beyond the protocol limit. The extra byte is enough to prove the response
+/// was oversized; remaining bytes are drained and discarded to avoid pipe
+/// deadlock without allowing unbounded memory growth.
+fn read_bounded_output<R: std::io::Read>(mut reader: R) -> std::io::Result<Vec<u8>> {
+    let mut retained = Vec::with_capacity(MAX_MESSAGE_BYTES + 1);
+    let mut chunk = [0_u8; 1024];
+
+    loop {
+        let count = reader.read(&mut chunk)?;
+        if count == 0 {
+            break;
+        }
+        let remaining = (MAX_MESSAGE_BYTES + 1).saturating_sub(retained.len());
+        let keep = count.min(remaining);
+        retained.extend_from_slice(&chunk[..keep]);
+    }
+
+    Ok(retained)
+}
+
 /// Errors returned by the real child-process transport.
 #[derive(Debug)]
 pub enum TransportError {
     Spawn(std::io::Error),
     Write(std::io::Error),
     Wait(std::io::Error),
+    OutputRead(std::io::Error),
+    OutputReaderPanicked,
     WorkerFailed,
     InvalidResponse(ProtocolError),
 }
@@ -284,6 +315,8 @@ impl fmt::Display for TransportError {
             Self::Spawn(_) => formatter.write_str("Restore Worker could not be started"),
             Self::Write(_) => formatter.write_str("Restore Worker request could not be sent"),
             Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
+            Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
+            Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
             Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
             Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
         }
@@ -313,16 +346,28 @@ pub fn exchange_with_worker(
         .spawn()
         .map_err(TransportError::Spawn)?;
 
+    // Drain stdout concurrently so a noisy child cannot block on a full pipe.
+    // Retain at most MAX_MESSAGE_BYTES + 1 bytes; any further output is discarded.
+    let stdout = child.stdout.take().ok_or(TransportError::WorkerFailed)?;
+    let output_reader = std::thread::spawn(move || read_bounded_output(stdout));
+
     let mut stdin = child.stdin.take().ok_or(TransportError::WorkerFailed)?;
     stdin.write_all(&payload).map_err(TransportError::Write)?;
     drop(stdin);
 
-    let output = child.wait_with_output().map_err(TransportError::Wait)?;
-    if !output.status.success() {
+    let status = child.wait().map_err(TransportError::Wait)?;
+    let output = output_reader
+        .join()
+        .map_err(|_| TransportError::OutputReaderPanicked)?
+        .map_err(TransportError::OutputRead)?;
+    if !status.success() {
         return Err(TransportError::WorkerFailed);
     }
+    if output.len() > MAX_MESSAGE_BYTES {
+        return Err(TransportError::InvalidResponse(ProtocolError::MessageTooLarge));
+    }
 
-    let response = decode_response(&output.stdout).map_err(TransportError::InvalidResponse)?;
+    let response = decode_response(&output).map_err(TransportError::InvalidResponse)?;
     response
         .validate_for(request)
         .map_err(TransportError::InvalidResponse)?;

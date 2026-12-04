@@ -3658,20 +3658,31 @@ This framer is device-independent and does not access the microphone or activate
 ### 2026-12-04 — Batch #586: bounded Restore Worker protocol core
 
 - [x] Define a standalone, versioned protocol crate with a strict maximum message size and deny-by-default decoding.
-- [ ] Restrict Phase-A operations to ping/shutdown and bounded result codes; exclude arbitrary commands, paths, secrets, archive bytes, and database contents.
-- [ ] Generate request identifiers and nonces using the OS secure random source and require exact response correlation.
-- [ ] Test malformed, oversized, unknown-field, unknown-operation, unsupported-version, empty-correlation, and stale-response cases on all CI platforms.
-- [ ] Keep the protocol independent of production Restore, filesystem access, worker launching, and sandbox configuration.
+- [x] Restrict Phase-A operations to ping/shutdown and bounded result codes; exclude arbitrary commands, paths, secrets, archive bytes, and database contents.
+- [x] Generate request identifiers and nonces using the OS secure random source and require exact response correlation.
+- [x] Test malformed, oversized, unknown-field, unknown-operation, unsupported-version, empty-correlation, and stale-response cases on all CI platforms.
+- [x] Keep the protocol independent of production Restore, filesystem access, worker launching, and sandbox configuration.
 
 **Evidence boundary:** This is the protocol contract only. No child process, IPC endpoint, OS identity, private worker directory, timeout, resource handoff, or sandbox is implemented. Restore remains unavailable on all platforms. See [Backup & Restore Safety Design, Section 63](docs/BACKUP-RESTORE-DESIGN.md#63-restore-worker-protocol-core--bounded-phase-a-contract-batch-586-2026-12-04).
 
 
 ### 2026-12-04 — Batch #587: real Restore Worker child-process transport
 
-- [ ] Add a minimal one-request worker executable using the bounded protocol contract.
-- [ ] Implement parent-side child launch, bounded stdin request delivery, stdout response decoding, and request/nonce correlation.
-- [ ] Keep stderr separate from protocol output and fail closed on malformed, oversized, missing-worker, or unsuccessful child execution.
-- [ ] Exercise ping, shutdown, malformed input, oversized input, and missing executable through real child processes on Windows, Linux, and macOS.
-- [ ] Preserve the explicit no-sandbox boundary: the child runs as the current user; no private worker identity, OS sandbox, resource handoff, timeout, or Restore integration is claimed.
+- [x] Add a minimal one-request worker executable using the bounded protocol contract.
+- [x] Implement parent-side child launch, bounded stdin request delivery, stdout response decoding, and request/nonce correlation.
+- [x] Keep stderr separate from protocol output and fail closed on malformed, oversized, missing-worker, or unsuccessful child execution.
+- [x] Exercise ping, shutdown, malformed input, oversized input, and missing executable through real child processes on Windows, Linux, and macOS.
+- [x] Preserve the explicit no-sandbox boundary: the child runs as the current user; no private worker identity, OS sandbox, resource handoff, timeout, or Restore integration is claimed.
 
 **Evidence boundary:** This batch adds a real child process and a bounded one-request stdin/stdout transport only. It does not isolate the child from hostile same-user processes, set OS identities or sandbox policies, enforce timeouts, transfer resources, or touch production Restore/database code. Restore remains unavailable on every platform.
+
+
+### 2026-12-04 — Batch #588: bound Restore Worker child output memory
+
+- [ ] Drain worker stdout concurrently with process execution so a full pipe cannot deadlock the parent.
+- [ ] Retain no more than the protocol maximum plus one byte; discard excess output while continuing to drain until EOF.
+- [ ] Reject oversized child responses before JSON decoding and preserve fail-closed handling for unsuccessful workers.
+- [ ] Add regression coverage proving large output streams cannot grow the retained response buffer beyond the fixed bound.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This bounds memory retained for child stdout and prevents a noisy worker from blocking solely because its stdout pipe fills. It does not impose a process execution deadline: a worker that never exits or never closes stdout can still keep the exchange waiting. Timeout, cancellation, and reliable child termination remain separate lifecycle gates. No OS identity, sandbox, resource handoff, database access, or production Restore integration is added; Restore remains unavailable.

@@ -1307,3 +1307,19 @@ Real child-process tests cover ping, shutdown, malformed input, oversized input,
 ### Evidence boundary and remaining gates
 
 The child runs under the same OS identity and permissions as its parent. This is **not** an OS sandbox and does not protect private staging from a hostile process running as the same user. No worker-private directory, distinct identity, AppContainer, macOS sandbox/XPC entitlement, Linux namespace, resource-handle transfer, timeout enforcement, cancellation, crash recovery, database access, VFS, installer, or production Restore integration is implemented. The process transport is a prototype boundary only. Restore remains unavailable on all platforms.
+
+
+## 65. Bounded Restore Worker child output — transport resource guard (Batch #588, 2026-12-04)
+
+**Purpose:** Ensure the parent process never accumulates an unbounded child stdout response before applying the protocol's 4 KiB limit.
+
+### Implemented guard
+
+- The parent drains stdout concurrently with child execution so a full pipe does not block the worker.
+- The reader retains at most MAX_MESSAGE_BYTES + 1 bytes. The extra byte is sufficient to classify an oversized response; any remaining bytes are drained and discarded.
+- The parent waits for process completion and the reader, rejects non-zero child exit, and rejects oversized output before JSON decoding.
+- A regression test feeds a stream much larger than the protocol limit and verifies the retained buffer stays at the fixed maximum-plus-one bound.
+
+### Evidence boundary and remaining gates
+
+This protects parent memory from unbounded stdout accumulation and avoids pipe back-pressure deadlock caused solely by the parent not reading. It does **not** impose a deadline or terminate a hung worker: a child that never exits or never closes stdout can still keep the exchange waiting. Timeout, cancellation, child termination on parent-side I/O errors, and crash recovery remain separate lifecycle work. No OS identity, sandbox, private worker directory, resource transfer, database access, VFS, installer, or production Restore integration is implemented. Restore remains unavailable on all platforms.
