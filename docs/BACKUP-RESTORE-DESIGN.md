@@ -957,3 +957,30 @@ The plaintext workspace creator no longer asks tempfile to create a directory th
 - Exercises root-path substitution: on Unix, creation must land in the moved original root and leave the replacement root untouched; on Windows, the retained directory handle must prevent root replacement.
 
 **Evidence boundary:** The workspace directory's creation and RAII removal are capability-relative in the controlled tests. The transaction still receives an ordinary path for SQLite, encryption, and verification; those consumers can re-resolve it. This does not validate a custom SQLite VFS, protect against every concurrent same-user namespace attack, establish power-loss durability, or enable Restore.
+
+
+## 58. Candidate persistent SQLite VFS feasibility audit and stop gate (2026-12-04)
+
+**Status: API/source audit complete. No persistent VFS prototype accepted. Production SQLite and Restore are unchanged.**
+
+The repository pins `rsqlite-vfs = 0.2.0` in the isolated compatibility package. The crate supplies low-level traits and a single-threaded memory VFS; it does not supply a ready-made persistent filesystem backend.
+
+The source/API review establishes the following:
+
+- The bundled `MemChunksFile` is in-memory only. Its `sync`, `lock`, and `unlock` operations are no-ops, and `check_reserved_lock` always reports false. It is a registration/learning fixture, not a persistent or concurrent backend.
+- A real `VfsStore` must open and retain a distinct backend handle for each SQLite open, implement namespace access and canonical names, close handles, and implement file deletion.
+- Each `VfsFile` must implement complete reads/writes, truncation, synchronization, logical size, lock upgrades/downgrades, and reserved-lock checks. The backend owns all synchronization; a Rust mutex or process-local map cannot satisfy cross-process SQLite locking.
+- The crate's `delete_file` callback receives a filename rather than an already-open file handle. Its `close_file` contract separately requires `DELETEONCLOSE` to remove the opened resource, not a same-name replacement. This is a material design constraint: a POSIX identity-check followed by name-based unlink still has a race window and cannot be described as handle-bound deletion.
+- The default I/O method table leaves the shared-memory callbacks absent. WAL must remain disabled for this candidate unless a separate implementation and acceptance matrix proves shared-memory mapping, WAL locks, barriers, and cleanup.
+- The C callback layer is explicitly unsafe and requires the backend to satisfy SQLite pointer/lifetime rules, keep VFS registration and app data alive, prevent panics crossing C callbacks, and provide its own threading discipline.
+
+**Decision:** Do not write or integrate a persistent SQLite VFS by filling the lock callbacks with no-ops, process-local synchronization, or a pathname fallback. First isolate and prove native process-shared lock semantics and deletion semantics on each supported OS. If POSIX cannot provide the required handle-bound deletion against the selected same-user namespace threat model, stop and redesign the restore storage boundary rather than silently weakening the guarantee.
+
+**Next acceptance gates:**
+
+1. Windows: test handle-bound deletion/replacement behaviour and process-shared byte-range locking across independent processes, including process termination and handle duplication.
+2. Linux and macOS: separately test the selected native lock protocol, process-death cleanup, and deletion semantics. Do not treat an inode check followed by `unlinkat` as atomic.
+3. Only after those primitives pass, implement the persistent rollback-journal VFS and run the existing cross-process lock matrix against it, including database and journal files.
+4. Keep WAL disabled until shared-memory methods and the WAL lock protocol pass a separate test matrix.
+
+**Evidence boundary:** This section is a source/API audit and design stop gate. It adds no runtime code and provides no new evidence of persistent storage, namespace-safe deletion, SQLite lock correctness, crash/power-loss durability, WAL behaviour, or physical-device validation. Restore remains unavailable.

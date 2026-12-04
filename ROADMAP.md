@@ -3592,3 +3592,18 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This batch makes workspace directory creation and RAII removal relative to the pinned root capability in the tested scenarios. The transaction still passes an ordinary path to SQLite, encryption, and verification; if the root namespace is replaced after creation, those consumers may re-resolve the pathname. This is not a custom SQLite VFS, does not establish same-user concurrent namespace safety or power-loss durability, and does not enable Restore.
+
+
+### 2026-12-04 — Batch #581: audit the candidate SQLite VFS and establish a persistent-backend stop gate
+
+- [x] Inspect the pinned `rsqlite-vfs = 0.2.0` API rather than treating its bundled memory VFS as a production backend.
+- [x] Record that the bundled memory implementation is single-threaded and its sync/lock/reserved-lock operations are no-ops; it provides neither persistence nor cross-connection/process coordination.
+- [x] Map the custom backend obligations: independently retained file handles, complete read/write/truncate/sync/size operations, cross-process lock state, reserved-lock checks, namespace access, deletion, and delete-on-close identity.
+- [x] Record that the crate's delete callback is name-based while delete-on-close must remove the opened resource rather than a same-name replacement; do not claim this closes the POSIX check-then-unlink race.
+- [x] Record that the default I/O method table does not provide shared-memory callbacks; WAL is out of scope until a separate shared-memory and WAL-lock protocol is implemented and tested.
+- [x] Keep the existing compatibility smoke test classified as registration/API compatibility only; it is not persistent-storage or locking evidence.
+- [x] Make no production SQLite, restore transaction, or Restore-availability changes.
+- [ ] Prove platform-specific handle-bound deletion and process-shared locking independently on Windows, Linux, and macOS before accepting a persistent VFS backend.
+- [ ] Implement a persistent rollback-journal VFS prototype only after the deletion and locking primitives pass those platform gates.
+
+**Evidence boundary:** This is a source/API feasibility audit and explicit stop gate, not a persistent VFS implementation. It does not prove capability-safe SQLite file access, lock correctness, delete-on-close safety, crash durability, WAL support, or physical-device behaviour. Restore remains unavailable.
