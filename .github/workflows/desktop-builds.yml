@@ -182,14 +182,20 @@ jobs:
           if (-not $vsPath) { throw "Visual C++ x64 build tools were not found; native service proof cannot be skipped." }
           $devCmd = Join-Path $vsPath "Common7/Tools/VsDevCmd.bat"
           $exe = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.exe"
+          $minimalObj = Join-Path $env:RUNNER_TEMP "midsunday-restricted-peer-minimal.obj"
+          $minimalExe = Join-Path $env:RUNNER_TEMP "midsunday-restricted-peer-minimal.exe"
           $cmd = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.cmd"
           @"
           @echo off
           call "$devCmd" -arch=x64 -host_arch=x64
           if errorlevel 1 exit /b %errorlevel%
+          cl.exe /nologo /c /GS- /Zl /O1 "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\minimal_peer.cpp" /Fo:"$minimalObj"
+          if errorlevel 1 exit /b %errorlevel%
+          link.exe /nologo /NODEFAULTLIB /ENTRY:PeerEntry /SUBSYSTEM:CONSOLE /OUT:"$minimalExe" "$minimalObj" kernel32.lib
+          if errorlevel 1 exit /b %errorlevel%
           cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib
           if errorlevel 1 exit /b %errorlevel%
-          "$exe"
+          "$exe" "$minimalExe"
           exit /b %errorlevel%
           "@ | Set-Content -Path $cmd -Encoding ascii
           & cmd.exe /d /c $cmd

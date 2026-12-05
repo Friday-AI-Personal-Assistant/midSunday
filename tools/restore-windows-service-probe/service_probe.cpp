@@ -509,7 +509,12 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
     CloseHandle(token);
     return 0;
 }
-static int RunTest(const std::wstring& executable) {
+static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
+    // A no-CRT control distinguishes restricted-token process startup from failures
+    // in this harness executable's C/C++ runtime or DLL initialization.
+    const DWORD minimal_exit = LaunchRestrictedPeer(minimal_peer, Quote(minimal_peer));
+    if (minimal_exit != 0) throw std::runtime_error("no-CRT restricted peer control failed with exit code " + std::to_string(minimal_exit));
+    std::wcout << L"PASS: no-CRT Win32-only executable starts and exits under the restricted same-user token.\\n";
     ServiceCleanup cleanup;
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
     Check(cleanup.manager != nullptr, "OpenSCManagerW");
@@ -640,7 +645,8 @@ int wmain(int argc, wchar_t** argv) {
         wchar_t module[MAX_PATH]{};
         DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
         if (!length || length == MAX_PATH) throw std::runtime_error("GetModuleFileNameW failed or path was truncated");
-        return RunTest(module);
+        if (argc < 2) throw std::runtime_error("expected path to the no-CRT restricted-peer control executable");
+        return RunTest(module, argv[1]);
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << "\n";
         return 1;
