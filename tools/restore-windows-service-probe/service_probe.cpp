@@ -649,7 +649,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         throw std::runtime_error("service staging marker remains after service shutdown");
     const std::wstring delete_peer_command = Quote(executable) + L" --peer-delete " +
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
-    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command);
+    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command, 3);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
     std::wcout << L"PASS: LocalService restricted service SID; LocalService-owned protected ProgramData parent/root with explicit service-SID DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
     return 0;
