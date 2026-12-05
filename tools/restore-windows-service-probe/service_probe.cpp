@@ -545,12 +545,11 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     }
     ExpectDenied("rename protected parent", parent_rename_ok, GetLastError());
     checkpoint(L"parent-rename-denied");
-    const std::wstring program_data_child = program_data + L"\\midSundayPeerMustNotCreate_" + std::to_wstring(GetCurrentProcessId());
-    SetLastError(ERROR_SUCCESS);
-    const BOOL program_data_ok = CreateDirectoryW(program_data_child.c_str(), nullptr);
-    if (program_data_ok) { RemoveDirectoryW(program_data_child.c_str()); throw std::runtime_error("same-user peer unexpectedly created a child in ProgramData"); }
-    ExpectDenied("create child in ProgramData parent", FALSE, GetLastError());
-    checkpoint(L"programdata-child-create-denied");
+    // Do not assert that the machine-wide ProgramData root is unwritable:
+    // hosted Windows images may intentionally grant standard users limited
+    // child-creation rights there. The security boundary under test is the
+    // app-owned staging parent/root, whose child-creation denial was verified
+    // above and whose ACL/owner are independently checked by the parent.
     CloseHandle(token);
     checkpoint(L"peer-complete");
     return 0;
