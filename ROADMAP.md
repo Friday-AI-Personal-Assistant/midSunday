@@ -3925,3 +3925,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI results.
 
 **Evidence boundary:** #610 implements the Stage A test fixture and CI invocation. It is not yet evidence that the Windows runner accepts the service configuration or that the runtime token assertions pass until the Windows job completes. It does not test service-object DACLs, protected Restore roots, hostile same-user filesystem denial, named-pipe authorization, tamper resistance, signed packaging, or production Restore. Restore remains unavailable.
+
+
+### 2026-12-05 — Batch #611: grant the disposable service harness its required SCM configuration right
+
+- [x] Diagnose the #610 Windows failure from the native CI log: `ChangeServiceConfig2W` returned Win32 error 5 because the handle returned by `CreateServiceW` did not request `SERVICE_CHANGE_CONFIG`.
+- [x] Add only the missing `SERVICE_CHANGE_CONFIG` right to the newly created disposable service handle; retain the restricted service SID requirement and all token assertions.
+- [x] Document the required SCM access right and keep the fixture isolated to its unique test service.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI results.
+
+**Evidence boundary:** #611 corrects the test harness's requested SCM access mask. It does not relax service SID configuration, token checks, or filesystem security requirements. The fix is not validated until all four CI jobs pass. Restore remains unavailable.

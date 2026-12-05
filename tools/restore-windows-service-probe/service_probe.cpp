@@ -172,7 +172,7 @@ static int RunTest(const std::wstring& executable) {
     cleanup.report = cleanup.report_directory + L"\\identity.txt";
     const std::wstring binary = Quote(executable) + L" --service " + Quote(unique) + L" " + Quote(cleanup.report);
     cleanup.service = CreateServiceW(cleanup.manager, unique.c_str(), unique.c_str(),
-        SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP | DELETE,
+        SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP | DELETE,
         SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
         binary.c_str(), nullptr, nullptr, nullptr, L"NT AUTHORITY\\LocalService", nullptr);
     Check(cleanup.service != nullptr, "CreateServiceW(LocalService)");
