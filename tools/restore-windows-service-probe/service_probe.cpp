@@ -670,6 +670,18 @@ int wmain(int argc, wchar_t** argv) {
         if (argc < 2) throw std::runtime_error("expected path to the no-CRT restricted-peer control executable");
         return RunTest(module, argv[1]);
     } catch (const std::exception& error) {
+        if (argc >= 9 && std::wstring(argv[1]) == L"--peer") {
+            // Preserve the child-side failure reason in the progress file because
+            // CreateProcessAsUserW does not capture this probe's stderr.
+            std::wofstream diagnostic(std::filesystem::path(argv[8]), std::ios::app);
+            if (diagnostic) {
+                diagnostic << L"peer-error=";
+                for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                    diagnostic << static_cast<wchar_t>(*p);
+                diagnostic << L"\n";
+                diagnostic.flush();
+            }
+        }
         std::cerr << "FAIL: " << error.what() << "\n";
         return 1;
     }
