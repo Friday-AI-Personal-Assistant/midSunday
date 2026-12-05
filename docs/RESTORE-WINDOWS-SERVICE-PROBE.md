@@ -13,21 +13,21 @@ The harness creates a uniquely named disposable service configured to run as **L
 
 ## Stage B — protected root and same-user peer
 
-The harness explicitly enables SeRestorePrivilege before assigning the LocalService account SID as owner from the hosted runner identity. If the privilege is unavailable, the probe fails closed. It then creates a unique parent and staging root under ProgramData using explicit security descriptors at directory creation. Both are owned by the LocalService account SID (S-1-5-19), a valid Windows filesystem owner, and have protected DACLs that explicitly grant full control to the exact restricted service SID. The parent grants the service SID, SYSTEM, and Administrators full control, with Authenticated Users limited to read/traverse. The staging root grants full control only to the service SID, SYSTEM, and Administrators; it has no Everyone, Authenticated Users, or BUILTIN Users allow ACE.
+The harness explicitly enables SeRestorePrivilege before assigning the LocalService account SID as owner from the hosted runner identity. If the privilege is unavailable, the probe fails closed. It then creates a unique parent and staging root under ProgramData using explicit security descriptors at directory creation. Both are owned by the LocalService account SID (S-1-5-19), a valid Windows filesystem owner, and have protected DACLs that explicitly grant full control to the exact restricted service SID and SYSTEM. The parent additionally grants Authenticated Users read/traverse access. The staging root has no Everyone, Authenticated Users, or BUILTIN Users allow ACE.
 
-The running service creates and reads a marker inside the protected root. While the marker exists, a separate peer process is launched with the same user SID as the CI harness but with the Administrators group disabled and all privileges removed. The peer must:
+The running service creates and reads a marker inside the protected root. While the marker exists, a separate peer process is launched with the same user SID as the CI harness. Its Administrators group remains enabled, but all privileges except SeChangeNotify are removed and Authenticated Users is added as a restricting SID. Windows requires access to be granted through both the normal token SIDs and the restricting SID list, so the Administrators allow ACE on the hosted runner's ProgramData directory cannot independently authorize modifications. The peer must:
 
 - Read an intentionally user-readable positive-control file and enumerate/traverse the parent.
 - Receive exact `ERROR_ACCESS_DENIED` for marker read/write/delete, root enumeration, child creation, DACL change, owner change, root rename, parent child creation/rename, and creating a child under ProgramData.
 - After the service deletes its marker and stops, receive `ERROR_ACCESS_DENIED` when attempting to delete the now-empty staging root.
 
-The peer is a real child process, not merely an in-process access-check simulation. Its user SID is verified against the harness; its Administrators membership is verified disabled. The positive control prevents a false pass caused by an unusable peer token.
+The peer is a real child process, not merely an in-process access-check simulation. Its user SID and Administrators membership are verified, and the Authenticated Users restricting SID is required in its token. The positive-control file explicitly grants Authenticated Users read access.
 
 ## Safety and limitations
 
 - Service, parent, root, report directory, and marker names are unique to each invocation.
 - The service account remains LocalService; no LocalSystem fallback is permitted.
-- Administrators and SYSTEM retain recovery access. A local administrator can control the machine and is outside the ordinary same-user peer guarantee.
+- SYSTEM and the restricted service SID have explicit access to the protected directories. A fully privileged local administrator can still control the machine and is outside the peer-token guarantee; the CI peer's restricted SID is specifically intended to prevent the runner's Administrators allow ACE from bypassing the test.
 - The staging path is passed to the disposable test service as a command-line fixture argument; this is not a production IPC design.
 - The hosted runner's peer token is derived from the runner account. The proof does not replace a test under a separately installed standard-user account or verify an installer-created production directory.
 - It does not verify service-object DACLs, named-pipe authorization, hostile IPC, tamper response, signed packaging, or production Restore.
