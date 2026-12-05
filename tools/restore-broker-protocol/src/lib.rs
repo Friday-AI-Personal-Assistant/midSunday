@@ -201,9 +201,12 @@ mod tests {
     #[test]
     fn failed_request_does_not_consume_request_id() {
         let mut session = Session::new(42, 77).unwrap();
-        let mut bad = request(1);
-        bad.operation = 999;
-        assert_eq!(session.accept(&bad.encode().unwrap()), Err(ProtocolError::UnknownOperation));
+        // Build a malformed wire frame directly: the safe encoder correctly
+        // refuses to serialize an unknown operation.
+        let mut malformed = request(1).encode().unwrap();
+        malformed[6..8].copy_from_slice(&999u16.to_le_bytes());
+        assert_eq!(session.accept(&malformed), Err(ProtocolError::UnknownOperation));
+        // Rejection must not advance the sequence number.
         assert!(session.accept(&request(1).encode().unwrap()).is_ok());
     }
 
