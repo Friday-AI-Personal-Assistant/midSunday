@@ -303,7 +303,7 @@ static HANDLE CreateRestrictedPeerToken() {
     if (!duplicate_ok) throw std::runtime_error("DuplicateTokenEx(peer primary) failed with Win32 error " + std::to_string(duplicate_error));
     return primary;
 }
-static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command) {
+static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command, const std::wstring& progress_path = L"") {
     HANDLE token = CreateRestrictedPeerToken();
     std::vector<wchar_t> command_buffer(command.begin(), command.end());
     command_buffer.push_back(L'\0');
@@ -318,9 +318,16 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
     CloseHandle(process.hThread);
     const DWORD wait = WaitForSingleObject(process.hProcess, 60000);
     if (wait != WAIT_OBJECT_0) {
+        const DWORD wait_error = wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT;
+        const std::wstring progress = progress_path.empty() ? L"" : ReadFile(progress_path);
         TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+        WaitForSingleObject(process.hProcess, 5000);
         CloseHandle(process.hProcess);
-        throw std::runtime_error("same-user peer process exceeded 60 seconds; last peer checkpoint: " + std::string("see peer-progress.txt"));
+        std::string detail;
+        for (wchar_t c : progress) detail += (c <= 0x7f ? static_cast<char>(c) : '?');
+        if (detail.empty()) detail = "<no checkpoint recorded>";
+        throw std::runtime_error(std::string(wait == WAIT_FAILED ? "waiting for same-user peer failed with Win32 error " : "same-user peer process exceeded 60 seconds; last peer checkpoint: ") +
+            (wait == WAIT_FAILED ? std::to_string(wait_error) : detail));
     }
     DWORD exit_code = 1;
     const BOOL exit_ok = GetExitCodeProcess(process.hProcess, &exit_code);
@@ -329,12 +336,12 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
     return exit_code;
 }
 static int RunPeerProbe(int argc, wchar_t** argv) {
-    if (argc < 8) throw std::runtime_error("peer probe arguments are incomplete");
+    if (argc < 9) throw std::runtime_error("peer probe arguments are incomplete");
     const std::wstring root = argv[2], parent = argv[3], program_data = argv[4];
     const std::wstring marker = argv[5], fixture = argv[6], expected_user = argv[7], progress_path = argv[8];
     auto checkpoint = [&](const wchar_t* stage) {
         std::wofstream progress(std::filesystem::path(progress_path), std::ios::app);
-        progress << stage << L"\\n";
+        progress << stage << L"\n";
         progress.flush();
         if (!progress) throw std::runtime_error("cannot write peer progress checkpoint");
     };
@@ -529,7 +536,7 @@ static int RunTest(const std::wstring& executable) {
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
         Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
-    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command);
+    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, cleanup.peer_progress);
     if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
 
     SERVICE_STATUS status{};
