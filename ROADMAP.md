@@ -3939,7 +3939,7 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-05 — Batch #612: implement protected Windows Restore staging-root proof
 
-- [x] Create a unique ProgramData parent and staging root with explicit protected DACLs at directory creation; assign ownership to the exact restricted service SID.
+- [x] Create a unique ProgramData parent and staging root with explicit protected DACLs at directory creation; set the LocalService account SID as owner and grant access through an explicit ACE for the exact restricted service SID.
 - [x] Keep the parent traversable/readable to the ordinary peer without granting parent modification; exclude broad user principals from the staging-root allow-list.
 - [x] Require the actual LocalService restricted service process to create and read a staging marker, then delete it itself during bounded shutdown.
 - [x] Launch a separate same-user peer process with Administrators disabled and privileges removed; verify its user SID matches the harness.

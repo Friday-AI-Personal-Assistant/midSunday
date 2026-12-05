@@ -192,7 +192,7 @@ static bool Contains(const std::vector<std::wstring>& values, const std::wstring
     return false;
 }
 static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
-    std::wstring sddl = L"O:" + service_sid + L"D:P(A;OICI;FA;;;" + service_sid +
+    std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;" + service_sid +
         L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
     PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -217,11 +217,14 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     SECURITY_DESCRIPTOR_CONTROL control{};
     DWORD revision = 0;
     const BOOL control_ok = GetSecurityDescriptorControl(descriptor, &control, &revision);
-    PSID expected = nullptr;
-    const BOOL sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected);
-    const bool valid_owner = control_ok && sid_ok && owner && EqualSid(owner, expected);
+    PSID expected_owner = nullptr;
+    PSID expected_service = nullptr;
+    const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner);
+    const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service);
+    const bool valid_owner = control_ok && owner_sid_ok && owner && EqualSid(owner, expected_owner);
     const bool protected_dacl = control_ok && (control & SE_DACL_PROTECTED) != 0;
     bool broad_ace = false;
+    bool service_ace = false;
     if (dacl) {
         PSID broad_sids[3]{};
         ConvertStringSidToSidW(L"S-1-1-0", &broad_sids[0]);
@@ -234,14 +237,16 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
             if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
                 auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
                 PSID ace_sid = &allowed->SidStart;
+                if (expected_service && EqualSid(ace_sid, expected_service)) service_ace = true;
                 for (PSID broad : broad_sids) if (broad && EqualSid(ace_sid, broad)) broad_ace = true;
             }
         }
         for (PSID broad : broad_sids) if (broad) LocalFree(broad);
     }
-    if (expected) LocalFree(expected);
+    if (expected_owner) LocalFree(expected_owner);
+    if (expected_service) LocalFree(expected_service);
     if (descriptor) LocalFree(descriptor);
-    if (!valid_owner || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
+    if (!valid_owner || !service_ace || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
         throw std::runtime_error("staging directory owner, protected DACL, or principal allow-list is invalid");
 }
 static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
@@ -498,7 +503,7 @@ static int RunTest(const std::wstring& executable) {
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
     const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
-    std::wcout << L"PASS: LocalService restricted service SID; protected ProgramData parent/root ownership and DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
+    std::wcout << L"PASS: LocalService restricted service SID; LocalService-owned protected ProgramData parent/root with explicit service-SID DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
