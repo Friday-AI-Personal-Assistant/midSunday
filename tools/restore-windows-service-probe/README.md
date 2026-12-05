@@ -1,5 +1,9 @@
-# Restore Windows service identity probe
+# Windows Restore service and protected-staging probe (test-only)
 
-Windows-only native Stage A test fixture. The cross-platform CI workflow compiles this C++ test executable with the Visual Studio toolchain and runs it on the Windows runner. The same executable is registered as a temporary LocalService service and reports its runtime token identity to the parent test harness.
+Windows-only native Stage A/B proof fixture. The Visual Studio x64 CI job builds this executable and registers it temporarily as a LocalService service with a restricted per-service SID.
 
-No production Restore service or IPC endpoint is created.
+The harness creates a unique parent and staging root beneath ProgramData with explicit protected DACLs at creation. The service SID owns both directories. The parent permits Authenticated Users only read/traverse access; the staging root grants access to the exact service SID, SYSTEM, and Administrators recovery. The service creates, reads, and deletes a marker using its actual restricted service token.
+
+A separate peer process is launched with the same user SID as the CI harness but with the Administrators group and privileges removed. It must read an intentionally user-readable positive-control file, traverse the protected parent, and receive exact ERROR_ACCESS_DENIED results for staging-root reads, enumeration, writes, deletes, DACL/owner changes, child creation, rename, and empty-root deletion, as well as protected-parent and ProgramData modification attempts.
+
+This is a disposable CI fixture, not a production Restore service, installer, IPC endpoint, or authorization protocol. The peer token is a constrained derivative of the hosted runner identity; it does not substitute for validation under a separately installed standard-user account. Restore remains unavailable.

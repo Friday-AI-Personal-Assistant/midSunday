@@ -1,26 +1,35 @@
-# Windows Restore service identity probe (test-only)
+# Windows Restore service and protected-staging probe (test-only)
 
-This probe is the first executable stage of the proposed Windows Restore broker proof. It is deliberately separate from the product runtime and does not expose Restore operations.
+This native fixture implements the first two stages of the proposed Windows Restore broker proof. It is separate from the product runtime and does not expose Restore operations.
 
-## What it proves
+## Stage A — service identity
 
-On the Windows CI runner, the test harness creates a uniquely named disposable Windows service configured to run as **LocalService**. It sets and reads back `SERVICE_SID_TYPE_RESTRICTED`, starts the service, and inspects the token from inside the actual service process. The test requires:
+The harness creates a uniquely named disposable service configured to run as **LocalService**, sets and reads back `SERVICE_SID_TYPE_RESTRICTED`, and inspects the actual running process token. It requires:
 
-- The token user SID is LocalService (`S-1-5-19`).
-- The service's own `NT SERVICE\\<service-name>` SID is present in the enabled token groups.
-- The same service SID is present in the token's restricted SID list.
-- The SCM-reported service SID mode is exactly `SERVICE_SID_TYPE_RESTRICTED`.
-- The service stops within a bounded wait and the harness deletes only the unique service it created.
+- Token user SID LocalService (`S-1-5-19`).
+- The exact service SID in token groups and restricted SIDs.
+- SCM configuration retained as `SERVICE_SID_TYPE_RESTRICTED`.
+- Bounded start/stop and deletion of only the service created by this invocation.
 
-The service writes only a test identity report into the runner's temporary directory. The report contains SIDs, not secrets. The test does not grant or test access to any staging directory.
+## Stage B — protected root and same-user peer
+
+The harness creates a unique parent and staging root under ProgramData using explicit security descriptors at directory creation. Both are owned by the exact service SID and have protected DACLs. The parent grants the service SID, SYSTEM, and Administrators full control, with Authenticated Users limited to read/traverse. The staging root grants full control only to the service SID, SYSTEM, and Administrators; it has no Everyone, Authenticated Users, or BUILTIN Users allow ACE.
+
+The running service creates and reads a marker inside the protected root. While the marker exists, a separate peer process is launched with the same user SID as the CI harness but with the Administrators group disabled and all privileges removed. The peer must:
+
+- Read an intentionally user-readable positive-control file and enumerate/traverse the parent.
+- Receive exact `ERROR_ACCESS_DENIED` for marker read/write/delete, root enumeration, child creation, DACL change, owner change, root rename, parent child creation/rename, and creating a child under ProgramData.
+- After the service deletes its marker and stops, receive `ERROR_ACCESS_DENIED` when attempting to delete the now-empty staging root.
+
+The peer is a real child process, not merely an in-process access-check simulation. Its user SID is verified against the harness; its Administrators membership is verified disabled. The positive control prevents a false pass caused by an unusable peer token.
 
 ## Safety and limitations
 
-- The service name and report path are unique per invocation.
-- The executable is the test harness itself, launched by SCM in a dedicated service mode.
-- Cleanup attempts to stop and delete the exact service created by this invocation, including when an assertion throws.
-- The probe requires permission to create a service. A permission failure is a hard test failure, not a skipped test.
-- This is a CI/test fixture, not a signed installer, production service, service-object ACL proof, protected-root proof, named-pipe proof, or same-user denial proof.
-- A successful Stage A result does not establish that a LocalService service SID can securely own Restore plaintext staging. Stages B–D remain mandatory.
+- Service, parent, root, report directory, and marker names are unique to each invocation.
+- The service account remains LocalService; no LocalSystem fallback is permitted.
+- Administrators and SYSTEM retain recovery access. A local administrator can control the machine and is outside the ordinary same-user peer guarantee.
+- The staging path is passed to the disposable test service as a command-line fixture argument; this is not a production IPC design.
+- The hosted runner's peer token is derived from the runner account. The proof does not replace a test under a separately installed standard-user account or verify an installer-created production directory.
+- It does not verify service-object DACLs, named-pipe authorization, hostile IPC, tamper response, signed packaging, or production Restore.
 
-Restore remains unavailable.
+Stages C and D remain mandatory. Restore remains unavailable.

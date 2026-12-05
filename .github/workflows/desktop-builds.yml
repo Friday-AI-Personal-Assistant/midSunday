@@ -172,7 +172,7 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test --manifest-path tools/restore-appcontainer-probe/Cargo.toml -- --nocapture
 
-      - name: Build and run disposable Windows Restore service identity proof
+      - name: Build and run disposable Windows Restore service identity and protected-staging proof
         if: runner.os == 'Windows'
         shell: pwsh
         run: |

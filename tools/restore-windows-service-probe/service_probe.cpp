@@ -4,6 +4,7 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 #include <winsvc.h>
 #include <string>
@@ -16,6 +17,7 @@
 
 static std::wstring g_service_name;
 static std::wstring g_report_path;
+static std::wstring g_staging_path;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 static HANDLE g_stop_event = nullptr;
 
@@ -70,6 +72,22 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
     return result;
 }
 static void WriteIdentityReport() {
+    const std::wstring marker = g_staging_path + L"\\service-marker.txt";
+    HANDLE marker_file = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(marker_file != INVALID_HANDLE_VALUE, "service CreateFileW(staging marker)");
+    const char marker_text[] = "midSunday restricted service staging proof";
+    DWORD marker_written = 0;
+    const BOOL marker_write_ok = WriteFile(marker_file, marker_text, static_cast<DWORD>(sizeof(marker_text) - 1), &marker_written, nullptr);
+    CloseHandle(marker_file);
+    Check(marker_write_ok && marker_written == sizeof(marker_text) - 1, "service WriteFile(staging marker)");
+    marker_file = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(marker_file != INVALID_HANDLE_VALUE, "service reopen staging marker");
+    char marker_read[96]{};
+    DWORD marker_read_bytes = 0;
+    const BOOL marker_read_ok = ReadFile(marker_file, marker_read, sizeof(marker_read), &marker_read_bytes, nullptr);
+    CloseHandle(marker_file);
+    Check(marker_read_ok && marker_read_bytes == sizeof(marker_text) - 1 &&
+        std::string(marker_read, marker_read_bytes) == marker_text, "service verify staging marker");
     HANDLE token = nullptr;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken");
     const auto user = TokenUserSid(token);
@@ -80,6 +98,7 @@ static void WriteIdentityReport() {
     std::wofstream out(std::filesystem::path(g_report_path), std::ios::trunc);
     if (!out) throw std::runtime_error("cannot create service identity report");
     out << L"user=" << user << L"\n";
+    out << L"staging=created-read\n";
     for (const auto& sid : groups) out << L"group=" << sid << L"\n";
     for (const auto& sid : restricted) out << L"restricted=" << sid << L"\n";
     out.flush();
@@ -111,7 +130,13 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     try {
         WriteIdentityReport();
         ReportStatus(SERVICE_RUNNING);
-        WaitForSingleObject(g_stop_event, 20000);
+        WaitForSingleObject(g_stop_event, 60000);
+        const std::wstring marker = g_staging_path + L"\\service-marker.txt";
+        if (!DeleteFileW(marker.c_str())) throw std::runtime_error("service could not delete its staging marker");
+        std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
+        out << L"staging=deleted\n";
+        out.flush();
+        if (!out) throw std::runtime_error("service could not record staging marker cleanup");
         ReportStatus(SERVICE_STOPPED);
     } catch (...) {
         ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
@@ -133,6 +158,9 @@ struct ServiceCleanup {
     SC_HANDLE service = nullptr;
     std::wstring report;
     std::wstring report_directory;
+    std::wstring staging_parent;
+    std::wstring staging_root;
+    std::wstring peer_fixture;
     ~ServiceCleanup() {
         if (service) {
             SERVICE_STATUS status{};
@@ -148,6 +176,9 @@ struct ServiceCleanup {
         if (manager) CloseServiceHandle(manager);
         if (!report.empty()) { std::error_code ec; std::filesystem::remove(report, ec); }
         if (!report_directory.empty()) { std::error_code ec; std::filesystem::remove(report_directory, ec); }
+        if (!staging_root.empty()) { std::error_code ec; std::filesystem::remove_all(staging_root, ec); }
+        if (!staging_parent.empty()) { std::error_code ec; std::filesystem::remove_all(staging_parent, ec); }
+        if (!peer_fixture.empty()) { std::error_code ec; std::filesystem::remove(peer_fixture, ec); }
     }
 };
 static std::wstring ReadFile(const std::wstring& path) {
@@ -159,6 +190,200 @@ static std::wstring ReadFile(const std::wstring& path) {
 static bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted) {
     for (const auto& value : values) if (_wcsicmp(value.c_str(), wanted.c_str()) == 0) return true;
     return false;
+}
+static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
+    std::wstring sddl = L"O:" + service_sid + L"D:P(A;OICI;FA;;;" + service_sid +
+        L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(staging ACL)");
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = descriptor;
+    attributes.bInheritHandle = FALSE;
+    const BOOL created = CreateDirectoryW(path.c_str(), &attributes);
+    const DWORD error = GetLastError();
+    LocalFree(descriptor);
+    if (!created) throw std::runtime_error("CreateDirectoryW(protected staging directory) failed with Win32 error " + std::to_string(error));
+}
+static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor);
+    if (result != ERROR_SUCCESS) throw std::runtime_error("GetNamedSecurityInfoW(staging directory) failed with Win32 error " + std::to_string(result));
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision = 0;
+    const BOOL control_ok = GetSecurityDescriptorControl(descriptor, &control, &revision);
+    PSID expected = nullptr;
+    const BOOL sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected);
+    const bool valid_owner = control_ok && sid_ok && owner && EqualSid(owner, expected);
+    const bool protected_dacl = control_ok && (control & SE_DACL_PROTECTED) != 0;
+    bool broad_ace = false;
+    if (dacl) {
+        PSID broad_sids[3]{};
+        ConvertStringSidToSidW(L"S-1-1-0", &broad_sids[0]);
+        ConvertStringSidToSidW(L"S-1-5-11", &broad_sids[1]);
+        ConvertStringSidToSidW(L"S-1-5-32-545", &broad_sids[2]);
+        for (DWORD i = 0; i < dacl->AceCount; ++i) {
+            void* ace = nullptr;
+            if (!GetAce(dacl, i, &ace)) continue;
+            auto header = static_cast<ACE_HEADER*>(ace);
+            if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+                auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+                PSID ace_sid = &allowed->SidStart;
+                for (PSID broad : broad_sids) if (broad && EqualSid(ace_sid, broad)) broad_ace = true;
+            }
+        }
+        for (PSID broad : broad_sids) if (broad) LocalFree(broad);
+    }
+    if (expected) LocalFree(expected);
+    if (descriptor) LocalFree(descriptor);
+    if (!valid_owner || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
+        throw std::runtime_error("staging directory owner, protected DACL, or principal allow-list is invalid");
+}
+static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
+    if (succeeded) throw std::runtime_error(std::string("same-user peer unexpectedly succeeded at ") + operation);
+    if (error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
+}
+static HANDLE CreateRestrictedPeerToken() {
+    HANDLE process_token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token), "OpenProcessToken(restricted peer)");
+    PSID admin_sid = nullptr;
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+        0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(peer Administrators)");
+    SID_AND_ATTRIBUTES disabled_admin{admin_sid, 0};
+    HANDLE restricted_token = nullptr;
+    const BOOL restricted_ok = CreateRestrictedToken(process_token, DISABLE_MAX_PRIVILEGE, 1, &disabled_admin,
+        0, nullptr, 0, nullptr, &restricted_token);
+    const DWORD restricted_error = GetLastError();
+    FreeSid(admin_sid);
+    CloseHandle(process_token);
+    if (!restricted_ok) throw std::runtime_error("CreateRestrictedToken failed with Win32 error " + std::to_string(restricted_error));
+    HANDLE primary = nullptr;
+    const DWORD rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT |
+        TOKEN_ADJUST_SESSIONID | TOKEN_IMPERSONATE;
+    const BOOL duplicate_ok = DuplicateTokenEx(restricted_token, rights, nullptr,
+        SecurityImpersonation, TokenPrimary, &primary);
+    const DWORD duplicate_error = GetLastError();
+    CloseHandle(restricted_token);
+    if (!duplicate_ok) throw std::runtime_error("DuplicateTokenEx(peer primary) failed with Win32 error " + std::to_string(duplicate_error));
+    return primary;
+}
+static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command) {
+    HANDLE token = CreateRestrictedPeerToken();
+    std::vector<wchar_t> command_buffer(command.begin(), command.end());
+    command_buffer.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const BOOL created = CreateProcessWithTokenW(token, 0, executable.c_str(), command_buffer.data(),
+        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
+    const DWORD create_error = GetLastError();
+    CloseHandle(token);
+    if (!created) throw std::runtime_error("CreateProcessWithTokenW(restricted same-user peer) failed with Win32 error " + std::to_string(create_error));
+    CloseHandle(process.hThread);
+    const DWORD wait = WaitForSingleObject(process.hProcess, 15000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+        CloseHandle(process.hProcess);
+        throw std::runtime_error("same-user peer process did not finish within 15 seconds");
+    }
+    DWORD exit_code = 1;
+    const BOOL exit_ok = GetExitCodeProcess(process.hProcess, &exit_code);
+    CloseHandle(process.hProcess);
+    if (!exit_ok) throw std::runtime_error("GetExitCodeProcess(peer) failed");
+    return exit_code;
+}
+static int RunPeerProbe(int argc, wchar_t** argv) {
+    if (argc < 8) throw std::runtime_error("peer probe arguments are incomplete");
+    const std::wstring root = argv[2], parent = argv[3], program_data = argv[4];
+    const std::wstring marker = argv[5], fixture = argv[6], expected_user = argv[7];
+    HANDLE token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken(peer)");
+    if (_wcsicmp(TokenUserSid(token).c_str(), expected_user.c_str()) != 0)
+        throw std::runtime_error("peer process does not have the original interactive user SID");
+    PSID admin_sid = nullptr;
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+        0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(Administrators)");
+    BOOL is_admin = TRUE;
+    Check(CheckTokenMembership(token, admin_sid, &is_admin), "CheckTokenMembership(peer Administrators)");
+    FreeSid(admin_sid);
+    if (is_admin) throw std::runtime_error("peer token unexpectedly retains the Administrators group");
+    HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(readable != INVALID_HANDLE_VALUE, "peer positive-control read");
+    CloseHandle(readable);
+    WIN32_FIND_DATAW data{};
+    HANDLE parent_find = FindFirstFileW((parent + L"\\*").c_str(), &data);
+    Check(parent_find != INVALID_HANDLE_VALUE, "peer positive-control parent traversal");
+    FindClose(parent_find);
+    if (GetFileAttributesW(program_data.c_str()) == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("peer cannot traverse the ProgramData ancestor");
+    HANDLE file = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ExpectDenied("read staging marker", file != INVALID_HANDLE_VALUE, file != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
+    ExpectDenied("enumerate staging root", find != INVALID_HANDLE_VALUE, find != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (find != INVALID_HANDLE_VALUE) FindClose(find);
+    file = CreateFileW(marker.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ExpectDenied("write staging marker", file != INVALID_HANDLE_VALUE, file != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    SetLastError(ERROR_SUCCESS);
+    const BOOL delete_ok = DeleteFileW(marker.c_str());
+    ExpectDenied("delete staging marker", delete_ok, GetLastError());
+    const std::wstring root_child = root + L"\\peer-child";
+    SetLastError(ERROR_SUCCESS);
+    const BOOL child_ok = CreateDirectoryW(root_child.c_str(), nullptr);
+    ExpectDenied("create staging child", child_ok, GetLastError());
+    ACL empty_acl{};
+    Check(InitializeAcl(&empty_acl, sizeof(empty_acl), ACL_REVISION), "InitializeAcl(empty)");
+    const DWORD dacl_result = SetNamedSecurityInfoW(const_cast<LPWSTR>(root.c_str()), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, &empty_acl, nullptr);
+    ExpectDenied("change staging DACL", dacl_result == ERROR_SUCCESS, dacl_result);
+    auto user_buffer = TokenBuffer(token, TokenUser);
+    PSID user_sid = reinterpret_cast<TOKEN_USER*>(user_buffer.data())->User.Sid;
+    const DWORD owner_result = SetNamedSecurityInfoW(const_cast<LPWSTR>(root.c_str()), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION, user_sid, nullptr, nullptr, nullptr);
+    ExpectDenied("change staging owner", owner_result == ERROR_SUCCESS, owner_result);
+    const std::wstring renamed_root = parent + L"\\peer-renamed-root";
+    SetLastError(ERROR_SUCCESS);
+    const BOOL rename_ok = MoveFileExW(root.c_str(), renamed_root.c_str(), MOVEFILE_WRITE_THROUGH);
+    ExpectDenied("rename staging root", rename_ok, GetLastError());
+    const std::wstring parent_child = parent + L"\\peer-child";
+    SetLastError(ERROR_SUCCESS);
+    const BOOL parent_child_ok = CreateDirectoryW(parent_child.c_str(), nullptr);
+    ExpectDenied("create child in protected parent", parent_child_ok, GetLastError());
+    const std::wstring renamed_parent = parent + L"-peer-renamed";
+    SetLastError(ERROR_SUCCESS);
+    const BOOL parent_rename_ok = MoveFileExW(parent.c_str(), renamed_parent.c_str(), MOVEFILE_WRITE_THROUGH);
+    ExpectDenied("rename protected parent", parent_rename_ok, GetLastError());
+    const std::wstring program_data_child = program_data + L"\\midSundayPeerMustNotCreate_" + std::to_wstring(GetCurrentProcessId());
+    SetLastError(ERROR_SUCCESS);
+    const BOOL program_data_ok = CreateDirectoryW(program_data_child.c_str(), nullptr);
+    if (program_data_ok) { RemoveDirectoryW(program_data_child.c_str()); throw std::runtime_error("same-user peer unexpectedly created a child in ProgramData"); }
+    ExpectDenied("create child in ProgramData parent", FALSE, GetLastError());
+    CloseHandle(token);
+    return 0;
+}
+static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
+    if (argc < 4) throw std::runtime_error("peer delete probe arguments are incomplete");
+    const std::wstring root = argv[2], expected_user = argv[3];
+    HANDLE token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken(peer delete)");
+    if (_wcsicmp(TokenUserSid(token).c_str(), expected_user.c_str()) != 0)
+        throw std::runtime_error("delete peer process does not have the original interactive user SID");
+    SetLastError(ERROR_SUCCESS);
+    const BOOL removed = RemoveDirectoryW(root.c_str());
+    ExpectDenied("delete empty staging root", removed, GetLastError());
+    CloseHandle(token);
+    return 0;
 }
 static int RunTest(const std::wstring& executable) {
     ServiceCleanup cleanup;
@@ -190,6 +415,22 @@ static int RunTest(const std::wstring& executable) {
     if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED) throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED");
 
     const std::wstring service_sid = LookupServiceSid(unique);
+    wchar_t program_data_buffer[MAX_PATH]{};
+    const DWORD program_data_length = GetEnvironmentVariableW(L"ProgramData", program_data_buffer, MAX_PATH);
+    if (program_data_length == 0 || program_data_length >= MAX_PATH)
+        throw std::runtime_error("ProgramData path is unavailable or truncated");
+    const std::wstring program_data(program_data_buffer);
+    cleanup.staging_parent = program_data + L"\\midSundayRestoreProbe_" + unique;
+    cleanup.staging_root = cleanup.staging_parent + L"\\staging";
+    CreateProtectedDirectory(cleanup.staging_parent, service_sid, true);
+    CreateProtectedDirectory(cleanup.staging_root, service_sid, false);
+    VerifyProtectedDirectory(cleanup.staging_parent, service_sid, true);
+    VerifyProtectedDirectory(cleanup.staging_root, service_sid, false);
+    const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
+        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root);
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        service_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
+        "ChangeServiceConfigW(staging path)");
     const std::wstring sddl = L"D:P(A;OICI;FA;;;" + service_sid + L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr), "ConvertStringSecurityDescriptorToSecurityDescriptorW");
@@ -207,7 +448,8 @@ static int RunTest(const std::wstring& executable) {
         if (status.dwCurrentState == SERVICE_STOPPED) throw std::runtime_error("test service stopped before producing identity report");
         Sleep(100);
     }
-    if (report.find(L"user=") == std::wstring::npos) throw std::runtime_error("timed out waiting for service token identity report");
+    if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos)
+        throw std::runtime_error("timed out waiting for service identity and protected staging marker proof");
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
@@ -222,6 +464,22 @@ static int RunTest(const std::wstring& executable) {
     if (!Contains(groups, expected_service_sid)) throw std::runtime_error("runtime token does not contain the expected service SID");
     if (!Contains(restricted, expected_service_sid)) throw std::runtime_error("runtime restricted SID list does not contain the service SID");
 
+    cleanup.peer_fixture = std::wstring(temp) + unique + L"-peer-readable.txt";
+    {
+        std::ofstream fixture(std::filesystem::path(cleanup.peer_fixture), std::ios::binary | std::ios::trunc);
+        if (!fixture) throw std::runtime_error("cannot create same-user peer positive-control file");
+        fixture << "ordinary same-user access control";
+    }
+    HANDLE expected_token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &expected_token), "OpenProcessToken(expected user)");
+    const std::wstring expected_user = TokenUserSid(expected_token);
+    CloseHandle(expected_token);
+    const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
+        Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
+        Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user);
+    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command);
+    if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
+
     SERVICE_STATUS status{};
     Check(ControlService(cleanup.service, SERVICE_CONTROL_STOP, &status), "ControlService(STOP)");
     bool stopped = false;
@@ -231,17 +489,28 @@ static int RunTest(const std::wstring& executable) {
         Sleep(100);
     }
     if (!stopped) throw std::runtime_error("service did not stop within the bounded 10-second wait");
-
-    std::wcout << L"PASS: disposable service ran as LocalService; SCM retained restricted SID mode; runtime token contained " << expected_service_sid << L" in both groups and restricted SIDs; service stopped cleanly.\n";
+    report = ReadFile(cleanup.report);
+    if (report.find(L"staging=deleted") == std::wstring::npos)
+        throw std::runtime_error("service did not prove successful staging marker deletion");
+    if (std::filesystem::exists(cleanup.staging_root + L"\\service-marker.txt"))
+        throw std::runtime_error("service staging marker remains after service shutdown");
+    const std::wstring delete_peer_command = Quote(executable) + L" --peer-delete " +
+        Quote(cleanup.staging_root) + L" " + Quote(expected_user);
+    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command);
+    if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
+    std::wcout << L"PASS: LocalService restricted service SID; protected ProgramData parent/root ownership and DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
     try {
-        if (argc >= 4 && std::wstring(argv[1]) == L"--service") {
+        if (argc >= 5 && std::wstring(argv[1]) == L"--service") {
             g_service_name = argv[2];
             g_report_path = argv[3];
+            g_staging_path = argv[4];
             return RunService();
         }
+        if (argc >= 8 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
+        if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         wchar_t module[MAX_PATH]{};
         DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
         if (!length || length == MAX_PATH) throw std::runtime_error("GetModuleFileNameW failed or path was truncated");

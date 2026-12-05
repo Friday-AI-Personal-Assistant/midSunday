@@ -3935,3 +3935,16 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI results.
 
 **Evidence boundary:** #611 corrects the test harness's requested SCM access mask. It does not relax service SID configuration, token checks, or filesystem security requirements. The fix is not validated until all four CI jobs pass. Restore remains unavailable.
+
+
+### 2026-12-05 — Batch #612: implement protected Windows Restore staging-root proof
+
+- [x] Create a unique ProgramData parent and staging root with explicit protected DACLs at directory creation; assign ownership to the exact restricted service SID.
+- [x] Keep the parent traversable/readable to the ordinary peer without granting parent modification; exclude broad user principals from the staging-root allow-list.
+- [x] Require the actual LocalService restricted service process to create and read a staging marker, then delete it itself during bounded shutdown.
+- [x] Launch a separate same-user peer process with Administrators disabled and privileges removed; verify its user SID matches the harness.
+- [x] Require a positive-control read and exact access-denied results for root/parent/ProgramData filesystem attacks, including marker access, enumeration, writes, deletion, DACL/owner changes, child creation, rename, and empty-root deletion.
+- [x] Keep the fixture test-only and Restore unavailable; preserve SYSTEM/Administrators recovery access and document the administrator threat boundary.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI results.
+
+**Evidence boundary:** #612 adds the Stage B native proof but does not establish its success until Windows CI passes. The constrained peer token is derived from the hosted runner identity, not a separately provisioned standard-user account. The test does not prove service-object DACLs, IPC, tamper response, installer behavior, or production Restore. Restore remains unavailable.
