@@ -168,7 +168,7 @@ jobs:
       - name: Test cross-platform Restore Worker process-group containment probe
         run: cargo test --manifest-path tools/restore-process-group-probe/Cargo.toml -- --nocapture
 
-      - name: Test native Windows AppContainer profile identity probe
+      - name: Test native Windows AppContainer profile identity and private-storage probes
         if: runner.os == 'Windows'
         run: cargo test --manifest-path tools/restore-appcontainer-probe/Cargo.toml -- --nocapture
 

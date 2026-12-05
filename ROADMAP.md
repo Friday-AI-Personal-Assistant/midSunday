@@ -3830,12 +3830,12 @@ This framer is device-independent and does not access the microphone or activate
 
 - [x] Build a separate fixture executable for the native process-launch test.
 - [x] Create the fixture through PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES with the stable profile SID and zero capabilities.
-- [ ] Use CREATE_SUSPENDED and verify TokenIsAppContainer, exact TokenAppContainerSid, and an empty TokenCapabilities list before resuming.
-- [ ] Configure a kill-on-close Job Object, assign the suspended process, and verify membership before resuming its primary thread.
+- [x] Use CREATE_SUSPENDED and verify TokenIsAppContainer, exact TokenAppContainerSid, and an empty TokenCapabilities list before resuming.
+- [x] Configure a kill-on-close Job Object, assign the suspended process, and verify membership before resuming its primary thread.
 - [x] Prove the fixture remains suspended until verification completes and that closing the Job Object terminates it within a bounded wait.
 - [x] Keep handle inheritance disabled and fail closed on every setup, token, assignment, resume, or cleanup failure.
 - [x] Document the remaining private-staging, hostile same-user, brokered-handle, packaged-installer, and production-integration gates.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** #602 is a test-only native process-launch and ordering proof. It does not establish private staging or hostile same-user denial, broker resources, prove all descendant escape cases, validate the signed installer, integrate production Restore, or enable Restore on any platform.
 
@@ -3860,3 +3860,17 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Run Windows, Linux, macOS, and Gitleaks CI for the documentation update.
 
 **Evidence boundary:** #604 defines the next native access-control experiment; it does not yet run that experiment or prove that same-user access is denied. The profile directory is only a candidate storage root. Custom staging, hostile replacement/deletion/reparse tests, brokered handles, packaged-helper validation, and production integration remain open. Restore remains unavailable on every platform.
+
+
+### 2026-12-05 — Batch #605: implement the Windows AppContainer private-profile access probe
+
+- [x] Resolve the stable profile's local-data directory using GetAppContainerFolderPath and the documented SID-string input.
+- [x] Extend the separate fixture to create and remove a unique marker under its redirected LOCALAPPDATA.
+- [x] Launch each fixture operation suspended with zero capabilities, verify AppContainer token state, assign a kill-on-close Job Object, then resume.
+- [x] From the ordinary same-user parent, test marker read, profile-directory enumeration, and WRITE_DAC handle acquisition independently.
+- [x] Require exact ERROR_ACCESS_DENIED for each peer operation; unexpected errors and successful access fail the test.
+- [x] Perform marker cleanup through the AppContainer identity before asserting the peer-denial results.
+- [x] Keep the probe Windows-gated and preserve Linux/macOS build compatibility.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** #605 adds a native test against the stable AppContainer profile's local-data folder. It does not yet prove a custom Restore staging directory, rename/replacement/deletion resistance, hard-link or reparse-point resistance, brokered resource handles, packaged-helper behavior, or production Restore integration. Do not enable Restore based on this probe alone.

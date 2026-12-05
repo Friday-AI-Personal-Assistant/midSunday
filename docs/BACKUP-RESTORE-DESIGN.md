@@ -1579,3 +1579,16 @@ Inspect the actual ACLs and repeat the tests against the eventual custom staging
 - Microsoft, [GetAppContainerFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerfolderpath) — resolves the profile local-data folder.
 - Microsoft, [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) — per-app file and process isolation.
 - Microsoft, [File Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights) — directory/file access checks and security descriptors.
+
+
+## 77. Windows AppContainer private profile storage native probe (batch #605, 2026-12-05)
+
+**Implementation:** The Windows-only integration test resolves the stable profile's local-data folder with GetAppContainerFolderPath. The API receives the SID in string form and returns a CoTaskMem-allocated path, which the test frees with CoTaskMemFree. The SID string returned by ConvertSidToStringSidW is released with LocalFree.
+
+The separate fixture now accepts only two narrow operations: create a marker under its redirected LOCALAPPDATA, or remove that marker. The parent launches each operation with a zero-capability AppContainer token and CREATE_SUSPENDED, verifies TokenIsAppContainer, assigns the process to a kill-on-close Job Object, confirms membership, and resumes only after those checks.
+
+After the create operation exits successfully, the ordinary same-user parent independently attempts to read the marker, enumerate the profile directory, and obtain a directory handle with WRITE_DAC. Each operation must fail with exact ERROR_ACCESS_DENIED; a missing file, another error, or successful access is not counted as denial. The AppContainer fixture then removes its own marker before the assertions are reported.
+
+**Evidence boundary:** This test measures three same-user peer operations against the per-AppContainer local-data folder on the Windows CI runner. It does not establish that a future custom Restore staging tree inherits equivalent ACLs, nor does it test rename, replacement, deletion, hard links, reparse points, alternate data streams, brokered archive/destination handles, parent-crash recovery, signed packaging, or production integration. A passing result is a narrow profile-storage result, not a production sandbox certification. Repeat the tests against the final custom staging layout before relying on it. Restore remains unavailable.
+
+**Primary API reference:** Microsoft, [GetAppContainerFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerfolderpath) — takes the AppContainer SID string and returns a local-data folder path allocated for the caller to release with CoTaskMemFree.
