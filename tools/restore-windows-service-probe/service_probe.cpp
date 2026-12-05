@@ -301,6 +301,20 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         out.flush();
         if (!out) throw std::runtime_error("service could not record staging marker cleanup");
         ReportStatus(SERVICE_STOPPED);
+    } catch (const std::exception& error) {
+        // Preserve the service-side failure reason for the disposable harness.
+        // The SCM status alone only reports ERROR_SERVICE_SPECIFIC_ERROR.
+        try {
+            std::wofstream diagnostic(std::filesystem::path(g_report_path), std::ios::app);
+            if (diagnostic) {
+                diagnostic << L"service-error=";
+                for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                    diagnostic << static_cast<wchar_t>(*p);
+                diagnostic << L"\\n";
+                diagnostic.flush();
+            }
+        } catch (...) {}
+        ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
     } catch (...) {
         ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
     }
