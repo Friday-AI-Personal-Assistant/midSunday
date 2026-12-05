@@ -24,6 +24,28 @@ static HANDLE g_stop_event = nullptr;
 static void Check(BOOL ok, const char* what) {
     if (!ok) throw std::runtime_error(std::string(what) + " failed with Win32 error " + std::to_string(GetLastError()));
 }
+static void EnablePrivilege(const wchar_t* name) {
+    HANDLE token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token),
+        "OpenProcessToken(privilege adjustment)");
+    LUID luid{};
+    const BOOL looked_up = LookupPrivilegeValueW(nullptr, name, &luid);
+    const DWORD lookup_error = GetLastError();
+    if (!looked_up) {
+        CloseHandle(token);
+        throw std::runtime_error("LookupPrivilegeValueW failed with Win32 error " + std::to_string(lookup_error));
+    }
+    TOKEN_PRIVILEGES privileges{};
+    privileges.PrivilegeCount = 1;
+    privileges.Privileges[0].Luid = luid;
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL adjusted = AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+    const DWORD adjust_error = GetLastError();
+    CloseHandle(token);
+    if (!adjusted || adjust_error != ERROR_SUCCESS)
+        throw std::runtime_error("Enabling required process-creation privilege failed with Win32 error " + std::to_string(adjust_error));
+}
 static void EnableRestorePrivilege() {
     HANDLE token = nullptr;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token),
@@ -310,11 +332,16 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    const BOOL created = CreateProcessWithTokenW(token, 0, executable.c_str(), command_buffer.data(),
-        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
+    // CreateProcessAsUserW is the documented primary-token path for a duplicated
+    // restricted token. Enable only the quota privilege it requires; do not grant
+    // additional rights to the peer token itself.
+    EnablePrivilege(SE_INCREASE_QUOTA_NAME);
+    const BOOL created = CreateProcessAsUserW(token, executable.c_str(), command_buffer.data(),
+        nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+        nullptr, nullptr, &startup, &process);
     const DWORD create_error = GetLastError();
     CloseHandle(token);
-    if (!created) throw std::runtime_error("CreateProcessWithTokenW(restricted same-user peer) failed with Win32 error " + std::to_string(create_error));
+    if (!created) throw std::runtime_error("CreateProcessAsUserW(restricted same-user peer) failed with Win32 error " + std::to_string(create_error));
     CloseHandle(process.hThread);
     const DWORD wait = WaitForSingleObject(process.hProcess, 60000);
     if (wait != WAIT_OBJECT_0) {
