@@ -385,7 +385,10 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
     std::vector<wchar_t> cmd(command.begin(),command.end()); cmd.push_back(L'\0');
     STARTUPINFOW startup{}; startup.cb=sizeof(startup); PROCESS_INFORMATION process{};
     const std::wstring cwd=std::filesystem::path(executable).parent_path().wstring();
-    BOOL created=CreateProcessWithLogonW(username.c_str(),L".",password.c_str(),LOGON_WITH_PROFILE,
+    // These probes use explicit paths and do not need the disposable account profile.
+    // Avoid profile loading so process-startup validation tests only the supplied token
+    // and executable, not profile initialization on the hosted runner.
+    BOOL created=CreateProcessWithLogonW(username.c_str(),L".",password.c_str(),0,
         executable.c_str(),cmd.data(),CREATE_NO_WINDOW,nullptr,cwd.c_str(),&startup,&process);
     DWORD create_error=GetLastError();
     if(!created) throw std::runtime_error("CreateProcessWithLogonW(standard-user peer) failed with Win32 error "+std::to_string(create_error));
