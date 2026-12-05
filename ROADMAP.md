@@ -3886,3 +3886,16 @@ This framer is device-independent and does not access the microphone or activate
 
 **Evidence boundary:** This batch records a negative security result and prevents the default AppContainer profile directory from being misrepresented as private staging. It does not implement or validate a SYSTEM-owned service, broker, custom ACL layout, or production Restore. The next candidate must prove hostile same-user denial against the actual worker and protected parent directory before use.
 
+### 2026-12-05 — Batch #608: design a least-privilege Windows Restore staging broker
+
+- [x] Reject the default AppContainer profile directory as plaintext staging based on #606/#607 native evidence.
+- [x] Select LocalService plus a restricted per-service SID as the first protected-owner candidate; avoid LocalSystem by default.
+- [x] Define elevated installer ownership, protected root/parent ACLs, service binary/configuration protection, and service-object permissions.
+- [x] Define a named-pipe IPC boundary with an explicit non-default DACL; account for same-user peers sharing the interactive user's SID.
+- [x] Specify allow-listed, bounded, replay-resistant requests and prohibit arbitrary paths, generic file APIs, and plaintext staging-path disclosure.
+- [x] Define native same-user denial tests for read/list/write/delete/DACL/owner/rename/replace/root and parent manipulation.
+- [x] Record install-consent, LocalSystem escalation, confused-deputy, administrator, and platform-specific stop conditions.
+- [ ] Implement and run the native Windows service/root/IPC proof; run Windows, Linux, macOS, and Gitleaks CI for that implementation.
+
+**Evidence boundary:** This batch is architecture and acceptance criteria only. LocalService, restricted service SID, protected root ACLs, named-pipe security, and same-user denial have not yet been implemented or tested. Restore remains unavailable. See [Backup & Restore Safety Design, Section 78](docs/BACKUP-RESTORE-DESIGN.md#78-windows-protected-restore-broker-architecture--design-gate-batch-608-2026-12-05).
+

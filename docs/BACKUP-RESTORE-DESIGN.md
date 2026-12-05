@@ -1600,3 +1600,48 @@ After the create operation exits successfully, the ordinary same-user parent ind
 **Evidence boundary:** The probe did not establish denial of same-user read access, and it does not certify custom staging, rename/replacement/deletion resistance, hard-link or reparse-point resistance, brokered archive/destination handles, parent-crash recovery, signed packaging, or production integration. The failure is a useful negative security result, not a reason to relax the test. A new owner/broker model must be selected and independently tested before Restore can proceed. Restore remains unavailable.
 
 **Primary API reference:** Microsoft, [GetAppContainerFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerfolderpath) — takes the AppContainer SID string and returns a local-data folder path allocated for the caller to release with CoTaskMemFree.
+
+## 78. Windows protected Restore broker architecture — design gate (Batch #608, 2026-12-05)
+
+**Decision:** Replace the rejected per-user AppContainer profile directory as the proposed plaintext owner with a dedicated Windows service boundary. The first implementation candidate is a narrowly scoped service running as **LocalService with a restricted service SID**, not LocalSystem by default. An elevated installer would create and own the service-private root and configure its ACL before the service is started. The service SID is the only application identity granted access to the private staging tree; SYSTEM retains administrative recovery access. The interactive user's ordinary SID, Users, Authenticated Users, Everyone, and the AppContainer profile identity receive no staging access. The root's parent directories must also prevent the interactive user from replacing, renaming, deleting, or changing the ACL of the protected root.
+
+This is a design candidate, not a verified boundary. LocalService is a low-privilege built-in service account; Windows supports per-service SIDs and a restricted service SID mode. The service installer must configure and verify the exact service SID type and runtime token. Do not substitute a shared LocalService ACE for the service SID ACE: other LocalService processes must not gain access. Do not use LocalSystem unless the minimum-privilege candidate is demonstrated insufficient and the added machine-wide privilege is justified. Microsoft's guidance says most services do not need LocalSystem and recommends a least-privilege account; LocalSystem has extensive local privileges. [LocalService account](https://learn.microsoft.com/en-us/windows/win32/services/localservice-account), [service SID type](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info), [LocalSystem account](https://learn.microsoft.com/en-us/windows/win32/services/localsystem-account), [service account selection](https://learn.microsoft.com/en-us/windows/win32/ad/guidelines-for-selecting-a-service-logon-account).
+
+### Installer and service ownership
+
+1. The signed/elevated installer creates a fixed application-data parent and service-private staging root before service start. It applies an explicit owner and protected DACL; inherited broad user permissions are not accepted.
+2. The installer registers the service with the LocalService logon account, enables the service-specific restricted SID, and configures service-object permissions so the interactive user cannot change the service binary path, account, DACL, or start/stop state in ways that weaken the boundary.
+3. The service verifies at startup that its token contains the expected service SID and restricted-SID configuration, and that the root owner, DACL, and parent chain match the compiled policy. Any mismatch prevents the service from accepting work.
+4. The service binary and configuration are protected from user-writable replacement. Updates must preserve the same owner/ACL guarantees and must not introduce an untrusted search path or writable DLL/plugin directory.
+5. Uninstall and repair operations are installer-mediated. The ordinary application cannot recursively delete the root or reset its ACL.
+
+### IPC boundary
+
+Use a dedicated named pipe with a **non-default explicit security descriptor**. Microsoft documents that the default named-pipe descriptor grants read access to Everyone and anonymous users, so passing a null security descriptor is forbidden for this service. [Named Pipe Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights).
+
+The pipe may admit the intended interactive application identity to a narrow request endpoint, but pipe access is not proof that the caller is the genuine application: another process under the same user can share that user SID. Therefore:
+
+- Keep the service protocol bounded, versioned, nonce/request-ID correlated, and allow-listed. No arbitrary command, arbitrary path, shell, or generic file operation is permitted.
+- Do not expose a method that returns plaintext staging paths or opens arbitrary staging files for the caller.
+- The service owns archive validation, private plaintext staging, and transaction cleanup. It returns only bounded status and non-sensitive result metadata.
+- Bind every operation to a short-lived service-created session and reject stale/replayed requests. Correlation values are not treated as authorization secrets.
+- The service must independently validate the selected source and destination authority. A client-supplied path string is descriptive input only, never a capability.
+- Design and test client impersonation/token checks and pipe ACLs. Do not assume a user-SID ACL distinguishes the genuine app from hostile same-user peers.
+
+### Required native proof before implementation acceptance
+
+The next implementation probe must install and start the test service on the Windows CI runner using an isolated, uniquely named service and temporary root. It must then launch an ordinary same-user peer and prove all of the following are denied: reading a known marker, enumerating the root, opening files for write/delete, changing DACL/owner, creating children, renaming/replacing/deleting the root, and modifying its parent. The service must successfully create/read/delete its own marker. Tests must also verify the service token's account and restricted service SID, service-object permissions, explicit pipe DACL, rejection of unauthorized/malformed/replayed IPC, and fail-closed behavior when the root or service security descriptor is altered.
+
+The probe must clean up the service and root through an elevated test harness even when assertions fail. It must use unique resource names, bounded waits, and robust cleanup. CI must not leave a persistent service or root behind. Test both a standard interactive user context and the CI runner's actual account characteristics; do not infer production installer behavior from a test-only service executable.
+
+### Explicit unresolved risks and stop conditions
+
+- A Windows service adds an elevated installation step and a machine-level component. This is a real product tradeoff and must be explained to users; it is not a hidden dependency or a cloud cost.
+- LocalService + restricted service SID is a candidate, not yet proven to create the exact access-check behavior required by the proposed directory DACL. Validate actual token and ACL semantics before relying on it.
+- A service can become a confused deputy. It must not accept arbitrary paths, arbitrary file handles, or broad filesystem requests from the same-user client.
+- A user with local administrator rights can ultimately control the machine and is outside the ordinary same-user peer guarantee. Document this threat-model boundary clearly.
+- If a least-privilege service cannot securely perform the required operations, stop and reassess. Do not silently elevate to LocalSystem or weaken ACLs to make tests pass.
+- This architecture does not solve macOS or Linux isolation. Their platform-specific gates remain unchanged.
+
+**Evidence boundary:** #608 records a Windows broker/service architecture candidate and its acceptance tests only. It does not install a service, create a protected directory, establish a restricted service token, implement IPC, or prove same-user denial. Restore remains unavailable.
+
