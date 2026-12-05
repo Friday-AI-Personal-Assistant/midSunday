@@ -248,7 +248,10 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
     if (result != ERROR_SUCCESS)
         return "GetNamedSecurityInfoW error=" + std::to_string(result);
     std::ostringstream out;
-    if (owner) out << "owner=" << std::string(SidText(owner).begin(), SidText(owner).end());
+    if (owner) {
+        const auto owner_sid = SidText(owner);
+        out << "owner=" << std::string(owner_sid.begin(), owner_sid.end());
+    }
     if (!dacl) out << " dacl=<null>";
     else {
         for (DWORD i = 0; i < dacl->AceCount; ++i) {
