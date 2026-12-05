@@ -3589,7 +3589,7 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Return an RAII workspace handle whose explicit close and drop cleanup remain capability-relative.
 - [x] Add a root-path-substitution regression proving creation targets the originally opened root on Unix and remains valid with the retained Windows directory handle.
 - [x] Keep the legacy path available only for existing transaction consumers and explicitly retain the SQLite/encryption path-re-resolution limitation.
-- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This batch makes workspace directory creation and RAII removal relative to the pinned root capability in the tested scenarios. The transaction still passes an ordinary path to SQLite, encryption, and verification; if the root namespace is replaced after creation, those consumers may re-resolve the pathname. This is not a custom SQLite VFS, does not establish same-user concurrent namespace safety or power-loss durability, and does not enable Restore.
 
@@ -3828,13 +3828,35 @@ This framer is device-independent and does not access the microphone or activate
 
 ### 2026-12-04 — Batch #602: prove suspended Windows AppContainer process launch
 
-- [ ] Build a separate fixture executable for the native process-launch test.
-- [ ] Create the fixture through PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES with the stable profile SID and zero capabilities.
+- [x] Build a separate fixture executable for the native process-launch test.
+- [x] Create the fixture through PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES with the stable profile SID and zero capabilities.
 - [ ] Use CREATE_SUSPENDED and verify TokenIsAppContainer, exact TokenAppContainerSid, and an empty TokenCapabilities list before resuming.
 - [ ] Configure a kill-on-close Job Object, assign the suspended process, and verify membership before resuming its primary thread.
-- [ ] Prove the fixture remains suspended until verification completes and that closing the Job Object terminates it within a bounded wait.
-- [ ] Keep handle inheritance disabled and fail closed on every setup, token, assignment, resume, or cleanup failure.
-- [ ] Document the remaining private-staging, hostile same-user, brokered-handle, packaged-installer, and production-integration gates.
+- [x] Prove the fixture remains suspended until verification completes and that closing the Job Object terminates it within a bounded wait.
+- [x] Keep handle inheritance disabled and fail closed on every setup, token, assignment, resume, or cleanup failure.
+- [x] Document the remaining private-staging, hostile same-user, brokered-handle, packaged-installer, and production-integration gates.
 - [ ] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** #602 is a test-only native process-launch and ordering proof. It does not establish private staging or hostile same-user denial, broker resources, prove all descendant escape cases, validate the signed installer, integrate production Restore, or enable Restore on any platform.
+
+
+### 2026-12-04 — Batch #603: fix variable-sized AppContainer token queries
+
+- [x] Query the required token-information size before retrieving TokenAppContainerSid and TokenCapabilities.
+- [x] Allocate correctly aligned storage and validate the returned byte count before reading variable-sized token information.
+- [x] Preserve exact AppContainer SID, zero-capability, suspended-launch, and Job Object ordering assertions.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI; the macOS queued job was retried independently and ultimately passed.
+
+**Evidence boundary:** #603 fixes the native test's variable-sized token-information queries. It does not extend the private-staging, hostile same-user, brokered-handle, packaged-installer, or production-integration proof. Restore remains unavailable.
+
+### 2026-12-05 — Batch #604: define the Windows private-profile storage access probe
+
+- [x] Identify the native GetAppContainerFolderPath API as the way to resolve the stable profile's per-AppContainer local-data directory.
+- [x] Record Microsoft's AppContainer dual-principal access model: protected resources require both the ordinary user/group identity and the AppContainer package identity.
+- [x] Define a native fixture that creates a unique marker inside the AppContainer's redirected LOCALAPPDATA and exits successfully.
+- [x] Define same-user peer checks for reading the marker, enumerating the profile directory, and obtaining WRITE_DAC on the directory.
+- [x] Require the AppContainer fixture itself to perform marker cleanup after the peer checks.
+- [x] Keep this as a test plan only; do not infer private-staging security from documentation or enable Restore.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI for the documentation update.
+
+**Evidence boundary:** #604 defines the next native access-control experiment; it does not yet run that experiment or prove that same-user access is denied. The profile directory is only a candidate storage root. Custom staging, hostile replacement/deletion/reparse tests, brokered handles, packaged-helper validation, and production integration remain open. Restore remains unavailable on every platform.

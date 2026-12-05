@@ -1546,3 +1546,36 @@ The existing command-group process-group transport remains a bounded prototype a
 - Apple, [Embedding a command-line tool in a sandboxed app](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app) — signed helper packaging and sandbox inheritance.
 - Linux kernel, [Control Group v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html) — cgroup membership and cgroup.kill.
 - systemd, [Control Group Interface](https://systemd.io/CONTROL_GROUP_INTERFACE/) — delegated subtree ownership and process-movement boundary.
+
+
+## 76. Windows AppContainer private profile storage access probe — plan (batch #604, 2026-12-05)
+
+**Purpose:** Turn the private-staging requirement into a native same-user access test. Batch #602 proved the child token and launch ordering; it did not prove that the interactive user's ordinary process identity cannot inspect or alter worker-private files.
+
+### Candidate storage root
+
+Microsoft provides GetAppContainerFolderPath to resolve the local-data directory for a specified AppContainer SID. The AppContainer profile also redirects LOCALAPPDATA, TEMP, and TMP into per-profile storage. This is a plausible starting point for private worker staging, but the existence of a profile folder is not itself proof that the final Restore staging layout is safe.
+
+Microsoft's AppContainer access model uses both the traditional user/group identity and the separate package SID. Access to a protected resource is based on the intersection of those principals. An unrelated process running as the same interactive user does not carry the worker's package SID and should therefore fail the relevant access check.
+
+### Required native experiment
+
+1. Resolve the stable profile SID and its local-data folder with GetAppContainerFolderPath.
+2. Launch the separate fixture with the zero-capability AppContainer token, create it suspended, assign the kill-on-close Job Object, verify the token, and only then resume it.
+3. Have the fixture create a unique marker under its redirected LOCALAPPDATA and exit successfully.
+4. From the ordinary same-user parent, independently attempt to read the known marker, enumerate the profile folder, and open the folder with WRITE_DAC.
+5. Require access-denied results for all three peer operations. Treat not-found, unexpected errors, or successful access as a failed proof.
+6. Launch the same AppContainer fixture again to remove its marker, so cleanup is performed by the intended identity rather than by weakening the test ACL.
+
+### Stop conditions and evidence boundary
+
+A passing experiment would prove only these three peer-denial operations against the profile's local-data folder on the tested Windows runner. It would not prove custom staging ACL inheritance, rename/replacement/deletion resistance, hard-link or reparse-point resistance, brokered archive/destination handles, parent-crash recovery, signed installer behavior, or production Restore integration.
+
+Inspect the actual ACLs and repeat the tests against the eventual custom staging layout before relying on it. If the same-user process can read, enumerate, or obtain WRITE_DAC, reject the profile folder as a sufficient security boundary and investigate a different owner/broker model. Do not silently fall back to a normal user-owned temporary directory. Restore remains unavailable.
+
+### Primary references
+
+- Microsoft, [Launch an AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) — package SID/user SID intersection and redirected profile storage.
+- Microsoft, [GetAppContainerFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerfolderpath) — resolves the profile local-data folder.
+- Microsoft, [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) — per-app file and process isolation.
+- Microsoft, [File Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights) — directory/file access checks and security descriptors.
