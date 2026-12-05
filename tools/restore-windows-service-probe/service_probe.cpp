@@ -14,6 +14,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <filesystem>
+#include <userenv.h>
+#pragma comment(lib, "Userenv.lib")
 
 static std::wstring g_service_name;
 static std::wstring g_report_path;
@@ -350,14 +352,26 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
+    // Build an environment block for the exact restricted primary token instead
+    // of inheriting the elevated harness environment. Give the child an explicit
+    // working directory as well, so loader startup does not depend on ambient
+    // process state from the service-proof harness.
+    LPVOID environment = nullptr;
+    if (!CreateEnvironmentBlock(&environment, token, FALSE)) {
+        const DWORD environment_error = GetLastError();
+        CloseHandle(token);
+        throw std::runtime_error("CreateEnvironmentBlock(restricted peer) failed with Win32 error " + std::to_string(environment_error));
+    }
+    std::wstring working_directory = std::filesystem::path(executable).parent_path().wstring();
     // CreateProcessAsUserW is the documented primary-token path for a duplicated
     // restricted token. Enable only the quota privilege it requires; do not grant
     // additional rights to the peer token itself.
     EnablePrivilege(SE_INCREASE_QUOTA_NAME);
     const BOOL created = CreateProcessAsUserW(token, executable.c_str(), command_buffer.data(),
         nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-        nullptr, nullptr, &startup, &process);
+        environment, working_directory.c_str(), &startup, &process);
     const DWORD create_error = GetLastError();
+    DestroyEnvironmentBlock(environment);
     CloseHandle(token);
     if (!created) throw std::runtime_error("CreateProcessAsUserW(restricted same-user peer) failed with Win32 error " + std::to_string(create_error));
     CloseHandle(process.hThread);
