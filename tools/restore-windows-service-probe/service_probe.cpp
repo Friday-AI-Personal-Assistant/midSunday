@@ -761,7 +761,13 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         if (report.find(L"user=") != std::wstring::npos && report.find(L"pipe=ready") != std::wstring::npos) break;
         SERVICE_STATUS status{};
         if (!QueryServiceStatus(cleanup.service, &status)) throw std::runtime_error("QueryServiceStatus failed while waiting for identity report");
-        if (status.dwCurrentState == SERVICE_STOPPED) throw std::runtime_error("test service stopped before producing identity report");
+        if (status.dwCurrentState == SERVICE_STOPPED) {
+            std::string details = "test service stopped before producing identity report; SCM win32 exit=" +
+                std::to_string(status.dwWin32ExitCode) + ", service-specific exit=" +
+                std::to_string(status.dwServiceSpecificExitCode) + "; report=";
+            for (wchar_t ch : report) details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+            throw std::runtime_error(details);
+        }
         Sleep(100);
     }
     if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos || report.find(L"pipe=ready") == std::wstring::npos)
