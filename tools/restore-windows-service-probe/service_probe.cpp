@@ -340,6 +340,26 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     if (!valid_owner || !service_ace || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
         throw std::runtime_error("staging directory owner, protected DACL, or principal allow-list is invalid");
 }
+static void CreatePeerProgressFile(const std::wstring& path, const std::wstring& peer_sid) {
+    // The peer runs as a different local account. Pre-create its diagnostic
+    // file and grant only that account write access; otherwise the child can
+    // fail before its first checkpoint because the runner's temp ACL is private.
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(file != INVALID_HANDLE_VALUE, "CreateFileW(peer progress file)");
+    CloseHandle(file);
+    const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;" + peer_sid + L")";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(peer progress ACL)");
+    const BOOL applied = SetFileSecurityW(path.c_str(),
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+    const DWORD error = GetLastError();
+    LocalFree(descriptor);
+    if (!applied)
+        throw std::runtime_error("SetFileSecurityW(peer progress ACL) failed with Win32 error " + std::to_string(error));
+}
 static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (succeeded) throw std::runtime_error(std::string("same-user peer unexpectedly succeeded at ") + operation);
     if (error != ERROR_ACCESS_DENIED)
@@ -654,6 +674,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     if (!fixture_acl_ok)
         throw std::runtime_error("SetFileSecurityW(peer positive-control ACL) failed with Win32 error " + std::to_string(fixture_acl_error));
     cleanup.peer_progress = std::wstring(temp) + unique + L"-peer-progress.txt";
+    CreatePeerProgressFile(cleanup.peer_progress, expected_user);
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
         Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
