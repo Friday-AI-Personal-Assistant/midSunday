@@ -683,6 +683,16 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
 }
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc >= 9) {
+            // Record argument dispatch before any peer checks. This distinguishes
+            // a child command-line parsing problem from a failure inside the probe.
+            std::wofstream diagnostic(std::filesystem::path(argv[8]), std::ios::app);
+            if (diagnostic) {
+                diagnostic << L"dispatch argc=" << argc << L" argv1="
+                    << (argc > 1 ? argv[1] : L"<missing>") << L"\n";
+                diagnostic.flush();
+            }
+        }
         if (argc >= 5 && std::wstring(argv[1]) == L"--service") {
             g_service_name = argv[2];
             g_report_path = argv[3];
@@ -691,15 +701,15 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
+        if (argc != 2)
+            throw std::runtime_error("unexpected native probe command or argument count");
         wchar_t module[MAX_PATH]{};
         DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
         if (!length || length == MAX_PATH) throw std::runtime_error("GetModuleFileNameW failed or path was truncated");
-        if (argc < 2) throw std::runtime_error("expected path to the no-CRT restricted-peer control executable");
         return RunTest(module, argv[1]);
     } catch (const std::exception& error) {
-        if (argc >= 9 && std::wstring(argv[1]) == L"--peer") {
-            // Preserve the child-side failure reason in the progress file because
-            // CreateProcessAsUserW does not capture this probe's stderr.
+        if (argc >= 9) {
+            // Preserve child-side dispatch and probe errors for the parent process.
             std::wofstream diagnostic(std::filesystem::path(argv[8]), std::ios::app);
             if (diagnostic) {
                 diagnostic << L"peer-error=";
