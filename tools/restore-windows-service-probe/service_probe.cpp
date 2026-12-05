@@ -302,51 +302,68 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (error != ERROR_ACCESS_DENIED)
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
-static HANDLE CreateRestrictedPeerToken() {
+static HANDLE CreatePeerToken(unsigned mode) {
     HANDLE process_token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token), "OpenProcessToken(restricted peer)");
-    PSID admin_sid = nullptr;
-    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
-    Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-        0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(peer Administrators)");
-    SID_AND_ATTRIBUTES disabled_admin{admin_sid, 0};
-    // Keep SeChangeNotifyPrivilege: Windows uses it to bypass directory traverse
-    // checks while resolving system DLLs during process initialization. Removing
-    // every privilege can make a successfully-created restricted process fail
-    // before wmain with STATUS_DLL_INIT_FAILED (0xC0000142).
-    LUID traverse_luid{};
-    Check(LookupPrivilegeValueW(nullptr, SE_CHANGE_NOTIFY_NAME, &traverse_luid),
-        "LookupPrivilegeValueW(SeChangeNotifyPrivilege)");
-    auto privilege_buffer = TokenBuffer(process_token, TokenPrivileges);
-    auto available = reinterpret_cast<TOKEN_PRIVILEGES*>(privilege_buffer.data());
-    std::vector<LUID_AND_ATTRIBUTES> delete_privileges;
-    for (DWORD i = 0; i < available->PrivilegeCount; ++i) {
-        const auto& privilege = available->Privileges[i];
-        if (privilege.Luid.LowPart == traverse_luid.LowPart &&
-            privilege.Luid.HighPart == traverse_luid.HighPart) continue;
-        delete_privileges.push_back(privilege);
-    }
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token), "OpenProcessToken(peer matrix)");
+    HANDLE source = process_token;
     HANDLE restricted_token = nullptr;
-    const BOOL restricted_ok = CreateRestrictedToken(process_token, 0, 1, &disabled_admin,
-        static_cast<DWORD>(delete_privileges.size()),
-        delete_privileges.empty() ? nullptr : delete_privileges.data(),
-        0, nullptr, &restricted_token);
-    const DWORD restricted_error = GetLastError();
-    FreeSid(admin_sid);
-    CloseHandle(process_token);
-    if (!restricted_ok) throw std::runtime_error("CreateRestrictedToken failed with Win32 error " + std::to_string(restricted_error));
+    if (mode != 0) {
+        PSID admin_sid = nullptr;
+        SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+        Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+            0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(peer Administrators)");
+        SID_AND_ATTRIBUTES disabled_admin{admin_sid, 0};
+        const bool disable_admin = mode == 1 || mode == 3;
+        const bool remove_privileges = mode == 2 || mode == 3;
+        LUID traverse_luid{};
+        Check(LookupPrivilegeValueW(nullptr, SE_CHANGE_NOTIFY_NAME, &traverse_luid),
+            "LookupPrivilegeValueW(SeChangeNotifyPrivilege)");
+        auto privilege_buffer = TokenBuffer(process_token, TokenPrivileges);
+        auto available = reinterpret_cast<TOKEN_PRIVILEGES*>(privilege_buffer.data());
+        std::vector<LUID_AND_ATTRIBUTES> delete_privileges;
+        if (remove_privileges) {
+            for (DWORD i = 0; i < available->PrivilegeCount; ++i) {
+                const auto& privilege = available->Privileges[i];
+                if (privilege.Luid.LowPart == traverse_luid.LowPart &&
+                    privilege.Luid.HighPart == traverse_luid.HighPart) continue;
+                delete_privileges.push_back(privilege);
+            }
+        }
+        const BOOL restricted_ok = CreateRestrictedToken(process_token, 0,
+            disable_admin ? 1 : 0, disable_admin ? &disabled_admin : nullptr,
+            static_cast<DWORD>(delete_privileges.size()),
+            delete_privileges.empty() ? nullptr : delete_privileges.data(),
+            0, nullptr, &restricted_token);
+        const DWORD restricted_error = GetLastError();
+        FreeSid(admin_sid);
+        if (!restricted_ok) {
+            CloseHandle(process_token);
+            throw std::runtime_error("CreateRestrictedToken(matrix mode " + std::to_string(mode) +
+                ") failed with Win32 error " + std::to_string(restricted_error));
+        }
+        source = restricted_token;
+    }
     HANDLE primary = nullptr;
     const DWORD rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT |
         TOKEN_ADJUST_SESSIONID | TOKEN_IMPERSONATE;
-    const BOOL duplicate_ok = DuplicateTokenEx(restricted_token, rights, nullptr,
+    const BOOL duplicate_ok = DuplicateTokenEx(source, rights, nullptr,
         SecurityImpersonation, TokenPrimary, &primary);
     const DWORD duplicate_error = GetLastError();
-    CloseHandle(restricted_token);
-    if (!duplicate_ok) throw std::runtime_error("DuplicateTokenEx(peer primary) failed with Win32 error " + std::to_string(duplicate_error));
+    if (restricted_token) CloseHandle(restricted_token);
+    CloseHandle(process_token);
+    if (!duplicate_ok) throw std::runtime_error("DuplicateTokenEx(peer matrix primary) failed with Win32 error " + std::to_string(duplicate_error));
     return primary;
 }
-static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command, const std::wstring& progress_path = L"") {
-    HANDLE token = CreateRestrictedPeerToken();
+static const wchar_t* PeerModeName(unsigned mode) {
+    switch (mode) {
+        case 0: return L"unmodified same-user token";
+        case 1: return L"Administrators group disabled only";
+        case 2: return L"privileges removed except SeChangeNotify only";
+        default: return L"Administrators disabled plus privileges removed";
+    }
+}
+static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command, unsigned mode, const std::wstring& progress_path = L"") {
+    HANDLE token = CreatePeerToken(mode);
     std::vector<wchar_t> command_buffer(command.begin(), command.end());
     command_buffer.push_back(L'\0');
     STARTUPINFOW startup{};
@@ -397,8 +414,7 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
         std::string detail;
         for (wchar_t c : progress) detail += (c <= 0x7f ? static_cast<char>(c) : '?');
         if (detail.empty()) detail = "<no checkpoint recorded; process failed before peer entry point>";
-        throw std::runtime_error("restricted same-user peer exited with code " +
-            std::to_string(exit_code) + "; last peer checkpoint: " + detail);
+        std::wcerr << L"DIAGNOSTIC: " << PeerModeName(mode) << L" exited with " << exit_code << L"; " << detail.c_str() << L"\\n";
     }
     return exit_code;
 }
@@ -512,9 +528,15 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
     // A no-CRT control distinguishes restricted-token process startup from failures
     // in this harness executable's C/C++ runtime or DLL initialization.
-    const DWORD minimal_exit = LaunchRestrictedPeer(minimal_peer, Quote(minimal_peer));
-    if (minimal_exit != 0) throw std::runtime_error("no-CRT restricted peer control failed with exit code " + std::to_string(minimal_exit));
-    std::wcout << L"PASS: no-CRT Win32-only executable starts and exits under the restricted same-user token.\\n";
+    bool strict_token_started = false;
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        const DWORD control_exit = LaunchRestrictedPeer(minimal_peer, Quote(minimal_peer), mode);
+        std::wcout << L"CONTROL: " << PeerModeName(mode) << L" => " << control_exit << L"\\n";
+        if (mode == 3 && control_exit == 0) strict_token_started = true;
+    }
+    if (!strict_token_started)
+        throw std::runtime_error("no-CRT token matrix completed; strict security token still cannot start a process (see CONTROL results)");
+
     ServiceCleanup cleanup;
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
     Check(cleanup.manager != nullptr, "OpenSCManagerW");
@@ -608,7 +630,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
         Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
-    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, cleanup.peer_progress);
+    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, 3, cleanup.peer_progress);
     if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
 
     SERVICE_STATUS status{};
