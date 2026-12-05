@@ -217,8 +217,8 @@ static void RunPipeServer() {
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(named pipe)");
     SECURITY_ATTRIBUTES attributes{};attributes.nLength=sizeof(attributes);attributes.lpSecurityDescriptor=descriptor;attributes.bInheritHandle=FALSE;
-    HANDLE pipe=CreateNamedPipeW(pipe_name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE|PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT,1,64,64,0,&attributes);
+    HANDLE pipe=CreateNamedPipeW(pipe_name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT|PIPE_REJECT_REMOTE_CLIENTS,1,64,64,0,&attributes);
     const DWORD create_error=GetLastError();LocalFree(descriptor);
     if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
     try{VerifyPipeDacl(pipe,service_sid,g_peer_sid);}catch(...){CloseHandle(pipe);throw;}
