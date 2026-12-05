@@ -168,15 +168,19 @@ fn terminate_group_bounded(
     output_rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
     output_reader: std::thread::JoinHandle<()>,
     request_writer: std::thread::JoinHandle<()>,
+    leader_already_reaped: bool,
 ) -> bool {
     use std::time::{Duration, Instant};
+    // Kill the whole process group even when its leader has already exited:
+    // a descendant may still hold the worker's stdout pipe open.
     let _ = group.kill();
     let until = Instant::now() + Duration::from_millis(500);
-    let mut group_exited = false;
-    while Instant::now() < until {
+    let mut group_exited = leader_already_reaped;
+    while !group_exited && Instant::now() < until {
         match group.try_wait() {
             Ok(Some(_)) => { group_exited = true; break; }
             Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            // ECHILD is expected when the main loop already collected the leader.
             Err(_) => break,
         }
     }
@@ -471,7 +475,7 @@ pub fn exchange_with_worker_cancellable(
     loop {
         if cancellation.is_cancelled() || Instant::now() >= deadline {
             let was_cancelled = cancellation.is_cancelled();
-            if !terminate_group_bounded(&mut group, &out_rx, reader, writer) {
+            if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) {
                 return Err(TransportError::ContainmentCleanupFailed);
             }
             return Err(if was_cancelled { TransportError::Cancelled } else { TransportError::Timeout });
@@ -481,11 +485,11 @@ pub fn exchange_with_worker_cancellable(
             match write_rx.try_recv() {
                 Ok(Ok(())) => wrote = true,
                 Ok(Err(error)) => {
-                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer) { return Err(TransportError::ContainmentCleanupFailed); }
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) { return Err(TransportError::ContainmentCleanupFailed); }
                     return Err(TransportError::Write(error));
                 }
                 Err(TryRecvError::Disconnected) => {
-                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer) { return Err(TransportError::ContainmentCleanupFailed); }
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) { return Err(TransportError::ContainmentCleanupFailed); }
                     return Err(TransportError::WriterPanicked);
                 }
                 Err(TryRecvError::Empty) => {}
@@ -497,7 +501,7 @@ pub fn exchange_with_worker_cancellable(
                 Ok(Some(exit)) => status = Some(exit),
                 Ok(None) => {}
                 Err(error) => {
-                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer) { return Err(TransportError::ContainmentCleanupFailed); }
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) { return Err(TransportError::ContainmentCleanupFailed); }
                     return Err(TransportError::Wait(error));
                 }
             }
