@@ -430,17 +430,37 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     };
     checkpoint(L"peer-started");
     HANDLE token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken(peer)");
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token), "OpenProcessToken(peer)");
     if (_wcsicmp(TokenUserSid(token).c_str(), expected_user.c_str()) != 0)
         throw std::runtime_error("peer process does not have the original interactive user SID");
     PSID admin_sid = nullptr;
     SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
     Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
         0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(Administrators)");
+    // CheckTokenMembership requires an impersonation token. OpenProcessToken
+    // returns this process's primary token, so duplicate it at impersonation
+    // level before asking Windows to evaluate the Administrators SID.
+    HANDLE membership_token = nullptr;
+    const BOOL duplicate_ok = DuplicateToken(token, SecurityImpersonation, &membership_token);
+    const DWORD duplicate_error = GetLastError();
+    if (!duplicate_ok) {
+        FreeSid(admin_sid);
+        CloseHandle(token);
+        throw std::runtime_error("DuplicateToken(peer membership) failed with Win32 error " + std::to_string(duplicate_error));
+    }
     BOOL is_admin = TRUE;
-    Check(CheckTokenMembership(token, admin_sid, &is_admin), "CheckTokenMembership(peer Administrators)");
+    const BOOL membership_ok = CheckTokenMembership(membership_token, admin_sid, &is_admin);
+    const DWORD membership_error = GetLastError();
+    CloseHandle(membership_token);
     FreeSid(admin_sid);
-    if (!is_admin) throw std::runtime_error("peer token unexpectedly lost the Administrators group; this probe must isolate privilege removal from group disabling");
+    if (!membership_ok) {
+        CloseHandle(token);
+        throw std::runtime_error("CheckTokenMembership(peer Administrators) failed with Win32 error " + std::to_string(membership_error));
+    }
+    if (!is_admin) {
+        CloseHandle(token);
+        throw std::runtime_error("peer token unexpectedly lost the Administrators group; this probe must isolate privilege removal from group disabling");
+    }
     checkpoint(L"token-verified");
     HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(readable != INVALID_HANDLE_VALUE, "peer positive-control read");
