@@ -239,6 +239,38 @@ static bool Contains(const std::vector<std::wstring>& values, const std::wstring
     for (const auto& value : values) if (_wcsicmp(value.c_str(), wanted.c_str()) == 0) return true;
     return false;
 }
+static std::string DescribeDirectoryAcl(const std::wstring& path) {
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor);
+    if (result != ERROR_SUCCESS)
+        return "GetNamedSecurityInfoW error=" + std::to_string(result);
+    std::ostringstream out;
+    if (owner) out << "owner=" << std::string(SidText(owner).begin(), SidText(owner).end());
+    if (!dacl) out << " dacl=<null>";
+    else {
+        for (DWORD i = 0; i < dacl->AceCount; ++i) {
+            void* raw = nullptr;
+            if (!GetAce(dacl, i, &raw)) continue;
+            auto header = static_cast<ACE_HEADER*>(raw);
+            if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+                auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
+                const auto sid = SidText(&ace->SidStart);
+                out << " allow(" << std::string(sid.begin(), sid.end()) << ",0x"
+                    << std::hex << ace->Mask << std::dec << ")";
+            } else if (header->AceType == ACCESS_DENIED_ACE_TYPE) {
+                auto ace = static_cast<ACCESS_DENIED_ACE*>(raw);
+                const auto sid = SidText(&ace->SidStart);
+                out << " deny(" << std::string(sid.begin(), sid.end()) << ",0x"
+                    << std::hex << ace->Mask << std::dec << ")";
+            } else out << " ace-type=" << static_cast<unsigned>(header->AceType);
+        }
+    }
+    if (descriptor) LocalFree(descriptor);
+    return out.str();
+}
 static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
     std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;" + service_sid +
         L")(A;OICI;FA;;;SY)";
@@ -520,6 +552,12 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     const std::wstring renamed_parent = parent + L"-peer-renamed";
     SetLastError(ERROR_SUCCESS);
     const BOOL parent_rename_ok = MoveFileExW(parent.c_str(), renamed_parent.c_str(), MOVEFILE_WRITE_THROUGH);
+    if (parent_rename_ok) {
+        const auto parent_acl = DescribeDirectoryAcl(parent);
+        const auto program_data_acl = DescribeDirectoryAcl(program_data);
+        throw std::runtime_error("same-user peer unexpectedly succeeded at rename protected parent; parent ACL: " +
+            parent_acl + "; ProgramData ACL: " + program_data_acl);
+    }
     ExpectDenied("rename protected parent", parent_rename_ok, GetLastError());
     checkpoint(L"parent-rename-denied");
     const std::wstring program_data_child = program_data + L"\\midSundayPeerMustNotCreate_" + std::to_wstring(GetCurrentProcessId());
