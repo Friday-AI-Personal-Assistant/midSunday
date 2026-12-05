@@ -8,6 +8,7 @@
 #include <sddl.h>
 #include <winsvc.h>
 #include <lm.h>
+#include <objbase.h>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -18,6 +19,7 @@
 #include <userenv.h>
 #pragma comment(lib, "Userenv.lib")
 #pragma comment(lib, "Netapi32.lib")
+#pragma comment(lib, "Ole32.lib")
 
 static std::wstring g_service_name;
 static std::wstring g_report_path;
@@ -345,7 +347,14 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
 }
 static void CreateDisposableStandardUser(ServiceCleanup& cleanup) {
     cleanup.peer_username=L"msP"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()%1000000);
-    cleanup.peer_password=L"Ms!9qR#"+std::to_wstring(GetTickCount64())+L"pA4";
+    // Do not derive the password from the username's tick-count suffix:
+    // Windows password complexity rejects passwords containing the account name.
+    GUID password_nonce{};
+    const HRESULT nonce_status=CoCreateGuid(&password_nonce);
+    if(FAILED(nonce_status)) throw std::runtime_error("CoCreateGuid(disposable peer password) failed with HRESULT "+std::to_string(static_cast<unsigned long>(nonce_status)));
+    wchar_t nonce_text[40]{};
+    if(!StringFromGUID2(password_nonce,nonce_text,40)) throw std::runtime_error("StringFromGUID2(disposable peer password) failed");
+    cleanup.peer_password=L"Violet!Copper7#"+std::wstring(nonce_text)+L"zQ9";
     USER_INFO_1 user{};
     user.usri1_name=const_cast<LPWSTR>(cleanup.peer_username.c_str());
     user.usri1_password=const_cast<LPWSTR>(cleanup.peer_password.c_str());
