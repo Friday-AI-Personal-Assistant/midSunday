@@ -4,14 +4,14 @@ use std::{
     ffi::c_void,
     io,
     mem::{size_of, zeroed},
-    os::windows::ffi::OsStrExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     ptr,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, HANDLE, WAIT_OBJECT_0},
     Security::{
-        GetTokenInformation, EqualSid, SECURITY_CAPABILITIES, TokenIsAppContainer, TOKEN_QUERY,
+        GetTokenInformation, SECURITY_CAPABILITIES, TokenIsAppContainer, TOKEN_QUERY,
     },
     System::{
         JobObjects::{
@@ -171,7 +171,7 @@ fn launch_fixture_and_wait(
             ptr::null(),
         )
     } == 0 {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
 
     let application: Vec<u16> = fixture.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -200,7 +200,7 @@ fn launch_fixture_and_wait(
             &mut info,
         )
     } == 0 {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
 
     let process = ProcessGuard(Handle::new(info.hProcess, "AppContainer fixture process")?);
@@ -220,11 +220,11 @@ fn launch_fixture_and_wait(
             size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         )
     } == 0 {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
 
     if unsafe { AssignProcessToJobObject(job.raw(), process.0.raw()) } == 0 {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
     let mut in_job = 0i32;
     if unsafe { IsProcessInJob(process.0.raw(), job.raw(), &mut in_job) } == 0 || in_job != 1 {
@@ -247,14 +247,14 @@ fn launch_fixture_and_wait(
             &mut returned,
         )
     } == 0 {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
     if is_app_container != 1 {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "fixture token is not an AppContainer"));
     }
 
     if unsafe { ResumeThread(thread.raw()) } == u32::MAX {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
     drop(thread);
 
@@ -263,7 +263,7 @@ fn launch_fixture_and_wait(
     }
     let mut exit_code = u32::MAX;
     if unsafe { GetExitCodeProcess(process.0.raw(), &mut exit_code) } == 0 {
-        return Err(io::last_os_error());
+        return Err(io::Error::last_os_error());
     }
     if exit_code != 0 {
         return Err(io::Error::new(io::ErrorKind::Other, format!("AppContainer fixture exited with code {exit_code}")));
@@ -306,7 +306,7 @@ fn same_user_peer_cannot_read_list_or_change_acl_of_appcontainer_profile_storage
         )
     };
     let peer_acl_change_denied = if write_dac_handle == INVALID_HANDLE_VALUE {
-        unsafe { GetLastError() } == ERROR_ACCESS_DENIED
+        (unsafe { GetLastError() }) == ERROR_ACCESS_DENIED
     } else {
         unsafe { CloseHandle(write_dac_handle); }
         false
