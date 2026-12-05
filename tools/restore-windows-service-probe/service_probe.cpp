@@ -255,8 +255,13 @@ static void RunPipeServer() {
     if(!token_ok||!reverted||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0){
         DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));}
     const char response[]="PONG";DWORD written=0;const BOOL wrote=WriteFile(pipe,response,4,&written,nullptr);
+    if(!wrote||written!=4){const DWORD e=GetLastError();DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("fixed PONG response write failed: "+std::to_string(e));}
+    // DisconnectNamedPipe discards unread data. FlushFileBuffers waits until the
+    // client has consumed the response before the server disconnects the pipe.
+    const BOOL flushed=FlushFileBuffers(pipe);
+    const DWORD flush_error=GetLastError();
     DisconnectNamedPipe(pipe);CloseHandle(pipe);
-    if(!wrote||written!=4)throw std::runtime_error("fixed PONG response write failed");
+    if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
     AppendServiceReport(L"pipe=accepted");
 }
 static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstring& stage) {
