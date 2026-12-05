@@ -1645,3 +1645,45 @@ The probe must clean up the service and root through an elevated test harness ev
 
 **Evidence boundary:** #608 records a Windows broker/service architecture candidate and its acceptance tests only. It does not install a service, create a protected directory, establish a restricted service token, implement IPC, or prove same-user denial. Restore remains unavailable.
 
+
+
+## 79. Windows Restore broker native proof — staged implementation contract (Batch #609, 2026-12-05)
+
+The #608 service architecture is a candidate, not a security result. Before implementing the broker as a product component, build a disposable, test-only native proof in stages. Each stage must have a separate test result and must fail closed. A green aggregate workflow must not hide a skipped or unsupported Windows security test.
+
+### Stage A — disposable service lifecycle and identity
+
+- Use a uniquely generated service name and private test root for every run. Refuse to overwrite, reconfigure, stop, or delete a service that was not created by the current test invocation.
+- Create the test service using the intended LocalService account and configure the service-specific SID in restricted mode. Query the installed configuration back; do not infer success from a successful configuration API return alone.
+- The service reports a bounded, non-secret identity record over a test-only control channel: actual token user SID, presence and attributes of its own service SID, restricted-token status, and effective service account. The parent independently validates the values against the service configuration and expected account.
+- Verify service-object permissions separately. The ordinary interactive user must not be able to change the executable path, account, service DACL, SID mode, or start/stop configuration in a way that weakens the test boundary.
+- Bound service start, stop, and process-exit waits. A timeout is a test failure, not permission to leave a service running.
+
+### Stage B — protected root and parent chain
+
+- The elevated test harness creates a fresh fixed parent/root pair, applies explicit owner and protected DACLs, and grants staging access only to the exact service SID plus SYSTEM recovery access.
+- The service independently checks its token and the owner/DACL of the root and every relevant parent before accepting a test operation. Any unexpected owner, inherited ACE, broad principal, reparse point, or parent permission fails closed.
+- The service creates, reads, and removes a random marker using its own identity. The parent must not receive a staging path or an unrestricted file handle as a side effect of the test protocol.
+- The ordinary same-user peer separately attempts marker read, directory enumeration, file write/delete, WRITE_DAC, WRITE_OWNER, child creation, root rename/replacement/deletion, and parent modification. Each expected denial must be the exact access-denied result; not-found and unrelated errors do not count as proof.
+- Include a positive-control directory intentionally accessible to the peer. The same operations against that control must succeed where expected, demonstrating that the peer test is capable of detecting access rather than merely running under an unusable account.
+
+### Stage C — named-pipe and request authorization
+
+- Create the pipe with an explicit security descriptor. Never use a null/default descriptor. Record and inspect the effective descriptor in the test.
+- Verify the intended client can connect while an unrelated local account is denied. Then test a hostile process running as the same interactive user; a user-SID pipe ACE alone is not a sufficient identity distinction.
+- Exercise malformed lengths, unsupported versions, unknown operations, duplicate request IDs, stale session identifiers, replayed requests, disconnect during a request, and bounded-output behavior.
+- The only accepted operations are fixed test actions. There is no generic path open, arbitrary file operation, shell execution, command forwarding, or disclosure of the protected root.
+- Treat a nonce or correlation identifier as replay/correlation data, never as authentication by itself. The service must validate the caller token and bind each request to a short-lived service-created session.
+
+### Stage D — tamper and cleanup proof
+
+- Independently alter a disposable root DACL, owner, parent permissions, service configuration, and pipe descriptor in controlled subtests. The service must refuse work when any security invariant is broken.
+- Cleanup must run from an elevated harness path that remains available after a failed assertion. Stop the service, wait for process exit, remove only the service created by this test, then remove its private root. Record cleanup failures as failures and never silently continue with stale resources.
+- Use unique names, bounded waits, and a final resource audit. CI must not leave a service, pipe, process, directory, or marker behind, including on test panic or timeout.
+- Run the ordinary-peer checks under a standard interactive user where feasible and document the actual GitHub runner account/token characteristics. Do not claim that a privileged CI account is equivalent to a standard-user production installation without evidence.
+
+### Acceptance and stop conditions
+
+The stages are cumulative: Stage A does not prove filesystem isolation; Stage B does not prove IPC authorization; Stage C does not prove tamper resistance; and a successful test-only service does not validate a signed production installer or update/uninstall flow. Any skipped native stage is an incomplete proof. Do not weaken an assertion, broaden the DACL, switch to LocalSystem, or treat administrator control as ordinary same-user access to obtain a green result. If the LocalService restricted service SID cannot satisfy the tests, stop and reassess the architecture.
+
+**Evidence boundary:** This section is an executable test contract only. No service, service SID, protected root, pipe, installer, or production Restore path is implemented by #609. Restore remains unavailable until the native proof and later production packaging/integration gates pass.

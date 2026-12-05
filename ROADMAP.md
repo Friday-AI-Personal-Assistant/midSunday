@@ -3899,3 +3899,15 @@ This framer is device-independent and does not access the microphone or activate
 
 **Evidence boundary:** This batch is architecture and acceptance criteria only. LocalService, restricted service SID, protected root ACLs, named-pipe security, and same-user denial have not yet been implemented or tested. Restore remains unavailable. See [Backup & Restore Safety Design, Section 78](docs/BACKUP-RESTORE-DESIGN.md#78-windows-protected-restore-broker-architecture--design-gate-batch-608-2026-12-05).
 
+
+### 2026-12-05 — Batch #609: define executable Windows Restore broker proof stages
+
+- [x] Convert the #608 LocalService + restricted service SID candidate into independently testable implementation stages.
+- [x] Require a disposable Windows CI service identity and uniquely named service/root; never modify or depend on a pre-existing machine service.
+- [x] Separate service-token proof, protected-root ownership/ACL proof, same-user filesystem denial, named-pipe authorization, and hostile-request rejection into distinct acceptance gates.
+- [x] Define installer-equivalent elevated setup and unconditional teardown, including cleanup after assertion failure or timeout.
+- [x] Require negative controls proving the same-user peer can access an intentionally user-readable fixture, so an incorrectly configured test account cannot produce a false pass.
+- [x] Keep every stage test-only and fail closed; no production service, Restore UI, or Restore capability is enabled by this plan.
+- [x] Run Windows, Linux, macOS, and Gitleaks CI for the plan update.
+
+**Evidence boundary:** #609 decomposes the proposed native Windows broker proof into executable gates and test-harness safety requirements. It does not install or run a service, establish a service SID token, create protected staging, implement named-pipe IPC, or prove hostile same-user denial. The next implementation must pass each native gate on Windows CI before the broker can be considered a valid security boundary. Restore remains unavailable.
