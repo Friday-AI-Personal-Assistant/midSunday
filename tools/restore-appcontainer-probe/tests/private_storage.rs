@@ -271,12 +271,8 @@ fn launch_fixture_and_wait(
     Ok(())
 }
 
-fn is_access_denied<T>(result: io::Result<T>) -> bool {
-    matches!(result, Err(ref error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
-}
-
 #[test]
-fn same_user_peer_cannot_read_list_or_change_acl_of_appcontainer_profile_storage() {
+fn same_user_peer_can_read_appcontainer_profile_storage_so_it_is_not_private_staging() {
     let profile_sid = create_or_resolve_profile_sid().expect("stable AppContainer profile must resolve");
     let profile_folder = profile_local_data_path(&profile_sid)
         .expect("Windows must resolve the profile local-data folder");
@@ -288,10 +284,13 @@ fn same_user_peer_cannot_read_list_or_change_acl_of_appcontainer_profile_storage
     let marker_path = profile_folder.join(&marker_name);
 
     launch_fixture_and_wait(&profile_sid, &fixture, "write-marker", &marker_name)
-        .expect("AppContainer fixture must create its private marker and exit");
+        .expect("AppContainer fixture must create its marker and exit");
 
-    let peer_read_denied = is_access_denied(std::fs::read(&marker_path));
-    let peer_listing_denied = is_access_denied(std::fs::read_dir(&profile_folder));
+    // Characterize the rejected default profile-folder candidate. This test
+    // intentionally proves that the ordinary same-user peer can read it.
+    let peer_read = std::fs::read(&marker_path)
+        .expect("same-user peer should reproduce the observed profile-folder read access");
+    let peer_listing_succeeded = std::fs::read_dir(&profile_folder).is_ok();
 
     let folder_wide: Vec<u16> = profile_folder.as_os_str().encode_wide().chain(Some(0)).collect();
     let write_dac_handle = unsafe {
@@ -305,17 +304,21 @@ fn same_user_peer_cannot_read_list_or_change_acl_of_appcontainer_profile_storage
             ptr::null_mut(),
         )
     };
-    let peer_acl_change_denied = if write_dac_handle == INVALID_HANDLE_VALUE {
-        (unsafe { GetLastError() }) == ERROR_ACCESS_DENIED
-    } else {
+    let peer_write_dac_succeeded = write_dac_handle != INVALID_HANDLE_VALUE;
+    if peer_write_dac_succeeded {
         unsafe { CloseHandle(write_dac_handle); }
-        false
-    };
+    }
+    eprintln!(
+        "Rejected AppContainer profile-folder candidate: same-user read succeeded; directory enumeration succeeded={peer_listing_succeeded}; WRITE_DAC succeeded={peer_write_dac_succeeded}"
+    );
 
     let cleanup_result = launch_fixture_and_wait(&profile_sid, &fixture, "delete-marker", &marker_name);
     assert!(cleanup_result.is_ok(), "AppContainer identity must be able to remove its own marker: {cleanup_result:?}");
 
-    assert!(peer_read_denied, "same-user process unexpectedly read AppContainer-private marker");
-    assert!(peer_listing_denied, "same-user process unexpectedly enumerated AppContainer-private storage");
-    assert!(peer_acl_change_denied, "same-user process unexpectedly obtained WRITE_DAC on AppContainer-private storage");
+    assert_eq!(
+        peer_read,
+        b"midSunday private staging probe",
+        "the same-user peer must reproduce the observed read access that disqualifies this folder as private staging"
+    );
 }
+

@@ -3874,3 +3874,15 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Run Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** #605 adds a native test against the stable AppContainer profile's local-data folder. It does not yet prove a custom Restore staging directory, rename/replacement/deletion resistance, hard-link or reparse-point resistance, brokered resource handles, packaged-helper behavior, or production Restore integration. Do not enable Restore based on this probe alone.
+
+### 2026-12-05 — Batch #606: reject default AppContainer profile storage as private staging
+
+- [x] Record the Windows CI finding that an ordinary same-user process can read a marker created by the AppContainer worker in its default profile local-data folder.
+- [x] Reclassify the default `GetAppContainerFolderPath` directory as a rejected candidate, not a Restore security boundary.
+- [x] Replace the false denial expectation with an explicitly named characterization regression that reproduces same-user read access and reports directory-enumeration / WRITE_DAC observations.
+- [x] Keep the AppContainer fixture responsible for deleting its own marker.
+- [x] Document the unresolved need for a protected owner/broker boundary and keep Restore unavailable.
+- [ ] Run Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This batch records a negative security result and prevents the default AppContainer profile directory from being misrepresented as private staging. It does not implement or validate a SYSTEM-owned service, broker, custom ACL layout, or production Restore. The next candidate must prove hostile same-user denial against the actual worker and protected parent directory before use.
+

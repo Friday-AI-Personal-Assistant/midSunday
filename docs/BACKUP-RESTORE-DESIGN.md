@@ -1556,7 +1556,7 @@ The existing command-group process-group transport remains a bounded prototype a
 
 Microsoft provides GetAppContainerFolderPath to resolve the local-data directory for a specified AppContainer SID. The AppContainer profile also redirects LOCALAPPDATA, TEMP, and TMP into per-profile storage. This is a plausible starting point for private worker staging, but the existence of a profile folder is not itself proof that the final Restore staging layout is safe.
 
-Microsoft's AppContainer access model uses both the traditional user/group identity and the separate package SID. Access to a protected resource is based on the intersection of those principals. An unrelated process running as the same interactive user does not carry the worker's package SID and should therefore fail the relevant access check.
+Microsoft's AppContainer access model uses both the traditional user/group identity and the separate package SID for resources whose ACLs enforce that boundary. However, the default profile local-data folder is not automatically a same-user confidentiality boundary. The native experiment below disproved the assumption that an ordinary process running as the same interactive user is necessarily denied access.
 
 ### Required native experiment
 
@@ -1572,6 +1572,12 @@ Microsoft's AppContainer access model uses both the traditional user/group ident
 A passing experiment would prove only these three peer-denial operations against the profile's local-data folder on the tested Windows runner. It would not prove custom staging ACL inheritance, rename/replacement/deletion resistance, hard-link or reparse-point resistance, brokered archive/destination handles, parent-crash recovery, signed installer behavior, or production Restore integration.
 
 Inspect the actual ACLs and repeat the tests against the eventual custom staging layout before relying on it. If the same-user process can read, enumerate, or obtain WRITE_DAC, reject the profile folder as a sufficient security boundary and investigate a different owner/broker model. Do not silently fall back to a normal user-owned temporary directory. Restore remains unavailable.
+
+### Observed result — candidate rejected (Windows CI, 2026-12-05)
+
+The native probe showed that an ordinary process running as the same interactive user **successfully read the marker** created by the AppContainer fixture. This is a direct failure of the hostile-same-user confidentiality requirement. The default `GetAppContainerFolderPath` profile directory is therefore rejected as the Restore Worker's private staging boundary. Do not use it as a security boundary, even if other peer operations happen to be denied. The original expectation that package-SID identity alone would make this default per-user folder unreadable to the same user was incorrect.
+
+The next design must use a protected owner/broker boundary whose ACL and parent-directory ownership prevent the interactive user from reading, replacing, renaming, deleting, or changing permissions on worker staging. A SYSTEM-owned service/broker is one candidate, but it has not been implemented or validated and may require an installer/service component. Do not claim that a custom DACL alone solves this until a native test proves it against the actual worker token and an ordinary same-user peer. Restore remains unavailable.
 
 ### Primary references
 
@@ -1589,6 +1595,8 @@ The separate fixture now accepts only two narrow operations: create a marker und
 
 After the create operation exits successfully, the ordinary same-user parent independently attempts to read the marker, enumerate the profile directory, and obtain a directory handle with WRITE_DAC. Each operation must fail with exact ERROR_ACCESS_DENIED; a missing file, another error, or successful access is not counted as denial. The AppContainer fixture then removes its own marker before the assertions are reported.
 
-**Evidence boundary:** This test measures three same-user peer operations against the per-AppContainer local-data folder on the Windows CI runner. It does not establish that a future custom Restore staging tree inherits equivalent ACLs, nor does it test rename, replacement, deletion, hard links, reparse points, alternate data streams, brokered archive/destination handles, parent-crash recovery, signed packaging, or production integration. A passing result is a narrow profile-storage result, not a production sandbox certification. Repeat the tests against the final custom staging layout before relying on it. Restore remains unavailable.
+**Observed result — failed security assumption (Windows CI, 2026-12-05):** The ordinary same-user parent successfully read the AppContainer-created marker. The test failed at the first peer-read assertion. This proves that the default profile local-data folder does not satisfy the hostile-same-user private-staging requirement. The candidate is rejected; do not describe this folder as private staging or rely on it for restore plaintext.
+
+**Evidence boundary:** The probe did not establish denial of same-user read access, and it does not certify custom staging, rename/replacement/deletion resistance, hard-link or reparse-point resistance, brokered archive/destination handles, parent-crash recovery, signed packaging, or production integration. The failure is a useful negative security result, not a reason to relax the test. A new owner/broker model must be selected and independently tested before Restore can proceed. Restore remains unavailable.
 
 **Primary API reference:** Microsoft, [GetAppContainerFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerfolderpath) — takes the AppContainer SID string and returns a local-data folder path allocated for the caller to release with CoTaskMemFree.
