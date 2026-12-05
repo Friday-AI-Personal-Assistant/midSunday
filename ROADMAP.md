@@ -3911,3 +3911,17 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Run Windows, Linux, macOS, and Gitleaks CI for the plan update.
 
 **Evidence boundary:** #609 decomposes the proposed native Windows broker proof into executable gates and test-harness safety requirements. It does not install or run a service, establish a service SID token, create protected staging, implement named-pipe IPC, or prove hostile same-user denial. The next implementation must pass each native gate on Windows CI before the broker can be considered a valid security boundary. Restore remains unavailable.
+
+
+### 2026-12-05 — Batch #610: implement the disposable Windows service identity proof
+
+- [x] Add a Windows-only native SCM test executable that acts as both harness and temporary service fixture.
+- [x] Create a unique LocalService service per invocation and configure `SERVICE_SID_TYPE_RESTRICTED`.
+- [x] Read back the SCM service SID configuration and independently resolve the expected `NT SERVICE\\<name>` SID.
+- [x] Inspect the actual running service process token and require LocalService user SID, the expected service SID in token groups, and the service SID in restricted SIDs.
+- [x] Give the service SID access only to its temporary identity-report directory; do not expose staging paths or Restore operations.
+- [x] Bound startup/report/stop waits and clean up the exact disposable service and report directory.
+- [x] Wire the native proof into Windows CI; fail if the Visual C++ toolchain or service-creation permission is unavailable.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI results.
+
+**Evidence boundary:** #610 implements the Stage A test fixture and CI invocation. It is not yet evidence that the Windows runner accepts the service configuration or that the runtime token assertions pass until the Windows job completes. It does not test service-object DACLs, protected Restore roots, hostile same-user filesystem denial, named-pipe authorization, tamper resistance, signed packaging, or production Restore. Restore remains unavailable.

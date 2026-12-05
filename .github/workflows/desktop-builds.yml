@@ -172,6 +172,29 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test --manifest-path tools/restore-appcontainer-probe/Cargo.toml -- --nocapture
 
+      - name: Build and run disposable Windows Restore service identity proof
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe was not found; native service proof cannot be skipped." }
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual C++ x64 build tools were not found; native service proof cannot be skipped." }
+          $devCmd = Join-Path $vsPath "Common7/Tools/VsDevCmd.bat"
+          $exe = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.exe"
+          $cmd = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.cmd"
+          @"
+          @echo off
+          call "$devCmd" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b %errorlevel%
+          cl.exe /nologo /std:c++17 /EHsc /W4 "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib
+          if errorlevel 1 exit /b %errorlevel%
+          "$exe"
+          exit /b %errorlevel%
+          "@ | Set-Content -Path $cmd -Encoding ascii
+          & cmd.exe /d /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw "Disposable Windows service identity proof failed with exit code $LASTEXITCODE." }
+
       - name: Build the SQLite lock helper process
         run: cargo build --manifest-path tools/sqlite-lock-probe/Cargo.toml --bin lock-child
 
