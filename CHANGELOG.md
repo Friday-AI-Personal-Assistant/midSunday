@@ -686,3 +686,12 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Hardened Unix restore-workspace lock opening with the platform's audited `O_NOFOLLOW` flag, so a symlink substituted at the final lock-file path cannot be followed during open.
 - Added a regression test proving a symlink lock is rejected and its target file remains unchanged.
 - This closes the final-component lock-file symlink check/open race on the supported Linux and macOS targets; workspace-root path races and Windows reparse-point handling remain separate audit items. Restore remains unavailable.
+
+
+## 2026-12-05 — Restore security proof checkpoint (#613–#640)
+- Replaced the earlier constrained-token filesystem peer with a separately provisioned non-administrator standard-user account and a working positive control.
+- Fixed peer diagnostic-file permissions so the native test records the precise checkpoint reached by the child process.
+- Confirmed the protected staging-root and app-owned parent denial checks pass on the hosted Windows runner.
+- Removed the environment-dependent assertion that standard users cannot create children directly under the machine-wide ProgramData root; app-owned staging checks remain intact.
+- Verified Run #640 passed Windows, Linux, macOS, and Gitleaks.
+- Recorded the evidence limitation: a separate standard-user account is tested; same-account hostile-process isolation, named-pipe authorization, tamper response, installer protection, and production Restore remain unproven. Restore remains unavailable.

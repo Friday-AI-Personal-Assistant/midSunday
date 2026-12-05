@@ -1705,3 +1705,28 @@ Batch #612 extends the disposable native Windows service fixture from Stage A in
 The service receives the test root, creates and reads a marker under its actual LocalService restricted token, waits while the parent harness runs the hostile-peer checks, then deletes the marker itself before stopping. The harness launches a separate peer process derived from its own token: the user SID is unchanged, the Administrators group is disabled, and all privileges are removed. The peer must successfully read an ordinary user-readable positive control and traverse the parent, then receive exact `ERROR_ACCESS_DENIED` for marker read/write/delete, root enumeration, child creation, DACL/owner changes, root rename, parent child creation/rename, and creation under ProgramData. After the service removes the marker and stops, the peer must also be denied deletion of the empty staging root.
 
 **Evidence boundary:** A passing Stage B run would establish the tested ACL/owner and same-user restricted-token behavior on the hosted Windows runner. The peer is a separate process but its token is a constrained derivative of the runner identity, not a separately provisioned standard-user account. Administrators and SYSTEM retain recovery access and local administrators remain outside the same-user threat boundary. The test service receives the root as a command-line fixture argument; this is not a production IPC design. Stage B does not prove service-object DACLs, named-pipe authorization, tamper response, installer/update behavior, or production Restore. Stages C–D remain mandatory and Restore remains unavailable.
+
+
+## 82. Stage B verification and Stage C named-pipe boundary (2026-12-05; Run #640)
+
+The disposable Windows Stage A/B proof is now green on the hosted CI runner. The final Windows log reports the LocalService restricted service SID, protected app-owned staging, a disposable non-administrator standard-user peer positive control, and the protected filesystem denial checks. Run #640 passed Windows, Linux, macOS, and Gitleaks.
+
+The final peer is a separately provisioned local standard-user account, verified as a member of BUILTIN Users and not BUILTIN Administrators. It is not a hostile process running under the exact same interactive user SID as the desktop application. Therefore, this result proves the tested standard-user account is denied access to the app-owned protected staging parent/root on the hosted Windows runner; it does not prove same-account hostile-process isolation.
+
+The machine-wide ProgramData directory is not the security boundary. The hosted runner allows the standard-user peer to create a child directly under that global directory. The test no longer asserts otherwise. It continues to verify that the application-owned parent and staging root have the required owner, protected DACL, and denial behavior. This is a correction to an environment-dependent test assumption, not removal of the app-owned staging checks.
+
+### Stage C — explicit named-pipe security and bounded request protocol
+
+The next native proof must create the named pipe from the LocalService service process with an explicit security descriptor. A null/default descriptor is forbidden. The proof must inspect the effective descriptor and test:
+
+- The explicitly intended client can connect.
+- An unrelated local account is denied by the pipe DACL.
+- A second process running under the same user SID can also connect if the DACL grants that SID. This is an expected limitation, not a successful authentication test: a user-SID ACL cannot distinguish the genuine application from a hostile same-account process.
+- The service obtains and validates the impersonated client token and checks the expected user identity, while documentation makes clear that same-SID impersonation does not authenticate a particular executable.
+- The wire protocol is fixed-size or strictly length-bounded, versioned, deny-by-default, and request-ID/session correlated. Unknown operations, unsupported versions, malformed/oversized messages, duplicate IDs, stale sessions, and replayed requests must fail closed.
+- Only harmless, fixed test operations are accepted. No arbitrary command, shell, arbitrary path, generic file access, caller-selected staging operation, or plaintext staging-path disclosure is permitted.
+- Disconnects, partial messages, output bounds, and service shutdown are handled within finite deadlines.
+
+Correlation IDs and service-issued nonces prevent accidental cross-session/replay confusion but are not authentication secrets. If the product requires protection against a hostile process running as the same user, a user-SID pipe ACL and nonce exchange are insufficient on their own; a stronger executable/capability or brokered-handle design must be independently justified and tested. Do not claim same-user process isolation from this stage.
+
+Stage C remains a test-only proof. It does not establish a signed installer, service-object configuration protection, complete tamper response, or production Restore. Stage D tamper/cleanup proof and all platform-specific gates remain mandatory. Restore remains unavailable.

@@ -3942,9 +3942,22 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Create a unique ProgramData parent and staging root with explicit protected DACLs at directory creation; set the LocalService account SID as owner and grant access through an explicit ACE for the exact restricted service SID.
 - [x] Keep the parent traversable/readable to the ordinary peer without granting parent modification; exclude broad user principals from the staging-root allow-list.
 - [x] Require the actual LocalService restricted service process to create and read a staging marker, then delete it itself during bounded shutdown.
-- [x] Launch a separate same-user peer process with Administrators disabled and privileges removed; verify its user SID matches the harness.
-- [x] Require a positive-control read and exact access-denied results for root/parent/ProgramData filesystem attacks, including marker access, enumeration, writes, deletion, DACL/owner changes, child creation, rename, and empty-root deletion.
+- [x] Launch a peer under a separately provisioned, non-administrator standard-user account; verify the account is a member of BUILTIN Users and not BUILTIN Administrators.
+- [x] Require a positive-control read and exact access-denied results for protected staging-root and app-owned parent attacks, including marker access, enumeration, writes, deletion, DACL/owner changes, child creation, rename, and empty-root deletion.
 - [x] Keep the fixture test-only and Restore unavailable; preserve SYSTEM/Administrators recovery access and document the administrator threat boundary.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI results.
+- [x] Verify the final Windows, Linux, macOS, and Gitleaks result in Run #640.
 
-**Evidence boundary:** #612 adds the Stage B native proof but does not establish its success until Windows CI passes. The constrained peer token is derived from the hosted runner identity, not a separately provisioned standard-user account. The test does not prove service-object DACLs, IPC, tamper response, installer behavior, or production Restore. Restore remains unavailable.
+**Evidence boundary:** The final Stage B proof is verified by Run #640. The peer is a separately provisioned standard-user account, not a hostile process running under the exact interactive application user's SID. The test does not prove same-account process denial, service-object DACLs, IPC, tamper response, installer behavior, or production Restore. The machine-wide ProgramData root is not itself treated as the security boundary: the hosted runner permits standard-user child creation there, so the assertion is correctly scoped to the app-owned protected parent and staging root. Restore remains unavailable.
+
+### 2026-12-05 — Batches #613–#640: Windows Restore staging proof and CI correction
+
+- [x] Replace the earlier constrained-token peer with a separately provisioned non-administrator standard-user account and verify its positive-control access.
+- [x] Make the peer's diagnostic progress file explicitly writable by that account so failures produce usable checkpoints.
+- [x] Verify the protected staging-root and app-owned parent denial checks on the actual Windows hosted runner.
+- [x] Remove the unsupported assumption that the machine-wide ProgramData root must deny standard-user child creation; retain all checks against the application-owned protected directories.
+- [x] Verify Run #640: Windows, Linux, macOS, and Gitleaks all passed.
+- [x] Record the exact evidence boundary: separate standard-user denial is proven on the hosted runner; same-account hostile-process denial, named-pipe authorization, service-object permissions, tamper response, installer behavior, and production integration remain open.
+
+**Evidence:** Commit `d58e65918b72b8718c31892bca08abb11be1d2e7`, Run #640 (`47528801368`). The Windows log reports the LocalService restricted service SID, protected ProgramData staging, a disposable non-administrator standard-user peer, and filesystem denials. The peer's checks remain scoped to the app-owned staging parent/root; no security claim is made about the entire ProgramData directory.
+
+**Next gate:** Stage C — explicit named-pipe security and bounded request authorization. A user-SID pipe ACL cannot distinguish the genuine application from another process running under the same user. The protocol must therefore remain narrowly allow-listed and must not expose arbitrary paths, file operations, shell execution, or staging-path disclosure. Restore remains unavailable.
