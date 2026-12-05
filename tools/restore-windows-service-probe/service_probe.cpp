@@ -369,11 +369,10 @@ static void CreateDisposableStandardUser(ServiceCleanup& cleanup) {
     std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);
     Check(LookupAccountNameW(nullptr,cleanup.peer_username.c_str(),sid.data(),&sid_bytes,domain.data(),&domain_chars,&use),"LookupAccountNameW(disposable peer)");
     cleanup.peer_user_sid=SidText(sid.data());
-    PSID users_sid=nullptr;
-    Check(ConvertStringSidToSidW(L"S-1-5-32-545",&users_sid),"ConvertStringSidToSidW(BUILTIN Users)");
-    LOCALGROUP_MEMBERS_INFO_0 member{users_sid};
+    // NetUserAdd creates the account; add that account's SID to the local
+    // Users group (not the BUILTIN\Users group SID as a nested member).
+    LOCALGROUP_MEMBERS_INFO_0 member{sid.data()};
     status=NetLocalGroupAddMembers(nullptr,L"Users",0,reinterpret_cast<LPBYTE>(&member),1);
-    LocalFree(users_sid);
     if(status!=NERR_Success&&status!=1378) throw std::runtime_error("NetLocalGroupAddMembers(BUILTIN Users) failed: "+std::to_string(status));
     HANDLE token=nullptr;
     Check(LogonUserW(cleanup.peer_username.c_str(),L".",cleanup.peer_password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token),"LogonUserW(disposable standard peer)");

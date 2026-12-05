@@ -174,9 +174,21 @@ fn pre_cancelled_exchange_returns_cancelled_without_trying_to_spawn() {
 }
 
 
+// Consume the transport request before exiting. Otherwise the parent
+// transport's writer can race this short-lived fixture and report BrokenPipe
+// instead of reaching the descendant-held-stdout deadline being tested.
+fn consume_fixture_request() {
+    use std::io::Read;
+    let mut stdin = std::io::stdin();
+    let mut payload = Vec::new();
+    stdin.read_to_end(&mut payload).expect("fixture request should be readable");
+    assert!(!payload.is_empty(), "transport should send a request to the fixture");
+}
+
 #[test]
 #[ignore = "launched by descendant deadline regression"]
 fn worker_descendant_pipe_holder_fixture() {
+    consume_fixture_request();
     let exe = std::env::current_exe().expect("test executable path");
     let _grandchild = Command::new(exe)
         .args(["--exact", "worker_grandchild_sleep_fixture", "--ignored", "--nocapture"])
@@ -209,6 +221,7 @@ fn deadline_covers_descendant_inheriting_worker_stdout() {
 #[test]
 #[ignore = "launched by escaped-descendant deadline regression"]
 fn worker_escaped_descendant_pipe_holder_fixture() {
+    consume_fixture_request();
     let exe = std::env::current_exe().expect("test executable path");
     let mut grandchild = Command::new(exe);
     grandchild
