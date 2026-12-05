@@ -187,7 +187,7 @@ jobs:
           @echo off
           call "$devCmd" -arch=x64 -host_arch=x64
           if errorlevel 1 exit /b %errorlevel%
-          cl.exe /nologo /std:c++17 /EHsc /W4 "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib
+          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib
           if errorlevel 1 exit /b %errorlevel%
           "$exe"
           exit /b %errorlevel%
