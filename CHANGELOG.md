@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Added a test-only Restore broker protocol core with a fixed 36-byte versioned header, strict frame-length bounds, zero-payload allow-listed ping/status operations, per-session correlation checks, and monotonic request-ID replay rejection. The crate performs no I/O and exposes no Restore, filesystem, process, or shell operation. Correlation values are not authentication secrets; Windows named-pipe ACL/token authorization is still unimplemented. Restore remains unavailable.
+
+## Unreleased
+
 - Added cross-platform regression coverage for restore-workspace root symlinks/reparse points and matching-prefix workspace symlinks during cleanup. Tests assert that outside sentinel data remains unchanged. These tests characterize the existing no-follow checks; they do not close root-directory replacement races between metadata checks and later path-based operations. Restore remains unavailable.
 
 - Hardened Windows restore-workspace lock opening with `FILE_FLAG_OPEN_REPARSE_POINT` and validation of the opened handle, complementing Unix `O_NOFOLLOW`. Added a Windows regression test for a final-component file symlink. Parent-directory traversal and workspace-root races remain separate work; restore remains unavailable.

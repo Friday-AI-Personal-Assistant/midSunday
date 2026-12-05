@@ -1730,3 +1730,10 @@ The next native proof must create the named pipe from the LocalService service p
 Correlation IDs and service-issued nonces prevent accidental cross-session/replay confusion but are not authentication secrets. If the product requires protection against a hostile process running as the same user, a user-SID pipe ACL and nonce exchange are insufficient on their own; a stronger executable/capability or brokered-handle design must be independently justified and tested. Do not claim same-user process isolation from this stage.
 
 Stage C remains a test-only proof. It does not establish a signed installer, service-object configuration protection, complete tamper response, or production Restore. Stage D tamper/cleanup proof and all platform-specific gates remain mandatory. Restore remains unavailable.
+
+
+## 83. Bounded Restore broker protocol core — implementation (Batch #642, 2026-12-05)
+
+Batch #642 adds `tools/restore-broker-protocol`, a dependency-free Rust crate for strict request framing and per-connection request sequencing. The wire header is fixed at 36 bytes: magic, protocol version, operation, payload length, request ID, session ID, and service-issued nonce. Payloads are capped at 64 bytes; the only accepted operations are zero-payload test ping and status probes. The parser rejects unsupported versions, unknown operations, unexpected payloads, truncated headers, oversized frames, trailing bytes, zero identifiers, wrong session values, and non-increasing request IDs. Tests also verify that a rejected frame does not consume the next valid request ID.
+
+This crate has no I/O and does not expose filesystem, process, shell, Restore, or arbitrary-path operations. Session IDs/nonces are correlation values only; they are not authentication secrets and do not prove which executable connected. It is not yet wired to a Windows named pipe and does not authenticate a client or protect a pipe DACL. Explicit pipe security, impersonated-token validation, unrelated-account denial, same-SID limitation tests, and bounded native I/O remain unimplemented Stage C gates. Restore remains unavailable.

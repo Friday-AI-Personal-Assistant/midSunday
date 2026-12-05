@@ -3949,6 +3949,17 @@ This framer is device-independent and does not access the microphone or activate
 
 **Evidence boundary:** The final Stage B proof is verified by Run #640. The peer is a separately provisioned standard-user account, not a hostile process running under the exact interactive application user's SID. The test does not prove same-account process denial, service-object DACLs, IPC, tamper response, installer behavior, or production Restore. The machine-wide ProgramData root is not itself treated as the security boundary: the hosted runner permits standard-user child creation there, so the assertion is correctly scoped to the app-owned protected parent and staging root. Restore remains unavailable.
 
+### 2026-12-05 — Batch #642: implement bounded Restore broker protocol core
+
+- [x] Add a dependency-free, cross-platform protocol crate with a fixed 36-byte header and explicit version.
+- [x] Enforce strict frame length and payload bounds before accepting a request.
+- [x] Allow only fixed, harmless zero-payload ping and status test operations; reject unknown operations and all payloads.
+- [x] Require nonzero session correlation values and strictly increasing request IDs; reject wrong-session, duplicate, stale, and replayed requests.
+- [x] Add regression tests for malformed headers, unsupported versions, oversized/trailing data, unknown operations, invalid session values, and replay handling.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is the protocol parser/state-machine core only. It performs no I/O and is not yet connected to a Windows named pipe or a service. It does not authenticate a client, protect a pipe, or establish same-user process isolation. Correlation values are not secrets. The explicit pipe DACL, client-token inspection, bounded native read/write loop, unrelated-account denial, and service lifecycle integration remain Stage C gates. Restore remains unavailable.
+
 ### 2026-12-05 — Batches #613–#640: Windows Restore staging proof and CI correction
 
 - [x] Replace the earlier constrained-token peer with a separately provisioned non-administrator standard-user account and verify its positive-control access.
