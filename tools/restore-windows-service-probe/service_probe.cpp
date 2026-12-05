@@ -308,9 +308,27 @@ static HANDLE CreateRestrictedPeerToken() {
     Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
         0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(peer Administrators)");
     SID_AND_ATTRIBUTES disabled_admin{admin_sid, 0};
+    // Keep SeChangeNotifyPrivilege: Windows uses it to bypass directory traverse
+    // checks while resolving system DLLs during process initialization. Removing
+    // every privilege can make a successfully-created restricted process fail
+    // before wmain with STATUS_DLL_INIT_FAILED (0xC0000142).
+    LUID traverse_luid{};
+    Check(LookupPrivilegeValueW(nullptr, SE_CHANGE_NOTIFY_NAME, &traverse_luid),
+        "LookupPrivilegeValueW(SeChangeNotifyPrivilege)");
+    auto privilege_buffer = TokenBuffer(process_token, TokenPrivileges);
+    auto available = reinterpret_cast<TOKEN_PRIVILEGES*>(privilege_buffer.data());
+    std::vector<LUID_AND_ATTRIBUTES> delete_privileges;
+    for (DWORD i = 0; i < available->PrivilegeCount; ++i) {
+        const auto& privilege = available->Privileges[i];
+        if (privilege.Luid.LowPart == traverse_luid.LowPart &&
+            privilege.Luid.HighPart == traverse_luid.HighPart) continue;
+        delete_privileges.push_back(privilege);
+    }
     HANDLE restricted_token = nullptr;
-    const BOOL restricted_ok = CreateRestrictedToken(process_token, DISABLE_MAX_PRIVILEGE, 1, &disabled_admin,
-        0, nullptr, 0, nullptr, &restricted_token);
+    const BOOL restricted_ok = CreateRestrictedToken(process_token, 0, 1, &disabled_admin,
+        static_cast<DWORD>(delete_privileges.size()),
+        delete_privileges.empty() ? nullptr : delete_privileges.data(),
+        0, nullptr, &restricted_token);
     const DWORD restricted_error = GetLastError();
     FreeSid(admin_sid);
     CloseHandle(process_token);
@@ -360,6 +378,14 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
     const BOOL exit_ok = GetExitCodeProcess(process.hProcess, &exit_code);
     CloseHandle(process.hProcess);
     if (!exit_ok) throw std::runtime_error("GetExitCodeProcess(peer) failed");
+    if (exit_code != 0) {
+        const std::wstring progress = progress_path.empty() ? L"" : ReadFile(progress_path);
+        std::string detail;
+        for (wchar_t c : progress) detail += (c <= 0x7f ? static_cast<char>(c) : '?');
+        if (detail.empty()) detail = "<no checkpoint recorded; process failed before peer entry point>";
+        throw std::runtime_error("restricted same-user peer exited with code " +
+            std::to_string(exit_code) + "; last peer checkpoint: " + detail);
+    }
     return exit_code;
 }
 static int RunPeerProbe(int argc, wchar_t** argv) {
