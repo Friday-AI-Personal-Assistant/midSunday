@@ -3960,6 +3960,17 @@ This framer is device-independent and does not access the microphone or activate
 
 **Evidence boundary:** This is the protocol parser/state-machine core only. It performs no I/O and is not yet connected to a Windows named pipe or a service. It does not authenticate a client, protect a pipe, or establish same-user process isolation. Correlation values are not secrets. The explicit pipe DACL, client-token inspection, bounded native read/write loop, unrelated-account denial, and service lifecycle integration remain Stage C gates. Restore remains unavailable.
 
+### 2026-12-05 — Batch #645: first native named-pipe authorization proof
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI for this batch.
+- [ ] Create the Windows-only LocalService named pipe with an explicit protected DACL; reject remote clients.
+- [ ] Grant only LocalSystem, the restricted service SID, and the explicitly provisioned test-client SID; inspect the created pipe DACL.
+- [ ] Verify the connected client's impersonated Windows token before accepting a fixed-size version-1 ping frame.
+- [ ] Bound connection, partial-frame, and response waits; require the complete 36-byte frame and return only fixed PONG.
+- [ ] Keep the proof disposable and test-only; expose no production broker, arbitrary operation, file access, path disclosure, shell execution, or Restore request.
+
+**Evidence boundary:** This first native slice tests a positive connection from the explicitly provisioned standard-user test account and validates its impersonated user SID. It does not yet prove denial for an unrelated local account, and it cannot distinguish the genuine application from another process running under the same permitted SID. The SID and protocol correlation fields are not secrets. Restore remains unavailable.
+
 ### 2026-12-05 — Batches #613–#640: Windows Restore staging proof and CI correction
 
 - [x] Replace the earlier constrained-token peer with a separately provisioned non-administrator standard-user account and verify its positive-control access.

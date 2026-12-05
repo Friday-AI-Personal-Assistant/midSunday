@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Added a first Windows-only test-service named-pipe slice: explicit protected DACL, DACL inspection, remote-client rejection, bounded connection/frame/response waits, fixed 36-byte version-1 ping validation, impersonated client-token SID verification, and a fixed PONG response. Unrelated-account denial and same-SID hostile-process limitations remain follow-up gates. No production broker or Restore operation is enabled.
+
 - Added a test-only Restore broker protocol core with a fixed 36-byte versioned header, strict frame-length bounds, zero-payload allow-listed ping/status operations, per-session correlation checks, and monotonic request-ID replay rejection. The crate performs no I/O and exposes no Restore, filesystem, process, or shell operation. Correlation values are not authentication secrets; Windows named-pipe ACL/token authorization is still unimplemented. Restore remains unavailable.
 
 ## Unreleased

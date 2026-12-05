@@ -24,6 +24,7 @@
 static std::wstring g_service_name;
 static std::wstring g_report_path;
 static std::wstring g_staging_path;
+static std::wstring g_peer_sid;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 static HANDLE g_stop_event = nullptr;
 
@@ -171,6 +172,117 @@ static DWORD WINAPI ControlHandler(DWORD control, DWORD, LPVOID, LPVOID) {
     }
     return NO_ERROR;
 }
+static void AppendServiceReport(const std::wstring& line) {
+    std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
+    if (!out) throw std::runtime_error("cannot append service report");
+    out << line << L"\n"; out.flush();
+    if (!out) throw std::runtime_error("cannot flush service report");
+}
+static unsigned short ReadU16(const BYTE* p) { return static_cast<unsigned short>(p[0] | (static_cast<unsigned short>(p[1]) << 8)); }
+static unsigned int ReadU32(const BYTE* p) {
+    return static_cast<unsigned int>(p[0]) | (static_cast<unsigned int>(p[1]) << 8) |
+        (static_cast<unsigned int>(p[2]) << 16) | (static_cast<unsigned int>(p[3]) << 24);
+}
+static unsigned long long ReadU64(const BYTE* p) {
+    unsigned long long value = 0; for (int i=7; i>=0; --i) value=(value<<8)|p[i]; return value;
+}
+static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
+    PACL dacl=nullptr; PSECURITY_DESCRIPTOR descriptor=nullptr;
+    const DWORD result=GetSecurityInfo(pipe,SE_KERNEL_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&dacl,nullptr,&descriptor);
+    if(result!=ERROR_SUCCESS) throw std::runtime_error("GetSecurityInfo(named pipe) failed: "+std::to_string(result));
+    SECURITY_DESCRIPTOR_CONTROL control{}; DWORD revision=0;
+    const BOOL control_ok=GetSecurityDescriptorControl(descriptor,&control,&revision);
+    PSID system_sid=nullptr;
+    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid)){if(descriptor)LocalFree(descriptor);throw std::runtime_error("cannot construct LocalSystem SID");}
+    bool sys=false,svc=false,peer=false,unexpected=false;
+    if(dacl) for(DWORD i=0;i<dacl->AceCount;++i){
+        void* raw=nullptr;if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
+        auto h=static_cast<ACE_HEADER*>(raw);if(h->AceType!=ACCESS_ALLOWED_ACE_TYPE)continue;
+        auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);PSID sid=&ace->SidStart;
+        if(EqualSid(sid,system_sid))sys=true;
+        else {const auto text=SidText(sid);if(_wcsicmp(text.c_str(),service_sid.c_str())==0)svc=true;
+            else if(_wcsicmp(text.c_str(),peer_sid.c_str())==0)peer=true;else unexpected=true;}
+    }
+    LocalFree(system_sid);const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
+    if(descriptor)LocalFree(descriptor);
+    if(!dacl||!protected_dacl||!sys||!svc||!peer||unexpected)
+        throw std::runtime_error("named-pipe DACL is null, unprotected, missing an intended principal, or grants an unexpected allow ACE");
+}
+static void RunPipeServer() {
+    if(g_peer_sid.empty())throw std::runtime_error("expected pipe client SID is missing");
+    const std::wstring service_sid=LookupServiceSid(g_service_name);
+    const std::wstring pipe_name=L"\\\\.\\pipe\\midSundayRestoreProbe_"+g_service_name;
+    const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;"+service_sid+L")(A;;GRGW;;;"+g_peer_sid+L")";
+    PSECURITY_DESCRIPTOR descriptor=nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(named pipe)");
+    SECURITY_ATTRIBUTES attributes{};attributes.nLength=sizeof(attributes);attributes.lpSecurityDescriptor=descriptor;attributes.bInheritHandle=FALSE;
+    HANDLE pipe=CreateNamedPipeW(pipe_name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE|PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT,1,64,64,0,&attributes);
+    const DWORD create_error=GetLastError();LocalFree(descriptor);
+    if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
+    try{VerifyPipeDacl(pipe,service_sid,g_peer_sid);}catch(...){CloseHandle(pipe);throw;}
+    AppendServiceReport(L"pipe=ready");
+    bool connected=false;const ULONGLONG connect_deadline=GetTickCount64()+15000;
+    while(GetTickCount64()<connect_deadline){
+        if(WaitForSingleObject(g_stop_event,50)==WAIT_OBJECT_0){CloseHandle(pipe);throw std::runtime_error("service stop requested before pipe connection");}
+        if(ConnectNamedPipe(pipe,nullptr)){connected=true;break;}
+        const DWORD error=GetLastError();if(error==ERROR_PIPE_CONNECTED){connected=true;break;}
+        if(error!=ERROR_PIPE_LISTENING&&error!=ERROR_NO_DATA){CloseHandle(pipe);throw std::runtime_error("ConnectNamedPipe failed: "+std::to_string(error));}
+    }
+    if(!connected){CloseHandle(pipe);throw std::runtime_error("named-pipe connection timed out");}
+    DWORD mode=PIPE_READMODE_MESSAGE|PIPE_WAIT;
+    if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("SetNamedPipeHandleState failed: "+std::to_string(e));}
+    DWORD available=0;bool complete=false;const ULONGLONG read_deadline=GetTickCount64()+5000;
+    while(GetTickCount64()<read_deadline){
+        if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("PeekNamedPipe failed: "+std::to_string(e));}
+        if(available>=36){complete=true;break;}
+        if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0){CloseHandle(pipe);throw std::runtime_error("service stop requested during partial frame");}
+        Sleep(25);
+    }
+    if(!complete){DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("request did not reach complete 36-byte frame deadline");}
+    BYTE frame[36]{};DWORD received=0;
+    if(!ReadFile(pipe,frame,sizeof(frame),&received,nullptr)||received!=sizeof(frame)){
+        const DWORD e=GetLastError();DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("partial/oversized pipe frame rejected: "+std::to_string(e));}
+    const bool valid=frame[0]=='M'&&frame[1]=='S'&&frame[2]=='R'&&frame[3]=='B'&&ReadU16(frame+4)==1&&
+        ReadU16(frame+6)==1&&ReadU32(frame+8)==0&&ReadU64(frame+12)!=0&&ReadU64(frame+20)!=0&&ReadU64(frame+28)!=0;
+    if(!valid){DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("invalid fixed version-1 ping frame");}
+    if(!ImpersonateNamedPipeClient(pipe)){const DWORD e=GetLastError();DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(e));}
+    HANDLE client_token=nullptr;const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token);
+    const DWORD token_error=GetLastError();std::wstring client_sid;
+    if(token_ok){client_sid=TokenUserSid(client_token);CloseHandle(client_token);}
+    const BOOL reverted=RevertToSelf();
+    if(!token_ok||!reverted||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0){
+        DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));}
+    const char response[]="PONG";DWORD written=0;const BOOL wrote=WriteFile(pipe,response,4,&written,nullptr);
+    DisconnectNamedPipe(pipe);CloseHandle(pipe);
+    if(!wrote||written!=4)throw std::runtime_error("fixed PONG response write failed");
+    AppendServiceReport(L"pipe=accepted");
+}
+static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid) {
+    HANDLE token=nullptr;Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(pipe client)");
+    const std::wstring actual=TokenUserSid(token);CloseHandle(token);
+    if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)throw std::runtime_error("pipe client SID is not expected standard user");
+    if(!WaitNamedPipeW(name.c_str(),10000))throw std::runtime_error("WaitNamedPipeW timed out: "+std::to_string(GetLastError()));
+    HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateFileW(pipe client) failed: "+std::to_string(GetLastError()));
+    DWORD mode=PIPE_READMODE_MESSAGE;
+    if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("client pipe mode failed: "+std::to_string(e));}
+    BYTE frame[36]{};frame[0]='M';frame[1]='S';frame[2]='R';frame[3]='B';frame[4]=1;frame[6]=1;frame[12]=1;frame[20]=42;frame[28]=77;
+    DWORD written=0;
+    if(!WriteFile(pipe,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("pipe request write failed: "+std::to_string(e));}
+    DWORD available=0;const ULONGLONG deadline=GetTickCount64()+5000;
+    while(GetTickCount64()<deadline){
+        if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("PeekNamedPipe(response) failed: "+std::to_string(e));}
+        if(available>=4)break;Sleep(25);
+    }
+    if(available<4){CloseHandle(pipe);throw std::runtime_error("PONG response timed out");}
+    char response[8]{};DWORD received=0;const BOOL read_ok=ReadFile(pipe,response,sizeof(response),&received,nullptr);
+    const DWORD read_error=GetLastError();CloseHandle(pipe);
+    if(!read_ok||received!=4||std::string(response,received)!="PONG")throw std::runtime_error("fixed PONG response invalid: "+std::to_string(read_error));
+    return 0;
+}
+
 static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
@@ -179,6 +291,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     if (!g_stop_event) { ReportStatus(SERVICE_STOPPED, GetLastError()); return; }
     try {
         WriteIdentityReport();
+        RunPipeServer();
         ReportStatus(SERVICE_RUNNING);
         WaitForSingleObject(g_stop_event, 60000);
         const std::wstring marker = g_staging_path + L"\\service-marker.txt";
@@ -616,7 +729,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, true);
     VerifyProtectedDirectory(cleanup.staging_root, service_sid, false);
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
-        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root);
+        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
         service_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
         "ChangeServiceConfigW(staging path)");
@@ -631,14 +744,21 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     std::wstring report;
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
-        if (report.find(L"user=") != std::wstring::npos) break;
+        if (report.find(L"user=") != std::wstring::npos && report.find(L"pipe=ready") != std::wstring::npos) break;
         SERVICE_STATUS status{};
         if (!QueryServiceStatus(cleanup.service, &status)) throw std::runtime_error("QueryServiceStatus failed while waiting for identity report");
         if (status.dwCurrentState == SERVICE_STOPPED) throw std::runtime_error("test service stopped before producing identity report");
         Sleep(100);
     }
-    if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos)
-        throw std::runtime_error("timed out waiting for service identity and protected staging marker proof");
+    if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos || report.find(L"pipe=ready") == std::wstring::npos)
+        throw std::runtime_error("timed out waiting for service identity, staging marker, and pipe readiness");
+    const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
+    const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " + Quote(cleanup.peer_user_sid);
+    const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password);
+    if (pipe_exit != 0) throw std::runtime_error("standard-user named-pipe client failed with exit code " + std::to_string(pipe_exit));
+    bool pipe_accepted=false;
+    for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}
+    if(!pipe_accepted)throw std::runtime_error("service did not confirm pipe client token and ping acceptance");
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
@@ -713,12 +833,10 @@ int wmain(int argc, wchar_t** argv) {
                 diagnostic.flush();
             }
         }
-        if (argc >= 5 && std::wstring(argv[1]) == L"--service") {
-            g_service_name = argv[2];
-            g_report_path = argv[3];
-            g_staging_path = argv[4];
-            return RunService();
+        if (argc >= 6 && std::wstring(argv[1]) == L"--service") {
+            g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];return RunService();
         }
+        if (argc == 4 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         if (argc != 2)
