@@ -259,18 +259,29 @@ static void RunPipeServer() {
     if(!wrote||written!=4)throw std::runtime_error("fixed PONG response write failed");
     AppendServiceReport(L"pipe=accepted");
 }
-static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid) {
+static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstring& stage) {
+    std::wofstream out(std::filesystem::path(path),std::ios::app);
+    if(!out)throw std::runtime_error("cannot open pipe-client diagnostic file");
+    out<<stage<<L"\\n";out.flush();
+    if(!out)throw std::runtime_error("cannot flush pipe-client diagnostic file");
+}
+static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path) {
+    WritePipeClientCheckpoint(progress_path,L"client-entry");
     HANDLE token=nullptr;Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(pipe client)");
     const std::wstring actual=TokenUserSid(token);CloseHandle(token);
     if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)throw std::runtime_error("pipe client SID is not expected standard user");
-    if(!WaitNamedPipeW(name.c_str(),10000))throw std::runtime_error("WaitNamedPipeW timed out: "+std::to_string(GetLastError()));
+    WritePipeClientCheckpoint(progress_path,L"client-token-verified");
+    if(!WaitNamedPipeW(name.c_str(),10000))throw std::runtime_error("WaitNamedPipeW failed: "+std::to_string(GetLastError()));
+    WritePipeClientCheckpoint(progress_path,L"client-pipe-available");
     HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateFileW(pipe client) failed: "+std::to_string(GetLastError()));
+    WritePipeClientCheckpoint(progress_path,L"client-pipe-opened");
     DWORD mode=PIPE_READMODE_MESSAGE;
     if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("client pipe mode failed: "+std::to_string(e));}
     BYTE frame[36]{};frame[0]='M';frame[1]='S';frame[2]='R';frame[3]='B';frame[4]=1;frame[6]=1;frame[12]=1;frame[20]=42;frame[28]=77;
     DWORD written=0;
     if(!WriteFile(pipe,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("pipe request write failed: "+std::to_string(e));}
+    WritePipeClientCheckpoint(progress_path,L"client-request-sent");
     DWORD available=0;const ULONGLONG deadline=GetTickCount64()+5000;
     while(GetTickCount64()<deadline){
         if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("PeekNamedPipe(response) failed: "+std::to_string(e));}
@@ -280,6 +291,7 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
     char response[8]{};DWORD received=0;const BOOL read_ok=ReadFile(pipe,response,sizeof(response),&received,nullptr);
     const DWORD read_error=GetLastError();CloseHandle(pipe);
     if(!read_ok||received!=4||std::string(response,received)!="PONG")throw std::runtime_error("fixed PONG response invalid: "+std::to_string(read_error));
+    WritePipeClientCheckpoint(progress_path,L"client-pong-verified");
     return 0;
 }
 
@@ -773,8 +785,11 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos || report.find(L"pipe=ready") == std::wstring::npos)
         throw std::runtime_error("timed out waiting for service identity, staging marker, and pipe readiness");
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
-    const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " + Quote(cleanup.peer_user_sid);
-    const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password);
+    cleanup.peer_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
+    CreatePeerProgressFile(cleanup.peer_progress, cleanup.peer_user_sid);
+    const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " +
+        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.peer_progress);
+    const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password, cleanup.peer_progress);
     if (pipe_exit != 0) throw std::runtime_error("standard-user named-pipe client failed with exit code " + std::to_string(pipe_exit));
     bool pipe_accepted=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}
@@ -856,7 +871,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 6 && std::wstring(argv[1]) == L"--service") {
             g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];return RunService();
         }
-        if (argc == 4 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3]);
+        if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3],argv[4]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         if (argc != 2)
@@ -866,6 +881,18 @@ int wmain(int argc, wchar_t** argv) {
         if (!length || length == MAX_PATH) throw std::runtime_error("GetModuleFileNameW failed or path was truncated");
         return RunTest(module, argv[1]);
     } catch (const std::exception& error) {
+        if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") {
+            try {
+                std::wofstream diagnostic(std::filesystem::path(argv[4]), std::ios::app);
+                if (diagnostic) {
+                    diagnostic << L"client-error=";
+                    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                        diagnostic << static_cast<wchar_t>(*p);
+                    diagnostic << L"\\n";
+                    diagnostic.flush();
+                }
+            } catch (...) {}
+        }
         if (argc >= 9) {
             // Preserve child-side dispatch and probe errors for the parent process.
             std::wofstream diagnostic(std::filesystem::path(argv[8]), std::ios::app);
