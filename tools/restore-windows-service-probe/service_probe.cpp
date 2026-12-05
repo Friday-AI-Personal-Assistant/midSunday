@@ -349,8 +349,9 @@ static HANDLE CreatePeerToken(unsigned mode) {
             0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(peer Administrators)");
         SID_AND_ATTRIBUTES disabled_admin{admin_sid, 0};
         const bool disable_admin = mode == 1 || mode == 3;
-        const bool remove_privileges = mode == 2 || mode == 3 || mode == 4 || mode == 5;
+        const bool remove_privileges = mode >= 2;
         PSID authenticated_users_sid = nullptr;
+        PSID builtin_users_sid = nullptr;
         std::vector<BYTE> peer_user_buffer;
         std::vector<SID_AND_ATTRIBUTES> restricted_sids;
         if (mode == 4 || mode == 5) {
@@ -358,10 +359,15 @@ static HANDLE CreatePeerToken(unsigned mode) {
                 "ConvertStringSidToSidW(Authenticated Users restricted SID)");
             restricted_sids.push_back({authenticated_users_sid, 0});
         }
-        if (mode == 5) {
+        if (mode == 5 || mode == 6) {
             peer_user_buffer = TokenBuffer(process_token, TokenUser);
             auto peer_user = reinterpret_cast<TOKEN_USER*>(peer_user_buffer.data())->User.Sid;
             restricted_sids.push_back({peer_user, 0});
+        }
+        if (mode == 6) {
+            Check(ConvertStringSidToSidW(L"S-1-5-32-545", &builtin_users_sid),
+                "ConvertStringSidToSidW(BUILTIN Users restricted SID)");
+            restricted_sids.push_back({builtin_users_sid, 0});
         }
         LUID traverse_luid{};
         Check(LookupPrivilegeValueW(nullptr, SE_CHANGE_NOTIFY_NAME, &traverse_luid),
@@ -386,6 +392,7 @@ static HANDLE CreatePeerToken(unsigned mode) {
         const DWORD restricted_error = GetLastError();
         FreeSid(admin_sid);
         if (authenticated_users_sid) LocalFree(authenticated_users_sid);
+        if (builtin_users_sid) LocalFree(builtin_users_sid);
         if (!restricted_ok) {
             CloseHandle(process_token);
             throw std::runtime_error("CreateRestrictedToken(matrix mode " + std::to_string(mode) +
@@ -411,7 +418,8 @@ static const wchar_t* PeerModeName(unsigned mode) {
         case 2: return L"privileges removed except SeChangeNotify only";
         case 3: return L"Administrators disabled plus privileges removed";
         case 4: return L"Authenticated-Users-only restricted token with privileges removed";
-        default: return L"Authenticated Users plus original user SID restricting token";
+        case 5: return L"Authenticated Users plus original user SID restricting token";
+        default: return L"Authenticated Users, original user, and BUILTIN Users restricting token";
     }
 }
 static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command, unsigned mode, const std::wstring& progress_path = L"") {
@@ -515,9 +523,10 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     }
     const auto restricted_sids = TokenSidList(token, TokenRestrictedSids);
     if (!Contains(restricted_sids, L"S-1-5-11") ||
-        !Contains(restricted_sids, expected_user)) {
+        !Contains(restricted_sids, expected_user) ||
+        !Contains(restricted_sids, L"S-1-5-32-545")) {
         CloseHandle(token);
-        throw std::runtime_error("peer token is missing Authenticated Users or its original user SID from the restricting SID list");
+        throw std::runtime_error("peer token is missing Authenticated Users, original user, or BUILTIN Users from the restricting SID list");
     }
     checkpoint(L"token-verified");
     HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -612,16 +621,16 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     // in this harness executable's C/C++ runtime or DLL initialization.
     bool strict_token_started = false;
     bool restricted_sid_token_started = false;
-    for (unsigned mode = 0; mode < 6; ++mode) {
+    for (unsigned mode = 0; mode < 7; ++mode) {
         const DWORD control_exit = LaunchRestrictedPeer(minimal_peer, Quote(minimal_peer), mode);
         std::wcout << L"CONTROL: " << PeerModeName(mode) << L" => " << control_exit << L"\\n";
         if (mode == 2 && control_exit == 0) strict_token_started = true;
-        if (mode == 5 && control_exit == 0) restricted_sid_token_started = true;
+        if (mode == 6 && control_exit == 0) restricted_sid_token_started = true;
     }
     if (!strict_token_started)
         throw std::runtime_error("no-CRT token matrix completed; privilege-restricted security token still cannot start a process (see CONTROL results)");
     if (!restricted_sid_token_started)
-        throw std::runtime_error("no-CRT token matrix completed; combined Authenticated-Users and original-user restricting token cannot start a process (see CONTROL results)");
+        throw std::runtime_error("no-CRT token matrix completed; Authenticated Users, original-user, and BUILTIN Users restricting token cannot start a process (see CONTROL results)");
 
     ServiceCleanup cleanup;
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
@@ -712,9 +721,8 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &expected_token), "OpenProcessToken(expected user)");
     const std::wstring expected_user = TokenUserSid(expected_token);
     CloseHandle(expected_token);
-    // The peer's restricting SIDs are Authenticated Users and its original
-    // user SID. Grant both read access to this positive control explicitly.
-    const std::wstring fixture_sddl = L"D:P(A;;GR;;;AU)(A;;GR;;;" + expected_user + L")(A;;GA;;;SY)";
+    // Grant read access to each restricting principal used by mode 6.
+    const std::wstring fixture_sddl = L"D:P(A;;GR;;;AU)(A;;GR;;;BU)(A;;GR;;;" + expected_user + L")(A;;GA;;;SY)";
     PSECURITY_DESCRIPTOR fixture_descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         fixture_sddl.c_str(), SDDL_REVISION_1, &fixture_descriptor, nullptr),
@@ -729,7 +737,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
         Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
-    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, 5, cleanup.peer_progress);
+    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, 6, cleanup.peer_progress);
     if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
 
     SERVICE_STATUS status{};
@@ -748,7 +756,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         throw std::runtime_error("service staging marker remains after service shutdown");
     const std::wstring delete_peer_command = Quote(executable) + L" --peer-delete " +
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
-    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command, 5);
+    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command, 6);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
     std::wcout << L"PASS: LocalService restricted service SID; LocalService-owned protected ProgramData parent/root with explicit service-SID DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
     return 0;
