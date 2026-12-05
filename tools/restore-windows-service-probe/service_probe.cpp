@@ -24,6 +24,28 @@ static HANDLE g_stop_event = nullptr;
 static void Check(BOOL ok, const char* what) {
     if (!ok) throw std::runtime_error(std::string(what) + " failed with Win32 error " + std::to_string(GetLastError()));
 }
+static void EnableRestorePrivilege() {
+    HANDLE token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token),
+        "OpenProcessToken(SeRestorePrivilege)");
+    LUID luid{};
+    const BOOL looked_up = LookupPrivilegeValueW(nullptr, SE_RESTORE_NAME, &luid);
+    const DWORD lookup_error = GetLastError();
+    if (!looked_up) {
+        CloseHandle(token);
+        throw std::runtime_error("LookupPrivilegeValueW(SeRestorePrivilege) failed with Win32 error " + std::to_string(lookup_error));
+    }
+    TOKEN_PRIVILEGES privileges{};
+    privileges.PrivilegeCount = 1;
+    privileges.Privileges[0].Luid = luid;
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL adjusted = AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+    const DWORD adjust_error = GetLastError();
+    CloseHandle(token);
+    if (!adjusted || adjust_error != ERROR_SUCCESS)
+        throw std::runtime_error("Enabling SeRestorePrivilege failed with Win32 error " + std::to_string(adjust_error));
+}
 static std::wstring Quote(const std::wstring& value) {
     std::wstring out = L"\"";
     for (wchar_t c : value) { if (c == L'\"') out += L'\\'; out += c; }
@@ -237,7 +259,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
             if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
                 auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
                 PSID ace_sid = &allowed->SidStart;
-                if (expected_service && EqualSid(ace_sid, expected_service)) service_ace = true;
+                if (service_sid_ok && expected_service && EqualSid(ace_sid, expected_service)) service_ace = true;
                 for (PSID broad : broad_sids) if (broad && EqualSid(ace_sid, broad)) broad_ace = true;
             }
         }
@@ -427,6 +449,7 @@ static int RunTest(const std::wstring& executable) {
     const std::wstring program_data(program_data_buffer);
     cleanup.staging_parent = program_data + L"\\midSundayRestoreProbe_" + unique;
     cleanup.staging_root = cleanup.staging_parent + L"\\staging";
+    EnableRestorePrivilege();
     CreateProtectedDirectory(cleanup.staging_parent, service_sid, true);
     CreateProtectedDirectory(cleanup.staging_root, service_sid, false);
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, true);
