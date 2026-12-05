@@ -193,7 +193,7 @@ jobs:
           if errorlevel 1 exit /b %errorlevel%
           link.exe /nologo /NODEFAULTLIB /ENTRY:PeerEntry /SUBSYSTEM:CONSOLE /OUT:"$minimalExe" "$minimalObj" kernel32.lib
           if errorlevel 1 exit /b %errorlevel%
-          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib
+          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib Netapi32.lib
           if errorlevel 1 exit /b %errorlevel%
           "$exe" "$minimalExe"
           exit /b %errorlevel%

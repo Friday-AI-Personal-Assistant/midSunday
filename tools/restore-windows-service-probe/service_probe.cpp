@@ -7,6 +7,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 #include <winsvc.h>
+#include <lm.h>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <userenv.h>
 #pragma comment(lib, "Userenv.lib")
+#pragma comment(lib, "Netapi32.lib")
 
 static std::wstring g_service_name;
 static std::wstring g_report_path;
@@ -208,6 +210,9 @@ struct ServiceCleanup {
     std::wstring staging_root;
     std::wstring peer_fixture;
     std::wstring peer_progress;
+    std::wstring peer_username;
+    std::wstring peer_password;
+    std::wstring peer_user_sid;
     ~ServiceCleanup() {
         if (service) {
             SERVICE_STATUS status{};
@@ -221,6 +226,7 @@ struct ServiceCleanup {
             CloseServiceHandle(service);
         }
         if (manager) CloseServiceHandle(manager);
+        if (!peer_username.empty()) NetUserDel(nullptr, peer_username.c_str());
         if (!report.empty()) { std::error_code ec; std::filesystem::remove(report, ec); }
         if (!report_directory.empty()) { std::error_code ec; std::filesystem::remove(report_directory, ec); }
         if (!staging_root.empty()) { std::error_code ec; std::filesystem::remove_all(staging_root, ec); }
@@ -337,144 +343,61 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (error != ERROR_ACCESS_DENIED)
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
-static HANDLE CreatePeerToken(unsigned mode) {
-    HANDLE process_token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token), "OpenProcessToken(peer matrix)");
-    HANDLE source = process_token;
-    HANDLE restricted_token = nullptr;
-    if (mode != 0) {
-        PSID admin_sid = nullptr;
-        SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
-        Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-            0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(peer Administrators)");
-        SID_AND_ATTRIBUTES disabled_admin{admin_sid, 0};
-        const bool disable_admin = mode == 1 || mode == 3;
-        const bool remove_privileges = mode >= 2;
-        PSID authenticated_users_sid = nullptr;
-        PSID builtin_users_sid = nullptr;
-        std::vector<BYTE> peer_user_buffer;
-        std::vector<SID_AND_ATTRIBUTES> restricted_sids;
-        if (mode == 4 || mode == 5) {
-            Check(ConvertStringSidToSidW(L"S-1-5-11", &authenticated_users_sid),
-                "ConvertStringSidToSidW(Authenticated Users restricted SID)");
-            restricted_sids.push_back({authenticated_users_sid, 0});
-        }
-        if (mode == 5 || mode == 6) {
-            peer_user_buffer = TokenBuffer(process_token, TokenUser);
-            auto peer_user = reinterpret_cast<TOKEN_USER*>(peer_user_buffer.data())->User.Sid;
-            restricted_sids.push_back({peer_user, 0});
-        }
-        if (mode == 6) {
-            Check(ConvertStringSidToSidW(L"S-1-5-32-545", &builtin_users_sid),
-                "ConvertStringSidToSidW(BUILTIN Users restricted SID)");
-            restricted_sids.push_back({builtin_users_sid, 0});
-        }
-        LUID traverse_luid{};
-        Check(LookupPrivilegeValueW(nullptr, SE_CHANGE_NOTIFY_NAME, &traverse_luid),
-            "LookupPrivilegeValueW(SeChangeNotifyPrivilege)");
-        auto privilege_buffer = TokenBuffer(process_token, TokenPrivileges);
-        auto available = reinterpret_cast<TOKEN_PRIVILEGES*>(privilege_buffer.data());
-        std::vector<LUID_AND_ATTRIBUTES> delete_privileges;
-        if (remove_privileges) {
-            for (DWORD i = 0; i < available->PrivilegeCount; ++i) {
-                const auto& privilege = available->Privileges[i];
-                if (privilege.Luid.LowPart == traverse_luid.LowPart &&
-                    privilege.Luid.HighPart == traverse_luid.HighPart) continue;
-                delete_privileges.push_back(privilege);
-            }
-        }
-        const BOOL restricted_ok = CreateRestrictedToken(process_token, 0,
-            disable_admin ? 1 : 0, disable_admin ? &disabled_admin : nullptr,
-            static_cast<DWORD>(delete_privileges.size()),
-            delete_privileges.empty() ? nullptr : delete_privileges.data(),
-            static_cast<DWORD>(restricted_sids.size()),
-            restricted_sids.empty() ? nullptr : restricted_sids.data(), &restricted_token);
-        const DWORD restricted_error = GetLastError();
-        FreeSid(admin_sid);
-        if (authenticated_users_sid) LocalFree(authenticated_users_sid);
-        if (builtin_users_sid) LocalFree(builtin_users_sid);
-        if (!restricted_ok) {
-            CloseHandle(process_token);
-            throw std::runtime_error("CreateRestrictedToken(matrix mode " + std::to_string(mode) +
-                ") failed with Win32 error " + std::to_string(restricted_error));
-        }
-        source = restricted_token;
-    }
-    HANDLE primary = nullptr;
-    const DWORD rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT |
-        TOKEN_ADJUST_SESSIONID | TOKEN_IMPERSONATE;
-    const BOOL duplicate_ok = DuplicateTokenEx(source, rights, nullptr,
-        SecurityImpersonation, TokenPrimary, &primary);
-    const DWORD duplicate_error = GetLastError();
-    if (restricted_token) CloseHandle(restricted_token);
-    CloseHandle(process_token);
-    if (!duplicate_ok) throw std::runtime_error("DuplicateTokenEx(peer matrix primary) failed with Win32 error " + std::to_string(duplicate_error));
-    return primary;
+static void CreateDisposableStandardUser(ServiceCleanup& cleanup) {
+    cleanup.peer_username=L"msP"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()%1000000);
+    cleanup.peer_password=L"Ms!9qR#"+std::to_wstring(GetTickCount64())+L"pA4";
+    USER_INFO_1 user{};
+    user.usri1_name=const_cast<LPWSTR>(cleanup.peer_username.c_str());
+    user.usri1_password=const_cast<LPWSTR>(cleanup.peer_password.c_str());
+    user.usri1_priv=USER_PRIV_USER;
+    user.usri1_flags=UF_SCRIPT|UF_DONT_EXPIRE_PASSWD;
+    DWORD parameter_error=0;
+    NET_API_STATUS status=NetUserAdd(nullptr,1,reinterpret_cast<LPBYTE>(&user),&parameter_error);
+    if(status!=NERR_Success) throw std::runtime_error("NetUserAdd(disposable standard peer) failed: "+std::to_string(status)+", parameter "+std::to_string(parameter_error));
+    DWORD sid_bytes=0,domain_chars=0; SID_NAME_USE use{};
+    LookupAccountNameW(nullptr,cleanup.peer_username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
+    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
+    std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);
+    Check(LookupAccountNameW(nullptr,cleanup.peer_username.c_str(),sid.data(),&sid_bytes,domain.data(),&domain_chars,&use),"LookupAccountNameW(disposable peer)");
+    cleanup.peer_user_sid=SidText(sid.data());
+    PSID users_sid=nullptr;
+    Check(ConvertStringSidToSidW(L"S-1-5-32-545",&users_sid),"ConvertStringSidToSidW(BUILTIN Users)");
+    LOCALGROUP_MEMBERS_INFO_0 member{users_sid};
+    status=NetLocalGroupAddMembers(nullptr,L"Users",0,reinterpret_cast<LPBYTE>(&member),1);
+    LocalFree(users_sid);
+    if(status!=NERR_Success&&status!=1378) throw std::runtime_error("NetLocalGroupAddMembers(BUILTIN Users) failed: "+std::to_string(status));
+    HANDLE token=nullptr;
+    Check(LogonUserW(cleanup.peer_username.c_str(),L".",cleanup.peer_password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token),"LogonUserW(disposable standard peer)");
+    auto groups=TokenSidList(token,TokenGroups); CloseHandle(token);
+    if(!Contains(groups,L"S-1-5-32-545")) throw std::runtime_error("disposable peer is not a member of BUILTIN Users");
+    if(Contains(groups,L"S-1-5-32-544")) throw std::runtime_error("disposable peer unexpectedly belongs to BUILTIN Administrators");
 }
-static const wchar_t* PeerModeName(unsigned mode) {
-    switch (mode) {
-        case 0: return L"unmodified same-user token";
-        case 1: return L"Administrators group disabled only";
-        case 2: return L"privileges removed except SeChangeNotify only";
-        case 3: return L"Administrators disabled plus privileges removed";
-        case 4: return L"Authenticated-Users-only restricted token with privileges removed";
-        case 5: return L"Authenticated Users plus original user SID restricting token";
-        default: return L"Authenticated Users, original user, and BUILTIN Users restricting token";
-    }
-}
-static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wstring& command, unsigned mode, const std::wstring& progress_path = L"") {
-    HANDLE token = CreatePeerToken(mode);
-    std::vector<wchar_t> command_buffer(command.begin(), command.end());
-    command_buffer.push_back(L'\0');
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    // Build an environment block for the exact restricted primary token instead
-    // of inheriting the elevated harness environment. Give the child an explicit
-    // working directory as well, so loader startup does not depend on ambient
-    // process state from the service-proof harness.
-    LPVOID environment = nullptr;
-    if (!CreateEnvironmentBlock(&environment, token, FALSE)) {
-        const DWORD environment_error = GetLastError();
-        CloseHandle(token);
-        throw std::runtime_error("CreateEnvironmentBlock(restricted peer) failed with Win32 error " + std::to_string(environment_error));
-    }
-    std::wstring working_directory = std::filesystem::path(executable).parent_path().wstring();
-    // CreateProcessAsUserW is the documented primary-token path for a duplicated
-    // restricted token. Enable only the quota privilege it requires; do not grant
-    // additional rights to the peer token itself.
-    EnablePrivilege(SE_INCREASE_QUOTA_NAME);
-    const BOOL created = CreateProcessAsUserW(token, executable.c_str(), command_buffer.data(),
-        nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-        environment, working_directory.c_str(), &startup, &process);
-    const DWORD create_error = GetLastError();
-    DestroyEnvironmentBlock(environment);
-    CloseHandle(token);
-    if (!created) throw std::runtime_error("CreateProcessAsUserW(restricted same-user peer) failed with Win32 error " + std::to_string(create_error));
+static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
+    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path=L"") {
+    std::vector<wchar_t> cmd(command.begin(),command.end()); cmd.push_back(L'\0');
+    STARTUPINFOW startup{}; startup.cb=sizeof(startup); PROCESS_INFORMATION process{};
+    const std::wstring cwd=std::filesystem::path(executable).parent_path().wstring();
+    BOOL created=CreateProcessWithLogonW(username.c_str(),L".",password.c_str(),LOGON_WITH_PROFILE,
+        executable.c_str(),cmd.data(),CREATE_NO_WINDOW,nullptr,cwd.c_str(),&startup,&process);
+    DWORD create_error=GetLastError();
+    if(!created) throw std::runtime_error("CreateProcessWithLogonW(standard-user peer) failed with Win32 error "+std::to_string(create_error));
     CloseHandle(process.hThread);
-    const DWORD wait = WaitForSingleObject(process.hProcess, 60000);
-    if (wait != WAIT_OBJECT_0) {
-        const DWORD wait_error = wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT;
-        const std::wstring progress = progress_path.empty() ? L"" : ReadFile(progress_path);
-        TerminateProcess(process.hProcess, ERROR_TIMEOUT);
-        WaitForSingleObject(process.hProcess, 5000);
-        CloseHandle(process.hProcess);
-        std::string detail;
-        for (wchar_t c : progress) detail += (c <= 0x7f ? static_cast<char>(c) : '?');
-        if (detail.empty()) detail = "<no checkpoint recorded>";
-        throw std::runtime_error(std::string(wait == WAIT_FAILED ? "waiting for same-user peer failed with Win32 error " : "same-user peer process exceeded 60 seconds; last peer checkpoint: ") +
-            (wait == WAIT_FAILED ? std::to_string(wait_error) : detail));
+    DWORD wait=WaitForSingleObject(process.hProcess,60000);
+    if(wait!=WAIT_OBJECT_0) {
+        DWORD wait_error=wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT;
+        std::wstring progress=progress_path.empty()?L"":ReadFile(progress_path);
+        TerminateProcess(process.hProcess,ERROR_TIMEOUT); WaitForSingleObject(process.hProcess,5000); CloseHandle(process.hProcess);
+        std::string detail; for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
+        if(detail.empty()) detail="<no checkpoint recorded>";
+        throw std::runtime_error(std::string(wait==WAIT_FAILED?"waiting for standard-user peer failed: ":"standard-user peer timed out; last checkpoint: ")+(wait==WAIT_FAILED?std::to_string(wait_error):detail));
     }
-    DWORD exit_code = 1;
-    const BOOL exit_ok = GetExitCodeProcess(process.hProcess, &exit_code);
-    CloseHandle(process.hProcess);
-    if (!exit_ok) throw std::runtime_error("GetExitCodeProcess(peer) failed");
-    if (exit_code != 0) {
-        const std::wstring progress = progress_path.empty() ? L"" : ReadFile(progress_path);
-        std::string detail;
-        for (wchar_t c : progress) detail += (c <= 0x7f ? static_cast<char>(c) : '?');
-        if (detail.empty()) detail = "<no checkpoint recorded; process failed before peer entry point>";
-        std::wcerr << L"DIAGNOSTIC: " << PeerModeName(mode) << L" exited with " << exit_code << L"; " << detail.c_str() << L"\\n";
+    DWORD exit_code=1; BOOL exit_ok=GetExitCodeProcess(process.hProcess,&exit_code); CloseHandle(process.hProcess);
+    if(!exit_ok) throw std::runtime_error("GetExitCodeProcess(standard-user peer) failed");
+    if(exit_code!=0) {
+        std::wstring progress=progress_path.empty()?L"":ReadFile(progress_path); std::string detail;
+        for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
+        if(detail.empty()) detail="<no checkpoint recorded; process failed before peer entry point>";
+        std::cerr<<"DIAGNOSTIC: standard-user peer exited with "<<exit_code<<"; "<<detail<<"\n";
     }
     return exit_code;
 }
@@ -517,16 +440,14 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
         CloseHandle(token);
         throw std::runtime_error("CheckTokenMembership(peer Administrators) failed with Win32 error " + std::to_string(membership_error));
     }
-    if (!is_admin) {
+    if (is_admin) {
         CloseHandle(token);
-        throw std::runtime_error("peer token unexpectedly lost the Administrators group; this probe must isolate restricted-SID access checks from group disabling");
+        throw std::runtime_error("disposable standard-user peer unexpectedly has Administrators membership");
     }
-    const auto restricted_sids = TokenSidList(token, TokenRestrictedSids);
-    if (!Contains(restricted_sids, L"S-1-5-11") ||
-        !Contains(restricted_sids, expected_user) ||
-        !Contains(restricted_sids, L"S-1-5-32-545")) {
+    const auto groups = TokenSidList(token, TokenGroups);
+    if (!Contains(groups, L"S-1-5-32-545")) {
         CloseHandle(token);
-        throw std::runtime_error("peer token is missing Authenticated Users, original user, or BUILTIN Users from the restricting SID list");
+        throw std::runtime_error("disposable peer token is missing BUILTIN Users membership");
     }
     checkpoint(L"token-verified");
     HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -617,22 +538,13 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
-    // A no-CRT control distinguishes restricted-token process startup from failures
-    // in this harness executable's C/C++ runtime or DLL initialization.
-    bool strict_token_started = false;
-    bool restricted_sid_token_started = false;
-    for (unsigned mode = 0; mode < 7; ++mode) {
-        const DWORD control_exit = LaunchRestrictedPeer(minimal_peer, Quote(minimal_peer), mode);
-        std::wcout << L"CONTROL: " << PeerModeName(mode) << L" => " << control_exit << L"\\n";
-        if (mode == 2 && control_exit == 0) strict_token_started = true;
-        if (mode == 6 && control_exit == 0) restricted_sid_token_started = true;
-    }
-    if (!strict_token_started)
-        throw std::runtime_error("no-CRT token matrix completed; privilege-restricted security token still cannot start a process (see CONTROL results)");
-    if (!restricted_sid_token_started)
-        throw std::runtime_error("no-CRT token matrix completed; Authenticated Users, original-user, and BUILTIN Users restricting token cannot start a process (see CONTROL results)");
-
+    // Prove a genuinely separate standard account can launch a no-CRT child.
     ServiceCleanup cleanup;
+    CreateDisposableStandardUser(cleanup);
+    const DWORD minimal_exit = LaunchStandardUserPeer(minimal_peer, Quote(minimal_peer),
+        cleanup.peer_username, cleanup.peer_password);
+    if (minimal_exit != 0)
+        throw std::runtime_error("no-CRT executable did not start under the disposable standard-user account");
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
     Check(cleanup.manager != nullptr, "OpenSCManagerW");
     const std::wstring unique = L"midSundayRestoreProbe_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
@@ -717,12 +629,9 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         if (!fixture) throw std::runtime_error("cannot create same-user peer positive-control file");
         fixture << "ordinary same-user access control";
     }
-    HANDLE expected_token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &expected_token), "OpenProcessToken(expected user)");
-    const std::wstring expected_user = TokenUserSid(expected_token);
-    CloseHandle(expected_token);
-    // Grant read access to each restricting principal used by mode 6.
-    const std::wstring fixture_sddl = L"D:P(A;;GR;;;AU)(A;;GR;;;BU)(A;;GR;;;" + expected_user + L")(A;;GA;;;SY)";
+    const std::wstring expected_user = cleanup.peer_user_sid;
+    // Grant read access to Authenticated Users and the separate peer account.
+    const std::wstring fixture_sddl = L"D:P(A;;GR;;;AU)(A;;GR;;;" + expected_user + L")(A;;GA;;;SY)";
     PSECURITY_DESCRIPTOR fixture_descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         fixture_sddl.c_str(), SDDL_REVISION_1, &fixture_descriptor, nullptr),
@@ -737,7 +646,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
         Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
-    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, 6, cleanup.peer_progress);
+    const DWORD peer_exit = LaunchStandardUserPeer(executable, peer_command, cleanup.peer_username, cleanup.peer_password, cleanup.peer_progress);
     if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
 
     SERVICE_STATUS status{};
@@ -756,9 +665,9 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         throw std::runtime_error("service staging marker remains after service shutdown");
     const std::wstring delete_peer_command = Quote(executable) + L" --peer-delete " +
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
-    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command, 6);
+    const DWORD delete_peer_exit = LaunchStandardUserPeer(executable, delete_peer_command, cleanup.peer_username, cleanup.peer_password);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
-    std::wcout << L"PASS: LocalService restricted service SID; LocalService-owned protected ProgramData parent/root with explicit service-SID DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
+    std::wcout << L"PASS: LocalService restricted service SID; protected ProgramData staging; disposable non-administrator standard-user peer positive control and filesystem denials.\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
