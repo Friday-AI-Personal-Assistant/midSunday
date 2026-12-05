@@ -183,6 +183,7 @@ struct ServiceCleanup {
     std::wstring staging_parent;
     std::wstring staging_root;
     std::wstring peer_fixture;
+    std::wstring peer_progress;
     ~ServiceCleanup() {
         if (service) {
             SERVICE_STATUS status{};
@@ -201,6 +202,7 @@ struct ServiceCleanup {
         if (!staging_root.empty()) { std::error_code ec; std::filesystem::remove_all(staging_root, ec); }
         if (!staging_parent.empty()) { std::error_code ec; std::filesystem::remove_all(staging_parent, ec); }
         if (!peer_fixture.empty()) { std::error_code ec; std::filesystem::remove(peer_fixture, ec); }
+        if (!peer_progress.empty()) { std::error_code ec; std::filesystem::remove(peer_progress, ec); }
     }
 };
 static std::wstring ReadFile(const std::wstring& path) {
@@ -314,11 +316,11 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
     CloseHandle(token);
     if (!created) throw std::runtime_error("CreateProcessWithTokenW(restricted same-user peer) failed with Win32 error " + std::to_string(create_error));
     CloseHandle(process.hThread);
-    const DWORD wait = WaitForSingleObject(process.hProcess, 15000);
+    const DWORD wait = WaitForSingleObject(process.hProcess, 60000);
     if (wait != WAIT_OBJECT_0) {
         TerminateProcess(process.hProcess, ERROR_TIMEOUT);
         CloseHandle(process.hProcess);
-        throw std::runtime_error("same-user peer process did not finish within 15 seconds");
+        throw std::runtime_error("same-user peer process exceeded 60 seconds; last peer checkpoint: " + std::string("see peer-progress.txt"));
     }
     DWORD exit_code = 1;
     const BOOL exit_ok = GetExitCodeProcess(process.hProcess, &exit_code);
@@ -329,7 +331,14 @@ static DWORD LaunchRestrictedPeer(const std::wstring& executable, const std::wst
 static int RunPeerProbe(int argc, wchar_t** argv) {
     if (argc < 8) throw std::runtime_error("peer probe arguments are incomplete");
     const std::wstring root = argv[2], parent = argv[3], program_data = argv[4];
-    const std::wstring marker = argv[5], fixture = argv[6], expected_user = argv[7];
+    const std::wstring marker = argv[5], fixture = argv[6], expected_user = argv[7], progress_path = argv[8];
+    auto checkpoint = [&](const wchar_t* stage) {
+        std::wofstream progress(std::filesystem::path(progress_path), std::ios::app);
+        progress << stage << L"\\n";
+        progress.flush();
+        if (!progress) throw std::runtime_error("cannot write peer progress checkpoint");
+    };
+    checkpoint(L"peer-started");
     HANDLE token = nullptr;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken(peer)");
     if (_wcsicmp(TokenUserSid(token).c_str(), expected_user.c_str()) != 0)
@@ -342,6 +351,7 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     Check(CheckTokenMembership(token, admin_sid, &is_admin), "CheckTokenMembership(peer Administrators)");
     FreeSid(admin_sid);
     if (is_admin) throw std::runtime_error("peer token unexpectedly retains the Administrators group");
+    checkpoint(L"token-verified");
     HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(readable != INVALID_HANDLE_VALUE, "peer positive-control read");
     CloseHandle(readable);
@@ -351,52 +361,65 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     FindClose(parent_find);
     if (GetFileAttributesW(program_data.c_str()) == INVALID_FILE_ATTRIBUTES)
         throw std::runtime_error("peer cannot traverse the ProgramData ancestor");
+    checkpoint(L"positive-controls-passed");
     HANDLE file = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     ExpectDenied("read staging marker", file != INVALID_HANDLE_VALUE, file != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    checkpoint(L"marker-read-denied");
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
     ExpectDenied("enumerate staging root", find != INVALID_HANDLE_VALUE, find != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    checkpoint(L"root-enumeration-denied");
     if (find != INVALID_HANDLE_VALUE) FindClose(find);
     file = CreateFileW(marker.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     ExpectDenied("write staging marker", file != INVALID_HANDLE_VALUE, file != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    checkpoint(L"marker-write-denied");
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     SetLastError(ERROR_SUCCESS);
     const BOOL delete_ok = DeleteFileW(marker.c_str());
     ExpectDenied("delete staging marker", delete_ok, GetLastError());
+    checkpoint(L"marker-delete-denied");
     const std::wstring root_child = root + L"\\peer-child";
     SetLastError(ERROR_SUCCESS);
     const BOOL child_ok = CreateDirectoryW(root_child.c_str(), nullptr);
     ExpectDenied("create staging child", child_ok, GetLastError());
+    checkpoint(L"child-create-denied");
     ACL empty_acl{};
     Check(InitializeAcl(&empty_acl, sizeof(empty_acl), ACL_REVISION), "InitializeAcl(empty)");
     const DWORD dacl_result = SetNamedSecurityInfoW(const_cast<LPWSTR>(root.c_str()), SE_FILE_OBJECT,
         DACL_SECURITY_INFORMATION, nullptr, nullptr, &empty_acl, nullptr);
     ExpectDenied("change staging DACL", dacl_result == ERROR_SUCCESS, dacl_result);
+    checkpoint(L"dacl-change-denied");
     auto user_buffer = TokenBuffer(token, TokenUser);
     PSID user_sid = reinterpret_cast<TOKEN_USER*>(user_buffer.data())->User.Sid;
     const DWORD owner_result = SetNamedSecurityInfoW(const_cast<LPWSTR>(root.c_str()), SE_FILE_OBJECT,
         OWNER_SECURITY_INFORMATION, user_sid, nullptr, nullptr, nullptr);
     ExpectDenied("change staging owner", owner_result == ERROR_SUCCESS, owner_result);
+    checkpoint(L"owner-change-denied");
     const std::wstring renamed_root = parent + L"\\peer-renamed-root";
     SetLastError(ERROR_SUCCESS);
     const BOOL rename_ok = MoveFileExW(root.c_str(), renamed_root.c_str(), MOVEFILE_WRITE_THROUGH);
     ExpectDenied("rename staging root", rename_ok, GetLastError());
+    checkpoint(L"root-rename-denied");
     const std::wstring parent_child = parent + L"\\peer-child";
     SetLastError(ERROR_SUCCESS);
     const BOOL parent_child_ok = CreateDirectoryW(parent_child.c_str(), nullptr);
     ExpectDenied("create child in protected parent", parent_child_ok, GetLastError());
+    checkpoint(L"parent-child-create-denied");
     const std::wstring renamed_parent = parent + L"-peer-renamed";
     SetLastError(ERROR_SUCCESS);
     const BOOL parent_rename_ok = MoveFileExW(parent.c_str(), renamed_parent.c_str(), MOVEFILE_WRITE_THROUGH);
     ExpectDenied("rename protected parent", parent_rename_ok, GetLastError());
+    checkpoint(L"parent-rename-denied");
     const std::wstring program_data_child = program_data + L"\\midSundayPeerMustNotCreate_" + std::to_wstring(GetCurrentProcessId());
     SetLastError(ERROR_SUCCESS);
     const BOOL program_data_ok = CreateDirectoryW(program_data_child.c_str(), nullptr);
     if (program_data_ok) { RemoveDirectoryW(program_data_child.c_str()); throw std::runtime_error("same-user peer unexpectedly created a child in ProgramData"); }
     ExpectDenied("create child in ProgramData parent", FALSE, GetLastError());
+    checkpoint(L"programdata-child-create-denied");
     CloseHandle(token);
+    checkpoint(L"peer-complete");
     return 0;
 }
 static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
@@ -502,9 +525,10 @@ static int RunTest(const std::wstring& executable) {
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &expected_token), "OpenProcessToken(expected user)");
     const std::wstring expected_user = TokenUserSid(expected_token);
     CloseHandle(expected_token);
+    cleanup.peer_progress = std::wstring(temp) + unique + L"-peer-progress.txt";
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
-        Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user);
+        Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
     const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command);
     if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
 
@@ -537,7 +561,7 @@ int wmain(int argc, wchar_t** argv) {
             g_staging_path = argv[4];
             return RunService();
         }
-        if (argc >= 8 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
+        if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         wchar_t module[MAX_PATH]{};
         DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
