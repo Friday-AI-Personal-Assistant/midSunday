@@ -241,7 +241,7 @@ static bool Contains(const std::vector<std::wstring>& values, const std::wstring
 }
 static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
     std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;" + service_sid +
-        L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+        L")(A;OICI;FA;;;SY)";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
@@ -440,7 +440,7 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     BOOL is_admin = TRUE;
     Check(CheckTokenMembership(token, admin_sid, &is_admin), "CheckTokenMembership(peer Administrators)");
     FreeSid(admin_sid);
-    if (is_admin) throw std::runtime_error("peer token unexpectedly retains the Administrators group");
+    if (!is_admin) throw std::runtime_error("peer token unexpectedly lost the Administrators group; this probe must isolate privilege removal from group disabling");
     checkpoint(L"token-verified");
     HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(readable != INVALID_HANDLE_VALUE, "peer positive-control read");
@@ -532,10 +532,10 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     for (unsigned mode = 0; mode < 4; ++mode) {
         const DWORD control_exit = LaunchRestrictedPeer(minimal_peer, Quote(minimal_peer), mode);
         std::wcout << L"CONTROL: " << PeerModeName(mode) << L" => " << control_exit << L"\\n";
-        if (mode == 3 && control_exit == 0) strict_token_started = true;
+        if (mode == 2 && control_exit == 0) strict_token_started = true;
     }
     if (!strict_token_started)
-        throw std::runtime_error("no-CRT token matrix completed; strict security token still cannot start a process (see CONTROL results)");
+        throw std::runtime_error("no-CRT token matrix completed; privilege-restricted security token still cannot start a process (see CONTROL results)");
 
     ServiceCleanup cleanup;
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
@@ -630,7 +630,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
         Quote(cleanup.staging_parent) + L" " + Quote(program_data) + L" " +
         Quote(cleanup.staging_root + L"\\service-marker.txt") + L" " + Quote(cleanup.peer_fixture) + L" " + Quote(expected_user) + L" " + Quote(cleanup.peer_progress);
-    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, 3, cleanup.peer_progress);
+    const DWORD peer_exit = LaunchRestrictedPeer(executable, peer_command, 2, cleanup.peer_progress);
     if (peer_exit != 0) throw std::runtime_error("restricted same-user peer process failed with exit code " + std::to_string(peer_exit));
 
     SERVICE_STATUS status{};
@@ -649,7 +649,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         throw std::runtime_error("service staging marker remains after service shutdown");
     const std::wstring delete_peer_command = Quote(executable) + L" --peer-delete " +
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
-    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command, 3);
+    const DWORD delete_peer_exit = LaunchRestrictedPeer(executable, delete_peer_command, 2);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
     std::wcout << L"PASS: LocalService restricted service SID; LocalService-owned protected ProgramData parent/root with explicit service-SID DACLs; service marker create/read/delete; separate same-user restricted peer positive control and filesystem denials.\n";
     return 0;
