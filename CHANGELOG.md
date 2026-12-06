@@ -714,3 +714,9 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added dedicated standard-user test clients for an 8-byte partial-frame disconnect and a complete frame with invalid magic.
 - Required explicit service-side rejection markers before proceeding to the next client and retained the final impersonated-SID/PONG positive control.
 - Updated the Restore probe documentation and roadmap with the test-only scope and same-SID limitation.
+
+
+## 2026-12-06 — Batch #653
+- Fixed the Windows message-mode pipe receive loop so it reads the first available message instead of waiting for 36 bytes before reading.
+- The 8-byte partial client message is now rejected based on the actual short read; this avoids waiting forever on buffered bytes that PeekNamedPipe can continue to report after the client disconnects.
+- Preserved the bounded reconnect sequence, malformed-frame rejection, unrelated-account DACL denial, and valid impersonated-SID/PONG control. Full platform CI verification is pending.

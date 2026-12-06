@@ -4008,3 +4008,14 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Retain the unrelated-account DACL denial and protected ACL checks from Batch #651.
 
 **Evidence boundary:** This is a bounded, test-only Windows pipe protocol robustness proof. It does not authenticate an executable under the permitted user SID, establish same-SID hostile-process resistance, replace fuzzing, prove production Restore, or complete Stage D.
+
+
+### 2026-12-06 — Batch #653: consume short pipe messages before disconnect recovery
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Fix the message-mode named-pipe receive loop: read the first available message instead of waiting until PeekNamedPipe reports a complete 36-byte frame.
+- [x] Reject the actual short read from the 8-byte client message and return the same pipe instance to listening mode.
+- [x] Preserve bounded disconnect handling, malformed-frame rejection, unrelated-account DACL denial, and the valid impersonated-SID/PONG control.
+- [x] Document why buffered bytes can remain visible through PeekNamedPipe after the client closes.
+
+**Evidence boundary:** This corrects the test fixture's message-boundary handling. It remains a disposable CI protocol proof and does not establish same-SID hostile-process resistance or production Restore.
