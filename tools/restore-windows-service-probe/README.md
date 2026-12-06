@@ -83,3 +83,11 @@ The intended named-pipe client now creates, receives, and reports progress throu
 ## Batch #672 — fault-injected cleanup aggregation
 
 The native probe now exercises the same cleanup-step wrapper used by its real finalizer with injected standard and unknown exceptions separated by a successful operation. It asserts all operations execute and both labeled failures are retained. This validates orchestration and aggregation only; it does not inject failures into the actual Windows SCM, account, handle, or filesystem APIs, and it does not establish production Restore recovery.
+
+
+
+## Batch #673 — fault-inject tracked-path cleanup
+
+The real finalizer and the deterministic proof now share a tracked-path cleanup wrapper. The proof creates two isolated temporary directories, injects a failure in the first removal callback, and then performs and verifies a real filesystem removal for the later independent path. It asserts that the failed path remains tracked, the later path is cleared only after successful deletion, and the injected error is retained. The intentionally retained fixture is removed after the assertions, including a catch-path fallback for the temporary root.
+
+This validates tracked-path orchestration and real subsequent filesystem cleanup in a disposable fixture. It does not force Windows to deny a real deletion, inject failures into SCM/account/handle APIs, or establish production Restore recovery.

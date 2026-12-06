@@ -859,3 +859,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Extracted the shared cleanup-step wrapper used by the disposable-resource finalizer.
 - Added deterministic fault injection for a standard exception and an unknown exception, with a successful step between them; the proof asserts every step runs and both failures are aggregated.
 - The proof runs in the native Windows Restore probe before disposable resources are created. Platform CI verification is pending.
+
+
+
+## [Unreleased] — Batch #673: fault-inject tracked-path cleanup
+- Extracted a tracked-path cleanup wrapper shared by the real disposable-resource finalizer and its deterministic test.
+- Injected a failure at the path-removal callback boundary, verified the failed path remains tracked, and then verified a later independent fixture path is actually removed.
+- Added fixture cleanup after the proof, including catch-path fallback removal of the temporary root. CI verification pending.

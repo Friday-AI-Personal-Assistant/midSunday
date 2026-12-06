@@ -1076,6 +1076,16 @@ static void AttemptCleanupStep(std::vector<std::string>& failures, const char* l
     catch (...) { failures.push_back(std::string(label) + ": unknown exception"); }
 }
 
+template <typename RemoveAction>
+static void AttemptTrackedPathCleanup(std::vector<std::string>& failures, std::wstring& path,
+    const char* label, RemoveAction&& remove_action) {
+    if (path.empty()) return;
+    AttemptCleanupStep(failures, label, [&]() {
+        remove_action(path, label);
+        path.clear();
+    });
+}
+
 static void VerifyCleanupAttemptAggregation() {
     std::vector<std::string> failures;
     int attempted = 0;
@@ -1094,6 +1104,47 @@ static void VerifyCleanupAttemptAggregation() {
         failures[0].find("injected first failure: expected injected failure") == std::string::npos ||
         failures[1].find("injected unknown failure: unknown exception") == std::string::npos) {
         throw std::runtime_error("cleanup fault-injection proof failed: later steps were skipped or failures were not aggregated");
+    }
+}
+
+static void VerifyTrackedPathCleanupBoundary() {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() /
+        (L"midSundayCleanupBoundary_" + std::to_wstring(GetCurrentProcessId()) +
+            L"_" + std::to_wstring(GetTickCount64()));
+    const std::filesystem::path failed_fixture = root / L"injected-failure";
+    const std::filesystem::path later_fixture = root / L"later-success";
+    std::wstring failed_path = failed_fixture.wstring();
+    std::wstring later_path = later_fixture.wstring();
+    try {
+        std::filesystem::create_directories(failed_fixture);
+        std::filesystem::create_directories(later_fixture);
+
+        std::vector<std::string> failures;
+        AttemptTrackedPathCleanup(failures, failed_path, "injected filesystem cleanup failure",
+            [](const std::wstring&, const char*) {
+                throw std::runtime_error("injected remove operation failure");
+            });
+        AttemptTrackedPathCleanup(failures, later_path, "remove later fixture path",
+            [](const std::wstring& path, const char* label) {
+                RemoveTreeAndVerify(path, label);
+            });
+
+        if (failures.size() != 1 ||
+            failures[0].find("injected filesystem cleanup failure: injected remove operation failure") == std::string::npos ||
+            failed_path.empty() || !std::filesystem::exists(failed_path) ||
+            !later_path.empty() || std::filesystem::exists(later_fixture)) {
+            throw std::runtime_error("tracked-path cleanup proof failed: failed path tracking or later real filesystem cleanup was incorrect");
+        }
+
+        // The injected failure intentionally leaves one fixture behind. Remove
+        // it explicitly after proving the independent later operation succeeded.
+        RemoveTreeAndVerify(failed_path, "remove injected-failure fixture after proof");
+        failed_path.clear();
+        RemoveTreeAndVerify(root.wstring(), "remove cleanup-boundary fixture root");
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+        throw;
     }
 }
 
@@ -1176,11 +1227,10 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     delete_account(cleanup.unrelated_username, "delete unrelated disposable account");
 
     auto remove_path = [&](std::wstring& path, const char* label) {
-        if (path.empty()) return;
-        AttemptCleanupStep(failures, label, [&]() {
-            RemoveTreeAndVerify(path, label);
-            path.clear();
-        });
+        AttemptTrackedPathCleanup(failures, path, label,
+            [](const std::wstring& candidate, const char* cleanup_label) {
+                RemoveTreeAndVerify(candidate, cleanup_label);
+            });
     };
     remove_path(cleanup.staging_root, "remove staging root");
     remove_path(cleanup.staging_parent, "remove staging parent");
@@ -1206,6 +1256,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Inject standard and unknown exceptions into the shared cleanup wrapper
     // and prove later steps still execute and errors accumulate.
     VerifyCleanupAttemptAggregation();
+    // Exercise the tracked-path wrapper with one injected removal failure and
+    // a later real filesystem deletion in an isolated temporary fixture.
+    VerifyTrackedPathCleanupBoundary();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");

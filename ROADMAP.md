@@ -4207,3 +4207,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The injected proof validates cleanup orchestration and error aggregation; it does not simulate operating-system failures for actual SCM, account, handle, or filesystem cleanup APIs, and does not establish production Restore recovery.
+
+
+
+### 2026-12-06 — Batch #673: fault-inject tracked-path cleanup
+
+- [x] Use one tracked-path cleanup wrapper in both the real disposable-resource finalizer and the deterministic test.
+- [x] Inject a failure at the path-removal callback boundary and verify the failed path remains tracked.
+- [x] After that failure, perform and verify a real filesystem removal for a later independent fixture path.
+- [x] Verify the temporary test fixture is removed after the assertions, with catch-path fallback cleanup.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This validates path-cleanup orchestration and a later real filesystem deletion in an isolated temporary fixture. It does not force an actual OS deletion denial, inject failures into SCM/account/handle APIs, or establish production Restore recovery.
