@@ -31,6 +31,21 @@ static HANDLE g_stop_event = nullptr;
 static void Check(BOOL ok, const char* what) {
     if (!ok) throw std::runtime_error(std::string(what) + " failed with Win32 error " + std::to_string(GetLastError()));
 }
+struct ScopedPipeHandle {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    ScopedPipeHandle() = default;
+    ScopedPipeHandle(const ScopedPipeHandle&) = delete;
+    ScopedPipeHandle& operator=(const ScopedPipeHandle&) = delete;
+    ~ScopedPipeHandle() {
+        if (value != INVALID_HANDLE_VALUE) CloseHandle(value);
+    }
+    void CloseChecked(const char* label) {
+        if (value == INVALID_HANDLE_VALUE) return;
+        if (!CloseHandle(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = INVALID_HANDLE_VALUE;
+    }
+};
 struct ScopedTokenHandle {
     HANDLE value = nullptr;
     ScopedTokenHandle() = default;
@@ -469,23 +484,25 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
     WritePipeClientCheckpoint(progress_path,L"client-token-verified");
     if(!WaitNamedPipeW(name.c_str(),10000))throw std::runtime_error("WaitNamedPipeW failed: "+std::to_string(GetLastError()));
     WritePipeClientCheckpoint(progress_path,L"client-pipe-available");
-    HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateFileW(pipe client) failed: "+std::to_string(GetLastError()));
+    ScopedPipeHandle pipe;
+    pipe.value=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(pipe.value==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateFileW(pipe client) failed: "+std::to_string(GetLastError()));
     WritePipeClientCheckpoint(progress_path,L"client-pipe-opened");
     DWORD mode=PIPE_READMODE_MESSAGE;
-    if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("client pipe mode failed: "+std::to_string(e));}
+    if(!SetNamedPipeHandleState(pipe.value,&mode,nullptr,nullptr)){const DWORD e=GetLastError();throw std::runtime_error("client pipe mode failed: "+std::to_string(e));}
     BYTE frame[36]{};frame[0]='M';frame[1]='S';frame[2]='R';frame[3]='B';frame[4]=1;frame[6]=1;frame[12]=1;frame[20]=42;frame[28]=77;
     DWORD written=0;
-    if(!WriteFile(pipe,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("pipe request write failed: "+std::to_string(e));}
+    if(!WriteFile(pipe.value,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)){const DWORD e=GetLastError();throw std::runtime_error("pipe request write failed: "+std::to_string(e));}
     WritePipeClientCheckpoint(progress_path,L"client-request-sent");
     DWORD available=0;const ULONGLONG deadline=GetTickCount64()+5000;
     while(GetTickCount64()<deadline){
-        if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("PeekNamedPipe(response) failed: "+std::to_string(e));}
+        if(!PeekNamedPipe(pipe.value,nullptr,0,nullptr,&available,nullptr)){const DWORD e=GetLastError();throw std::runtime_error("PeekNamedPipe(response) failed: "+std::to_string(e));}
         if(available>=4)break;Sleep(25);
     }
-    if(available<4){CloseHandle(pipe);throw std::runtime_error("PONG response timed out");}
-    char response[8]{};DWORD received=0;const BOOL read_ok=ReadFile(pipe,response,sizeof(response),&received,nullptr);
-    const DWORD read_error=GetLastError();CloseHandle(pipe);
+    if(available<4)throw std::runtime_error("PONG response timed out");
+    char response[8]{};DWORD received=0;const BOOL read_ok=ReadFile(pipe.value,response,sizeof(response),&received,nullptr);
+    const DWORD read_error=GetLastError();
+    pipe.CloseChecked("CloseHandle(pipe client)");
     if(!read_ok||received!=4||std::string(response,received)!="PONG")throw std::runtime_error("fixed PONG response invalid: "+std::to_string(read_error));
     WritePipeClientCheckpoint(progress_path,L"client-pong-verified");
     return 0;
@@ -496,22 +513,22 @@ static int RunSameSidHostilePipeClient(const std::wstring& name,const std::wstri
     // client. The service cannot distinguish the executable by SID alone.
     return RunPipeClient(name,expected_sid,progress_path);
 }
-static HANDLE OpenTestPipeClient(const std::wstring& name,const wchar_t* label) {
+static void OpenTestPipeClient(const std::wstring& name,const wchar_t* label,ScopedPipeHandle& pipe) {
     if(!WaitNamedPipeW(name.c_str(),10000))
         throw std::runtime_error(std::string("WaitNamedPipeW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
-    HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(pipe==INVALID_HANDLE_VALUE)
+    pipe.value=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(pipe.value==INVALID_HANDLE_VALUE)
         throw std::runtime_error(std::string("CreateFileW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
     DWORD mode=PIPE_READMODE_MESSAGE;
-    if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD error=GetLastError();CloseHandle(pipe);throw std::runtime_error("SetNamedPipeHandleState(test client) failed: "+std::to_string(error));}
-    return pipe;
+    if(!SetNamedPipeHandleState(pipe.value,&mode,nullptr,nullptr)){const DWORD error=GetLastError();throw std::runtime_error("SetNamedPipeHandleState(test client) failed: "+std::to_string(error));}
 }
 static int RunPipeDisconnectClient(const std::wstring& name,const std::wstring& progress_path) {
     WritePipeClientCheckpoint(progress_path,L"disconnect-client-entry");
-    HANDLE pipe=OpenTestPipeClient(name,L"disconnect client");
+    ScopedPipeHandle pipe;
+    OpenTestPipeClient(name,L"disconnect client",pipe);
     BYTE partial[8]={'M','S','R','B',1,0,1,0};
     DWORD written=0;
-    if(!WriteFile(pipe,partial,sizeof(partial),&written,nullptr)||written!=sizeof(partial)) {
+    if(!WriteFile(pipe.value,partial,sizeof(partial),&written,nullptr)||written!=sizeof(partial)) {
         const DWORD error=GetLastError();CloseHandle(pipe);
         throw std::runtime_error("partial-frame test write failed: "+std::to_string(error));
     }
@@ -520,23 +537,24 @@ static int RunPipeDisconnectClient(const std::wstring& name,const std::wstring& 
     // FlushFileBuffers is the delivery barrier: it returns only after the
     // server has consumed the 8-byte message, so the server can reject its
     // short frame deterministically before this client disconnects.
-    if(!FlushFileBuffers(pipe)) {
+    if(!FlushFileBuffers(pipe.value)) {
         const DWORD error=GetLastError();
         CloseHandle(pipe);
         throw std::runtime_error("partial-frame delivery flush failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"partial-frame-consumed-by-server");
-    CloseHandle(pipe);
+    pipe.CloseChecked("CloseHandle(disconnect test pipe client)");
     WritePipeClientCheckpoint(progress_path,L"client-disconnected-after-partial-frame");
     return 0;
 }
 static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& progress_path) {
     WritePipeClientCheckpoint(progress_path,L"malformed-client-entry");
-    HANDLE pipe=OpenTestPipeClient(name,L"malformed client");
+    ScopedPipeHandle pipe;
+    OpenTestPipeClient(name,L"malformed client",pipe);
     BYTE frame[36]{};frame[0]='X';frame[1]='S';frame[2]='R';frame[3]='B';
     frame[4]=1;frame[6]=1;frame[12]=1;frame[20]=42;frame[28]=77;
     DWORD written=0;
-    if(!WriteFile(pipe,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)) {
+    if(!WriteFile(pipe.value,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)) {
         const DWORD error=GetLastError();CloseHandle(pipe);
         throw std::runtime_error("malformed-frame test write failed: "+std::to_string(error));
     }
@@ -550,7 +568,7 @@ static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& p
         throw std::runtime_error("malformed-frame delivery flush failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"malformed-frame-consumed-by-server");
-    CloseHandle(pipe);
+    pipe.CloseChecked("CloseHandle(malformed test pipe client)");
     return 0;
 }
 static int RunDeniedPipeClient(const std::wstring& name,const std::wstring& expected_sid,
@@ -565,9 +583,10 @@ static int RunDeniedPipeClient(const std::wstring& name,const std::wstring& expe
     WritePipeClientCheckpoint(progress_path,L"denied-client-token-verified");
     if(!WaitNamedPipeW(name.c_str(),10000))
         throw std::runtime_error("WaitNamedPipeW(unrelated client) failed: "+std::to_string(GetLastError()));
-    HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(pipe!=INVALID_HANDLE_VALUE) {
-        CloseHandle(pipe);
+    ScopedPipeHandle pipe;
+    pipe.value=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(pipe.value!=INVALID_HANDLE_VALUE) {
+        pipe.CloseChecked("CloseHandle(unexpected unrelated pipe client)");
         throw std::runtime_error("unrelated local account unexpectedly opened the protected named pipe");
     }
     const DWORD error=GetLastError();

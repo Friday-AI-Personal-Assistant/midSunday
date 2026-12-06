@@ -4314,3 +4314,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens impersonation and token-handle cleanup in the disposable Windows named-pipe test service. The guard's destructor is best-effort; this does not inject genuine Windows token-close or RevertToSelf failures, authenticate a specific executable, or establish production Restore authorization/recovery. Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #685: exception-safe named-pipe client handles
+
+- [x] Add a non-copyable scoped owner for named-pipe client HANDLE values, including the INVALID_HANDLE_VALUE sentinel convention.
+- [x] Apply it to the normal ping client, partial-frame client, malformed-frame client, and unrelated-account denial client.
+- [x] Retain ownership across diagnostic writes, pipe-mode changes, reads/writes, flushes, and timeout/error paths.
+- [x] Check explicit closure on successful completion and preserve best-effort destructor cleanup on exceptions.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This closes exception-path HANDLE leaks in the disposable Windows named-pipe client probes. Destructor fallback is best-effort and no genuine CloseHandle failure is injected; this does not establish production Restore pipe handling or recovery. Restore remains unavailable.

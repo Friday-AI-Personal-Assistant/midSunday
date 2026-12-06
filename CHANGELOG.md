@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #685: exception-safe named-pipe client handles
+- Added a non-copyable scoped HANDLE owner that treats INVALID_HANDLE_VALUE as the unopened state.
+- Applied scoped ownership to normal, partial-frame, malformed-frame, and unrelated-account named-pipe clients so diagnostic, I/O, flush, and timeout exceptions cannot bypass handle cleanup.
+- Added checked closure on successful completion; destructor fallback remains best-effort.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains disposable test-harness hardening; production Restore remains unavailable.
+
 ## 2026-12-06 — Batch #684: exception-safe named-pipe client impersonation
 - Replaced the final raw OpenThreadToken handle with ScopedTokenHandle and checked normal closure.
 - Added a non-copyable scoped impersonation guard so RevertToSelf is attempted automatically if token acquisition, SID inspection, or checked token closure throws.
