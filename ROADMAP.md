@@ -4344,3 +4344,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens stop-event lifetime and early-control delivery in the disposable Windows service probe. It does not establish production Restore service lifecycle or recovery.
+
+
+### 2026-12-06 — Batch #693: enforce single ownership for disposable process handles
+
+- [x] Make the aggregate service cleanup owner non-copyable.
+- [x] Make the process-information owner non-copyable.
+- [x] Transfer process/thread handles through an explicit adoption method that clears the source fields.
+- [x] Add compile-time assertions preventing accidental copies.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These compile-time and ownership-transfer safeguards apply to disposable Windows test-harness resources. They do not prove production Restore process management.

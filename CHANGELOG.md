@@ -1,3 +1,10 @@
+## 2026-12-06 — Batch #693: enforce single ownership for disposable process handles
+- Made ServiceCleanup non-copyable because it owns raw SCM and crash-process handles whose duplicated ownership could cause double-close/use-after-close behavior.
+- Made ProcessInformationHandleOwner non-copyable and added an explicit adoption operation that transfers both CreateProcessWithLogonW handles and clears the API result fields.
+- Added compile-time assertions for both ownership invariants.
+- Retained checked shared cleanup callbacks and destructor fallback behavior; no process/thread handle cleanup policy was weakened.
+- Scope remains the disposable Windows service probe, not production Restore.
+
 ## 2026-12-06 — Batch #690: synchronize disposable service stop-event lifetime
 - Replaced the raw global stop-event HANDLE with a non-copyable synchronized owner guarded by an SRW lock.
 - Serialize stop signaling and event closure so a control callback cannot call SetEvent on a closed handle; waits hold shared ownership until completion.

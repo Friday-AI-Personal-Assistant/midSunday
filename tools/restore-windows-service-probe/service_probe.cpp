@@ -11,6 +11,7 @@
 #include <objbase.h>
 #include <string>
 #include <atomic>
+#include <type_traits>
 #include <vector>
 #include <fstream>
 #include <sstream>
@@ -771,6 +772,10 @@ static int RunService() {
 }
 
 struct ServiceCleanup {
+    ServiceCleanup() = default;
+    ServiceCleanup(const ServiceCleanup&) = delete;
+    ServiceCleanup& operator=(const ServiceCleanup&) = delete;
+
     SC_HANDLE manager = nullptr;
     HANDLE crash_process = nullptr;
     std::wstring service_name;
@@ -1257,12 +1262,37 @@ static void AttemptTrackedHandleCleanup(std::vector<std::string>& failures, Hand
 struct ProcessInformationHandleOwner {
     HANDLE process = nullptr;
     HANDLE thread = nullptr;
+
+    ProcessInformationHandleOwner() = default;
+    ProcessInformationHandleOwner(const ProcessInformationHandleOwner&) = delete;
+    ProcessInformationHandleOwner& operator=(const ProcessInformationHandleOwner&) = delete;
+
+    void Adopt(PROCESS_INFORMATION& information) {
+        // Transfer both independent handles immediately after successful process
+        // creation. Null the API result so ownership has exactly one destination.
+        process = information.hProcess;
+        thread = information.hThread;
+        information.hProcess = nullptr;
+        information.hThread = nullptr;
+        if (!process || !thread)
+            throw std::runtime_error("CreateProcessWithLogonW returned incomplete process information handles");
+    }
+
     ~ProcessInformationHandleOwner() {
         // Last-resort fallback if the checked shared cleanup callback fails.
         if (thread) CloseHandle(thread);
         if (process) CloseHandle(process);
     }
 };
+
+static_assert(!std::is_copy_constructible<ServiceCleanup>::value,
+    "ServiceCleanup owns raw SCM/process handles and must not be copied");
+static_assert(!std::is_copy_assignable<ServiceCleanup>::value,
+    "ServiceCleanup owns raw SCM/process handles and must not be copy-assigned");
+static_assert(!std::is_copy_constructible<ProcessInformationHandleOwner>::value,
+    "process information handles must have a single owner");
+static_assert(!std::is_copy_assignable<ProcessInformationHandleOwner>::value,
+    "process information handles must not be duplicated by assignment");
 
 static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
     const std::wstring& username,const std::wstring& password,const std::wstring& progress_path) {
@@ -1285,8 +1315,7 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
     // PROCESS_INFORMATION transfers two independent kernel handles. Keep both
     // tracked until the shared close wrapper confirms each CloseHandle succeeded.
     ProcessInformationHandleOwner owned;
-    owned.process=process.hProcess;
-    owned.thread=process.hThread;
+    owned.Adopt(process);
     DWORD exit_code=1;
     std::string primary_failure;
     std::wstring progress;
