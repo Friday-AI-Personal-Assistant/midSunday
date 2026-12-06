@@ -412,11 +412,14 @@ static void RunPipeServer() {
             // DisconnectNamedPipe discards unread data. Flush waits until the
             // intended client has consumed PONG before the server closes.
             const BOOL flushed=FlushFileBuffers(pipe);const DWORD flush_error=GetLastError();
-            DisconnectNamedPipe(pipe);CloseHandle(pipe);pipe=INVALID_HANDLE_VALUE;
+            // Keep the pipe instance handle alive so the next bounded session
+            // can reconnect through the same single-instance pipe.
+            DisconnectNamedPipe(pipe);
             if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
             AppendServiceReport(L"pipe=accepted");++accepted;
         }
         if(accepted!=2)throw std::runtime_error("pipe server did not complete both the intended and same-SID sessions");
+        CloseHandle(pipe);pipe=INVALID_HANDLE_VALUE;
     } catch(...) {
         if(pipe!=INVALID_HANDLE_VALUE){DisconnectNamedPipe(pipe);CloseHandle(pipe);}
         throw;
