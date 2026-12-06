@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #697: scope FreeSid-owned SID allocations
+- Added a non-copyable SID owner dedicated to AllocateAndInitializeSid resources, using FreeSid for checked normal closure and best-effort exception cleanup.
+- Applied it to the disposable standard-user peer's Administrators-membership check, removing manual cleanup from duplicate-token failure and membership-check paths.
+- Preserved distinct allocator contracts: LocalFree-owned SID buffers and descriptors remain with ScopedLocalAllocation; this owner is only for FreeSid allocations.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
 ## 2026-12-06 — Batch #696: scope remaining LocalFree-owned security allocations
 - Extended the typed LocalFree owner to SID-string conversion, directory ACL diagnostics, protected staging-directory creation/verification, peer progress-file ACLs, report-directory ACLs, and the peer fixture ACL.
 - Made every allocated security descriptor and converted SID release automatically on exceptions; successful paths use checked LocalFree closure.

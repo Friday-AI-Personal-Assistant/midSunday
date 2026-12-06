@@ -174,6 +174,21 @@ struct ScopedLocalAllocation {
         value = nullptr;
     }
 };
+struct ScopedSidAllocation {
+    PSID value = nullptr;
+    ScopedSidAllocation() = default;
+    ScopedSidAllocation(const ScopedSidAllocation&) = delete;
+    ScopedSidAllocation& operator=(const ScopedSidAllocation&) = delete;
+    ~ScopedSidAllocation() {
+        if (value) FreeSid(value);
+    }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (FreeSid(value) != nullptr)
+            throw std::runtime_error(std::string(label) + " failed");
+        value = nullptr;
+    }
+};
 
 struct ScopedTokenHandle {
     HANDLE value = nullptr;
@@ -1046,25 +1061,21 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token.value), "OpenProcessToken(peer)");
     if (_wcsicmp(TokenUserSid(token.value).c_str(), expected_user.c_str()) != 0)
         throw std::runtime_error("peer process does not have the original interactive user SID");
-    PSID admin_sid = nullptr;
+    ScopedSidAllocation admin_sid;
     SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
     Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
-        0, 0, 0, 0, 0, 0, &admin_sid), "AllocateAndInitializeSid(Administrators)");
+        0, 0, 0, 0, 0, 0, &admin_sid.value), "AllocateAndInitializeSid(Administrators)");
     // CheckTokenMembership requires an impersonation token. OpenProcessToken
     // returns this process's primary token, so duplicate it at impersonation
     // level before asking Windows to evaluate the Administrators SID.
     ScopedTokenHandle membership_token;
-    const BOOL duplicate_ok = DuplicateToken(token.value, SecurityImpersonation, &membership_token.value);
-    const DWORD duplicate_error = GetLastError();
-    if (!duplicate_ok) {
-        FreeSid(admin_sid);
-        throw std::runtime_error("DuplicateToken(peer membership) failed with Win32 error " + std::to_string(duplicate_error));
-    }
+    Check(DuplicateToken(token.value, SecurityImpersonation, &membership_token.value),
+        "DuplicateToken(peer membership)");
     BOOL is_admin = TRUE;
-    const BOOL membership_ok = CheckTokenMembership(membership_token.value, admin_sid, &is_admin);
+    const BOOL membership_ok = CheckTokenMembership(membership_token.value, admin_sid.value, &is_admin);
     const DWORD membership_error = GetLastError();
-    FreeSid(admin_sid);
     membership_token.CloseChecked("CloseHandle(peer membership token)");
+    admin_sid.CloseChecked("FreeSid(peer Administrators SID)");
     if (!membership_ok)
         throw std::runtime_error("CheckTokenMembership(peer Administrators) failed with Win32 error " + std::to_string(membership_error));
     if (is_admin)
