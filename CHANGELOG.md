@@ -888,3 +888,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Routed its normal close through the tracked-handle wrapper; failed termination, wait, or close paths no longer discard the tracked handle.
 - Added synthetic Win32-handle fault-injection coverage. Sentinels are never passed to Windows APIs.
 - Genuine CloseHandle failure injection and production Restore recovery remain unproven; CI verification pending.
+
+
+## [Unreleased] — Batch #678: tracked standard-user child process handles
+- Reworked the CreateProcessWithLogonW peer launcher to retain both PROCESS_INFORMATION handles until the shared tracked-handle wrapper confirms closure.
+- Process/thread handles remain owned through wait, timeout, termination, and exit-code error paths; cleanup failures are reported alongside the primary failure.
+- Timeout handling remains bounded and includes the last progress checkpoint in diagnostics.
+- Genuine CloseHandle failure injection and production Restore process supervision/recovery remain unproven; CI verification pending.

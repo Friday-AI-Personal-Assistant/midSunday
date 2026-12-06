@@ -814,37 +814,7 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     if(Contains(groups,L"S-1-5-32-544")) throw std::runtime_error("disposable peer unexpectedly belongs to BUILTIN Administrators");
 }
 static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
-    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path=L"") {
-    std::vector<wchar_t> cmd(command.begin(),command.end()); cmd.push_back(L'\0');
-    STARTUPINFOW startup{}; startup.cb=sizeof(startup); PROCESS_INFORMATION process{};
-    const std::wstring cwd=std::filesystem::path(executable).parent_path().wstring();
-    // These probes use explicit paths and do not need the disposable account profile.
-    // Avoid profile loading so process-startup validation tests only the supplied token
-    // and executable, not profile initialization on the hosted runner.
-    BOOL created=CreateProcessWithLogonW(username.c_str(),L".",password.c_str(),0,
-        executable.c_str(),cmd.data(),CREATE_NO_WINDOW,nullptr,cwd.c_str(),&startup,&process);
-    DWORD create_error=GetLastError();
-    if(!created) throw std::runtime_error("CreateProcessWithLogonW(standard-user peer) failed with Win32 error "+std::to_string(create_error));
-    CloseHandle(process.hThread);
-    DWORD wait=WaitForSingleObject(process.hProcess,60000);
-    if(wait!=WAIT_OBJECT_0) {
-        DWORD wait_error=wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT;
-        std::wstring progress=progress_path.empty()?L"":ReadFile(progress_path);
-        TerminateProcess(process.hProcess,ERROR_TIMEOUT); WaitForSingleObject(process.hProcess,5000); CloseHandle(process.hProcess);
-        std::string detail; for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
-        if(detail.empty()) detail="<no checkpoint recorded>";
-        throw std::runtime_error(std::string(wait==WAIT_FAILED?"waiting for standard-user peer failed: ":"standard-user peer timed out; last checkpoint: ")+(wait==WAIT_FAILED?std::to_string(wait_error):detail));
-    }
-    DWORD exit_code=1; BOOL exit_ok=GetExitCodeProcess(process.hProcess,&exit_code); CloseHandle(process.hProcess);
-    if(!exit_ok) throw std::runtime_error("GetExitCodeProcess(standard-user peer) failed");
-    if(exit_code!=0) {
-        std::wstring progress=progress_path.empty()?L"":ReadFile(progress_path); std::string detail;
-        for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
-        if(detail.empty()) detail="<no checkpoint recorded; process failed before peer entry point>";
-        std::cerr<<"DIAGNOSTIC: standard-user peer exited with "<<exit_code<<"; "<<detail<<"\n";
-    }
-    return exit_code;
-}
+    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path=L"");
 static int RunPeerProbe(int argc, wchar_t** argv) {
     if (argc < 9) throw std::runtime_error("peer probe arguments are incomplete");
     const std::wstring root = argv[2], parent = argv[3], program_data = argv[4];
@@ -1105,6 +1075,88 @@ static void AttemptTrackedHandleCleanup(std::vector<std::string>& failures, Hand
         close_action(handle, label);
         handle = nullptr;
     });
+}
+
+static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
+    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path) {
+    std::vector<wchar_t> cmd(command.begin(),command.end());
+    cmd.push_back(L'\\0');
+    STARTUPINFOW startup{};
+    startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const std::wstring cwd=std::filesystem::path(executable).parent_path().wstring();
+
+    // These probes use explicit paths and do not need the disposable account profile.
+    // Avoid profile loading so process-startup validation tests only the supplied token
+    // and executable, not profile initialization on the hosted runner.
+    const BOOL created=CreateProcessWithLogonW(username.c_str(),L".",password.c_str(),0,
+        executable.c_str(),cmd.data(),CREATE_NO_WINDOW,nullptr,cwd.c_str(),&startup,&process);
+    const DWORD create_error=GetLastError();
+    if(!created)
+        throw std::runtime_error("CreateProcessWithLogonW(standard-user peer) failed with Win32 error "+std::to_string(create_error));
+
+    // PROCESS_INFORMATION transfers two independent kernel handles. Keep both
+    // tracked until the shared close wrapper confirms each CloseHandle succeeded.
+    HANDLE tracked_process=process.hProcess;
+    HANDLE tracked_thread=process.hThread;
+    DWORD exit_code=1;
+    std::string primary_failure;
+    std::wstring progress;
+    try {
+        const DWORD wait=WaitForSingleObject(tracked_process,60000);
+        if(wait!=WAIT_OBJECT_0) {
+            const DWORD wait_error=wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT;
+            progress=progress_path.empty()?L"":ReadFile(progress_path);
+            if(wait==WAIT_TIMEOUT) {
+                if(!TerminateProcess(tracked_process,ERROR_TIMEOUT)) {
+                    const DWORD terminate_error=GetLastError();
+                    // The process may have exited between the timeout and termination.
+                    if(WaitForSingleObject(tracked_process,0)!=WAIT_OBJECT_0)
+                        throw std::runtime_error("standard-user peer timed out and TerminateProcess failed with Win32 error "+std::to_string(terminate_error));
+                }
+                const DWORD terminated_wait=WaitForSingleObject(tracked_process,5000);
+                if(terminated_wait!=WAIT_OBJECT_0)
+                    throw std::runtime_error("standard-user peer timed out and did not exit after termination");
+            }
+            std::string detail;
+            for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
+            if(detail.empty()) detail="<no checkpoint recorded>";
+            if(wait==WAIT_FAILED)
+                throw std::runtime_error("waiting for standard-user peer failed with Win32 error "+std::to_string(wait_error)+"; last checkpoint: "+detail);
+            if(wait==WAIT_TIMEOUT)
+                throw std::runtime_error("standard-user peer timed out; last checkpoint: "+detail);
+            throw std::runtime_error("waiting for standard-user peer returned unexpected status "+std::to_string(wait));
+        }
+        if(!GetExitCodeProcess(tracked_process,&exit_code)) {
+            const DWORD error=GetLastError();
+            throw std::runtime_error("GetExitCodeProcess(standard-user peer) failed with Win32 error "+std::to_string(error));
+        }
+    } catch(const std::exception& error) {
+        primary_failure=error.what();
+    } catch(...) {
+        primary_failure="standard-user peer launch/wait raised an unknown exception";
+    }
+
+    std::vector<std::string> cleanup_failures;
+    AttemptTrackedHandleCleanup(cleanup_failures,tracked_thread,"close standard-user peer thread handle",
+        [](HANDLE handle,const char*) { Check(CloseHandle(handle),"CloseHandle(standard-user peer thread)"); });
+    AttemptTrackedHandleCleanup(cleanup_failures,tracked_process,"close standard-user peer process handle",
+        [](HANDLE handle,const char*) { Check(CloseHandle(handle),"CloseHandle(standard-user peer process)"); });
+
+    if(!primary_failure.empty()||!cleanup_failures.empty()) {
+        std::string message=primary_failure.empty()?"standard-user peer handle cleanup failed":primary_failure;
+        for(const auto& failure:cleanup_failures) message+="; "+failure;
+        throw std::runtime_error(message);
+    }
+
+    if(exit_code!=0) {
+        if(progress.empty()) progress=progress_path.empty()?L"":ReadFile(progress_path);
+        std::string detail;
+        for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
+        if(detail.empty()) detail="<no checkpoint recorded; process failed before peer entry point>";
+        std::cerr<<"DIAGNOSTIC: standard-user peer exited with "<<exit_code<<"; "<<detail<<"\\n";
+    }
+    return exit_code;
 }
 
 static void VerifyCleanupAttemptAggregation() {

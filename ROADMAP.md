@@ -4254,3 +4254,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This validates process-handle ownership, tracking, and fallback-finalizer wiring in the disposable harness. It does not inject a genuine Windows CloseHandle failure or establish production Restore recovery.
+
+
+### 2026-12-06 — Batch #678: track standard-user child process and thread handles
+
+- [x] Keep both PROCESS_INFORMATION handles tracked after CreateProcessWithLogonW succeeds.
+- [x] Route process and thread handle closure through the shared tracked-handle cleanup wrapper.
+- [x] Preserve both handles through wait, timeout, termination, and exit-code error paths; aggregate close failures without discarding still-owned handles before the final cleanup attempt.
+- [x] Keep timeout termination bounded and capture the last child progress checkpoint for diagnostics.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens child-process handle ownership in the disposable Windows probe. It does not inject genuine Windows CloseHandle failures, prove production Restore process supervision, or establish production Restore recovery.
