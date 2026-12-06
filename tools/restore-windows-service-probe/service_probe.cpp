@@ -10,6 +10,7 @@
 #include <lm.h>
 #include <objbase.h>
 #include <string>
+#include <atomic>
 #include <vector>
 #include <fstream>
 #include <sstream>
@@ -30,7 +31,7 @@ static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 struct ServiceStopEvent {
     SRWLOCK lock = SRWLOCK_INIT;
     HANDLE value = nullptr;
-    bool stop_requested = false;
+    std::atomic<bool> stop_requested{false};
 
     ServiceStopEvent() = default;
     ServiceStopEvent(const ServiceStopEvent&) = delete;
@@ -54,7 +55,7 @@ struct ServiceStopEvent {
             return false;
         }
         value = created;
-        const BOOL signaled = !stop_requested || SetEvent(value);
+        const BOOL signaled = !stop_requested.load(std::memory_order_acquire) || SetEvent(value);
         const DWORD error = signaled ? ERROR_SUCCESS : GetLastError();
         ReleaseSRWLockExclusive(&lock);
         if (!signaled) SetLastError(error);
@@ -62,17 +63,14 @@ struct ServiceStopEvent {
     }
 
     bool Signal() noexcept {
-        AcquireSRWLockExclusive(&lock);
-        if (!value) {
-            // A STOP can arrive after handler registration but before Create().
-            // Remember it so initialization cannot lose the control request.
-            stop_requested = true;
-            ReleaseSRWLockExclusive(&lock);
-            return true;
-        }
-        const BOOL signaled = SetEvent(value);
+        // Publish the request independently of the handle lock so Create()
+        // cannot miss an early STOP. Shared locking also lets SetEvent wake a
+        // thread that is currently waiting while preventing concurrent close.
+        stop_requested.store(true, std::memory_order_release);
+        AcquireSRWLockShared(&lock);
+        const BOOL signaled = value ? SetEvent(value) : TRUE;
         const DWORD error = GetLastError();
-        ReleaseSRWLockExclusive(&lock);
+        ReleaseSRWLockShared(&lock);
         if (!signaled) SetLastError(error);
         return signaled != FALSE;
     }
