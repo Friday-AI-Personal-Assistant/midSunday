@@ -37,12 +37,18 @@ The harness now provisions two distinct disposable non-administrator standard-us
 
 This is a hosted-runner proof for the exact second local account created by the test. It does not establish denial for every possible account/token configuration, nor does it distinguish the intended application from a hostile process with the same permitted user SID.
 
+## Stage C — protected service-object permissions (Batch #658)
+
+Before the disposable service starts, the harness applies and reads back a protected service-object DACL containing exactly two full-control allow ACEs: LocalSystem and BUILTIN Administrators. The unrelated disposable standard-user account opens the Service Control Manager for connection, then independently attempts SERVICE_START, SERVICE_STOP, SERVICE_CHANGE_CONFIG, DELETE, WRITE_DAC, and WRITE_OWNER access to the test service. Every request must fail with exactly ERROR_ACCESS_DENIED. The test retains the creator's already-open service handle for bounded startup, shutdown, and cleanup.
+
+This proves the configured service-object DACL denies the tested standard-user account those control and security rights on the hosted Windows runner. It does not protect against a local administrator, establish same-SID process authentication, or prove a production service installer/configuration.
+
 ## Safety and limitations
 
 - Service, parent, root, report directory, pipe, both local accounts, progress files, and marker names are unique to each invocation and are cleaned up by the harness.
 - The service account remains LocalService; no LocalSystem fallback is permitted.
 - SYSTEM and the restricted service SID have explicit access to the protected directories. A fully privileged local administrator can still control the machine and is outside the peer-token guarantee.
 - The staging path is passed to the disposable test service as a command-line fixture argument; this is not a production IPC design.
-- The proof does not verify service-object DACLs, hostile same-SID IPC isolation, tamper response, signed packaging, or production Restore.
+- The proof does not establish hostile same-SID IPC isolation, tamper response, signed packaging, or production Restore.
 
-Stage C now includes a bounded partial-disconnect and malformed-magic proof. Additional protocol fuzzing, same-SID limitation testing, and Stage D remain mandatory. Restore remains unavailable.
+Stage C now includes a bounded partial-disconnect and malformed-magic proof. Additional protocol fuzzing, same-SID limitation testing, and Stage D remain mandatory. The protected service-object DACL and unrelated standard-user control-right denials are covered by Batch #658. Restore remains unavailable.

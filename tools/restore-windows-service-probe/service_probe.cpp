@@ -208,6 +208,90 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
     if(!dacl||!protected_dacl||!sys||!svc||!peer||unexpected)
         throw std::runtime_error("named-pipe DACL is null, unprotected, missing an intended principal, or grants an unexpected allow ACE");
 }
+static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
+    const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+    PSECURITY_DESCRIPTOR requested=nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(),SDDL_REVISION_1,&requested,nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(service object)");
+    BOOL present=FALSE,defaulted=FALSE;
+    PACL requested_dacl=nullptr;
+    Check(GetSecurityDescriptorDacl(requested,&present,&requested_dacl,&defaulted),
+        "GetSecurityDescriptorDacl(service object)");
+    if(!present||!requested_dacl){LocalFree(requested);throw std::runtime_error("requested service-object DACL is missing");}
+    const DWORD set_result=SetSecurityInfo(reinterpret_cast<HANDLE>(service),SE_SERVICE,
+        DACL_SECURITY_INFORMATION|PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr,nullptr,requested_dacl,nullptr);
+    LocalFree(requested);
+    if(set_result!=ERROR_SUCCESS)
+        throw std::runtime_error("SetSecurityInfo(service object DACL) failed: "+std::to_string(set_result));
+
+    PACL actual_dacl=nullptr;
+    PSECURITY_DESCRIPTOR actual=nullptr;
+    const DWORD query_result=GetSecurityInfo(reinterpret_cast<HANDLE>(service),SE_SERVICE,
+        DACL_SECURITY_INFORMATION,nullptr,nullptr,&actual_dacl,nullptr,&actual);
+    if(query_result!=ERROR_SUCCESS)
+        throw std::runtime_error("GetSecurityInfo(service object) failed: "+std::to_string(query_result));
+    SECURITY_DESCRIPTOR_CONTROL control{};DWORD revision=0;
+    const BOOL control_ok=GetSecurityDescriptorControl(actual,&control,&revision);
+    PSID system_sid=nullptr,administrators_sid=nullptr;
+    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid)||
+       !ConvertStringSidToSidW(L"S-1-5-32-544",&administrators_sid)) {
+        if(system_sid)LocalFree(system_sid);
+        if(administrators_sid)LocalFree(administrators_sid);
+        LocalFree(actual);
+        throw std::runtime_error("cannot construct service-object allow-list SIDs");
+    }
+    bool system=false,administrators=false,unexpected=false;
+    if(actual_dacl) {
+        for(DWORD i=0;i<actual_dacl->AceCount;++i) {
+            void* raw=nullptr;
+            if(!GetAce(actual_dacl,i,&raw)){unexpected=true;continue;}
+            auto header=static_cast<ACE_HEADER*>(raw);
+            if(header->AceType!=ACCESS_ALLOWED_ACE_TYPE){unexpected=true;continue;}
+            auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
+            PSID sid=&ace->SidStart;
+            if(EqualSid(sid,system_sid))system=true;
+            else if(EqualSid(sid,administrators_sid))administrators=true;
+            else unexpected=true;
+            const DWORD required=SERVICE_ALL_ACCESS;
+            if((ace->Mask&required)!=required)unexpected=true;
+        }
+    }
+    const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
+    const bool exact_count=actual_dacl&&actual_dacl->AceCount==2;
+    LocalFree(system_sid);LocalFree(administrators_sid);LocalFree(actual);
+    if(!actual_dacl||!protected_dacl||!exact_count||!system||!administrators||unexpected)
+        throw std::runtime_error("service-object DACL is not protected or does not contain exactly SYSTEM and BUILTIN Administrators full-control ACEs");
+}
+static int RunServiceAccessDeniedClient(const std::wstring& service_name,const std::wstring& expected_sid) {
+    HANDLE token=nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(service ACL peer)");
+    const std::wstring actual=TokenUserSid(token);
+    CloseHandle(token);
+    if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)
+        throw std::runtime_error("service ACL peer SID does not match its disposable standard-user account");
+    SC_HANDLE manager=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);
+    Check(manager!=nullptr,"OpenSCManagerW(service ACL peer)");
+    const DWORD denied_rights[]={SERVICE_START,SERVICE_STOP,SERVICE_CHANGE_CONFIG,DELETE,WRITE_DAC,WRITE_OWNER};
+    const char* labels[]={"SERVICE_START","SERVICE_STOP","SERVICE_CHANGE_CONFIG","DELETE","WRITE_DAC","WRITE_OWNER"};
+    for(size_t i=0;i<sizeof(denied_rights)/sizeof(denied_rights[0]);++i) {
+        SetLastError(ERROR_SUCCESS);
+        SC_HANDLE opened=OpenServiceW(manager,service_name.c_str(),denied_rights[i]);
+        if(opened) {
+            CloseServiceHandle(opened);
+            CloseServiceHandle(manager);
+            throw std::runtime_error(std::string("unrelated standard user unexpectedly opened service with ")+labels[i]);
+        }
+        const DWORD error=GetLastError();
+        if(error!=ERROR_ACCESS_DENIED) {
+            CloseServiceHandle(manager);
+            throw std::runtime_error(std::string("OpenServiceW(")+labels[i]+") returned "+std::to_string(error)+" instead of ERROR_ACCESS_DENIED");
+        }
+    }
+    CloseServiceHandle(manager);
+    return 0;
+}
 static void RunPipeServer() {
     if(g_peer_sid.empty())throw std::runtime_error("expected pipe client SID is missing");
     const std::wstring service_sid=LookupServiceSid(g_service_name);
@@ -885,10 +969,17 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     cleanup.report = cleanup.report_directory + L"\\identity.txt";
     const std::wstring binary = Quote(executable) + L" --service " + Quote(unique) + L" " + Quote(cleanup.report);
     cleanup.service = CreateServiceW(cleanup.manager, unique.c_str(), unique.c_str(),
-        SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP | DELETE,
+        SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP | DELETE | READ_CONTROL | WRITE_DAC,
         SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
         binary.c_str(), nullptr, nullptr, nullptr, L"NT AUTHORITY\\LocalService", nullptr);
     Check(cleanup.service != nullptr, "CreateServiceW(LocalService)");
+    ApplyAndVerifyServiceObjectDacl(cleanup.service);
+    const std::wstring denied_service_command=Quote(executable)+L" --service-access-denied-client "+
+        Quote(unique)+L" "+Quote(cleanup.unrelated_user_sid);
+    const DWORD denied_service_exit=LaunchStandardUserPeer(executable,denied_service_command,
+        cleanup.unrelated_username,cleanup.unrelated_password);
+    if(denied_service_exit!=0)
+        throw std::runtime_error("unrelated standard user was not denied service-control and security rights");
 
     SERVICE_SID_INFO sid_info{};
     sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
@@ -1049,7 +1140,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
     const DWORD delete_peer_exit = LaunchStandardUserPeer(executable, delete_peer_command, cleanup.peer_username, cleanup.peer_password);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
-    std::wcout << L"PASS: LocalService restricted service SID; protected staging; unrelated standard-user named-pipe denial; intended client PONG; protected filesystem denials.\n";
+    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user service-control and named-pipe denials; protected staging; intended client PONG; protected filesystem denials.\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
@@ -1067,6 +1158,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 6 && std::wstring(argv[1]) == L"--service") {
             g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];return RunService();
         }
+        if (argc == 4 && std::wstring(argv[1]) == L"--service-access-denied-client") return RunServiceAccessDeniedClient(argv[2],argv[3]);
         if (argc == 4 && std::wstring(argv[1]) == L"--pipe-disconnect-client") return RunPipeDisconnectClient(argv[2],argv[3]);
         if (argc == 4 && std::wstring(argv[1]) == L"--pipe-malformed-client") return RunPipeMalformedClient(argv[2],argv[3]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-denied-client") return RunDeniedPipeClient(argv[2],argv[3],argv[4]);

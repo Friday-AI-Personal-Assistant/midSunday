@@ -4058,6 +4058,17 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Flush the disposable client's complete malformed 36-byte named-pipe message before closing.
 - [x] Record a client checkpoint after the service consumes the malformed message.
 - [x] Document delivery barriers for both negative protocol cases.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Run #657: Windows, Linux, macOS, and Gitleaks all passed; Windows confirmed short-frame rejection, malformed-frame rejection, reconnect, and valid PONG.
 
 **Evidence boundary:** This hardens only the disposable Windows CI fixture. It does not prove same-SID hostile-process resistance, production Restore, or complete Stage D.
+
+
+### 2026-12-06 — Batch #658: protect the Windows service control object
+
+- [x] Apply a protected service-object DACL granting full control only to LocalSystem and BUILTIN Administrators.
+- [x] Read back the DACL and require exactly the two intended full-control allow ACEs.
+- [x] Verify a separate standard-user account receives ERROR_ACCESS_DENIED for SERVICE_START, SERVICE_STOP, SERVICE_CHANGE_CONFIG, DELETE, WRITE_DAC, and WRITE_OWNER.
+- [x] Preserve the creator's existing service handle for bounded test startup, stop, and cleanup.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a disposable hosted-Windows service-object authorization proof for the tested standard-user account. It does not defend against local administrators, authenticate the intended executable against a hostile same-SID process, or enable production Restore. Stage D and physical validation remain open.

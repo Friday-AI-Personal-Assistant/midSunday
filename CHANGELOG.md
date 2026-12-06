@@ -749,3 +749,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added a client checkpoint confirming the service consumed the malformed message before disconnect.
 - Updated both Windows probe documents to describe delivery barriers for both negative protocol cases.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #658
+- Added a protected DACL to the disposable Windows SCM service object, granting full control only to LocalSystem and BUILTIN Administrators.
+- Read back and validate the service-object DACL, requiring exactly the two intended allow ACEs and a protected DACL.
+- Added an unrelated standard-user peer test requiring ERROR_ACCESS_DENIED for service start, stop, configuration change, deletion, DACL change, and owner change rights.
+- Kept the creator's existing service handle for bounded lifecycle management and cleanup; the proof remains test-only.
+- Full platform CI verification is pending.
