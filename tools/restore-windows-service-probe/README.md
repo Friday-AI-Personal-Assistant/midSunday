@@ -48,3 +48,10 @@ The #664 run confirmed that the service had successfully published its readiness
 ### Batch #666 — close the crash marker before abandoned-tree cleanup
 
 The #665 Windows run passed the earlier service-start and crash-recovery checks but failed when removing the abandoned staging tree. The probe had kept its `std::ifstream` for `service-marker.txt` open after validating the marker contents. Windows can reject deletion while that file handle remains open. The probe now explicitly closes the stream and verifies it is closed before removing the staging root. This changes test cleanup only; service permissions and production Restore behavior are unchanged.
+
+
+### Batch #667 — demonstrate the same-SID named-pipe limitation
+
+The harness now launches a second, distinct process using the exact same disposable standard-user account and SID as the intended pipe client. The first process sends the fixed valid ping and receives PONG. The second process independently sends the same fixed ping and also receives PONG. The service validates the impersonated client user SID, so both processes are indistinguishable at that identity layer.
+
+This is an intentional negative security result: the user-SID pipe ACE and token-SID check authorize the account, not a particular executable. The test passes only when the second process's successful PONG is recorded as evidence of this limitation. It does not treat same-SID access as a security guarantee, add arbitrary operations, or expose production Restore. A stronger production boundary requires a separately protected broker/identity design; Restore remains unavailable.

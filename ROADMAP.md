@@ -4143,7 +4143,19 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 **Evidence boundary:** This addresses a race in the disposable Windows service test harness. It does not enable production Restore or establish production crash recovery.
 
 
-- [ ] **Windows Restore crash-probe SCM readiness synchronization (#665):** wait for SCM to report SERVICE_RUNNING before terminating the disposable service; retain bounded timeout and stopped-service diagnostics. CI verification pending.
+- [x] **Windows Restore crash-probe SCM readiness synchronization (#665):** wait for SCM to report SERVICE_RUNNING before terminating the disposable service; retain bounded timeout and stopped-service diagnostics. Verified in #666.
 
 
-- [ ] **Windows Restore crash-marker handle cleanup (#666):** explicitly close and verify closure of the marker file stream before deleting the abandoned staging tree. CI verification pending.
+- [x] **Windows Restore crash-marker handle cleanup (#666):** explicitly close and verify closure of the marker file stream before deleting the abandoned staging tree. Verified in #666.
+
+
+### 2026-12-06 — Batch #667: prove the same-SID process boundary limitation
+
+- [x] Launch a second, independent process using the exact same disposable local account and user SID as the intended named-pipe client.
+- [x] Require the second process to complete the fixed harmless ping and receive PONG.
+- [x] Verify the service records two successful sessions while validating the same user SID for each.
+- [x] Record this as an expected negative security result: SID validation identifies an account, not a trusted executable.
+- [x] Keep the unrelated-account pipe denial and malformed/disconnected-frame rejection tests intact.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This deliberately demonstrates that a separate process under the permitted same SID can use the disposable test pipe. It does not authenticate an executable, provide same-user isolation, or authorize production Restore. A stronger production broker/identity boundary remains required; Restore remains unavailable.

@@ -820,3 +820,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Windows Restore probe cleanup
 
 - **#666:** Close the crash-marker input stream before removing the abandoned staging tree, avoiding Windows file-sharing denial during cleanup. CI verification pending.
+
+
+## [Unreleased] — Windows Restore same-SID security boundary
+
+- **#667:** Added a second independent named-pipe client process under the same disposable user account/SID as the intended client.
+- The test requires both processes to receive the fixed PONG response, documenting that SID-only validation authorizes the account rather than a particular executable.
+- Preserved unrelated-account denial, malformed-frame rejection, and existing staging protections.
+- This is an explicit test-only limitation demonstration; production Restore remains unavailable.
+- Full platform CI verification is pending.

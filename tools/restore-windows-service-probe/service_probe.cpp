@@ -318,8 +318,10 @@ static void RunPipeServer() {
             throw std::runtime_error("SetServiceStatus(SERVICE_RUNNING) failed: " + std::to_string(error));
         }
         AppendServiceReport(L"scm=running");
-        bool accepted=false;
-        for(int session=0;session<3&&!accepted;++session) {
+        unsigned accepted=0;
+        // Two valid sessions are intentional: the second is a separate process
+        // with the same permitted user SID, demonstrating the ACL's limit.
+        for(int session=0;session<5&&accepted<2;++session) {
             bool connected=false;
             const ULONGLONG connect_deadline=GetTickCount64()+15000;
             while(GetTickCount64()<connect_deadline) {
@@ -412,9 +414,9 @@ static void RunPipeServer() {
             const BOOL flushed=FlushFileBuffers(pipe);const DWORD flush_error=GetLastError();
             DisconnectNamedPipe(pipe);CloseHandle(pipe);pipe=INVALID_HANDLE_VALUE;
             if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
-            AppendServiceReport(L"pipe=accepted");accepted=true;
+            AppendServiceReport(L"pipe=accepted");++accepted;
         }
-        if(!accepted)throw std::runtime_error("pipe server exhausted its bounded sessions without a valid request");
+        if(accepted!=2)throw std::runtime_error("pipe server did not complete both the intended and same-SID sessions");
     } catch(...) {
         if(pipe!=INVALID_HANDLE_VALUE){DisconnectNamedPipe(pipe);CloseHandle(pipe);}
         throw;
@@ -454,6 +456,12 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
     if(!read_ok||received!=4||std::string(response,received)!="PONG")throw std::runtime_error("fixed PONG response invalid: "+std::to_string(read_error));
     WritePipeClientCheckpoint(progress_path,L"client-pong-verified");
     return 0;
+}
+static int RunSameSidHostilePipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path) {
+    WritePipeClientCheckpoint(progress_path,L"separate-hostile-process-started");
+    // This process deliberately uses the same account and SID as the intended
+    // client. The service cannot distinguish the executable by SID alone.
+    return RunPipeClient(name,expected_sid,progress_path);
 }
 static HANDLE OpenTestPipeClient(const std::wstring& name,const wchar_t* label) {
     if(!WaitNamedPipeW(name.c_str(),10000))
@@ -599,6 +607,7 @@ struct ServiceCleanup {
     std::wstring unrelated_user_sid;
     std::wstring disconnect_progress;
     std::wstring malformed_progress;
+    std::wstring same_sid_progress;
     ~ServiceCleanup() {
         if (service) {
             SERVICE_STATUS status{};
@@ -623,6 +632,7 @@ struct ServiceCleanup {
         if (!unrelated_progress.empty()) { std::error_code ec; std::filesystem::remove(unrelated_progress, ec); }
         if (!disconnect_progress.empty()) { std::error_code ec; std::filesystem::remove(disconnect_progress, ec); }
         if (!malformed_progress.empty()) { std::error_code ec; std::filesystem::remove(malformed_progress, ec); }
+        if (!same_sid_progress.empty()) { std::error_code ec; std::filesystem::remove(same_sid_progress, ec); }
     }
 };
 static std::wstring ReadFile(const std::wstring& path) {
@@ -1154,6 +1164,8 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     CreatePeerProgressFile(cleanup.disconnect_progress, cleanup.peer_user_sid);
     cleanup.malformed_progress = std::wstring(temp) + unique + L"-malformed-progress.txt";
     CreatePeerProgressFile(cleanup.malformed_progress, cleanup.peer_user_sid);
+    cleanup.same_sid_progress = std::wstring(temp) + unique + L"-same-sid-hostile-progress.txt";
+    CreatePeerProgressFile(cleanup.same_sid_progress, cleanup.peer_user_sid);
     const std::wstring denied_pipe_command = Quote(executable) + L" --pipe-denied-client " + Quote(pipe_name) + L" " +
         Quote(cleanup.unrelated_user_sid) + L" " + Quote(cleanup.unrelated_progress);
     const DWORD denied_pipe_exit = LaunchStandardUserPeer(executable, denied_pipe_command,
@@ -1189,7 +1201,24 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     if (pipe_exit != 0) throw std::runtime_error("standard-user named-pipe client failed with exit code " + std::to_string(pipe_exit));
     bool pipe_accepted=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}
-    if(!pipe_accepted)throw std::runtime_error("service did not confirm pipe client token and ping acceptance");
+    if(!pipe_accepted)throw std::runtime_error("service did not confirm the intended pipe client token and ping acceptance");
+
+    // Launch a distinct process under the exact same local account/SID. If it
+    // also receives PONG, that is the expected limitation of SID-only identity.
+    const std::wstring same_sid_command = Quote(executable) + L" --same-sid-hostile-client " + Quote(pipe_name) + L" " +
+        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.same_sid_progress);
+    const DWORD same_sid_exit = LaunchStandardUserPeer(executable, same_sid_command,
+        cleanup.peer_username, cleanup.peer_password, cleanup.same_sid_progress);
+    if (same_sid_exit != 0)
+        throw std::runtime_error("same-SID hostile-process demonstration did not reach the expected permitted pipe session");
+    const std::wstring same_sid_progress = ReadFile(cleanup.same_sid_progress);
+    if (same_sid_progress.find(L"separate-hostile-process-started") == std::wstring::npos ||
+        same_sid_progress.find(L"client-pong-verified") == std::wstring::npos)
+        throw std::runtime_error("same-SID hostile-process proof did not record a distinct process receiving PONG");
+    report = ReadFile(cleanup.report);
+    const auto first_accept = report.find(L"pipe=accepted");
+    if (first_accept == std::wstring::npos || report.find(L"pipe=accepted", first_accept + 1) == std::wstring::npos)
+        throw std::runtime_error("service did not record both valid same-SID pipe sessions");
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
@@ -1294,7 +1323,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
-    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user service-control and named-pipe denials; protected staging; intended client PONG; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup.\\n";
+    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup.\\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
@@ -1317,6 +1346,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 4 && std::wstring(argv[1]) == L"--pipe-malformed-client") return RunPipeMalformedClient(argv[2],argv[3]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-denied-client") return RunDeniedPipeClient(argv[2],argv[3],argv[4]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3],argv[4]);
+        if (argc == 5 && std::wstring(argv[1]) == L"--same-sid-hostile-client") return RunSameSidHostilePipeClient(argv[2],argv[3],argv[4]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         if (argc != 2)
