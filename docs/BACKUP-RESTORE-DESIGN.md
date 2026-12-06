@@ -1767,3 +1767,10 @@ This is an intentional negative security result. Impersonated-token SID validati
 The successful native Windows probe path now explicitly finalizes its disposable resources before printing PASS. It stops the test service if needed, deletes the SCM service, closes its handles, and polls SCM until the service can no longer be opened. It deletes both temporary standard-user accounts and verifies that NetUserGetInfo reports NERR_UserNotFound. Finally, it removes and verifies the staging paths, peer fixture, all client progress files, service report, and report directory. The existing destructor remains a best-effort fallback for exceptional paths.
 
 This is a hosted CI harness lifecycle check, not production Restore cleanup, recovery after runner termination, or proof that production state can be safely recovered. Production Restore remains unavailable.
+
+
+## 87. Exhaustive disposable probe cleanup on failure (Batch #670, 2026-12-06)
+
+The probe now preserves the first pipe-client progress file as a separate resource instead of overwriting its path when the later peer progress file is created. Its explicit finalizer attempts each cleanup operation independently and aggregates failures, allowing later resources to be cleaned even when an earlier removal fails. The RunTest wrapper invokes this finalizer after setup or test exceptions as well as on the successful path. The destructor remains a best-effort fallback.
+
+This is limited to the disposable hosted-Windows test harness. It does not prove cleanup after CI runner termination, production Restore rollback, or production crash recovery. Production Restore remains unavailable.

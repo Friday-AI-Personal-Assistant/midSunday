@@ -4177,6 +4177,17 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Delete both disposable standard-user accounts and verify the account names no longer resolve.
 - [x] Remove and verify the staging paths, peer fixture, all client progress files, service report, and report directory.
 - [x] Keep the destructor as a best-effort fallback when an earlier assertion throws.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI in #669.
 
 **Evidence boundary:** This is a hosted-Windows test-harness teardown audit. It does not prove production Restore cleanup, crash recovery, installer cleanup, or cleanup after runner termination.
+
+
+### 2026-12-06 — Batch #670: make probe cleanup exhaustive and failure-path aware
+
+- [x] Preserve the initial pipe-client progress-file path separately from the later peer progress file.
+- [x] Attempt every tracked cleanup operation and aggregate failures instead of stopping at the first error.
+- [x] Run explicit teardown when the probe throws during setup or testing, not only after a successful run.
+- [x] Retain the destructor as a best-effort last-resort fallback.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This improves cleanup behavior and diagnostics in the disposable Windows CI harness. It does not prove cleanup after runner termination, production Restore rollback, or production crash recovery.

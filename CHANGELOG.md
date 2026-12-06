@@ -841,3 +841,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - The finalizer verifies service stop/deletion, SCM removal, disposable-account deletion, and removal of every tracked fixture/report/progress path.
 - The existing destructor remains as best-effort fallback cleanup on exceptional exits.
 - Full platform CI verification is pending.
+
+
+## [Unreleased] — Batch #670: exhaustive failure-path probe cleanup
+- Preserved the initial pipe-client progress file separately so it is not overwritten by the later peer progress path.
+- Cleanup now attempts all tracked resource removals and aggregates errors rather than stopping at the first failure.
+- Explicit cleanup now runs when setup or testing throws, with the destructor retained as a best-effort fallback.
+- CI verification is pending.

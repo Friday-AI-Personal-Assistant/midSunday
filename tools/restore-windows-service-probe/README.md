@@ -66,3 +66,10 @@ The pipe server disconnects the first accepted client but retains its single-ins
 On the successful test path, the harness now explicitly stops and deletes its disposable service, closes service and SCM handles, and verifies that SCM can no longer open the service. It deletes both disposable standard-user accounts and verifies that their names no longer resolve. It then removes and verifies the staging paths, peer fixture, all client progress files, service report, and report directory. The destructor remains a best-effort fallback for failures that occur before the explicit finalizer is reached.
 
 This is test-harness cleanup verification only. It does not prove production Restore cleanup, cleanup after runner termination, or production crash recovery.
+
+
+## Batch #670 — exhaustive failure-path probe cleanup
+
+The harness now keeps the initial pipe-client progress file in its own tracked field, independently from the later peer progress file. The explicit finalizer attempts service stop/deletion, SCM verification, both account deletions, and every tracked path removal even if an earlier step fails; it reports all observed cleanup failures together. The main probe wrapper invokes this finalizer when setup or a test assertion throws, while the destructor remains a last-resort best-effort fallback.
+
+This remains a hosted CI harness lifecycle improvement. It does not establish cleanup after runner termination or production Restore recovery.
