@@ -1067,18 +1067,41 @@ static void RemoveTreeAndVerify(const std::wstring& path, const char* label) {
         throw std::runtime_error(std::string("cleanup verification failed for ") + label +
             (error ? ": " + error.message() : ": path still exists"));
 }
+template <typename Action>
+static void AttemptCleanupStep(std::vector<std::string>& failures, const char* label, Action&& action) {
+    try { action(); }
+    catch (const std::exception& error) {
+        failures.push_back(std::string(label) + ": " + error.what());
+    }
+    catch (...) { failures.push_back(std::string(label) + ": unknown exception"); }
+}
+
+static void VerifyCleanupAttemptAggregation() {
+    std::vector<std::string> failures;
+    int attempted = 0;
+    AttemptCleanupStep(failures, "injected first failure", [&]() {
+        ++attempted;
+        throw std::runtime_error("expected injected failure");
+    });
+    AttemptCleanupStep(failures, "injected successful step", [&]() {
+        ++attempted;
+    });
+    AttemptCleanupStep(failures, "injected unknown failure", [&]() {
+        ++attempted;
+        throw 7;
+    });
+    if (attempted != 3 || failures.size() != 2 ||
+        failures[0].find("injected first failure: expected injected failure") == std::string::npos ||
+        failures[1].find("injected unknown failure: unknown exception") == std::string::npos) {
+        throw std::runtime_error("cleanup fault-injection proof failed: later steps were skipped or failures were not aggregated");
+    }
+}
+
 static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     std::vector<std::string> failures;
-    auto attempt = [&](const char* label, const auto& action) {
-        try { action(); }
-        catch (const std::exception& error) {
-            failures.push_back(std::string(label) + ": " + error.what());
-        }
-        catch (...) { failures.push_back(std::string(label) + ": unknown exception"); }
-    };
 
     if (cleanup.service) {
-        attempt("stop disposable service", [&]() {
+        AttemptCleanupStep(failures, "stop disposable service", [&]() {
             SERVICE_STATUS status{};
             Check(QueryServiceStatus(cleanup.service, &status), "QueryServiceStatus(final cleanup)");
             if (status.dwCurrentState == SERVICE_STOPPED) return;
@@ -1091,21 +1114,21 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             }
             if (!stopped) throw std::runtime_error("service did not stop within ten seconds");
         });
-        attempt("delete disposable service", [&]() {
+        AttemptCleanupStep(failures, "delete disposable service", [&]() {
             if (!DeleteService(cleanup.service)) {
                 const DWORD error = GetLastError();
                 if (error != ERROR_SERVICE_MARKED_FOR_DELETE)
                     throw std::runtime_error("DeleteService failed with Win32 error " + std::to_string(error));
             }
         });
-        attempt("close disposable service handle", [&]() {
+        AttemptCleanupStep(failures, "close disposable service handle", [&]() {
             Check(CloseServiceHandle(cleanup.service), "CloseServiceHandle(final service)");
             cleanup.service = nullptr;
         });
     }
 
     if (cleanup.manager && !cleanup.service_name.empty()) {
-        attempt("verify SCM service deletion", [&]() {
+        AttemptCleanupStep(failures, "verify SCM service deletion", [&]() {
             bool deleted = false;
             for (int i = 0; i < 100; ++i) {
                 SetLastError(ERROR_SUCCESS);
@@ -1125,7 +1148,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
         });
     }
     if (cleanup.manager) {
-        attempt("close SCM manager handle", [&]() {
+        AttemptCleanupStep(failures, "close SCM manager handle", [&]() {
             Check(CloseServiceHandle(cleanup.manager), "CloseServiceHandle(final manager)");
             cleanup.manager = nullptr;
         });
@@ -1133,7 +1156,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
 
     auto delete_account = [&](std::wstring& username, const char* label) {
         if (username.empty()) return;
-        attempt(label, [&]() {
+        AttemptCleanupStep(failures, label, [&]() {
             const std::wstring deleted_name = username;
             const NET_API_STATUS status = NetUserDel(nullptr, deleted_name.c_str());
             if (status != NERR_Success && status != NERR_UserNotFound)
@@ -1154,7 +1177,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
 
     auto remove_path = [&](std::wstring& path, const char* label) {
         if (path.empty()) return;
-        attempt(label, [&]() {
+        AttemptCleanupStep(failures, label, [&]() {
             RemoveTreeAndVerify(path, label);
             path.clear();
         });
@@ -1180,6 +1203,9 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
 }
 
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, ServiceCleanup& cleanup) {
+    // Inject standard and unknown exceptions into the shared cleanup wrapper
+    // and prove later steps still execute and errors accumulate.
+    VerifyCleanupAttemptAggregation();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");

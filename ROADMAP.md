@@ -4188,7 +4188,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Attempt every tracked cleanup operation and aggregate failures instead of stopping at the first error.
 - [x] Run explicit teardown when the probe throws during setup or testing, not only after a successful run.
 - [x] Retain the destructor as a best-effort last-resort fallback.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI in #671 after the dedicated pipe-progress path correction.
 
 **Evidence boundary:** This improves cleanup behavior and diagnostics in the disposable Windows CI harness. It does not prove cleanup after runner termination, production Restore rollback, or production crash recovery.
 
@@ -4196,4 +4196,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ### Batch #670 Windows follow-up
 
 - [x] Pass the dedicated `pipe_progress` path to the intended named-pipe client and use the separate `peer_progress` path only for the later staging-access peer test.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI after correcting the missing path initialization.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI in #671 after correcting the missing path initialization.
+
+
+### 2026-12-06 — Batch #672: fault-inject cleanup-step aggregation
+
+- [x] Extract the cleanup-step exception collector into a shared helper used by the real disposable-resource finalizer.
+- [x] Inject a standard exception, a successful operation, and an unknown exception; assert all three operations execute and both failures are retained with their labels.
+- [x] Run the fault-injection proof as part of the native Windows Restore probe before creating disposable resources.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The injected proof validates cleanup orchestration and error aggregation; it does not simulate operating-system failures for actual SCM, account, handle, or filesystem cleanup APIs, and does not establish production Restore recovery.

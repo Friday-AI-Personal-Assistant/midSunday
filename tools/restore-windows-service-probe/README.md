@@ -78,3 +78,8 @@ This remains a hosted CI harness lifecycle improvement. It does not establish cl
 ### Batch #670 Windows follow-up
 
 The intended named-pipe client now creates, receives, and reports progress through the dedicated `pipe_progress` path. The later same-user staging-access peer retains its separate `peer_progress` path, initialized immediately before that peer launches. This prevents the named-pipe client from receiving the still-empty staging-peer path and keeps both resources independently removable by the finalizer. CI verification is pending.
+
+
+## Batch #672 — fault-injected cleanup aggregation
+
+The native probe now exercises the same cleanup-step wrapper used by its real finalizer with injected standard and unknown exceptions separated by a successful operation. It asserts all operations execute and both labeled failures are retained. This validates orchestration and aggregation only; it does not inject failures into the actual Windows SCM, account, handle, or filesystem APIs, and it does not establish production Restore recovery.

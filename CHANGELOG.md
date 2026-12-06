@@ -853,3 +853,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #670 Windows follow-up
 - Corrected the pipe-client fixture to create, pass, and read its dedicated `pipe_progress` file. The separate `peer_progress` file is initialized later for the staging-access peer test; the two roles no longer share or accidentally use an empty path.
 - Windows CI had exposed the missing initialization as `CreateFileW(peer progress file)` failing with Win32 error 3. Cross-platform verification is pending.
+
+
+## [Unreleased] — Batch #672: fault-injected cleanup aggregation
+- Extracted the shared cleanup-step wrapper used by the disposable-resource finalizer.
+- Added deterministic fault injection for a standard exception and an unknown exception, with a successful step between them; the proof asserts every step runs and both failures are aggregated.
+- The proof runs in the native Windows Restore probe before disposable resources are created. Platform CI verification is pending.
