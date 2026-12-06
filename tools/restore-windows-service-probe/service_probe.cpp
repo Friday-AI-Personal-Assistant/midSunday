@@ -31,47 +31,59 @@ static HANDLE g_stop_event = nullptr;
 static void Check(BOOL ok, const char* what) {
     if (!ok) throw std::runtime_error(std::string(what) + " failed with Win32 error " + std::to_string(GetLastError()));
 }
+struct ScopedTokenHandle {
+    HANDLE value = nullptr;
+    ScopedTokenHandle() = default;
+    ScopedTokenHandle(const ScopedTokenHandle&) = delete;
+    ScopedTokenHandle& operator=(const ScopedTokenHandle&) = delete;
+    ~ScopedTokenHandle() {
+        // Best-effort fallback if checked closure fails or token inspection throws.
+        if (value) CloseHandle(value);
+    }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (!CloseHandle(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = nullptr;
+    }
+};
 static void EnablePrivilege(const wchar_t* name) {
-    HANDLE token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token),
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
         "OpenProcessToken(privilege adjustment)");
     LUID luid{};
     const BOOL looked_up = LookupPrivilegeValueW(nullptr, name, &luid);
     const DWORD lookup_error = GetLastError();
-    if (!looked_up) {
-        CloseHandle(token);
+    if (!looked_up)
         throw std::runtime_error("LookupPrivilegeValueW failed with Win32 error " + std::to_string(lookup_error));
-    }
     TOKEN_PRIVILEGES privileges{};
     privileges.PrivilegeCount = 1;
     privileges.Privileges[0].Luid = luid;
     privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
     SetLastError(ERROR_SUCCESS);
-    const BOOL adjusted = AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+    const BOOL adjusted = AdjustTokenPrivileges(token.value, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
     const DWORD adjust_error = GetLastError();
-    CloseHandle(token);
+    token.CloseChecked("CloseHandle(privilege adjustment token)");
     if (!adjusted || adjust_error != ERROR_SUCCESS)
         throw std::runtime_error("Enabling required process-creation privilege failed with Win32 error " + std::to_string(adjust_error));
 }
 static void EnableRestorePrivilege() {
-    HANDLE token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token),
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
         "OpenProcessToken(SeRestorePrivilege)");
     LUID luid{};
     const BOOL looked_up = LookupPrivilegeValueW(nullptr, SE_RESTORE_NAME, &luid);
     const DWORD lookup_error = GetLastError();
-    if (!looked_up) {
-        CloseHandle(token);
+    if (!looked_up)
         throw std::runtime_error("LookupPrivilegeValueW(SeRestorePrivilege) failed with Win32 error " + std::to_string(lookup_error));
-    }
     TOKEN_PRIVILEGES privileges{};
     privileges.PrivilegeCount = 1;
     privileges.Privileges[0].Luid = luid;
-    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
     SetLastError(ERROR_SUCCESS);
-    const BOOL adjusted = AdjustTokenPrivileges(token, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+    const BOOL adjusted = AdjustTokenPrivileges(token.value, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
     const DWORD adjust_error = GetLastError();
-    CloseHandle(token);
+    token.CloseChecked("CloseHandle(SeRestorePrivilege token)");
     if (!adjusted || adjust_error != ERROR_SUCCESS)
         throw std::runtime_error("Enabling SeRestorePrivilege failed with Win32 error " + std::to_string(adjust_error));
 }
@@ -139,12 +151,12 @@ static void WriteIdentityReport() {
     CloseHandle(marker_file);
     Check(marker_read_ok && marker_read_bytes == sizeof(marker_text) - 1 &&
         std::string(marker_read, marker_read_bytes) == marker_text, "service verify staging marker");
-    HANDLE token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken");
-    const auto user = TokenUserSid(token);
-    const auto groups = TokenSidList(token, TokenGroups);
-    const auto restricted = TokenSidList(token, TokenRestrictedSids);
-    CloseHandle(token);
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "OpenProcessToken");
+    const auto user = TokenUserSid(token.value);
+    const auto groups = TokenSidList(token.value, TokenGroups);
+    const auto restricted = TokenSidList(token.value, TokenRestrictedSids);
+    token.CloseChecked("CloseHandle(service identity token)");
 
     std::wofstream out(std::filesystem::path(g_report_path), std::ios::trunc);
     if (!out) throw std::runtime_error("cannot create service identity report");
@@ -268,10 +280,10 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
         throw std::runtime_error("service-object DACL is not protected or does not contain exactly SYSTEM and BUILTIN Administrators full-control ACEs");
 }
 static int RunServiceAccessDeniedClient(const std::wstring& service_name,const std::wstring& expected_sid) {
-    HANDLE token=nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(service ACL peer)");
-    const std::wstring actual=TokenUserSid(token);
-    CloseHandle(token);
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.value),"OpenProcessToken(service ACL peer)");
+    const std::wstring actual=TokenUserSid(token.value);
+    token.CloseChecked("CloseHandle(service ACL peer token)");
     if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)
         throw std::runtime_error("service ACL peer SID does not match its disposable standard-user account");
     SC_HANDLE manager=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);
@@ -433,8 +445,10 @@ static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstrin
 }
 static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path) {
     WritePipeClientCheckpoint(progress_path,L"client-entry");
-    HANDLE token=nullptr;Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(pipe client)");
-    const std::wstring actual=TokenUserSid(token);CloseHandle(token);
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.value),"OpenProcessToken(pipe client)");
+    const std::wstring actual=TokenUserSid(token.value);
+    token.CloseChecked("CloseHandle(pipe client token)");
     if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)throw std::runtime_error("pipe client SID is not expected standard user");
     WritePipeClientCheckpoint(progress_path,L"client-token-verified");
     if(!WaitNamedPipeW(name.c_str(),10000))throw std::runtime_error("WaitNamedPipeW failed: "+std::to_string(GetLastError()));
@@ -526,9 +540,10 @@ static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& p
 static int RunDeniedPipeClient(const std::wstring& name,const std::wstring& expected_sid,
     const std::wstring& progress_path) {
     WritePipeClientCheckpoint(progress_path,L"denied-client-entry");
-    HANDLE token=nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(unrelated pipe client)");
-    const std::wstring actual=TokenUserSid(token);CloseHandle(token);
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.value),"OpenProcessToken(unrelated pipe client)");
+    const std::wstring actual=TokenUserSid(token.value);
+    token.CloseChecked("CloseHandle(unrelated pipe client token)");
     if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)
         throw std::runtime_error("unrelated pipe client SID does not match its disposable account");
     WritePipeClientCheckpoint(progress_path,L"denied-client-token-verified");
@@ -778,20 +793,6 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (error != ERROR_ACCESS_DENIED)
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
-struct ScopedTokenHandle {
-    HANDLE value = nullptr;
-    ~ScopedTokenHandle() {
-        // Best-effort fallback if checked closure fails or token inspection throws.
-        if (value) CloseHandle(value);
-    }
-    void CloseChecked(const char* label) {
-        if (!value) return;
-        if (!CloseHandle(value))
-            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
-        value = nullptr;
-    }
-};
-
 static void CreateDisposableStandardUser(std::wstring& username, std::wstring& password,
     std::wstring& user_sid, const wchar_t* prefix) {
     const std::wstring candidate = std::wstring(prefix) + std::to_wstring(GetCurrentProcessId()) +
@@ -841,9 +842,9 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
         if (!progress) throw std::runtime_error("cannot write peer progress checkpoint");
     };
     checkpoint(L"peer-started");
-    HANDLE token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token), "OpenProcessToken(peer)");
-    if (_wcsicmp(TokenUserSid(token).c_str(), expected_user.c_str()) != 0)
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token.value), "OpenProcessToken(peer)");
+    if (_wcsicmp(TokenUserSid(token.value).c_str(), expected_user.c_str()) != 0)
         throw std::runtime_error("peer process does not have the original interactive user SID");
     PSID admin_sid = nullptr;
     SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
@@ -852,32 +853,25 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     // CheckTokenMembership requires an impersonation token. OpenProcessToken
     // returns this process's primary token, so duplicate it at impersonation
     // level before asking Windows to evaluate the Administrators SID.
-    HANDLE membership_token = nullptr;
-    const BOOL duplicate_ok = DuplicateToken(token, SecurityImpersonation, &membership_token);
+    ScopedTokenHandle membership_token;
+    const BOOL duplicate_ok = DuplicateToken(token.value, SecurityImpersonation, &membership_token.value);
     const DWORD duplicate_error = GetLastError();
     if (!duplicate_ok) {
         FreeSid(admin_sid);
-        CloseHandle(token);
         throw std::runtime_error("DuplicateToken(peer membership) failed with Win32 error " + std::to_string(duplicate_error));
     }
     BOOL is_admin = TRUE;
-    const BOOL membership_ok = CheckTokenMembership(membership_token, admin_sid, &is_admin);
+    const BOOL membership_ok = CheckTokenMembership(membership_token.value, admin_sid, &is_admin);
     const DWORD membership_error = GetLastError();
-    CloseHandle(membership_token);
     FreeSid(admin_sid);
-    if (!membership_ok) {
-        CloseHandle(token);
+    membership_token.CloseChecked("CloseHandle(peer membership token)");
+    if (!membership_ok)
         throw std::runtime_error("CheckTokenMembership(peer Administrators) failed with Win32 error " + std::to_string(membership_error));
-    }
-    if (is_admin) {
-        CloseHandle(token);
+    if (is_admin)
         throw std::runtime_error("disposable standard-user peer unexpectedly has Administrators membership");
-    }
-    const auto groups = TokenSidList(token, TokenGroups);
-    if (!Contains(groups, L"S-1-5-32-545")) {
-        CloseHandle(token);
+    const auto groups = TokenSidList(token.value, TokenGroups);
+    if (!Contains(groups, L"S-1-5-32-545"))
         throw std::runtime_error("disposable peer token is missing BUILTIN Users membership");
-    }
     checkpoint(L"token-verified");
     HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(readable != INVALID_HANDLE_VALUE, "peer positive-control read");
@@ -966,21 +960,21 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     // child-creation rights there. The security boundary under test is the
     // app-owned staging parent/root, whose child-creation denial was verified
     // above and whose ACL/owner are independently checked by the parent.
-    CloseHandle(token);
+    token.CloseChecked("CloseHandle(peer process token)");
     checkpoint(L"peer-complete");
     return 0;
 }
 static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
     if (argc < 4) throw std::runtime_error("peer delete probe arguments are incomplete");
     const std::wstring root = argv[2], expected_user = argv[3];
-    HANDLE token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken(peer delete)");
-    if (_wcsicmp(TokenUserSid(token).c_str(), expected_user.c_str()) != 0)
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value), "OpenProcessToken(peer delete)");
+    if (_wcsicmp(TokenUserSid(token.value).c_str(), expected_user.c_str()) != 0)
         throw std::runtime_error("delete peer process does not have the original interactive user SID");
     SetLastError(ERROR_SUCCESS);
     const BOOL removed = RemoveDirectoryW(root.c_str());
     ExpectDenied("delete empty staging root", removed, GetLastError());
-    CloseHandle(token);
+    token.CloseChecked("CloseHandle(peer delete token)");
     return 0;
 }
 static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& tracked_process) {
@@ -1502,10 +1496,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.staging_parent = program_data + L"\\midSundayRestoreProbe_" + unique;
     cleanup.staging_root = cleanup.staging_parent + L"\\staging";
     EnableRestorePrivilege();
-    HANDLE harness_token = nullptr;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &harness_token), "OpenProcessToken(harness staging identity)");
-    const std::wstring harness_sid = TokenUserSid(harness_token);
-    CloseHandle(harness_token);
+    ScopedTokenHandle harness_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &harness_token.value), "OpenProcessToken(harness staging identity)");
+    const std::wstring harness_sid = TokenUserSid(harness_token.value);
+    harness_token.CloseChecked("CloseHandle(harness staging identity token)");
     CreateProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
     CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);

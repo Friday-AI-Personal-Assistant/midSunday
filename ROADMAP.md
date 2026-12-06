@@ -4277,3 +4277,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This closes a token-handle leak path in the disposable Windows probe's account-validation setup. It does not inject a genuine Windows token CloseHandle failure or establish production Restore token handling/recovery.
+
+
+### 2026-12-06 — Batch #681: scope all remaining Windows probe process tokens
+
+- [x] Reuse the scoped token owner for privilege-enablement tokens, service identity inspection, standard-user pipe clients, peer probes, and the harness staging identity.
+- [x] Give the duplicated impersonation token its own scoped owner and check its normal close result.
+- [x] Delete copy construction/assignment for the scoped owner so HANDLE ownership cannot be duplicated accidentally.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens token-handle lifetime and checked closure in the disposable Windows test harness. Destructor fallback remains best-effort; this does not inject genuine CloseHandle failures, authenticate a particular executable, or establish production Restore token handling/recovery.

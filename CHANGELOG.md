@@ -1,3 +1,10 @@
+## 2026-12-06 — Batch #681
+- Reused the scoped token owner for every remaining process-token acquisition in the disposable Windows Restore probe, including privilege setup, service identity reporting, both pipe-client types, peer probes, and the harness staging identity.
+- Applied scoped ownership to the duplicated impersonation token used by CheckTokenMembership and checked its normal closure.
+- Made the scoped owner non-copyable to prevent accidental duplication of HANDLE ownership.
+- Token handles now remain owned if SID/group inspection or another intervening operation throws; checked close failures retain ownership for best-effort destructor fallback.
+- Genuine Windows token CloseHandle failure injection and production Restore token handling/recovery remain unproven; CI verification pending.
+
 ## Unreleased
 
 - Added a first Windows-only test-service named-pipe slice: explicit protected DACL, DACL inspection, remote-client rejection, bounded connection/frame/response waits, fixed 36-byte version-1 ping validation, impersonated client-token SID verification, and a fixed PONG response. Unrelated-account denial and same-SID hostile-process limitations remain follow-up gates. No production broker or Restore operation is enabled.
