@@ -873,3 +873,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added a tracked-account cleanup wrapper shared by the real disposable-account finalizer and a synthetic test.
 - Injected failure for one synthetic account name, verified that identity remains tracked, and verified a later successful synthetic cleanup clears its tracked name.
 - The test does not call Windows account-management APIs. CI verification pending.
+
+
+## [Unreleased] — Batch #675: fault-inject tracked SCM-handle cleanup
+- Added a tracked-handle cleanup wrapper that clears handles only after the close callback succeeds.
+- Applied it to the real disposable service and SCM manager handle finalization paths.
+- Added deterministic synthetic-sentinel coverage: an injected close failure retains the first handle while a later successful callback clears only its own handle.
+- Synthetic handle values are never passed to Windows APIs. Genuine CloseServiceHandle failure injection and production Restore recovery remain unproven.
+- CI verification pending.

@@ -99,3 +99,10 @@ This validates tracked-path orchestration and real subsequent filesystem cleanup
 The disposable-account finalizer now uses a tracked-account cleanup wrapper that clears the stored account name only after its cleanup and verification callback succeeds. A deterministic test uses synthetic names only: it injects a cleanup failure for the first name, then completes a later synthetic cleanup and verifies the failed name remains tracked while the successful name is cleared. No local Windows accounts are created, deleted, or modified by this proof.
 
 This validates account-cleanup orchestration and identity tracking, not the behavior of Windows NetUserDel/NetUserGetInfo under genuine operating-system failures. It does not establish production Restore recovery.
+
+
+## Batch #675 — fault-inject tracked SCM-handle cleanup
+
+The disposable-resource finalizer now uses a shared tracked-handle cleanup wrapper for its service and SCM manager handles. The wrapper clears a tracked handle only after the close callback succeeds; a failed close leaves the handle available to the fallback cleanup path and records the labeled error. A deterministic test uses two opaque synthetic handle sentinels, injects failure for the first, and verifies the later synthetic close callback runs and clears only its own handle. The sentinels are never passed to Windows APIs.
+
+This validates handle-tracking orchestration and callback ordering only. It does not inject a genuine CloseServiceHandle operating-system failure or prove recovery from a Windows handle-close failure. The destructor remains a best-effort fallback, and production Restore remains unavailable.

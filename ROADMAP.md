@@ -4231,3 +4231,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This validates account-cleanup orchestration and identity tracking only. It does not inject failures into Windows NetUserDel/NetUserGetInfo or establish production Restore recovery.
+
+
+### 2026-12-06 — Batch #675: fault-inject tracked SCM-handle cleanup
+
+- [x] Extract a tracked-handle cleanup wrapper that clears a handle only after its close callback succeeds.
+- [x] Use the shared wrapper for the disposable service handle and SCM manager handle in the real finalizer.
+- [x] Inject a synthetic first-handle close failure and verify its handle remains tracked.
+- [x] Complete a later synthetic close and verify only the successful handle is cleared.
+- [x] Keep opaque test sentinels away from all Windows APIs.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This validates tracked-handle orchestration and callback ordering only. It does not inject a genuine CloseServiceHandle operating-system failure or establish production Restore recovery.

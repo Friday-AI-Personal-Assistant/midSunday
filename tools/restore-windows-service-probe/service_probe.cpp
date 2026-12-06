@@ -1096,6 +1096,16 @@ static void AttemptTrackedAccountCleanup(std::vector<std::string>& failures, std
     });
 }
 
+template <typename Handle, typename CloseAction>
+static void AttemptTrackedHandleCleanup(std::vector<std::string>& failures, Handle& handle,
+    const char* label, CloseAction&& close_action) {
+    if (handle == nullptr) return;
+    AttemptCleanupStep(failures, label, [&]() {
+        close_action(handle, label);
+        handle = nullptr;
+    });
+}
+
 static void VerifyCleanupAttemptAggregation() {
     std::vector<std::string> failures;
     int attempted = 0;
@@ -1183,6 +1193,33 @@ static void VerifyTrackedAccountCleanupBoundary() {
     }
 }
 
+static void VerifyTrackedServiceHandleCleanupBoundary() {
+    SC_HANDLE failed_handle = reinterpret_cast<SC_HANDLE>(static_cast<ULONG_PTR>(1));
+    SC_HANDLE successful_handle = reinterpret_cast<SC_HANDLE>(static_cast<ULONG_PTR>(2));
+    const SC_HANDLE failed_sentinel = failed_handle;
+    const SC_HANDLE successful_sentinel = successful_handle;
+    std::vector<std::string> failures;
+    bool later_close_ran = false;
+
+    AttemptTrackedHandleCleanup(failures, failed_handle, "injected service-handle close failure",
+        [&](SC_HANDLE handle, const char*) {
+            if (handle != failed_sentinel)
+                throw std::runtime_error("synthetic failed handle changed before close");
+            throw std::runtime_error("injected close failure");
+        });
+    AttemptTrackedHandleCleanup(failures, successful_handle, "synthetic service-handle close success",
+        [&](SC_HANDLE handle, const char*) {
+            if (handle != successful_sentinel)
+                throw std::runtime_error("synthetic successful handle changed before close");
+            later_close_ran = true;
+        });
+
+    if (failures.size() != 1 ||
+        failures[0].find("injected service-handle close failure: injected close failure") == std::string::npos ||
+        failed_handle != failed_sentinel || successful_handle != nullptr || !later_close_ran) {
+        throw std::runtime_error("tracked-handle cleanup proof failed: failed handle was cleared or later close did not complete");
+    }
+}
 static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     std::vector<std::string> failures;
 
@@ -1207,10 +1244,10 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
                     throw std::runtime_error("DeleteService failed with Win32 error " + std::to_string(error));
             }
         });
-        AttemptCleanupStep(failures, "close disposable service handle", [&]() {
-            Check(CloseServiceHandle(cleanup.service), "CloseServiceHandle(final service)");
-            cleanup.service = nullptr;
-        });
+        AttemptTrackedHandleCleanup(failures, cleanup.service, "close disposable service handle",
+            [](SC_HANDLE handle, const char*) {
+                Check(CloseServiceHandle(handle), "CloseServiceHandle(final service)");
+            });
     }
 
     if (cleanup.manager && !cleanup.service_name.empty()) {
@@ -1234,10 +1271,10 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
         });
     }
     if (cleanup.manager) {
-        AttemptCleanupStep(failures, "close SCM manager handle", [&]() {
-            Check(CloseServiceHandle(cleanup.manager), "CloseServiceHandle(final manager)");
-            cleanup.manager = nullptr;
-        });
+        AttemptTrackedHandleCleanup(failures, cleanup.manager, "close SCM manager handle",
+            [](SC_HANDLE handle, const char*) {
+                Check(CloseServiceHandle(handle), "CloseServiceHandle(final manager)");
+            });
     }
 
     auto delete_account = [&](std::wstring& username, const char* label) {
@@ -1294,6 +1331,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     VerifyTrackedPathCleanupBoundary();
     // Exercise tracked account-name retention with synthetic identities only.
     VerifyTrackedAccountCleanupBoundary();
+    // Exercise tracked SCM-handle retention with opaque synthetic sentinels only.
+    // The injected callbacks never pass these values to Windows APIs.
+    VerifyTrackedServiceHandleCleanupBoundary();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");
