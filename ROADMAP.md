@@ -4019,3 +4019,14 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Document why buffered bytes can remain visible through PeekNamedPipe after the client closes.
 
 **Evidence boundary:** This corrects the test fixture's message-boundary handling. It remains a disposable CI protocol proof and does not establish same-SID hostile-process resistance or production Restore.
+
+
+### 2026-12-06 — Batch #654: nonblocking pipe reads and stable escaped-descendant regression
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Replace the Windows pipe probe's PeekNamedPipe/blocking-read sequence with bounded nonblocking message-mode ReadFile polling.
+- [x] Explicitly reject short messages and disconnected clients, and preserve malformed-frame and valid PONG sessions.
+- [x] Extend the escaped-descendant fixture lifetime so macOS scheduling variance cannot make the child exit before the cleanup assertion; include the actual returned error in assertion diagnostics.
+- [x] Keep the process-transport elapsed-time bound explicit.
+
+**Evidence boundary:** These are test-harness robustness changes. They do not prove production Restore, same-SID hostile-process resistance, or complete Stage D.

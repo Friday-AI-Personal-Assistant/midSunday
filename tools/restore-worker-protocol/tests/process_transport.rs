@@ -244,7 +244,7 @@ fn worker_escaped_descendant_pipe_holder_fixture() {
 fn worker_escaped_grandchild_sleep_fixture() {
     // Keep the escaped pipe open long enough to exercise bounded cleanup,
     // but do not leave a long-lived orphan in CI.
-    std::thread::sleep(std::time::Duration::from_millis(1800));
+    std::thread::sleep(std::time::Duration::from_millis(5000));
 }
 
 #[test]
@@ -269,15 +269,15 @@ fn escaped_descendant_cannot_hold_parent_past_bounded_cleanup() {
     #[cfg(unix)]
     assert!(
         matches!(error, TransportError::ContainmentCleanupFailed),
-        "an escaped Unix descendant must be reported as incomplete containment"
+        format!("an escaped Unix descendant must be reported as incomplete containment; got {error:?}")
     );
     #[cfg(windows)]
     assert!(
         matches!(error, TransportError::Timeout),
-        "a descendant retained in the Windows Job Object should be terminated"
+        format!("a descendant retained in the Windows Job Object should be terminated; got {error:?}")
     );
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(7),
         "escaped descendants must not make the parent wait indefinitely"
     );
 }

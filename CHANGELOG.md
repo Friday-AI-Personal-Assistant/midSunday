@@ -720,3 +720,10 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Fixed the Windows message-mode pipe receive loop so it reads the first available message instead of waiting for 36 bytes before reading.
 - The 8-byte partial client message is now rejected based on the actual short read; this avoids waiting forever on buffered bytes that PeekNamedPipe can continue to report after the client disconnects.
 - Preserved the bounded reconnect sequence, malformed-frame rejection, unrelated-account DACL denial, and valid impersonated-SID/PONG control. Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #654
+- Reworked the Windows disposable named-pipe probe to use bounded nonblocking message-mode reads instead of PeekNamedPipe followed by a blocking read.
+- Short messages and disconnected peers are rejected explicitly while preserving malformed-frame rejection and the valid PONG control.
+- Increased the escaped-descendant regression fixture lifetime to reduce timing sensitivity on hosted macOS runners and improved assertion diagnostics.
+- Full platform CI verification is pending.

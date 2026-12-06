@@ -238,46 +238,61 @@ static void RunPipeServer() {
                     throw std::runtime_error("ConnectNamedPipe failed: "+std::to_string(error));
             }
             if(!connected)throw std::runtime_error("named-pipe connection timed out");
-            DWORD wait_mode=PIPE_READMODE_MESSAGE|PIPE_WAIT;
-            Check(SetNamedPipeHandleState(pipe,&wait_mode,nullptr,nullptr),"SetNamedPipeHandleState(wait)");
-            // A message-mode client may send a short message and then close.
-            // PeekNamedPipe keeps reporting those buffered bytes after disconnect,
-            // so waiting for all 36 bytes before reading can never observe the
-            // broken pipe. Read the first available message and validate its size.
-            DWORD available=0;bool message_available=false;bool disconnected=false;
+            // Use nonblocking message-mode reads. PeekNamedPipe can keep reporting
+            // buffered bytes after a peer closes, while a blocking read can wait
+            // indefinitely when a short message is abandoned. ReadFile itself
+            // distinguishes no-data, a short message, and a broken connection.
+            DWORD receive_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+            Check(SetNamedPipeHandleState(pipe,&receive_mode,nullptr,nullptr),"SetNamedPipeHandleState(nonblocking receive)");
+            BYTE frame[36]{};DWORD received=0;BOOL read_ok=FALSE;DWORD read_error=ERROR_SUCCESS;
+            bool disconnected=false;bool message_received=false;
             const ULONGLONG read_deadline=GetTickCount64()+5000;
             while(GetTickCount64()<read_deadline) {
-                if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)) {
-                    const DWORD error=GetLastError();
-                    if(error==ERROR_BROKEN_PIPE||error==ERROR_NO_DATA){disconnected=true;break;}
-                    throw std::runtime_error("PeekNamedPipe failed: "+std::to_string(error));
-                }
-                if(available>0){message_available=true;break;}
-                if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0)
-                    throw std::runtime_error("service stop requested while waiting for request frame");
-                Sleep(25);
-            }
-            if(disconnected) {
-                AppendServiceReport(L"pipe=partial-disconnect-rejected");
-                DisconnectNamedPipe(pipe);
-                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after disconnect)");
-                continue;
-            }
-            if(!message_available)throw std::runtime_error("request did not provide a message before its deadline");
-            BYTE frame[36]{};DWORD received=0;
-            const BOOL read_ok=ReadFile(pipe,frame,sizeof(frame),&received,nullptr);
-            const DWORD read_error=GetLastError();
-            if(!read_ok||received!=sizeof(frame)) {
-                if((read_ok&&received>0)||read_error==ERROR_MORE_DATA||
-                    read_error==ERROR_BROKEN_PIPE||read_error==ERROR_NO_DATA) {
+                received=0;
+                read_ok=ReadFile(pipe,frame,sizeof(frame),&received,nullptr);
+                if(read_ok) {
+                    if(received>0){message_received=true;break;}
                     AppendServiceReport(L"pipe=partial-disconnect-rejected");
                     DisconnectNamedPipe(pipe);
                     DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-                    Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after short frame)");
+                    Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after empty message)");
+                    disconnected=true;
+                    break;
+                }
+                read_error=GetLastError();
+                if(read_error==ERROR_NO_DATA) {
+                    if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0)
+                        throw std::runtime_error("service stop requested while waiting for request frame");
+                    Sleep(25);
                     continue;
                 }
-                throw std::runtime_error("unexpected pipe frame read failure: "+std::to_string(read_error));
+                if(read_error==ERROR_BROKEN_PIPE||read_error==ERROR_PIPE_NOT_CONNECTED) {
+                    disconnected=true;
+                    break;
+                }
+                if(read_error==ERROR_MORE_DATA) {
+                    AppendServiceReport(L"pipe=malformed-frame-rejected");
+                    DisconnectNamedPipe(pipe);
+                    DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                    Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after oversized frame)");
+                    disconnected=true;
+                    break;
+                }
+                throw std::runtime_error("nonblocking pipe frame read failed: "+std::to_string(read_error));
+            }
+            if(disconnected) {
+                if(read_error==ERROR_BROKEN_PIPE||read_error==ERROR_PIPE_NOT_CONNECTED)
+                    AppendServiceReport(L"pipe=partial-disconnect-rejected");
+                // A rejected message is one complete session; resume listening.
+                continue;
+            }
+            if(!message_received)throw std::runtime_error("request did not provide a message before its deadline");
+            if(received!=sizeof(frame)) {
+                AppendServiceReport(L"pipe=partial-disconnect-rejected");
+                DisconnectNamedPipe(pipe);
+                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after short frame)");
+                continue;
             }
             const bool valid=frame[0]=='M'&&frame[1]=='S'&&frame[2]=='R'&&frame[3]=='B'&&ReadU16(frame+4)==1&&
                 ReadU16(frame+6)==1&&ReadU32(frame+8)==0&&ReadU64(frame+12)!=0&&ReadU64(frame+20)!=0&&ReadU64(frame+28)!=0;
