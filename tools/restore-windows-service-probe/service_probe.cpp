@@ -594,6 +594,7 @@ static int RunService() {
 
 struct ServiceCleanup {
     SC_HANDLE manager = nullptr;
+    std::wstring service_name;
     SC_HANDLE service = nullptr;
     std::wstring report;
     std::wstring report_directory;
@@ -1064,6 +1065,83 @@ static void RemoveTreeAndVerify(const std::wstring& path, const char* label) {
         throw std::runtime_error(std::string("cleanup verification failed for ") + label +
             (error ? ": " + error.message() : ": path still exists"));
 }
+static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
+    if (cleanup.service) {
+        SERVICE_STATUS status{};
+        Check(QueryServiceStatus(cleanup.service, &status), "QueryServiceStatus(final cleanup)");
+        if (status.dwCurrentState != SERVICE_STOPPED) {
+            Check(ControlService(cleanup.service, SERVICE_CONTROL_STOP, &status), "ControlService(final cleanup)");
+            bool stopped = false;
+            for (int i = 0; i < 100; ++i) {
+                Check(QueryServiceStatus(cleanup.service, &status), "QueryServiceStatus(final stop wait)");
+                if (status.dwCurrentState == SERVICE_STOPPED) { stopped = true; break; }
+                Sleep(100);
+            }
+            if (!stopped) throw std::runtime_error("disposable service did not stop during verified final cleanup");
+        }
+        Check(DeleteService(cleanup.service), "DeleteService(final cleanup)");
+        CloseServiceHandle(cleanup.service);
+        cleanup.service = nullptr;
+    }
+    if (cleanup.manager && !cleanup.service_name.empty()) {
+        bool deleted = false;
+        for (int i = 0; i < 100; ++i) {
+            SetLastError(ERROR_SUCCESS);
+            SC_HANDLE remaining = OpenServiceW(cleanup.manager, cleanup.service_name.c_str(), SERVICE_QUERY_STATUS);
+            if (remaining) {
+                CloseServiceHandle(remaining);
+                throw std::runtime_error("disposable service still opens after DeleteService and handle closure");
+            }
+            const DWORD error = GetLastError();
+            if (error == ERROR_SERVICE_DOES_NOT_EXIST) { deleted = true; break; }
+            if (error != ERROR_SERVICE_MARKED_FOR_DELETE)
+                throw std::runtime_error("OpenServiceW(final deletion verification) failed with Win32 error " + std::to_string(error));
+            Sleep(100);
+        }
+        if (!deleted) throw std::runtime_error("SCM did not confirm disposable service deletion within ten seconds");
+        cleanup.service_name.clear();
+    }
+    if (cleanup.manager) {
+        CloseServiceHandle(cleanup.manager);
+        cleanup.manager = nullptr;
+    }
+
+    auto delete_account = [](std::wstring& username) {
+        if (username.empty()) return;
+        const std::wstring deleted_name = username;
+        const NET_API_STATUS status = NetUserDel(nullptr, deleted_name.c_str());
+        if (status != NERR_Success)
+            throw std::runtime_error("NetUserDel(final cleanup) failed with status " + std::to_string(status));
+        LPUSER_INFO_0 info = nullptr;
+        const NET_API_STATUS verify = NetUserGetInfo(nullptr, deleted_name.c_str(), 0, reinterpret_cast<LPBYTE*>(&info));
+        if (verify == NERR_Success) {
+            if (info) NetApiBufferFree(info);
+            throw std::runtime_error("disposable account remains after NetUserDel");
+        }
+        if (verify != NERR_UserNotFound)
+            throw std::runtime_error("NetUserGetInfo(account deletion verification) returned " + std::to_string(verify));
+        username.clear();
+    };
+    delete_account(cleanup.peer_username);
+    delete_account(cleanup.unrelated_username);
+
+    auto remove_path = [](std::wstring& path, const char* label) {
+        if (path.empty()) return;
+        RemoveTreeAndVerify(path, label);
+        path.clear();
+    };
+    remove_path(cleanup.staging_root, "staging root");
+    remove_path(cleanup.staging_parent, "staging parent");
+    remove_path(cleanup.peer_fixture, "peer fixture");
+    remove_path(cleanup.peer_progress, "peer progress file");
+    remove_path(cleanup.unrelated_progress, "unrelated progress file");
+    remove_path(cleanup.disconnect_progress, "disconnect progress file");
+    remove_path(cleanup.malformed_progress, "malformed progress file");
+    remove_path(cleanup.same_sid_progress, "same-SID progress file");
+    remove_path(cleanup.report, "service report file");
+    remove_path(cleanup.report_directory, "service report directory");
+}
+
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
     // Prove a genuinely separate standard account can launch a no-CRT child.
     ServiceCleanup cleanup;
@@ -1080,6 +1158,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
     Check(cleanup.manager != nullptr, "OpenSCManagerW");
     const std::wstring unique = L"midSundayRestoreProbe_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    cleanup.service_name = unique;
     wchar_t temp[MAX_PATH]{};
     Check(GetTempPathW(MAX_PATH, temp) != 0, "GetTempPathW");
     cleanup.report_directory = std::wstring(temp) + unique;
@@ -1326,7 +1405,8 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
-    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup.\\n";
+    FinalizeDisposableResources(cleanup);
+    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {

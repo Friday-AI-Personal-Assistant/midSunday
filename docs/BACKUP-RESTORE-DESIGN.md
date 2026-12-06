@@ -1760,3 +1760,10 @@ The harness waits for each explicit service-side rejection marker before launchi
 The Windows disposable-service harness now runs two valid fixed-ping sessions under the same permitted standard-user SID but in separate processes. The first is the intended client. The second is explicitly launched as a hostile same-SID process. Both must receive PONG, and the harness verifies the second process's own progress file records both its distinct-process entry and successful PONG receipt.
 
 This is an intentional negative security result. Impersonated-token SID validation proves which user account connected; it does not identify or authenticate the executable. A DACL ACE for that user SID has the same limitation. The unrelated-account denial remains a separate positive control and is not generalized to same-SID processes. The probe still accepts only a fixed harmless ping and exposes no Restore operation or arbitrary file/path/command API. Production Restore remains unavailable until a separately protected broker/identity boundary and all remaining native and packaging gates are proven.
+
+
+## 86. Disposable Windows probe teardown verification (Batch #669, 2026-12-06)
+
+The successful native Windows probe path now explicitly finalizes its disposable resources before printing PASS. It stops the test service if needed, deletes the SCM service, closes its handles, and polls SCM until the service can no longer be opened. It deletes both temporary standard-user accounts and verifies that NetUserGetInfo reports NERR_UserNotFound. Finally, it removes and verifies the staging paths, peer fixture, all client progress files, service report, and report directory. The existing destructor remains a best-effort fallback for exceptional paths.
+
+This is a hosted CI harness lifecycle check, not production Restore cleanup, recovery after runner termination, or proof that production state can be safely recovered. Production Restore remains unavailable.

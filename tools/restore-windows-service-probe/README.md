@@ -55,3 +55,14 @@ The #665 Windows run passed the earlier service-start and crash-recovery checks 
 The harness now launches a second, distinct process using the exact same disposable standard-user account and SID as the intended pipe client. The first process sends the fixed valid ping and receives PONG. The second process independently sends the same fixed ping and also receives PONG. The service validates the impersonated client user SID, so both processes are indistinguishable at that identity layer.
 
 This is an intentional negative security result: the user-SID pipe ACE and token-SID check authorize the account, not a particular executable. The test passes only when the second process's successful PONG is recorded as evidence of this limitation. It does not treat same-SID access as a security guarantee, add arbitrary operations, or expose production Restore. A stronger production boundary requires a separately protected broker/identity design; Restore remains unavailable.
+
+
+## Batch #668 — two-session pipe handle lifecycle
+
+The pipe server disconnects the first accepted client but retains its single-instance pipe handle so the second same-SID process can reconnect. It closes the handle after both expected sessions, with exception-path closure retained. This correction was verified by all four CI jobs in #668.
+
+## Batch #669 — explicit disposable-resource teardown
+
+On the successful test path, the harness now explicitly stops and deletes its disposable service, closes service and SCM handles, and verifies that SCM can no longer open the service. It deletes both disposable standard-user accounts and verifies that their names no longer resolve. It then removes and verifies the staging paths, peer fixture, all client progress files, service report, and report directory. The destructor remains a best-effort fallback for failures that occur before the explicit finalizer is reached.
+
+This is test-harness cleanup verification only. It does not prove production Restore cleanup, cleanup after runner termination, or production crash recovery.

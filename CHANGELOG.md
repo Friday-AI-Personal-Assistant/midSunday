@@ -829,3 +829,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Preserved unrelated-account denial, malformed-frame rejection, and existing staging protections.
 - This is an explicit test-only limitation demonstration; production Restore remains unavailable.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #668
+- Fixed the two-session named-pipe lifecycle: disconnect the first client while retaining the single-instance pipe handle for the second client, then close it after both expected sessions.
+- All four CI jobs passed: Windows, Linux, macOS, and Gitleaks.
+- #668 supersedes the failed #667 test attempt; the failure was the prematurely closed pipe instance handle.
+
+## [Unreleased] — Batch #669: verified disposable-resource teardown
+- Added an explicit success-path finalizer for the Windows Restore probe.
+- The finalizer verifies service stop/deletion, SCM removal, disposable-account deletion, and removal of every tracked fixture/report/progress path.
+- The existing destructor remains as best-effort fallback cleanup on exceptional exits.
+- Full platform CI verification is pending.

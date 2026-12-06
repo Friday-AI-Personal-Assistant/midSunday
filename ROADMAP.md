@@ -4156,6 +4156,27 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Verify the service records two successful sessions while validating the same user SID for each.
 - [x] Record this as an expected negative security result: SID validation identifies an account, not a trusted executable.
 - [x] Keep the unrelated-account pipe denial and malformed/disconnected-frame rejection tests intact.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI in #668.
 
 **Evidence boundary:** This deliberately demonstrates that a separate process under the permitted same SID can use the disposable test pipe. It does not authenticate an executable, provide same-user isolation, or authorize production Restore. A stronger production broker/identity boundary remains required; Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #668: keep the single-instance pipe alive across both client sessions
+
+- [x] Disconnect the first accepted client without closing the pipe instance handle.
+- [x] Reuse the same pipe instance for the separate same-SID client session.
+- [x] Close the pipe handle after both expected sessions and retain exception-path closure.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI; all four passed.
+
+**Evidence boundary:** This fixes and validates the disposable Windows test fixture's two-session pipe lifecycle. It does not provide executable authentication, same-SID isolation, or production Restore.
+
+### 2026-12-06 — Batch #669: verify teardown of every disposable Windows probe resource
+
+- [x] Add an explicit success-path finalizer instead of relying solely on the best-effort destructor.
+- [x] Stop and delete the disposable SCM service, close its handles, and verify SCM no longer opens the service.
+- [x] Delete both disposable standard-user accounts and verify the account names no longer resolve.
+- [x] Remove and verify the staging paths, peer fixture, all client progress files, service report, and report directory.
+- [x] Keep the destructor as a best-effort fallback when an earlier assertion throws.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a hosted-Windows test-harness teardown audit. It does not prove production Restore cleanup, crash recovery, installer cleanup, or cleanup after runner termination.
