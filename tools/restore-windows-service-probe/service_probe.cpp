@@ -529,7 +529,7 @@ static int RunPipeDisconnectClient(const std::wstring& name,const std::wstring& 
     BYTE partial[8]={'M','S','R','B',1,0,1,0};
     DWORD written=0;
     if(!WriteFile(pipe.value,partial,sizeof(partial),&written,nullptr)||written!=sizeof(partial)) {
-        const DWORD error=GetLastError();CloseHandle(pipe);
+        const DWORD error=GetLastError();pipe.CloseChecked("CloseHandle(partial-frame test pipe client)");
         throw std::runtime_error("partial-frame test write failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"partial-frame-sent");
@@ -539,7 +539,7 @@ static int RunPipeDisconnectClient(const std::wstring& name,const std::wstring& 
     // short frame deterministically before this client disconnects.
     if(!FlushFileBuffers(pipe.value)) {
         const DWORD error=GetLastError();
-        CloseHandle(pipe);
+        pipe.CloseChecked("CloseHandle(partial-frame test pipe client)");
         throw std::runtime_error("partial-frame delivery flush failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"partial-frame-consumed-by-server");
@@ -555,16 +555,16 @@ static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& p
     frame[4]=1;frame[6]=1;frame[12]=1;frame[20]=42;frame[28]=77;
     DWORD written=0;
     if(!WriteFile(pipe.value,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)) {
-        const DWORD error=GetLastError();CloseHandle(pipe);
+        const DWORD error=GetLastError();pipe.CloseChecked("CloseHandle(malformed test pipe client)");
         throw std::runtime_error("malformed-frame test write failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"malformed-frame-sent");
     // Closing a named-pipe client can discard a message the server has not
     // consumed yet. Wait for the service to read this complete malformed
     // frame before disconnecting, just as the short-frame probe does.
-    if(!FlushFileBuffers(pipe)) {
+    if(!FlushFileBuffers(pipe.value)) {
         const DWORD error=GetLastError();
-        CloseHandle(pipe);
+        pipe.CloseChecked("CloseHandle(malformed test pipe client)");
         throw std::runtime_error("malformed-frame delivery flush failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"malformed-frame-consumed-by-server");

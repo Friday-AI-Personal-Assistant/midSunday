@@ -1,3 +1,8 @@
+## 2026-12-06 — Batch #686: correct scoped pipe-handle API calls
+- Fixed the Windows MSVC C2664 errors left by #685: all pipe API calls now receive the underlying HANDLE, and exceptional write/flush paths use the scoped owner's checked close.
+- Preserved the original I/O error before cleanup and retained destructor fallback if checked closure itself fails.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains disposable test-harness hardening; production Restore remains unavailable.
+
 ## 2026-12-06 — Batch #685: exception-safe named-pipe client handles
 - Added a non-copyable scoped HANDLE owner that treats INVALID_HANDLE_VALUE as the unopened state.
 - Applied scoped ownership to normal, partial-frame, malformed-frame, and unrelated-account named-pipe clients so diagnostic, I/O, flush, and timeout exceptions cannot bypass handle cleanup.

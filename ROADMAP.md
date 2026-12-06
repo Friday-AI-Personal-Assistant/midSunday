@@ -5,12 +5,14 @@
 > **Roadmap version:** 0.1  
 > **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-12-04  
+> **Last updated:** 2026-12-06  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
 
 > **Implementation-status authority (2026-11-29):** Historical checkbox totals and older status statements in this roadmap are not a reliable completion percentage. Use [docs/IMPLEMENTATION-STATUS.md](docs/IMPLEMENTATION-STATUS.md) for the audited state of the current application. That audit distinguishes implemented code from physical-device validation and release readiness. Reconcile older duplicate or contradictory checklist entries as part of roadmap maintenance.
+
+> **2026-12-06 engineering note:** Batch #686 corrects Windows-only C++ handle-wrapper call sites discovered by #685's CI compile. The named-pipe client RAII change remains test-harness-only until all CI checks pass; it does not implement production Restore.
 
 ---
 
