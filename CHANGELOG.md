@@ -797,3 +797,16 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Preserved all service-object, named-pipe, staging ACL, peer-denial, and cleanup checks.
 - This is a test-harness lifecycle correction; production Restore remains unavailable.
 - Full platform CI verification is pending.
+
+
+### Batch #664 — synchronize the crash probe on confirmed SCM readiness
+
+The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.
+
+
+## 2026-12-06 — Batch #664
+- Fixed the crash-probe readiness race: the service now confirms successful SetServiceStatus(SERVICE_RUNNING) before writing `scm=running`.
+- The restart test waits for the post-SCM checkpoint rather than treating `pipe=ready` as proof that SCM has transitioned to RUNNING.
+- SetServiceStatus failures now surface their Win32 error instead of being silently ignored.
+- Existing security boundaries and peer-denial checks remain intact; production Restore remains unavailable.
+- Full platform CI verification is pending.

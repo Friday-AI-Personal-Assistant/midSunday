@@ -87,3 +87,8 @@ This is a test-fixture access grant, not a production ACL recommendation. It doe
 The service now reports SERVICE_RUNNING once its restricted identity, staging marker, and named-pipe listener are ready, rather than waiting until the client-session loop has finished. This aligns SCM state with the actual service lifecycle and ensures the harness can query the service process ID while the restarted service is listening for its next client. Failure diagnostics now include the SCM state, service type, and PID.
 
 This is a test-harness lifecycle correction only; it does not change production Restore behavior or weaken the existing authorization checks.
+
+
+### Batch #664 — synchronize the crash probe on confirmed SCM readiness
+
+The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.

@@ -33,3 +33,8 @@ The protected staging fixture now grants full access to three explicit principal
 The disposable service now reports SERVICE_RUNNING immediately after creating and validating its named pipe, before it waits for a client connection. Previously, the service wrote the `pipe=ready` report but remained in SERVICE_START_PENDING until the entire client-session sequence completed. That made the crash-probe harness observe a ready pipe while SCM still reported a non-running service with no process ID. The crash-probe guard now includes the SCM state, service type, and PID in any failure diagnostic.
 
 This corrects service lifecycle reporting in the test fixture. It does not relax service ACLs, pipe authorization, or production Restore boundaries.
+
+
+### Batch #664 — synchronize the crash probe on confirmed SCM readiness
+
+The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.

@@ -155,15 +155,18 @@ static void WriteIdentityReport() {
     out.flush();
     if (!out) throw std::runtime_error("cannot flush service identity report");
 }
-static void ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
-    if (!g_status_handle) return;
+static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
+    if (!g_status_handle) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
     SERVICE_STATUS status{};
     status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     status.dwCurrentState = state;
     status.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP : 0;
     status.dwWin32ExitCode = error;
     status.dwWaitHint = hint;
-    SetServiceStatus(g_status_handle, &status);
+    return SetServiceStatus(g_status_handle, &status);
 }
 static DWORD WINAPI ControlHandler(DWORD control, DWORD, LPVOID, LPVOID) {
     if (control == SERVICE_CONTROL_STOP) {
@@ -308,10 +311,13 @@ static void RunPipeServer() {
     try {
         VerifyPipeDacl(pipe,service_sid,g_peer_sid);
         AppendServiceReport(L"pipe=ready");
-        // The service is fully initialized and now listening. Report RUNNING
-        // before waiting for a client so SCM exposes a valid process ID to
-        // lifecycle probes while the pipe server is idle.
-        ReportStatus(SERVICE_RUNNING);
+        // Publish SCM readiness before notifying the harness. The harness must
+        // never infer SERVICE_RUNNING from the earlier pipe-ready checkpoint.
+        if (!ReportStatus(SERVICE_RUNNING)) {
+            const DWORD error = GetLastError();
+            throw std::runtime_error("SetServiceStatus(SERVICE_RUNNING) failed: " + std::to_string(error));
+        }
+        AppendServiceReport(L"scm=running");
         bool accepted=false;
         for(int session=0;session<3&&!accepted;++session) {
             bool connected=false;
@@ -1231,7 +1237,8 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         report = ReadFile(cleanup.report);
         if (report.find(L"user=S-1-5-19") != std::wstring::npos &&
             report.find(L"staging=created-read") != std::wstring::npos &&
-            report.find(L"pipe=ready") != std::wstring::npos) {
+            report.find(L"pipe=ready") != std::wstring::npos &&
+            report.find(L"scm=running") != std::wstring::npos) {
             restarted = true;
             break;
         }

@@ -4125,3 +4125,19 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This corrects lifecycle reporting in the disposable Windows CI service. It does not change service authorization, production Restore integration, or establish production crash recovery.
+
+
+### Batch #664 — synchronize the crash probe on confirmed SCM readiness
+
+The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.
+
+
+### 2026-12-06 — Batch #664: synchronize crash probe with SCM readiness
+
+- [x] Make ReportStatus return the SetServiceStatus result.
+- [x] Fail explicitly if SERVICE_RUNNING cannot be published.
+- [x] Write a distinct `scm=running` report checkpoint only after successful publication.
+- [x] Require the restart probe to observe that checkpoint before querying the service process for abrupt termination.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This addresses a race in the disposable Windows service test harness. It does not enable production Restore or establish production crash recovery.
