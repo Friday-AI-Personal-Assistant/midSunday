@@ -627,6 +627,7 @@ struct ServiceCleanup {
             CloseServiceHandle(service);
         }
         if (manager) CloseServiceHandle(manager);
+        if (crash_process) CloseHandle(crash_process);
         if (!peer_username.empty()) NetUserDel(nullptr, peer_username.c_str());
         if (!unrelated_username.empty()) NetUserDel(nullptr, unrelated_username.c_str());
         if (!report.empty()) { std::error_code ec; std::filesystem::remove(report, ec); }
@@ -1040,14 +1041,8 @@ static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& trac
     const DWORD waited = WaitForSingleObject(tracked_process, 10000);
     if (waited != WAIT_OBJECT_0)
         throw std::runtime_error("disposable service process did not exit within the bounded crash-probe wait");
-    // If this close fails, retain the handle in ServiceCleanup for its finalizer.
-    std::vector<std::string> close_failures;
-    AttemptTrackedHandleCleanup(close_failures, tracked_process, "close crash-probe process handle",
-        [](HANDLE handle, const char*) {
-            Check(CloseHandle(handle), "CloseHandle(crash-probe process)");
-        });
-    if (!close_failures.empty())
-        throw std::runtime_error(close_failures.front());
+    // Keep ownership in ServiceCleanup until its shared finalizer closes it.
+    // Any wait/termination exception also leaves this handle available there.
     bool stopped = false;
     for (int i = 0; i < 100; ++i) {
         Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
