@@ -1,8 +1,15 @@
+## 2026-12-06 — Batch #688: scope named-pipe server handle ownership
+- Replaced the raw named-pipe server HANDLE in RunPipeServer with the existing non-copyable ScopedPipeHandle owner.
+- Kept the single-instance pipe handle alive across all bounded client sessions; only the completed server lifecycle performs checked normal closure.
+- Removed duplicated catch-only close logic: on every exceptional exit, the scoped owner closes the pipe, which also tears down any active connection.
+- The server still explicitly disconnects between sessions and retains the existing malformed-frame, same-SID, and unrelated-account checks.
+- This is disposable Windows test-harness lifecycle hardening; it does not implement production Restore or authenticate a specific executable. CI verification pending.
+
 ## 2026-12-06 — Batch #687: scope staging and peer file handles
 - Added a non-copyable scoped file HANDLE owner with INVALID_HANDLE_VALUE tracking, checked normal closure, and best-effort destructor fallback.
 - Applied it to service staging-marker create/read operations, peer progress-file creation, positive-control reads, and expected-denial marker/root access probes.
 - File-search handles retain their distinct FindClose lifecycle and are intentionally not wrapped in the CloseHandle owner.
-- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains disposable test-harness hardening; production Restore remains unavailable.
+- All four CI checks passed: Windows, Linux, macOS, and Gitleaks. This remains disposable test-harness hardening; production Restore remains unavailable.
 
 ## 2026-12-06 — Batch #686: correct scoped pipe-handle API calls
 - Fixed the Windows MSVC C2664 errors left by #685: all pipe API calls now receive the underlying HANDLE, and exceptional write/flush paths use the scoped owner's checked close.

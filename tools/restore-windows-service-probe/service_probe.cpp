@@ -350,144 +350,140 @@ static void RunPipeServer() {
     const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;"+service_sid+L")(A;;GRGW;;;"+g_peer_sid+L")";
     PSECURITY_DESCRIPTOR descriptor=nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr),
-        "ConvertStringSecurityDescriptorToSecurityDescriptorW(named pipe)");
+    "ConvertStringSecurityDescriptorToSecurityDescriptorW(named pipe)");
     SECURITY_ATTRIBUTES attributes{};attributes.nLength=sizeof(attributes);attributes.lpSecurityDescriptor=descriptor;attributes.bInheritHandle=FALSE;
-    HANDLE pipe=CreateNamedPipeW(pipe_name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT|PIPE_REJECT_REMOTE_CLIENTS,1,64,64,0,&attributes);
+    ScopedPipeHandle pipe_owner;
+    pipe_owner.value=CreateNamedPipeW(pipe_name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE,
+    PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT|PIPE_REJECT_REMOTE_CLIENTS,1,64,64,0,&attributes);
     const DWORD create_error=GetLastError();LocalFree(descriptor);
-    if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
-    try {
-        VerifyPipeDacl(pipe,service_sid,g_peer_sid);
-        AppendServiceReport(L"pipe=ready");
-        // Publish SCM readiness before notifying the harness. The harness must
-        // never infer SERVICE_RUNNING from the earlier pipe-ready checkpoint.
-        if (!ReportStatus(SERVICE_RUNNING)) {
-            const DWORD error = GetLastError();
-            throw std::runtime_error("SetServiceStatus(SERVICE_RUNNING) failed: " + std::to_string(error));
-        }
-        AppendServiceReport(L"scm=running");
-        unsigned accepted=0;
-        // Two valid sessions are intentional: the second is a separate process
-        // with the same permitted user SID, demonstrating the ACL's limit.
-        for(int session=0;session<5&&accepted<2;++session) {
-            bool connected=false;
-            const ULONGLONG connect_deadline=GetTickCount64()+15000;
-            while(GetTickCount64()<connect_deadline) {
-                if(WaitForSingleObject(g_stop_event,50)==WAIT_OBJECT_0)
-                    throw std::runtime_error("service stop requested before pipe connection");
-                if(ConnectNamedPipe(pipe,nullptr)){connected=true;break;}
-                const DWORD error=GetLastError();
-                if(error==ERROR_PIPE_CONNECTED){connected=true;break;}
-                if(error!=ERROR_PIPE_LISTENING&&error!=ERROR_NO_DATA)
-                    throw std::runtime_error("ConnectNamedPipe failed: "+std::to_string(error));
-            }
-            if(!connected)throw std::runtime_error("named-pipe connection timed out");
-            // Use nonblocking message-mode reads. PeekNamedPipe can keep reporting
-            // buffered bytes after a peer closes, while a blocking read can wait
-            // indefinitely when a short message is abandoned. ReadFile itself
-            // distinguishes no-data, a short message, and a broken connection.
-            DWORD receive_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-            Check(SetNamedPipeHandleState(pipe,&receive_mode,nullptr,nullptr),"SetNamedPipeHandleState(nonblocking receive)");
-            BYTE frame[36]{};DWORD received=0;BOOL read_ok=FALSE;DWORD read_error=ERROR_SUCCESS;
-            bool disconnected=false;bool message_received=false;
-            const ULONGLONG read_deadline=GetTickCount64()+5000;
-            while(GetTickCount64()<read_deadline) {
-                received=0;
-                read_ok=ReadFile(pipe,frame,sizeof(frame),&received,nullptr);
-                if(read_ok) {
-                    if(received>0){message_received=true;break;}
-                    AppendServiceReport(L"pipe=partial-disconnect-rejected");
-                    DisconnectNamedPipe(pipe);
-                    DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-                    Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after empty message)");
-                    disconnected=true;
-                    break;
-                }
-                read_error=GetLastError();
-                if(read_error==ERROR_NO_DATA) {
-                    if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0)
-                        throw std::runtime_error("service stop requested while waiting for request frame");
-                    Sleep(25);
-                    continue;
-                }
-                if(read_error==ERROR_BROKEN_PIPE||read_error==ERROR_PIPE_NOT_CONNECTED) {
-                    disconnected=true;
-                    break;
-                }
-                if(read_error==ERROR_MORE_DATA) {
-                    AppendServiceReport(L"pipe=malformed-frame-rejected");
-                    DisconnectNamedPipe(pipe);
-                    DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-                    Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after oversized frame)");
-                    disconnected=true;
-                    break;
-                }
-                throw std::runtime_error("nonblocking pipe frame read failed: "+std::to_string(read_error));
-            }
-            if(disconnected) {
-                if(read_error==ERROR_BROKEN_PIPE||read_error==ERROR_PIPE_NOT_CONNECTED)
-                    AppendServiceReport(L"pipe=partial-disconnect-rejected");
-                // A rejected message is one complete session; resume listening.
-                continue;
-            }
-            if(!message_received)throw std::runtime_error("request did not provide a message before its deadline");
-            if(received!=sizeof(frame)) {
-                AppendServiceReport(L"pipe=partial-disconnect-rejected");
-                DisconnectNamedPipe(pipe);
-                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after short frame)");
-                continue;
-            }
-            const bool valid=frame[0]=='M'&&frame[1]=='S'&&frame[2]=='R'&&frame[3]=='B'&&ReadU16(frame+4)==1&&
-                ReadU16(frame+6)==1&&ReadU32(frame+8)==0&&ReadU64(frame+12)!=0&&ReadU64(frame+20)!=0&&ReadU64(frame+28)!=0;
-            if(!valid) {
-                AppendServiceReport(L"pipe=malformed-frame-rejected");
-                DisconnectNamedPipe(pipe);
-                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
-                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after malformed frame)");
-                continue;
-            }
-            if(!ImpersonateNamedPipeClient(pipe))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
-            struct ScopedImpersonation {
-                bool active = true;
-                ScopedImpersonation() = default;
-                ScopedImpersonation(const ScopedImpersonation&) = delete;
-                ScopedImpersonation& operator=(const ScopedImpersonation&) = delete;
-                ~ScopedImpersonation() { if(active) RevertToSelf(); }
-                void RevertChecked() {
-                    if(!active)return;
-                    if(!RevertToSelf())
-                        throw std::runtime_error("RevertToSelf failed with Win32 error "+std::to_string(GetLastError()));
-                    active=false;
-                }
-            } impersonation;
-            ScopedTokenHandle client_token;
-            const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token.value);
-            const DWORD token_error=GetLastError();
-            std::wstring client_sid;
-            if(token_ok)client_sid=TokenUserSid(client_token.value);
-            client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
-            impersonation.RevertChecked();
-            if(!token_ok||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
-                throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
-            const char response[]="PONG";DWORD written=0;
-            if(!WriteFile(pipe,response,4,&written,nullptr)||written!=4)
-                throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
-            // DisconnectNamedPipe discards unread data. Flush waits until the
-            // intended client has consumed PONG before the server closes.
-            const BOOL flushed=FlushFileBuffers(pipe);const DWORD flush_error=GetLastError();
-            // Keep the pipe instance handle alive so the next bounded session
-            // can reconnect through the same single-instance pipe.
-            DisconnectNamedPipe(pipe);
-            if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
-            AppendServiceReport(L"pipe=accepted");++accepted;
-        }
-        if(accepted!=2)throw std::runtime_error("pipe server did not complete both the intended and same-SID sessions");
-        CloseHandle(pipe);pipe=INVALID_HANDLE_VALUE;
-    } catch(...) {
-        if(pipe!=INVALID_HANDLE_VALUE){DisconnectNamedPipe(pipe);CloseHandle(pipe);}
-        throw;
+    if(pipe_owner.value==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
+    VerifyPipeDacl(pipe_owner.value,service_sid,g_peer_sid);
+    AppendServiceReport(L"pipe=ready");
+    // Publish SCM readiness before notifying the harness. The harness must
+    // never infer SERVICE_RUNNING from the earlier pipe-ready checkpoint.
+    if (!ReportStatus(SERVICE_RUNNING)) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error("SetServiceStatus(SERVICE_RUNNING) failed: " + std::to_string(error));
     }
+    AppendServiceReport(L"scm=running");
+    unsigned accepted=0;
+    // Two valid sessions are intentional: the second is a separate process
+    // with the same permitted user SID, demonstrating the ACL's limit.
+    for(int session=0;session<5&&accepted<2;++session) {
+        bool connected=false;
+        const ULONGLONG connect_deadline=GetTickCount64()+15000;
+        while(GetTickCount64()<connect_deadline) {
+            if(WaitForSingleObject(g_stop_event,50)==WAIT_OBJECT_0)
+                throw std::runtime_error("service stop requested before pipe connection");
+            if(ConnectNamedPipe(pipe_owner.value,nullptr)){connected=true;break;}
+            const DWORD error=GetLastError();
+            if(error==ERROR_PIPE_CONNECTED){connected=true;break;}
+            if(error!=ERROR_PIPE_LISTENING&&error!=ERROR_NO_DATA)
+                throw std::runtime_error("ConnectNamedPipe failed: "+std::to_string(error));
+        }
+        if(!connected)throw std::runtime_error("named-pipe connection timed out");
+        // Use nonblocking message-mode reads. PeekNamedPipe can keep reporting
+        // buffered bytes after a peer closes, while a blocking read can wait
+        // indefinitely when a short message is abandoned. ReadFile itself
+        // distinguishes no-data, a short message, and a broken connection.
+        DWORD receive_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+        Check(SetNamedPipeHandleState(pipe_owner.value,&receive_mode,nullptr,nullptr),"SetNamedPipeHandleState(nonblocking receive)");
+        BYTE frame[36]{};DWORD received=0;BOOL read_ok=FALSE;DWORD read_error=ERROR_SUCCESS;
+        bool disconnected=false;bool message_received=false;
+        const ULONGLONG read_deadline=GetTickCount64()+5000;
+        while(GetTickCount64()<read_deadline) {
+            received=0;
+            read_ok=ReadFile(pipe_owner.value,frame,sizeof(frame),&received,nullptr);
+            if(read_ok) {
+                if(received>0){message_received=true;break;}
+                AppendServiceReport(L"pipe=partial-disconnect-rejected");
+                DisconnectNamedPipe(pipe_owner.value);
+                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                Check(SetNamedPipeHandleState(pipe_owner.value,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after empty message)");
+                disconnected=true;
+                break;
+            }
+            read_error=GetLastError();
+            if(read_error==ERROR_NO_DATA) {
+                if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0)
+                    throw std::runtime_error("service stop requested while waiting for request frame");
+                Sleep(25);
+                continue;
+            }
+            if(read_error==ERROR_BROKEN_PIPE||read_error==ERROR_PIPE_NOT_CONNECTED) {
+                disconnected=true;
+                break;
+            }
+            if(read_error==ERROR_MORE_DATA) {
+                AppendServiceReport(L"pipe=malformed-frame-rejected");
+                DisconnectNamedPipe(pipe_owner.value);
+                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                Check(SetNamedPipeHandleState(pipe_owner.value,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after oversized frame)");
+                disconnected=true;
+                break;
+            }
+            throw std::runtime_error("nonblocking pipe frame read failed: "+std::to_string(read_error));
+        }
+        if(disconnected) {
+            if(read_error==ERROR_BROKEN_PIPE||read_error==ERROR_PIPE_NOT_CONNECTED)
+                AppendServiceReport(L"pipe=partial-disconnect-rejected");
+            // A rejected message is one complete session; resume listening.
+            continue;
+        }
+        if(!message_received)throw std::runtime_error("request did not provide a message before its deadline");
+        if(received!=sizeof(frame)) {
+            AppendServiceReport(L"pipe=partial-disconnect-rejected");
+            DisconnectNamedPipe(pipe_owner.value);
+            DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+            Check(SetNamedPipeHandleState(pipe_owner.value,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after short frame)");
+            continue;
+        }
+        const bool valid=frame[0]=='M'&&frame[1]=='S'&&frame[2]=='R'&&frame[3]=='B'&&ReadU16(frame+4)==1&&
+            ReadU16(frame+6)==1&&ReadU32(frame+8)==0&&ReadU64(frame+12)!=0&&ReadU64(frame+20)!=0&&ReadU64(frame+28)!=0;
+        if(!valid) {
+            AppendServiceReport(L"pipe=malformed-frame-rejected");
+            DisconnectNamedPipe(pipe_owner.value);
+            DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+            Check(SetNamedPipeHandleState(pipe_owner.value,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after malformed frame)");
+            continue;
+        }
+        if(!ImpersonateNamedPipeClient(pipe_owner.value))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
+        struct ScopedImpersonation {
+            bool active = true;
+            ScopedImpersonation() = default;
+            ScopedImpersonation(const ScopedImpersonation&) = delete;
+            ScopedImpersonation& operator=(const ScopedImpersonation&) = delete;
+            ~ScopedImpersonation() { if(active) RevertToSelf(); }
+            void RevertChecked() {
+                if(!active)return;
+                if(!RevertToSelf())
+                    throw std::runtime_error("RevertToSelf failed with Win32 error "+std::to_string(GetLastError()));
+                active=false;
+            }
+        } impersonation;
+        ScopedTokenHandle client_token;
+        const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token.value);
+        const DWORD token_error=GetLastError();
+        std::wstring client_sid;
+        if(token_ok)client_sid=TokenUserSid(client_token.value);
+        client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
+        impersonation.RevertChecked();
+        if(!token_ok||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
+            throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
+        const char response[]="PONG";DWORD written=0;
+        if(!WriteFile(pipe_owner.value,response,4,&written,nullptr)||written!=4)
+            throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
+        // DisconnectNamedPipe discards unread data. Flush waits until the
+        // intended client has consumed PONG before the server closes.
+        const BOOL flushed=FlushFileBuffers(pipe_owner.value);const DWORD flush_error=GetLastError();
+        // Keep the pipe instance handle alive so the next bounded session
+        // can reconnect through the same single-instance pipe.
+        DisconnectNamedPipe(pipe_owner.value);
+        if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
+        AppendServiceReport(L"pipe=accepted");++accepted;
+    }
+    if(accepted!=2)throw std::runtime_error("pipe server did not complete both the intended and same-SID sessions");
+    pipe_owner.CloseChecked("CloseHandle(named-pipe server)");
 }
 static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstring& stage) {
     std::wofstream out(std::filesystem::path(path),std::ios::app);

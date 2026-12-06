@@ -1,3 +1,5 @@
+> **2026-12-06 engineering note:** Batch #688 applies scoped ownership to the disposable Windows named-pipe server handle. The single pipe instance remains alive across its bounded sessions and is closed on both normal and exceptional exits; production Restore remains unavailable.
+
 # midSunday — Complete Product & Development Roadmap
 
 > **Product:** midSunday  
