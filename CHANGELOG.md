@@ -1,3 +1,10 @@
+## 2026-12-06 — Batch #690: synchronize disposable service stop-event lifetime
+- Replaced the raw global stop-event HANDLE with a non-copyable synchronized owner guarded by an SRW lock.
+- Serialize stop signaling and event closure so a control callback cannot call SetEvent on a closed handle; waits hold shared ownership until completion.
+- Remember STOP requests received between handler registration and event creation, preventing an early control request from being lost.
+- Add a deterministic lifecycle self-test proving an early STOP is delivered after event creation.
+- Keep checked normal closure and best-effort destructor fallback; this remains disposable Windows test-harness hardening, not production Restore.
+
 ## 2026-12-06 — Batch #689: scope disposable SCM access-probe handles
 - Added a non-copyable scoped SC_HANDLE owner with checked normal closure and best-effort destructor fallback.
 - Applied it to the standard-user service-access denial probe's SCM manager and each attempted service open, including unexpected-access and API-error paths.

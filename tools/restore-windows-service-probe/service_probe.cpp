@@ -26,7 +26,90 @@ static std::wstring g_report_path;
 static std::wstring g_staging_path;
 static std::wstring g_peer_sid;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
-static HANDLE g_stop_event = nullptr;
+
+struct ServiceStopEvent {
+    SRWLOCK lock = SRWLOCK_INIT;
+    HANDLE value = nullptr;
+    bool stop_requested = false;
+
+    ServiceStopEvent() = default;
+    ServiceStopEvent(const ServiceStopEvent&) = delete;
+    ServiceStopEvent& operator=(const ServiceStopEvent&) = delete;
+
+    ~ServiceStopEvent() {
+        AcquireSRWLockExclusive(&lock);
+        if (value) CloseHandle(value);
+        value = nullptr;
+        ReleaseSRWLockExclusive(&lock);
+    }
+
+    bool Create() {
+        HANDLE created = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!created) return false;
+        AcquireSRWLockExclusive(&lock);
+        if (value) {
+            ReleaseSRWLockExclusive(&lock);
+            CloseHandle(created);
+            SetLastError(ERROR_ALREADY_INITIALIZED);
+            return false;
+        }
+        value = created;
+        const BOOL signaled = !stop_requested || SetEvent(value);
+        const DWORD error = signaled ? ERROR_SUCCESS : GetLastError();
+        ReleaseSRWLockExclusive(&lock);
+        if (!signaled) SetLastError(error);
+        return signaled != FALSE;
+    }
+
+    bool Signal() noexcept {
+        AcquireSRWLockExclusive(&lock);
+        if (!value) {
+            // A STOP can arrive after handler registration but before Create().
+            // Remember it so initialization cannot lose the control request.
+            stop_requested = true;
+            ReleaseSRWLockExclusive(&lock);
+            return true;
+        }
+        const BOOL signaled = SetEvent(value);
+        const DWORD error = GetLastError();
+        ReleaseSRWLockExclusive(&lock);
+        if (!signaled) SetLastError(error);
+        return signaled != FALSE;
+    }
+
+    DWORD Wait(DWORD timeout) {
+        AcquireSRWLockShared(&lock);
+        if (!value) {
+            ReleaseSRWLockShared(&lock);
+            throw std::runtime_error("service stop event is not initialized");
+        }
+        const DWORD result = WaitForSingleObject(value, timeout);
+        const DWORD error = GetLastError();
+        ReleaseSRWLockShared(&lock);
+        if (result == WAIT_FAILED)
+            throw std::runtime_error("WaitForSingleObject(service stop event) failed with Win32 error " + std::to_string(error));
+        if (result != WAIT_OBJECT_0 && result != WAIT_TIMEOUT)
+            throw std::runtime_error("WaitForSingleObject(service stop event) returned unexpected result " + std::to_string(result));
+        return result;
+    }
+
+    void CloseChecked(const char* label) {
+        AcquireSRWLockExclusive(&lock);
+        if (!value) {
+            ReleaseSRWLockExclusive(&lock);
+            return;
+        }
+        if (!CloseHandle(value)) {
+            const DWORD error = GetLastError();
+            ReleaseSRWLockExclusive(&lock);
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(error));
+        }
+        value = nullptr;
+        ReleaseSRWLockExclusive(&lock);
+    }
+};
+
+static ServiceStopEvent g_stop_event;
 
 static void Check(BOOL ok, const char* what) {
     if (!ok) throw std::runtime_error(std::string(what) + " failed with Win32 error " + std::to_string(GetLastError()));
@@ -235,7 +318,7 @@ static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
 static DWORD WINAPI ControlHandler(DWORD control, DWORD, LPVOID, LPVOID) {
     if (control == SERVICE_CONTROL_STOP) {
         ReportStatus(SERVICE_STOP_PENDING, NO_ERROR, 5000);
-        if (g_stop_event) SetEvent(g_stop_event);
+        (void)g_stop_event.Signal();
     }
     return NO_ERROR;
 }
@@ -388,7 +471,7 @@ static void RunPipeServer() {
         bool connected=false;
         const ULONGLONG connect_deadline=GetTickCount64()+15000;
         while(GetTickCount64()<connect_deadline) {
-            if(WaitForSingleObject(g_stop_event,50)==WAIT_OBJECT_0)
+            if(g_stop_event.Wait(50)==WAIT_OBJECT_0)
                 throw std::runtime_error("service stop requested before pipe connection");
             if(ConnectNamedPipe(pipe_owner.value,nullptr)){connected=true;break;}
             const DWORD error=GetLastError();
@@ -420,7 +503,7 @@ static void RunPipeServer() {
             }
             read_error=GetLastError();
             if(read_error==ERROR_NO_DATA) {
-                if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0)
+                if(g_stop_event.Wait(25)==WAIT_OBJECT_0)
                     throw std::runtime_error("service stop requested while waiting for request frame");
                 Sleep(25);
                 continue;
@@ -632,12 +715,17 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
-    g_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!g_stop_event) { ReportStatus(SERVICE_STOPPED, GetLastError()); return; }
+    if (!g_stop_event.Create()) {
+        const DWORD error = GetLastError();
+        ReportStatus(SERVICE_STOPPED, error);
+        try { g_stop_event.CloseChecked("CloseHandle(service stop event after initialization failure)"); }
+        catch (...) {}
+        return;
+    }
     try {
         WriteIdentityReport();
         RunPipeServer();
-        WaitForSingleObject(g_stop_event, 60000);
+        g_stop_event.Wait(60000);
         const std::wstring marker = g_staging_path + L"\\service-marker.txt";
         if (!DeleteFileW(marker.c_str())) throw std::runtime_error("service could not delete its staging marker");
         std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
@@ -662,8 +750,16 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     } catch (...) {
         ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
     }
-    CloseHandle(g_stop_event);
-    g_stop_event = nullptr;
+    try {
+        // Exclusive close waits for any control callback or stop-event wait to
+        // finish, then prevents later callbacks from touching a closed HANDLE.
+        g_stop_event.CloseChecked("CloseHandle(service stop event)");
+    } catch (const std::exception& error) {
+        try { AppendServiceReport(L"stop-event-close-error=" +
+            std::wstring(error.what(), error.what() + std::strlen(error.what()))); }
+        catch (...) {}
+        ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+    }
 }
 static int RunService() {
     SERVICE_TABLE_ENTRYW table[] = {
@@ -1391,6 +1487,16 @@ static void VerifyTrackedProcessHandleCleanupBoundary() {
         throw std::runtime_error("tracked-process-handle cleanup proof failed: failed handle was cleared or later close did not complete");
     }
 }
+static void RunServiceStopEventLifecycleSelfTest() {
+    ServiceStopEvent event;
+    if (!event.Signal())
+        throw std::runtime_error("service stop-event early-signal self-test could not record STOP");
+    if (!event.Create())
+        throw std::runtime_error("service stop-event self-test could not create its event");
+    if (event.Wait(0) != WAIT_OBJECT_0)
+        throw std::runtime_error("service stop-event self-test lost a STOP received before event creation");
+    event.CloseChecked("CloseHandle(service stop-event self-test)");
+}
 static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     std::vector<std::string> failures;
 
@@ -1778,6 +1884,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
+    RunServiceStopEventLifecycleSelfTest();
     ServiceCleanup cleanup;
     try {
         return RunTestBody(executable, minimal_peer, cleanup);

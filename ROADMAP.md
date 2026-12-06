@@ -4333,3 +4333,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This closes exception-path HANDLE leaks in the disposable Windows named-pipe client probes. Destructor fallback is best-effort and no genuine CloseHandle failure is injected; this does not establish production Restore pipe handling or recovery. Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #690: synchronize disposable service stop-event lifetime
+
+- [x] Replace the raw global stop-event HANDLE with a non-copyable owner protected by an SRW lock.
+- [x] Serialize control-handler signaling against event closure; hold shared ownership during waits.
+- [x] Preserve STOP requests received between control-handler registration and event creation.
+- [x] Add a deterministic early-STOP lifecycle self-test.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens stop-event lifetime and early-control delivery in the disposable Windows service probe. It does not establish production Restore service lifecycle or recovery.
