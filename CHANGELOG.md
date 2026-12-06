@@ -1,3 +1,10 @@
+## 2026-12-06 — Batch #696: scope remaining LocalFree-owned security allocations
+- Extended the typed LocalFree owner to SID-string conversion, directory ACL diagnostics, protected staging-directory creation/verification, peer progress-file ACLs, report-directory ACLs, and the peer fixture ACL.
+- Made every allocated security descriptor and converted SID release automatically on exceptions; successful paths use checked LocalFree closure.
+- Kept borrowed owner/DACL/ACE pointers under the security descriptor's lifetime while inspecting ACL entries.
+- Removed remaining direct LocalFree calls outside the owner; FreeSid and NetApiBufferFree remain distinct allocator families for separate treatment.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
 ## 2026-12-06 — Batch #695: scope LocalFree-owned security allocations
 - Added a non-copyable typed owner for LocalAlloc-family resources released by LocalFree, with checked normal closure and best-effort destructor fallback.
 - Applied it to named-pipe DACL verification, service-object DACL application/verification, and named-pipe server security-descriptor setup so exceptions cannot bypass descriptor or SID release.

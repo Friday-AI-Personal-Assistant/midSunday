@@ -4359,3 +4359,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These compile-time and ownership-transfer safeguards apply to disposable Windows test-harness resources. They do not prove production Restore process management.
+
+
+### 2026-12-06 — Batch #696: complete remaining LocalFree ownership paths
+
+- [x] Extend typed scoped ownership to SID string allocations, directory ACL diagnostics, protected-directory descriptors and converted SIDs, peer progress ACLs, report-directory ACLs, and peer fixture ACLs.
+- [x] Preserve borrowed ACL/ACE pointers under the owning security descriptor and keep FreeSid/NetApiBufferFree allocations on their own cleanup APIs.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This removes exception-path leaks for remaining LocalFree-owned allocations in the disposable Windows service probe. It does not harden production Restore or establish its authorization/recovery behavior.

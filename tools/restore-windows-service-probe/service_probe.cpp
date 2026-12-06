@@ -253,10 +253,10 @@ static std::wstring Quote(const std::wstring& value) {
     return out + L"\"";
 }
 static std::wstring SidText(PSID sid) {
-    LPWSTR text = nullptr;
-    Check(ConvertSidToStringSidW(sid, &text), "ConvertSidToStringSidW");
-    std::wstring result(text);
-    LocalFree(text);
+    ScopedLocalAllocation<LPWSTR> text;
+    Check(ConvertSidToStringSidW(sid, &text.value), "ConvertSidToStringSidW");
+    std::wstring result(text.value);
+    text.CloseChecked("LocalFree(SID text)");
     return result;
 }
 static std::wstring LookupServiceSid(const std::wstring& name) {
@@ -873,9 +873,9 @@ static bool Contains(const std::vector<std::wstring>& values, const std::wstring
 static std::string DescribeDirectoryAcl(const std::wstring& path) {
     PSID owner = nullptr;
     PACL dacl = nullptr;
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
     const DWORD result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor);
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor.value);
     if (result != ERROR_SUCCESS)
         return "GetNamedSecurityInfoW error=" + std::to_string(result);
     std::ostringstream out;
@@ -902,7 +902,7 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
             } else out << " ace-type=" << static_cast<unsigned>(header->AceType);
         }
     }
-    if (descriptor) LocalFree(descriptor);
+    descriptor.CloseChecked("LocalFree(directory ACL descriptor)");
     return out.str();
 }
 static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
@@ -911,44 +911,40 @@ static void CreateProtectedDirectory(const std::wstring& path, const std::wstrin
     std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;" + service_sid +
         L")(A;OICI;FA;;;SY)(A;OICI;FA;;;" + harness_sid + L")";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(staging ACL)");
     SECURITY_ATTRIBUTES attributes{};
     attributes.nLength = sizeof(attributes);
-    attributes.lpSecurityDescriptor = descriptor;
+    attributes.lpSecurityDescriptor = descriptor.value;
     attributes.bInheritHandle = FALSE;
     const BOOL created = CreateDirectoryW(path.c_str(), &attributes);
     const DWORD error = GetLastError();
-    LocalFree(descriptor);
     if (!created) throw std::runtime_error("CreateDirectoryW(protected staging directory) failed with Win32 error " + std::to_string(error));
+    descriptor.CloseChecked("LocalFree(staging directory descriptor)");
 }
 static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
     PSID owner = nullptr;
     PACL dacl = nullptr;
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
     const DWORD result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor);
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor.value);
     if (result != ERROR_SUCCESS) throw std::runtime_error("GetNamedSecurityInfoW(staging directory) failed with Win32 error " + std::to_string(result));
     SECURITY_DESCRIPTOR_CONTROL control{};
     DWORD revision = 0;
-    const BOOL control_ok = GetSecurityDescriptorControl(descriptor, &control, &revision);
-    PSID expected_owner = nullptr;
-    PSID expected_service = nullptr;
-    const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner);
-    const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service);
-    const bool valid_owner = control_ok && owner_sid_ok && owner && EqualSid(owner, expected_owner);
+    const BOOL control_ok = GetSecurityDescriptorControl(descriptor.value, &control, &revision);
+    ScopedLocalAllocation<PSID> expected_owner, expected_service, expected_harness;
+    const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value);
+    const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value);
+    const bool valid_owner = control_ok && owner_sid_ok && owner && EqualSid(owner, expected_owner.value);
     const bool protected_dacl = control_ok && (control & SE_DACL_PROTECTED) != 0;
-    bool broad_ace = false;
-    bool service_ace = false;
-    bool harness_ace = false;
-    PSID expected_harness = nullptr;
-    const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness);
+    bool broad_ace = false, service_ace = false, harness_ace = false;
+    const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
+    ScopedLocalAllocation<PSID> broad_sids[3];
     if (dacl) {
-        PSID broad_sids[3]{};
-        ConvertStringSidToSidW(L"S-1-1-0", &broad_sids[0]);
-        ConvertStringSidToSidW(L"S-1-5-11", &broad_sids[1]);
-        ConvertStringSidToSidW(L"S-1-5-32-545", &broad_sids[2]);
+        ConvertStringSidToSidW(L"S-1-1-0", &broad_sids[0].value);
+        ConvertStringSidToSidW(L"S-1-5-11", &broad_sids[1].value);
+        ConvertStringSidToSidW(L"S-1-5-32-545", &broad_sids[2].value);
         for (DWORD i = 0; i < dacl->AceCount; ++i) {
             void* ace = nullptr;
             if (!GetAce(dacl, i, &ace)) continue;
@@ -956,17 +952,18 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
             if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
                 auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
                 PSID ace_sid = &allowed->SidStart;
-                if (service_sid_ok && expected_service && EqualSid(ace_sid, expected_service)) service_ace = true;
-                if (harness_sid_ok && expected_harness && EqualSid(ace_sid, expected_harness)) harness_ace = true;
-                for (PSID broad : broad_sids) if (broad && EqualSid(ace_sid, broad)) broad_ace = true;
+                if (service_sid_ok && expected_service.value && EqualSid(ace_sid, expected_service.value)) service_ace = true;
+                if (harness_sid_ok && expected_harness.value && EqualSid(ace_sid, expected_harness.value)) harness_ace = true;
+                for (const auto& broad : broad_sids)
+                    if (broad.value && EqualSid(ace_sid, broad.value)) broad_ace = true;
             }
         }
-        for (PSID broad : broad_sids) if (broad) LocalFree(broad);
     }
-    if (expected_owner) LocalFree(expected_owner);
-    if (expected_service) LocalFree(expected_service);
-    if (expected_harness) LocalFree(expected_harness);
-    if (descriptor) LocalFree(descriptor);
+    for (auto& broad : broad_sids) broad.CloseChecked("LocalFree(broad principal SID)");
+    expected_owner.CloseChecked("LocalFree(expected owner SID)");
+    expected_service.CloseChecked("LocalFree(expected service SID)");
+    expected_harness.CloseChecked("LocalFree(expected harness SID)");
+    descriptor.CloseChecked("LocalFree(staging directory descriptor)");
     if (!valid_owner || !service_ace || !harness_ace || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
         throw std::runtime_error("staging directory owner, protected DACL, or principal allow-list is invalid");
 }
@@ -980,16 +977,16 @@ static void CreatePeerProgressFile(const std::wstring& path, const std::wstring&
     Check(file.value != INVALID_HANDLE_VALUE, "CreateFileW(peer progress file)");
     file.CloseChecked("CloseHandle(peer progress file)");
     const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;" + peer_sid + L")";
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(peer progress ACL)");
     const BOOL applied = SetFileSecurityW(path.c_str(),
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor.value);
     const DWORD error = GetLastError();
-    LocalFree(descriptor);
     if (!applied)
         throw std::runtime_error("SetFileSecurityW(peer progress ACL) failed with Win32 error " + std::to_string(error));
+    descriptor.CloseChecked("LocalFree(peer progress descriptor)");
 }
 static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (succeeded) throw std::runtime_error(std::string("same-user peer unexpectedly succeeded at ") + operation);
@@ -1754,12 +1751,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         service_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
         "ChangeServiceConfigW(staging path)");
     const std::wstring sddl = L"D:P(A;OICI;FA;;;" + service_sid + L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr), "ConvertStringSecurityDescriptorToSecurityDescriptorW");
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr), "ConvertStringSecurityDescriptorToSecurityDescriptorW");
     const BOOL acl_applied = SetFileSecurityW(cleanup.report_directory.c_str(),
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
-    LocalFree(descriptor);
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor.value);
     Check(acl_applied, "SetFileSecurityW(report directory)");
+    descriptor.CloseChecked("LocalFree(report directory descriptor)");
     Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW");
     std::wstring report;
     for (int i = 0; i < 150; ++i) {
@@ -1865,16 +1862,16 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring expected_user = cleanup.peer_user_sid;
     // Grant read access to Authenticated Users and the separate peer account.
     const std::wstring fixture_sddl = L"D:P(A;;GR;;;AU)(A;;GR;;;" + expected_user + L")(A;;GA;;;SY)";
-    PSECURITY_DESCRIPTOR fixture_descriptor = nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> fixture_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        fixture_sddl.c_str(), SDDL_REVISION_1, &fixture_descriptor, nullptr),
+        fixture_sddl.c_str(), SDDL_REVISION_1, &fixture_descriptor.value, nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(peer fixture ACL)");
     const BOOL fixture_acl_ok = SetFileSecurityW(cleanup.peer_fixture.c_str(),
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, fixture_descriptor);
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, fixture_descriptor.value);
     const DWORD fixture_acl_error = GetLastError();
-    LocalFree(fixture_descriptor);
     if (!fixture_acl_ok)
         throw std::runtime_error("SetFileSecurityW(peer positive-control ACL) failed with Win32 error " + std::to_string(fixture_acl_error));
+    fixture_descriptor.CloseChecked("LocalFree(peer fixture descriptor)");
     cleanup.peer_progress = std::wstring(temp) + unique + L"-peer-progress.txt";
     CreatePeerProgressFile(cleanup.peer_progress, expected_user);
     const std::wstring peer_command = Quote(executable) + L" --peer " + Quote(cleanup.staging_root) + L" " +
