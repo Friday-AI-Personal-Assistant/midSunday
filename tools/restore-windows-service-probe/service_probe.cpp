@@ -158,6 +158,23 @@ struct ScopedFindHandle {
         value = INVALID_HANDLE_VALUE;
     }
 };
+template <typename T>
+struct ScopedLocalAllocation {
+    T value = nullptr;
+    ScopedLocalAllocation() = default;
+    ScopedLocalAllocation(const ScopedLocalAllocation&) = delete;
+    ScopedLocalAllocation& operator=(const ScopedLocalAllocation&) = delete;
+    ~ScopedLocalAllocation() {
+        if (value) LocalFree(value);
+    }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (LocalFree(value) != nullptr)
+            throw std::runtime_error(std::string(label) + " failed");
+        value = nullptr;
+    }
+};
+
 struct ScopedTokenHandle {
     HANDLE value = nullptr;
     ScopedTokenHandle() = default;
@@ -351,61 +368,60 @@ static unsigned long long ReadU64(const BYTE* p) {
     unsigned long long value = 0; for (int i=7; i>=0; --i) value=(value<<8)|p[i]; return value;
 }
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
-    PACL dacl=nullptr; PSECURITY_DESCRIPTOR descriptor=nullptr;
-    const DWORD result=GetSecurityInfo(pipe,SE_KERNEL_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&dacl,nullptr,&descriptor);
+    PACL dacl=nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    const DWORD result=GetSecurityInfo(pipe,SE_KERNEL_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&dacl,nullptr,&descriptor.value);
     if(result!=ERROR_SUCCESS) throw std::runtime_error("GetSecurityInfo(named pipe) failed: "+std::to_string(result));
     SECURITY_DESCRIPTOR_CONTROL control{}; DWORD revision=0;
-    const BOOL control_ok=GetSecurityDescriptorControl(descriptor,&control,&revision);
-    PSID system_sid=nullptr;
-    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid)){if(descriptor)LocalFree(descriptor);throw std::runtime_error("cannot construct LocalSystem SID");}
+    const BOOL control_ok=GetSecurityDescriptorControl(descriptor.value,&control,&revision);
+    ScopedLocalAllocation<PSID> system_sid;
+    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value))
+        throw std::runtime_error("cannot construct LocalSystem SID");
     bool sys=false,svc=false,peer=false,unexpected=false;
     if(dacl) for(DWORD i=0;i<dacl->AceCount;++i){
         void* raw=nullptr;if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
         auto h=static_cast<ACE_HEADER*>(raw);if(h->AceType!=ACCESS_ALLOWED_ACE_TYPE)continue;
         auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);PSID sid=&ace->SidStart;
-        if(EqualSid(sid,system_sid))sys=true;
+        if(EqualSid(sid,system_sid.value))sys=true;
         else {const auto text=SidText(sid);if(_wcsicmp(text.c_str(),service_sid.c_str())==0)svc=true;
             else if(_wcsicmp(text.c_str(),peer_sid.c_str())==0)peer=true;else unexpected=true;}
     }
-    LocalFree(system_sid);const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
-    if(descriptor)LocalFree(descriptor);
+    const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
+    system_sid.CloseChecked("LocalFree(named-pipe SYSTEM SID)");
+    descriptor.CloseChecked("LocalFree(named-pipe security descriptor)");
     if(!dacl||!protected_dacl||!sys||!svc||!peer||unexpected)
         throw std::runtime_error("named-pipe DACL is null, unprotected, missing an intended principal, or grants an unexpected allow ACE");
 }
 static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
     const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
-    PSECURITY_DESCRIPTOR requested=nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> requested;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        sddl.c_str(),SDDL_REVISION_1,&requested,nullptr),
+        sddl.c_str(),SDDL_REVISION_1,&requested.value,nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(service object)");
     BOOL present=FALSE,defaulted=FALSE;
     PACL requested_dacl=nullptr;
-    Check(GetSecurityDescriptorDacl(requested,&present,&requested_dacl,&defaulted),
+    Check(GetSecurityDescriptorDacl(requested.value,&present,&requested_dacl,&defaulted),
         "GetSecurityDescriptorDacl(service object)");
-    if(!present||!requested_dacl){LocalFree(requested);throw std::runtime_error("requested service-object DACL is missing");}
+    if(!present||!requested_dacl) throw std::runtime_error("requested service-object DACL is missing");
     const DWORD set_result=SetSecurityInfo(reinterpret_cast<HANDLE>(service),SE_SERVICE,
         DACL_SECURITY_INFORMATION|PROTECTED_DACL_SECURITY_INFORMATION,
         nullptr,nullptr,requested_dacl,nullptr);
-    LocalFree(requested);
+    requested.CloseChecked("LocalFree(requested service-object descriptor)");
     if(set_result!=ERROR_SUCCESS)
         throw std::runtime_error("SetSecurityInfo(service object DACL) failed: "+std::to_string(set_result));
 
     PACL actual_dacl=nullptr;
-    PSECURITY_DESCRIPTOR actual=nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> actual;
     const DWORD query_result=GetSecurityInfo(reinterpret_cast<HANDLE>(service),SE_SERVICE,
-        DACL_SECURITY_INFORMATION,nullptr,nullptr,&actual_dacl,nullptr,&actual);
+        DACL_SECURITY_INFORMATION,nullptr,nullptr,&actual_dacl,nullptr,&actual.value);
     if(query_result!=ERROR_SUCCESS)
         throw std::runtime_error("GetSecurityInfo(service object) failed: "+std::to_string(query_result));
     SECURITY_DESCRIPTOR_CONTROL control{};DWORD revision=0;
-    const BOOL control_ok=GetSecurityDescriptorControl(actual,&control,&revision);
-    PSID system_sid=nullptr,administrators_sid=nullptr;
-    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid)||
-       !ConvertStringSidToSidW(L"S-1-5-32-544",&administrators_sid)) {
-        if(system_sid)LocalFree(system_sid);
-        if(administrators_sid)LocalFree(administrators_sid);
-        LocalFree(actual);
+    const BOOL control_ok=GetSecurityDescriptorControl(actual.value,&control,&revision);
+    ScopedLocalAllocation<PSID> system_sid,administrators_sid;
+    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value)||
+       !ConvertStringSidToSidW(L"S-1-5-32-544",&administrators_sid.value))
         throw std::runtime_error("cannot construct service-object allow-list SIDs");
-    }
     bool system=false,administrators=false,unexpected=false;
     if(actual_dacl) {
         for(DWORD i=0;i<actual_dacl->AceCount;++i) {
@@ -415,8 +431,8 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
             if(header->AceType!=ACCESS_ALLOWED_ACE_TYPE){unexpected=true;continue;}
             auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
             PSID sid=&ace->SidStart;
-            if(EqualSid(sid,system_sid))system=true;
-            else if(EqualSid(sid,administrators_sid))administrators=true;
+            if(EqualSid(sid,system_sid.value))system=true;
+            else if(EqualSid(sid,administrators_sid.value))administrators=true;
             else unexpected=true;
             const DWORD required=SERVICE_ALL_ACCESS;
             if((ace->Mask&required)!=required)unexpected=true;
@@ -424,7 +440,9 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
     }
     const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
     const bool exact_count=actual_dacl&&actual_dacl->AceCount==2;
-    LocalFree(system_sid);LocalFree(administrators_sid);LocalFree(actual);
+    system_sid.CloseChecked("LocalFree(service-object SYSTEM SID)");
+    administrators_sid.CloseChecked("LocalFree(service-object Administrators SID)");
+    actual.CloseChecked("LocalFree(actual service-object descriptor)");
     if(!actual_dacl||!protected_dacl||!exact_count||!system||!administrators||unexpected)
         throw std::runtime_error("service-object DACL is not protected or does not contain exactly SYSTEM and BUILTIN Administrators full-control ACEs");
 }
@@ -460,14 +478,15 @@ static void RunPipeServer() {
     const std::wstring service_sid=LookupServiceSid(g_service_name);
     const std::wstring pipe_name=L"\\\\.\\pipe\\midSundayRestoreProbe_"+g_service_name;
     const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;"+service_sid+L")(A;;GRGW;;;"+g_peer_sid+L")";
-    PSECURITY_DESCRIPTOR descriptor=nullptr;
-    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor,nullptr),
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&descriptor.value,nullptr),
     "ConvertStringSecurityDescriptorToSecurityDescriptorW(named pipe)");
-    SECURITY_ATTRIBUTES attributes{};attributes.nLength=sizeof(attributes);attributes.lpSecurityDescriptor=descriptor;attributes.bInheritHandle=FALSE;
+    SECURITY_ATTRIBUTES attributes{};attributes.nLength=sizeof(attributes);attributes.lpSecurityDescriptor=descriptor.value;attributes.bInheritHandle=FALSE;
     ScopedPipeHandle pipe_owner;
     pipe_owner.value=CreateNamedPipeW(pipe_name.c_str(),PIPE_ACCESS_DUPLEX|FILE_FLAG_FIRST_PIPE_INSTANCE,
     PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT|PIPE_REJECT_REMOTE_CLIENTS,1,64,64,0,&attributes);
-    const DWORD create_error=GetLastError();LocalFree(descriptor);
+    const DWORD create_error=GetLastError();
+    descriptor.CloseChecked("LocalFree(named-pipe security descriptor)");
     if(pipe_owner.value==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
     VerifyPipeDacl(pipe_owner.value,service_sid,g_peer_sid);
     AppendServiceReport(L"pipe=ready");

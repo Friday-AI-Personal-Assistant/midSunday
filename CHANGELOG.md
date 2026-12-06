@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #695: scope LocalFree-owned security allocations
+- Added a non-copyable typed owner for LocalAlloc-family resources released by LocalFree, with checked normal closure and best-effort destructor fallback.
+- Applied it to named-pipe DACL verification, service-object DACL application/verification, and named-pipe server security-descriptor setup so exceptions cannot bypass descriptor or SID release.
+- Kept borrowed ACL/ACE pointers non-owning and separate from the allocated security descriptors and SID buffers.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
 ## 2026-12-06 — Batch #694: scope disposable file-search handles
 - Added a non-copyable FindFirstFileW handle owner with the correct FindClose lifecycle, checked normal closure, and best-effort destructor fallback.
 - Applied it to the peer positive-control parent traversal and staging-root enumeration denial probe; an unexpected successful enumeration can no longer leak its search handle when the assertion throws.
