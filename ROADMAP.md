@@ -4375,6 +4375,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Add a non-copyable owner for AllocateAndInitializeSid allocations that releases them with FreeSid.
 - [x] Apply scoped ownership to the standard-user peer Administrators-membership probe, including duplicate-token and membership-check error paths.
 - [x] Keep FreeSid, LocalFree, and NetApiBufferFree allocation families separate.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This makes the disposable peer's FreeSid allocation exception-safe. It does not establish production Restore authorization or recovery behavior.
+
+
+### 2026-12-06 — Batch #698: scope NetAPI buffer ownership
+
+- [x] Add a non-copyable scoped owner that releases NetAPI-allocated buffers only with NetApiBufferFree.
+- [x] Apply it to the NetUserGetInfo disposable-account deletion verification result.
+- [x] Check the normal NetApiBufferFree status and preserve ownership for destructor fallback if release fails.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This closes the identified NetAPI buffer leak path in the disposable Windows service probe. It does not establish production Restore account-management or recovery behavior.

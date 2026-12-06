@@ -189,6 +189,22 @@ struct ScopedSidAllocation {
         value = nullptr;
     }
 };
+struct ScopedNetApiBuffer {
+    LPBYTE value = nullptr;
+    ScopedNetApiBuffer() = default;
+    ScopedNetApiBuffer(const ScopedNetApiBuffer&) = delete;
+    ScopedNetApiBuffer& operator=(const ScopedNetApiBuffer&) = delete;
+    ~ScopedNetApiBuffer() {
+        if (value) NetApiBufferFree(value);
+    }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        const NET_API_STATUS status = NetApiBufferFree(value);
+        if (status != NERR_Success)
+            throw std::runtime_error(std::string(label) + " failed with NetAPI status " + std::to_string(status));
+        value = nullptr;
+    }
+};
 
 struct ScopedTokenHandle {
     HANDLE value = nullptr;
@@ -1639,10 +1655,10 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
                 const NET_API_STATUS status = NetUserDel(nullptr, account_name.c_str());
                 if (status != NERR_Success && status != NERR_UserNotFound)
                     throw std::runtime_error("NetUserDel returned status " + std::to_string(status));
-                LPUSER_INFO_0 info = nullptr;
-                const NET_API_STATUS verify = NetUserGetInfo(nullptr, account_name.c_str(), 0, reinterpret_cast<LPBYTE*>(&info));
+                ScopedNetApiBuffer info;
+                const NET_API_STATUS verify = NetUserGetInfo(nullptr, account_name.c_str(), 0, &info.value);
                 if (verify == NERR_Success) {
-                    if (info) NetApiBufferFree(info);
+                    info.CloseChecked("NetApiBufferFree(account verification)");
                     throw std::runtime_error("account still exists after deletion");
                 }
                 if (verify != NERR_UserNotFound)

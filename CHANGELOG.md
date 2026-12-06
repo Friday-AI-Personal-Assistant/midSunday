@@ -994,3 +994,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added scoped ownership for the LogonUserW token used to inspect the disposable standard user's group membership.
 - Token ownership now survives exceptions from token-information inspection; normal closure is checked and failed closure retains a destructor-backed best-effort retry.
 - Genuine Windows token-handle close failure injection and production Restore token handling/recovery remain unproven; CI verification pending.
+
+
+## 2026-12-06 — Batch #698: scope NetAPI buffer ownership
+- Added a non-copyable scoped owner for buffers returned by Windows NetAPI functions, using NetApiBufferFree exclusively.
+- Applied it to the NetUserGetInfo disposable-account deletion verification path so exceptions cannot leak a returned USER_INFO_0 buffer.
+- Checked normal release status and retained ownership for best-effort destructor cleanup if release reports failure.
+- Full platform CI verification is pending.
