@@ -77,6 +77,22 @@ struct ScopedTokenHandle {
         value = nullptr;
     }
 };
+struct ScopedServiceHandle {
+    SC_HANDLE value = nullptr;
+    ScopedServiceHandle() = default;
+    ScopedServiceHandle(const ScopedServiceHandle&) = delete;
+    ScopedServiceHandle& operator=(const ScopedServiceHandle&) = delete;
+    ~ScopedServiceHandle() {
+        // Best-effort fallback if checked closure fails or an error path throws.
+        if (value) CloseServiceHandle(value);
+    }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (!CloseServiceHandle(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = nullptr;
+    }
+};
 static void EnablePrivilege(const wchar_t* name) {
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
@@ -322,25 +338,24 @@ static int RunServiceAccessDeniedClient(const std::wstring& service_name,const s
     token.CloseChecked("CloseHandle(service ACL peer token)");
     if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)
         throw std::runtime_error("service ACL peer SID does not match its disposable standard-user account");
-    SC_HANDLE manager=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);
-    Check(manager!=nullptr,"OpenSCManagerW(service ACL peer)");
+    ScopedServiceHandle manager;
+    manager.value=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);
+    Check(manager.value!=nullptr,"OpenSCManagerW(service ACL peer)");
     const DWORD denied_rights[]={SERVICE_START,SERVICE_STOP,SERVICE_CHANGE_CONFIG,DELETE,WRITE_DAC,WRITE_OWNER};
     const char* labels[]={"SERVICE_START","SERVICE_STOP","SERVICE_CHANGE_CONFIG","DELETE","WRITE_DAC","WRITE_OWNER"};
     for(size_t i=0;i<sizeof(denied_rights)/sizeof(denied_rights[0]);++i) {
         SetLastError(ERROR_SUCCESS);
-        SC_HANDLE opened=OpenServiceW(manager,service_name.c_str(),denied_rights[i]);
-        if(opened) {
-            CloseServiceHandle(opened);
-            CloseServiceHandle(manager);
+        ScopedServiceHandle opened;
+        opened.value=OpenServiceW(manager.value,service_name.c_str(),denied_rights[i]);
+        if(opened.value) {
+            opened.CloseChecked("CloseServiceHandle(unexpected service ACL access)");
             throw std::runtime_error(std::string("unrelated standard user unexpectedly opened service with ")+labels[i]);
         }
         const DWORD error=GetLastError();
-        if(error!=ERROR_ACCESS_DENIED) {
-            CloseServiceHandle(manager);
+        if(error!=ERROR_ACCESS_DENIED)
             throw std::runtime_error(std::string("OpenServiceW(")+labels[i]+") returned "+std::to_string(error)+" instead of ERROR_ACCESS_DENIED");
-        }
     }
-    CloseServiceHandle(manager);
+    manager.CloseChecked("CloseServiceHandle(service ACL peer manager)");
     return 0;
 }
 static void RunPipeServer() {
@@ -1416,11 +1431,10 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             bool deleted = false;
             for (int i = 0; i < 100; ++i) {
                 SetLastError(ERROR_SUCCESS);
-                SC_HANDLE remaining = OpenServiceW(cleanup.manager, cleanup.service_name.c_str(), SERVICE_QUERY_STATUS);
-                if (remaining) {
-                    CloseServiceHandle(remaining);
+                ScopedServiceHandle remaining;
+                remaining.value = OpenServiceW(cleanup.manager, cleanup.service_name.c_str(), SERVICE_QUERY_STATUS);
+                if (remaining.value)
                     throw std::runtime_error("service remains open after DeleteService");
-                }
                 const DWORD error = GetLastError();
                 if (error == ERROR_SERVICE_DOES_NOT_EXIST) { deleted = true; break; }
                 if (error != ERROR_SERVICE_MARKED_FOR_DELETE)

@@ -1,3 +1,10 @@
+## 2026-12-06 — Batch #689: scope disposable SCM access-probe handles
+- Added a non-copyable scoped SC_HANDLE owner with checked normal closure and best-effort destructor fallback.
+- Applied it to the standard-user service-access denial probe's SCM manager and each attempted service open, including unexpected-access and API-error paths.
+- Applied the same owner to the post-deletion service-existence check so an unexpected remaining service handle is not leaked when the assertion throws.
+- Kept ServiceCleanup's separately tracked service/manager handles on its existing aggregated finalizer path.
+- This hardens only the disposable Windows test harness; it does not implement production Restore. CI verification pending.
+
 ## 2026-12-06 — Batch #688: scope named-pipe server handle ownership
 - Replaced the raw named-pipe server HANDLE in RunPipeServer with the existing non-copyable ScopedPipeHandle owner.
 - Kept the single-instance pipe handle alive across all bounded client sessions; only the completed server lifecycle performs checked normal closure.
