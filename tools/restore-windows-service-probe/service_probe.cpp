@@ -661,9 +661,11 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
     if (descriptor) LocalFree(descriptor);
     return out.str();
 }
-static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
+static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
+    // The harness identity is explicitly trusted for fixture inspection and
+    // cleanup. The unrelated standard-user peer remains absent from this ACL.
     std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;" + service_sid +
-        L")(A;OICI;FA;;;SY)";
+        L")(A;OICI;FA;;;SY)(A;OICI;FA;;;" + harness_sid + L")";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
@@ -677,7 +679,7 @@ static void CreateProtectedDirectory(const std::wstring& path, const std::wstrin
     LocalFree(descriptor);
     if (!created) throw std::runtime_error("CreateDirectoryW(protected staging directory) failed with Win32 error " + std::to_string(error));
 }
-static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, bool allow_peer_traverse) {
+static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
     PSID owner = nullptr;
     PACL dacl = nullptr;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -695,6 +697,9 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     const bool protected_dacl = control_ok && (control & SE_DACL_PROTECTED) != 0;
     bool broad_ace = false;
     bool service_ace = false;
+    bool harness_ace = false;
+    PSID expected_harness = nullptr;
+    const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness);
     if (dacl) {
         PSID broad_sids[3]{};
         ConvertStringSidToSidW(L"S-1-1-0", &broad_sids[0]);
@@ -708,6 +713,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
                 auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
                 PSID ace_sid = &allowed->SidStart;
                 if (service_sid_ok && expected_service && EqualSid(ace_sid, expected_service)) service_ace = true;
+                if (harness_sid_ok && expected_harness && EqualSid(ace_sid, expected_harness)) harness_ace = true;
                 for (PSID broad : broad_sids) if (broad && EqualSid(ace_sid, broad)) broad_ace = true;
             }
         }
@@ -715,8 +721,9 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     }
     if (expected_owner) LocalFree(expected_owner);
     if (expected_service) LocalFree(expected_service);
+    if (expected_harness) LocalFree(expected_harness);
     if (descriptor) LocalFree(descriptor);
-    if (!valid_owner || !service_ace || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
+    if (!valid_owner || !service_ace || !harness_ace || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
         throw std::runtime_error("staging directory owner, protected DACL, or principal allow-list is invalid");
 }
 static void CreatePeerProgressFile(const std::wstring& path, const std::wstring& peer_sid) {
@@ -1065,10 +1072,14 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     cleanup.staging_parent = program_data + L"\\midSundayRestoreProbe_" + unique;
     cleanup.staging_root = cleanup.staging_parent + L"\\staging";
     EnableRestorePrivilege();
-    CreateProtectedDirectory(cleanup.staging_parent, service_sid, true);
-    CreateProtectedDirectory(cleanup.staging_root, service_sid, false);
-    VerifyProtectedDirectory(cleanup.staging_parent, service_sid, true);
-    VerifyProtectedDirectory(cleanup.staging_root, service_sid, false);
+    HANDLE harness_token = nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &harness_token), "OpenProcessToken(harness staging identity)");
+    const std::wstring harness_sid = TokenUserSid(harness_token);
+    CloseHandle(harness_token);
+    CreateProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
+    CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
+    VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
+    VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
         Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,

@@ -21,3 +21,8 @@ The Stage D tamper slice additionally requests DELETE access directly on the exi
 After the existing graceful-stop test succeeds, the harness restarts the same disposable service and waits for it to recreate its protected staging marker and named-pipe readiness. It then terminates the service process directly without sending SERVICE_CONTROL_STOP. The test requires the marker to remain present and its contents to remain intact, demonstrating that the graceful service cleanup path did not run. The parent harness then removes the abandoned staging root and parent and verifies that both paths are absent.
 
 This validates only the disposable harness's bounded cleanup after an abruptly terminated test service on the hosted Windows runner. It is not production crash recovery, startup scavenging, journal recovery, or proof that a production Restore transaction can recover safely. The test service, SCM object, accounts, and remaining temporary files are still handled by the harness cleanup guard. Restore remains unavailable.
+
+
+### Batch #662 — trusted harness access for crash-fixture verification
+
+The protected staging fixture now grants full access to three explicit principals: the restricted service SID, SYSTEM, and the current CI harness user SID. The unrelated standard-user peer is not added. The directory verifier checks that the harness SID is present and continues to reject broad Everyone, Authenticated Users, and BUILTIN Users access on the protected staging root. This allows the harness to inspect the marker after abrupt service termination and remove the abandoned fixture without weakening the separate-peer denial test.

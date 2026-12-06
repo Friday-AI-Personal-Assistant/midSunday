@@ -781,3 +781,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added explicit removal and post-removal verification for the abandoned staging root and parent.
 - Documented that this is harness cleanup evidence only, not production startup recovery, transaction journaling, or production Restore.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #662
+- Fixed the #661 Windows failure: the CI harness attempted to inspect a staging marker that its intentionally restrictive ACL denied.
+- Explicitly granted the current harness token's user SID access to the disposable staging parent/root and added a readback assertion for that ACE.
+- Kept the unrelated standard-user peer excluded and retained checks against broad principal ACEs on the protected staging root.
+- This is test-harness-only access, not a production Restore ACL change.
+- Full platform CI verification is pending.

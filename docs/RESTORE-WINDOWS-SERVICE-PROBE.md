@@ -73,3 +73,10 @@ This remains a disposable hosted-Windows access-control proof. It does not estab
 The Windows probe now runs a second lifecycle after its graceful-stop assertions. It restarts the disposable LocalService executable, waits until the marker has been recreated and the pipe is ready, and then terminates that service process directly without issuing SERVICE_CONTROL_STOP. The harness requires the marker to remain and verifies its exact fixture contents after the process exits. It then removes the abandoned staging root and parent and checks that neither path remains.
 
 The evidence is deliberately narrow: this proves the disposable hosted-Windows test harness can identify an abruptly terminated service and clean its abandoned staging tree. It does not implement production startup recovery, restore-transaction journaling, recovery-marker handling, or automatic cleanup of arbitrary stale directories. Production Restore remains unavailable.
+
+
+### Batch #662 — crash-probe harness access correction
+
+The first abrupt-exit run exposed a harness permission mismatch: the staging ACL intentionally excluded the CI runner, but the parent harness then attempted to inspect the marker and clean the abandoned tree. Batch #662 explicitly adds the current harness token's user SID to the disposable staging-directory ACL and verifies that ACE. The separate standard-user peer remains excluded, and broad Everyone, Authenticated Users, and BUILTIN Users ACEs remain rejected for the protected staging root.
+
+This is a test-fixture access grant, not a production ACL recommendation. It does not authorize the unrelated peer and does not expand the production Restore security claim.

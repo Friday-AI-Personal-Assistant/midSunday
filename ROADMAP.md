@@ -4104,3 +4104,14 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a hosted-Windows test-harness cleanup proof after abrupt termination of the disposable service. It is not production crash recovery, startup scavenging, restore-transaction journaling, or automatic recovery of production state. Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #662: correct crash-probe harness access
+
+- [x] Add the current CI harness user SID explicitly to the disposable staging parent/root ACL.
+- [x] Verify the harness SID ACE is present while continuing to reject broad principal ACEs on the protected staging root.
+- [x] Keep the unrelated standard-user peer excluded from the protected staging ACL.
+- [x] Allow post-crash marker inspection and abandoned-fixture cleanup to run under the intended harness identity.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This corrects the hosted-Windows test harness's access to its own disposable fixture. It does not change production Restore ACL design or establish production crash recovery.
