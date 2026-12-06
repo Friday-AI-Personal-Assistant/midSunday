@@ -896,3 +896,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Process/thread handles remain owned through wait, timeout, termination, and exit-code error paths; cleanup failures are reported alongside the primary failure.
 - Timeout handling remains bounded and includes the last progress checkpoint in diagnostics.
 - Genuine CloseHandle failure injection and production Restore process supervision/recovery remain unproven; CI verification pending.
+
+
+## [Unreleased] — Batch #680: exception-safe disposable-user token ownership
+- Added scoped ownership for the LogonUserW token used to inspect the disposable standard user's group membership.
+- Token ownership now survives exceptions from token-information inspection; normal closure is checked and failed closure retains a destructor-backed best-effort retry.
+- Genuine Windows token-handle close failure injection and production Restore token handling/recovery remain unproven; CI verification pending.

@@ -778,6 +778,20 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (error != ERROR_ACCESS_DENIED)
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
+struct ScopedTokenHandle {
+    HANDLE value = nullptr;
+    ~ScopedTokenHandle() {
+        // Best-effort fallback if checked closure fails or token inspection throws.
+        if (value) CloseHandle(value);
+    }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (!CloseHandle(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = nullptr;
+    }
+};
+
 static void CreateDisposableStandardUser(std::wstring& username, std::wstring& password,
     std::wstring& user_sid, const wchar_t* prefix) {
     const std::wstring candidate = std::wstring(prefix) + std::to_wstring(GetCurrentProcessId()) +
@@ -807,9 +821,10 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     LOCALGROUP_MEMBERS_INFO_0 member{sid.data()};
     status=NetLocalGroupAddMembers(nullptr,L"Users",0,reinterpret_cast<LPBYTE>(&member),1);
     if(status!=NERR_Success&&status!=1378) throw std::runtime_error("NetLocalGroupAddMembers(BUILTIN Users) failed: "+std::to_string(status));
-    HANDLE token=nullptr;
-    Check(LogonUserW(username.c_str(),L".",password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token),"LogonUserW(disposable standard peer)");
-    auto groups=TokenSidList(token,TokenGroups); CloseHandle(token);
+    ScopedTokenHandle token;
+    Check(LogonUserW(username.c_str(),L".",password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token.value),"LogonUserW(disposable standard peer)");
+    auto groups=TokenSidList(token.value,TokenGroups);
+    token.CloseChecked("CloseHandle(disposable standard peer token)");
     if(!Contains(groups,L"S-1-5-32-545")) throw std::runtime_error("disposable peer is not a member of BUILTIN Users");
     if(Contains(groups,L"S-1-5-32-544")) throw std::runtime_error("disposable peer unexpectedly belongs to BUILTIN Administrators");
 }

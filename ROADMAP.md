@@ -4267,3 +4267,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens child-process handle ownership in the disposable Windows probe. It does not inject genuine Windows CloseHandle failures, prove production Restore process supervision, or establish production Restore recovery.
+
+
+### 2026-12-06 — Batch #680: exception-safe disposable-user token ownership
+
+- [x] Wrap the LogonUserW token used to inspect the disposable standard account in a scoped owner.
+- [x] Keep the token owned if token-group inspection throws.
+- [x] Check the normal CloseHandle result and retain ownership for destructor fallback if closure fails.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This closes a token-handle leak path in the disposable Windows probe's account-validation setup. It does not inject a genuine Windows token CloseHandle failure or establish production Restore token handling/recovery.
