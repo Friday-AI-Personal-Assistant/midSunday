@@ -46,6 +46,21 @@ struct ScopedPipeHandle {
         value = INVALID_HANDLE_VALUE;
     }
 };
+struct ScopedFileHandle {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    ScopedFileHandle() = default;
+    ScopedFileHandle(const ScopedFileHandle&) = delete;
+    ScopedFileHandle& operator=(const ScopedFileHandle&) = delete;
+    ~ScopedFileHandle() {
+        if (value != INVALID_HANDLE_VALUE) CloseHandle(value);
+    }
+    void CloseChecked(const char* label) {
+        if (value == INVALID_HANDLE_VALUE) return;
+        if (!CloseHandle(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = INVALID_HANDLE_VALUE;
+    }
+};
 struct ScopedTokenHandle {
     HANDLE value = nullptr;
     ScopedTokenHandle() = default;
@@ -151,19 +166,25 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
 }
 static void WriteIdentityReport() {
     const std::wstring marker = g_staging_path + L"\\service-marker.txt";
-    HANDLE marker_file = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    Check(marker_file != INVALID_HANDLE_VALUE, "service CreateFileW(staging marker)");
+    ScopedFileHandle marker_file;
+    marker_file.value = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(marker_file.value != INVALID_HANDLE_VALUE, "service CreateFileW(staging marker)");
     const char marker_text[] = "midSunday restricted service staging proof";
     DWORD marker_written = 0;
-    const BOOL marker_write_ok = WriteFile(marker_file, marker_text, static_cast<DWORD>(sizeof(marker_text) - 1), &marker_written, nullptr);
-    CloseHandle(marker_file);
-    Check(marker_write_ok && marker_written == sizeof(marker_text) - 1, "service WriteFile(staging marker)");
-    marker_file = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    Check(marker_file != INVALID_HANDLE_VALUE, "service reopen staging marker");
+    const BOOL marker_write_ok = WriteFile(marker_file.value, marker_text, static_cast<DWORD>(sizeof(marker_text) - 1), &marker_written, nullptr);
+    const DWORD marker_write_error = GetLastError();
+    marker_file.CloseChecked("CloseHandle(staging marker writer)");
+    if (!marker_write_ok || marker_written != sizeof(marker_text) - 1)
+        throw std::runtime_error("service WriteFile(staging marker) failed with Win32 error " + std::to_string(marker_write_error));
+    marker_file.value = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(marker_file.value != INVALID_HANDLE_VALUE, "service reopen staging marker");
     char marker_read[96]{};
     DWORD marker_read_bytes = 0;
-    const BOOL marker_read_ok = ReadFile(marker_file, marker_read, sizeof(marker_read), &marker_read_bytes, nullptr);
-    CloseHandle(marker_file);
+    const BOOL marker_read_ok = ReadFile(marker_file.value, marker_read, sizeof(marker_read), &marker_read_bytes, nullptr);
+    const DWORD marker_read_error = GetLastError();
+    marker_file.CloseChecked("CloseHandle(staging marker reader)");
+    if (!marker_read_ok)
+        throw std::runtime_error("service ReadFile(staging marker) failed with Win32 error " + std::to_string(marker_read_error));
     Check(marker_read_ok && marker_read_bytes == sizeof(marker_text) - 1 &&
         std::string(marker_read, marker_read_bytes) == marker_text, "service verify staging marker");
     ScopedTokenHandle token;
@@ -807,10 +828,11 @@ static void CreatePeerProgressFile(const std::wstring& path, const std::wstring&
     // The peer runs as a different local account. Pre-create its diagnostic
     // file and grant only that account write access; otherwise the child can
     // fail before its first checkpoint because the runner's temp ACL is private.
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    ScopedFileHandle file;
+    file.value = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    Check(file != INVALID_HANDLE_VALUE, "CreateFileW(peer progress file)");
-    CloseHandle(file);
+    Check(file.value != INVALID_HANDLE_VALUE, "CreateFileW(peer progress file)");
+    file.CloseChecked("CloseHandle(peer progress file)");
     const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;" + peer_sid + L")";
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -908,28 +930,30 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     if (!Contains(groups, L"S-1-5-32-545"))
         throw std::runtime_error("disposable peer token is missing BUILTIN Users membership");
     checkpoint(L"token-verified");
-    HANDLE readable = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    Check(readable != INVALID_HANDLE_VALUE, "peer positive-control read");
-    CloseHandle(readable);
+    ScopedFileHandle readable;
+    readable.value = CreateFileW(fixture.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(readable.value != INVALID_HANDLE_VALUE, "peer positive-control read");
+    readable.CloseChecked("CloseHandle(peer positive-control read)");
     WIN32_FIND_DATAW data{};
     HANDLE parent_find = FindFirstFileW((parent + L"\\*").c_str(), &data);
     Check(parent_find != INVALID_HANDLE_VALUE, "peer positive-control parent traversal");
     FindClose(parent_find);
     checkpoint(L"positive-controls-passed");
-    HANDLE file = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    ScopedFileHandle file;
+    file.value = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    ExpectDenied("read staging marker", file != INVALID_HANDLE_VALUE, file != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    ExpectDenied("read staging marker", file.value != INVALID_HANDLE_VALUE, file.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
     checkpoint(L"marker-read-denied");
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (file.value != INVALID_HANDLE_VALUE) file.CloseChecked("CloseHandle(peer staging marker read)");
     HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
     ExpectDenied("enumerate staging root", find != INVALID_HANDLE_VALUE, find != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
     checkpoint(L"root-enumeration-denied");
     if (find != INVALID_HANDLE_VALUE) FindClose(find);
-    file = CreateFileW(marker.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    file.value = CreateFileW(marker.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    ExpectDenied("write staging marker", file != INVALID_HANDLE_VALUE, file != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    ExpectDenied("write staging marker", file.value != INVALID_HANDLE_VALUE, file.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
     checkpoint(L"marker-write-denied");
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    if (file.value != INVALID_HANDLE_VALUE) file.CloseChecked("CloseHandle(peer staging marker write)");
     SetLastError(ERROR_SUCCESS);
     const BOOL delete_ok = DeleteFileW(marker.c_str());
     ExpectDenied("delete staging marker", delete_ok, GetLastError());
@@ -937,20 +961,22 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     // Also test handle-based delete intent. Win32 path helpers alone do not
     // cover callers that first request DELETE access on an existing object.
     SetLastError(ERROR_SUCCESS);
-    HANDLE marker_delete = CreateFileW(marker.c_str(), DELETE,
+    ScopedFileHandle marker_delete;
+    marker_delete.value = CreateFileW(marker.c_str(), DELETE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    ExpectDenied("open staging marker with DELETE access", marker_delete != INVALID_HANDLE_VALUE,
-        marker_delete != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
-    if (marker_delete != INVALID_HANDLE_VALUE) CloseHandle(marker_delete);
+    ExpectDenied("open staging marker with DELETE access", marker_delete.value != INVALID_HANDLE_VALUE,
+        marker_delete.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (marker_delete.value != INVALID_HANDLE_VALUE) marker_delete.CloseChecked("CloseHandle(peer staging marker DELETE)");
     checkpoint(L"marker-delete-handle-denied");
     SetLastError(ERROR_SUCCESS);
-    HANDLE root_delete = CreateFileW(root.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+    ScopedFileHandle root_delete;
+    root_delete.value = CreateFileW(root.c_str(), DELETE | FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    ExpectDenied("open staging root with DELETE access", root_delete != INVALID_HANDLE_VALUE,
-        root_delete != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
-    if (root_delete != INVALID_HANDLE_VALUE) CloseHandle(root_delete);
+    ExpectDenied("open staging root with DELETE access", root_delete.value != INVALID_HANDLE_VALUE,
+        root_delete.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (root_delete.value != INVALID_HANDLE_VALUE) root_delete.CloseChecked("CloseHandle(peer staging root DELETE)");
     checkpoint(L"root-delete-handle-denied");
     const std::wstring root_child = root + L"\\peer-child";
     SetLastError(ERROR_SUCCESS);

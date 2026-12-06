@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #687: scope staging and peer file handles
+- Added a non-copyable scoped file HANDLE owner with INVALID_HANDLE_VALUE tracking, checked normal closure, and best-effort destructor fallback.
+- Applied it to service staging-marker create/read operations, peer progress-file creation, positive-control reads, and expected-denial marker/root access probes.
+- File-search handles retain their distinct FindClose lifecycle and are intentionally not wrapped in the CloseHandle owner.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains disposable test-harness hardening; production Restore remains unavailable.
+
 ## 2026-12-06 — Batch #686: correct scoped pipe-handle API calls
 - Fixed the Windows MSVC C2664 errors left by #685: all pipe API calls now receive the underlying HANDLE, and exceptional write/flush paths use the scoped owner's checked close.
 - Preserved the original I/O error before cleanup and retained destructor fallback if checked closure itself fails.
