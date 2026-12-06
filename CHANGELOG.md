@@ -891,6 +891,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 
 ## [Unreleased] — Batch #678: tracked standard-user child process handles
+- Follow-up #679 adds destructor-backed fallback closure for handles still owned after the checked cleanup attempt, and terminates the child after timeout or wait failure.
 - Reworked the CreateProcessWithLogonW peer launcher to retain both PROCESS_INFORMATION handles until the shared tracked-handle wrapper confirms closure.
 - Process/thread handles remain owned through wait, timeout, termination, and exit-code error paths; cleanup failures are reported alongside the primary failure.
 - Timeout handling remains bounded and includes the last progress checkpoint in diagnostics.

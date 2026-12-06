@@ -1077,10 +1077,20 @@ static void AttemptTrackedHandleCleanup(std::vector<std::string>& failures, Hand
     });
 }
 
+struct ProcessInformationHandleOwner {
+    HANDLE process = nullptr;
+    HANDLE thread = nullptr;
+    ~ProcessInformationHandleOwner() {
+        // Last-resort fallback if the checked shared cleanup callback fails.
+        if (thread) CloseHandle(thread);
+        if (process) CloseHandle(process);
+    }
+};
+
 static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
     const std::wstring& username,const std::wstring& password,const std::wstring& progress_path) {
     std::vector<wchar_t> cmd(command.begin(),command.end());
-    cmd.push_back(L'\\0');
+    cmd.push_back(L'\0');
     STARTUPINFOW startup{};
     startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -1097,27 +1107,27 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
 
     // PROCESS_INFORMATION transfers two independent kernel handles. Keep both
     // tracked until the shared close wrapper confirms each CloseHandle succeeded.
-    HANDLE tracked_process=process.hProcess;
-    HANDLE tracked_thread=process.hThread;
+    ProcessInformationHandleOwner owned;
+    owned.process=process.hProcess;
+    owned.thread=process.hThread;
     DWORD exit_code=1;
     std::string primary_failure;
     std::wstring progress;
     try {
-        const DWORD wait=WaitForSingleObject(tracked_process,60000);
+        const DWORD wait=WaitForSingleObject(owned.process,60000);
         if(wait!=WAIT_OBJECT_0) {
             const DWORD wait_error=wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT;
             progress=progress_path.empty()?L"":ReadFile(progress_path);
-            if(wait==WAIT_TIMEOUT) {
-                if(!TerminateProcess(tracked_process,ERROR_TIMEOUT)) {
-                    const DWORD terminate_error=GetLastError();
-                    // The process may have exited between the timeout and termination.
-                    if(WaitForSingleObject(tracked_process,0)!=WAIT_OBJECT_0)
-                        throw std::runtime_error("standard-user peer timed out and TerminateProcess failed with Win32 error "+std::to_string(terminate_error));
-                }
-                const DWORD terminated_wait=WaitForSingleObject(tracked_process,5000);
-                if(terminated_wait!=WAIT_OBJECT_0)
-                    throw std::runtime_error("standard-user peer timed out and did not exit after termination");
+            if(!TerminateProcess(owned.process,ERROR_TIMEOUT)) {
+                const DWORD terminate_error=GetLastError();
+                // The process may have exited between the wait result and termination.
+                if(WaitForSingleObject(owned.process,0)!=WAIT_OBJECT_0)
+                    throw std::runtime_error("standard-user peer wait failed and TerminateProcess failed with Win32 error "+std::to_string(terminate_error));
             }
+            const DWORD terminated_wait=WaitForSingleObject(owned.process,5000);
+            if(terminated_wait!=WAIT_OBJECT_0)
+                throw std::runtime_error("standard-user peer wait failed and process did not exit after termination");
+
             std::string detail;
             for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
             if(detail.empty()) detail="<no checkpoint recorded>";
@@ -1127,7 +1137,7 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
                 throw std::runtime_error("standard-user peer timed out; last checkpoint: "+detail);
             throw std::runtime_error("waiting for standard-user peer returned unexpected status "+std::to_string(wait));
         }
-        if(!GetExitCodeProcess(tracked_process,&exit_code)) {
+        if(!GetExitCodeProcess(owned.process,&exit_code)) {
             const DWORD error=GetLastError();
             throw std::runtime_error("GetExitCodeProcess(standard-user peer) failed with Win32 error "+std::to_string(error));
         }
@@ -1138,9 +1148,9 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
     }
 
     std::vector<std::string> cleanup_failures;
-    AttemptTrackedHandleCleanup(cleanup_failures,tracked_thread,"close standard-user peer thread handle",
+    AttemptTrackedHandleCleanup(cleanup_failures,owned.thread,"close standard-user peer thread handle",
         [](HANDLE handle,const char*) { Check(CloseHandle(handle),"CloseHandle(standard-user peer thread)"); });
-    AttemptTrackedHandleCleanup(cleanup_failures,tracked_process,"close standard-user peer process handle",
+    AttemptTrackedHandleCleanup(cleanup_failures,owned.process,"close standard-user peer process handle",
         [](HANDLE handle,const char*) { Check(CloseHandle(handle),"CloseHandle(standard-user peer process)"); });
 
     if(!primary_failure.empty()||!cleanup_failures.empty()) {
@@ -1154,7 +1164,7 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
         std::string detail;
         for(wchar_t c:progress) detail+=(c<=0x7f?static_cast<char>(c):'?');
         if(detail.empty()) detail="<no checkpoint recorded; process failed before peer entry point>";
-        std::cerr<<"DIAGNOSTIC: standard-user peer exited with "<<exit_code<<"; "<<detail<<"\\n";
+        std::cerr<<"DIAGNOSTIC: standard-user peer exited with "<<exit_code<<"; "<<detail<<"\n";
     }
     return exit_code;
 }
