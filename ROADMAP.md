@@ -4144,3 +4144,6 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 
 - [ ] **Windows Restore crash-probe SCM readiness synchronization (#665):** wait for SCM to report SERVICE_RUNNING before terminating the disposable service; retain bounded timeout and stopped-service diagnostics. CI verification pending.
+
+
+- [ ] **Windows Restore crash-marker handle cleanup (#666):** explicitly close and verify closure of the marker file stream before deleting the abandoned staging tree. CI verification pending.

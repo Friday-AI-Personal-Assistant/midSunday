@@ -43,3 +43,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ### Batch #665 — wait for SCM-confirmed RUNNING before crash termination
 
 The #664 run confirmed that the service had successfully published its readiness checkpoint, but an immediate QueryServiceStatusEx in the crash-termination helper could still observe a transient SCM START_PENDING snapshot. The helper now polls SCM directly for up to ten seconds, exits early with service exit diagnostics if the service stops, and validates the own-process PID only after SCM reports SERVICE_RUNNING. This is bounded synchronization in the disposable CI probe; it does not change service permissions, pipe authorization, or production Restore availability.
+
+
+### Batch #666 — close the crash marker before abandoned-tree cleanup
+
+The #665 Windows run passed the earlier service-start and crash-recovery checks but failed when removing the abandoned staging tree. The probe had kept its `std::ifstream` for `service-marker.txt` open after validating the marker contents. Windows can reject deletion while that file handle remains open. The probe now explicitly closes the stream and verifies it is closed before removing the staging root. This changes test cleanup only; service permissions and production Restore behavior are unchanged.

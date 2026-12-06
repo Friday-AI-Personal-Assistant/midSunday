@@ -1285,6 +1285,11 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     std::getline(marker_after_crash, marker_contents);
     if (marker_contents != "midSunday restricted service staging proof")
         throw std::runtime_error("staging marker contents changed after abrupt service termination");
+    // std::ifstream keeps the marker open. Windows may deny deletion while
+    // that handle is alive, so close it before removing the abandoned tree.
+    marker_after_crash.close();
+    if (marker_after_crash.is_open())
+        throw std::runtime_error("staging marker handle remained open before abandoned-tree cleanup");
     RemoveTreeAndVerify(cleanup.staging_root, "abandoned staging root");
     RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
     cleanup.staging_root.clear();
