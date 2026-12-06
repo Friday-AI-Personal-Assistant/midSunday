@@ -742,3 +742,10 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Improved the failure diagnostic to include the client's progress checkpoints and the service report if short-frame rejection is still missing.
 - Updated both Windows probe documents to describe the delivery guarantee and the exact test boundary.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #657
+- Fixed the remaining Windows malformed-frame delivery race: the disposable client now flushes its complete invalid 36-byte message before disconnecting.
+- Added a client checkpoint confirming the service consumed the malformed message before disconnect.
+- Updated both Windows probe documents to describe delivery barriers for both negative protocol cases.
+- Full platform CI verification is pending.

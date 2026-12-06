@@ -406,6 +406,15 @@ static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& p
         throw std::runtime_error("malformed-frame test write failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"malformed-frame-sent");
+    // Closing a named-pipe client can discard a message the server has not
+    // consumed yet. Wait for the service to read this complete malformed
+    // frame before disconnecting, just as the short-frame probe does.
+    if(!FlushFileBuffers(pipe)) {
+        const DWORD error=GetLastError();
+        CloseHandle(pipe);
+        throw std::runtime_error("malformed-frame delivery flush failed: "+std::to_string(error));
+    }
+    WritePipeClientCheckpoint(progress_path,L"malformed-frame-consumed-by-server");
     CloseHandle(pipe);
     return 0;
 }

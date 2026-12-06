@@ -4051,3 +4051,13 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Document that the test verifies a delivered short message followed by client disconnect, not a partial byte-stream write.
 
 **Evidence boundary:** This hardens only the disposable Windows CI fixture. It does not prove same-SID hostile-process resistance, production Restore, or complete Stage D.
+
+
+### 2026-12-06 — Batch #657: make malformed-frame delivery deterministic
+
+- [x] Flush the disposable client's complete malformed 36-byte named-pipe message before closing.
+- [x] Record a client checkpoint after the service consumes the malformed message.
+- [x] Document delivery barriers for both negative protocol cases.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens only the disposable Windows CI fixture. It does not prove same-SID hostile-process resistance, production Restore, or complete Stage D.
