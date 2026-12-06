@@ -983,10 +983,31 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
 static void TerminateServiceProcessForCrashProbe(SC_HANDLE service) {
     SERVICE_STATUS_PROCESS status{};
     DWORD needed = 0;
-    Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
-        reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
-        "QueryServiceStatusEx(before crash probe)");
-    if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId == 0 ||
+    // The service writes its readiness checkpoint only after SetServiceStatus
+    // succeeds, but SCM may briefly return a cached START_PENDING snapshot.
+    // Poll SCM itself before trusting the process ID.
+    bool running = false;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
+            "QueryServiceStatusEx(wait for crash-probe readiness)");
+        if (status.dwCurrentState == SERVICE_RUNNING) {
+            running = true;
+            break;
+        }
+        if (status.dwCurrentState == SERVICE_STOPPED) {
+            throw std::runtime_error("crash probe service stopped before SCM confirmed RUNNING; SCM reported win32 exit=" +
+                std::to_string(status.dwWin32ExitCode) + ", service-specific exit=" +
+                std::to_string(status.dwServiceSpecificExitCode));
+        }
+        Sleep(100);
+    }
+    if (!running) {
+        throw std::runtime_error("timed out waiting for SCM to confirm SERVICE_RUNNING; last state=" +
+            std::to_string(status.dwCurrentState) + ", type=" + std::to_string(status.dwServiceType) +
+            ", pid=" + std::to_string(status.dwProcessId));
+    }
+    if (status.dwProcessId == 0 ||
         (status.dwServiceType & SERVICE_WIN32_OWN_PROCESS) == 0 ||
         (status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) != 0) {
         throw std::runtime_error("crash probe requires a running own-process service; SCM reported state=" +

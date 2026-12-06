@@ -38,3 +38,8 @@ This corrects service lifecycle reporting in the test fixture. It does not relax
 ### Batch #664 — synchronize the crash probe on confirmed SCM readiness
 
 The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.
+
+
+### Batch #665 — wait for SCM-confirmed RUNNING before crash termination
+
+The #664 run confirmed that the service had successfully published its readiness checkpoint, but an immediate QueryServiceStatusEx in the crash-termination helper could still observe a transient SCM START_PENDING snapshot. The helper now polls SCM directly for up to ten seconds, exits early with service exit diagnostics if the service stops, and validates the own-process PID only after SCM reports SERVICE_RUNNING. This is bounded synchronization in the disposable CI probe; it does not change service permissions, pipe authorization, or production Restore availability.

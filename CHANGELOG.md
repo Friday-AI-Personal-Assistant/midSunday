@@ -810,3 +810,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - SetServiceStatus failures now surface their Win32 error instead of being silently ignored.
 - Existing security boundaries and peer-denial checks remain intact; production Restore remains unavailable.
 - Full platform CI verification is pending.
+
+
+## [Unreleased] — Windows Restore probe synchronization
+
+- **#665:** Make the disposable Windows crash-probe wait for SCM-confirmed SERVICE_RUNNING before reading the service PID and terminating the process. The wait is bounded and reports early service-stop diagnostics. CI verification pending.
