@@ -4030,3 +4030,13 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Keep the process-transport elapsed-time bound explicit.
 
 **Evidence boundary:** These are test-harness robustness changes. They do not prove production Restore, same-SID hostile-process resistance, or complete Stage D.
+
+
+### 2026-12-06 — Batch #655: repair cross-platform assertion diagnostics
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Pass literal format strings directly to Rust `assert!` calls; remove invalid nested `format!` arguments.
+- [x] Preserve the Unix containment-cleanup and Windows Job Object expected-error assertions.
+- [x] Keep the returned transport error visible in assertion failure diagnostics.
+
+**Evidence boundary:** This fixes a test-compilation error only. It does not establish successful runtime process containment, production Restore, same-SID hostile-process resistance, or complete Stage D.

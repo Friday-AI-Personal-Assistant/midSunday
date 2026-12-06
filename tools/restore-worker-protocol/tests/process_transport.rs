@@ -269,12 +269,12 @@ fn escaped_descendant_cannot_hold_parent_past_bounded_cleanup() {
     #[cfg(unix)]
     assert!(
         matches!(error, TransportError::ContainmentCleanupFailed),
-        format!("an escaped Unix descendant must be reported as incomplete containment; got {error:?}")
+        "an escaped Unix descendant must be reported as incomplete containment; got {error:?}"
     );
     #[cfg(windows)]
     assert!(
         matches!(error, TransportError::Timeout),
-        format!("a descendant retained in the Windows Job Object should be terminated; got {error:?}")
+        "a descendant retained in the Windows Job Object should be terminated; got {error:?}"
     );
     assert!(
         started.elapsed() < Duration::from_secs(7),

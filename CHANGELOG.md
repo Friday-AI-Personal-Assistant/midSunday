@@ -727,3 +727,10 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Short messages and disconnected peers are rejected explicitly while preserving malformed-frame rejection and the valid PONG control.
 - Increased the escaped-descendant regression fixture lifetime to reduce timing sensitivity on hosted macOS runners and improved assertion diagnostics.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #655
+- Corrected the escaped-descendant regression assertions to pass literal format strings directly to Rust's `assert!` macro instead of nesting `format!` calls.
+- Preserved the platform-specific expected transport errors while retaining the actual error value in failure diagnostics.
+- The #654 CI failure was a shared test-compilation error affecting Windows, Linux, and macOS; the named-pipe and process-containment runtime tests had not yet run in that attempt.
+- Full platform CI verification is pending.
