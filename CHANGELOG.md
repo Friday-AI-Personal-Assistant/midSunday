@@ -757,3 +757,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Added an unrelated standard-user peer test requiring ERROR_ACCESS_DENIED for service start, stop, configuration change, deletion, DACL change, and owner change rights.
 - Kept the creator's existing service handle for bounded lifecycle management and cleanup; the proof remains test-only.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #659
+- Added fixed-seed deterministic mutation campaigns for request and response decoding, including truncation, byte mutations, invalid UTF-8, malformed JSON, duplicate fields, unknown operations, and oversized input.
+- Added real child-process regression coverage proving malformed protocol corpus items fail closed and emit no stdout protocol response.
+- Kept fuzz-style tests deterministic, bounded, dependency-free, and part of the existing cross-platform Rust test suite.
+- The campaign is parser/worker-protocol coverage, not a native named-pipe fuzzer, executable authentication proof, OS sandbox, or production Restore authorization.
+- Full platform CI verification is pending.

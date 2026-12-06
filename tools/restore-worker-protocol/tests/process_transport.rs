@@ -281,3 +281,32 @@ fn escaped_descendant_cannot_hold_parent_past_bounded_cleanup() {
         "escaped descendants must not make the parent wait indefinitely"
     );
 }
+
+
+#[test]
+fn worker_rejects_deterministic_malformed_input_corpus_without_stdout() {
+    let mut corpus = vec![
+        b"null".to_vec(),
+        b"[]".to_vec(),
+        b"{}".to_vec(),
+        b"{not-json}".to_vec(),
+        br#"{"version":1,"version":1}"#.to_vec(),
+        br#"{"version":1,"request_id":[],"nonce":[],"operation":"run_shell"}"#.to_vec(),
+        vec![0xff, 0xfe, 0xfd],
+        vec![b' '; midsunday_restore_worker_protocol::MAX_MESSAGE_BYTES + 1],
+    ];
+
+    for payload in corpus.drain(..) {
+        let mut child = Command::new(worker())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker process should start");
+        child.stdin.take().expect("worker stdin should be piped")
+            .write_all(&payload).expect("malformed corpus item should be delivered");
+        let output = child.wait_with_output().expect("worker should exit");
+        assert!(!output.status.success(), "malformed input must fail closed");
+        assert!(output.stdout.is_empty(), "malformed input must never emit protocol output");
+    }
+}

@@ -4072,3 +4072,14 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a disposable hosted-Windows service-object authorization proof for the tested standard-user account. It does not defend against local administrators, authenticate the intended executable against a hostile same-SID process, or enable production Restore. Stage D and physical validation remain open.
+
+
+### 2026-12-06 — Batch #659: deterministic Restore protocol mutation campaign
+
+- [x] Add a fixed-seed, reproducible request-decoder mutation corpus covering byte changes, truncation, malformed JSON, invalid UTF-8, duplicate fields, unknown operations, and size-limit boundaries.
+- [x] Add equivalent bounded mutation coverage for response decoding and retain strict protocol-version checks.
+- [x] Exercise malformed input through the actual Restore Worker child executable and require unsuccessful exit with no stdout response.
+- [x] Keep the campaign deterministic and dependency-free so it runs in the existing Windows, Linux, and macOS Rust test jobs.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These are deterministic fuzz-style regression tests for the JSON protocol decoder and one-shot worker executable. They are not coverage-guided fuzzing, a native Windows named-pipe fuzzer, an OS sandbox, executable authentication, same-SID isolation, Stage D tamper/cleanup proof, or production Restore. Restore remains unavailable.

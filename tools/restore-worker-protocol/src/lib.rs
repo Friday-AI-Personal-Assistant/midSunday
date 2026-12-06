@@ -307,6 +307,85 @@ mod tests {
         assert!(!encoded.contains("secret"));
         assert!(!encoded.contains("command"));
     }
+
+    #[test]
+    fn request_decoder_survives_deterministic_mutation_corpus() {
+        let baseline = encode_request(&Request::new_ping().unwrap()).unwrap();
+        let mut corpus = vec![
+            Vec::new(),
+            b"null".to_vec(),
+            b"[]".to_vec(),
+            b"{}" .to_vec(),
+            br#"{"version":1,"version":1}"#.to_vec(),
+            br#"{"version":1,"request_id":[],"nonce":[],"operation":"ping"}"#.to_vec(),
+            br#"{"version":1,"request_id":[1],"nonce":[1],"operation":"run_shell"}"#.to_vec(),
+            vec![0xff, 0xfe, 0xfd],
+            vec![b' '; MAX_MESSAGE_BYTES + 1],
+            baseline.clone(),
+        ];
+
+        // Fixed-seed xorshift mutation makes this corpus reproducible on all CI
+        // platforms without introducing a runtime dependency or nondeterminism.
+        let mut state = 0x6d69_6453_756e_6461_u64;
+        for round in 0..512 {
+            let mut candidate = baseline.clone();
+            for _ in 0..(1 + (round % 5)) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                if !candidate.is_empty() {
+                    let index = (state as usize) % candidate.len();
+                    candidate[index] ^= ((state >> 32) as u8) | 1;
+                }
+            }
+            if round % 7 == 0 && !candidate.is_empty() {
+                candidate.truncate((state as usize) % candidate.len());
+            } else if round % 11 == 0 {
+                candidate.extend_from_slice(&[0, 0xff, b'{']);
+            }
+            corpus.push(candidate);
+        }
+
+        for bytes in corpus {
+            if let Ok(request) = decode_request(&bytes) {
+                request.validate().expect("accepted requests must satisfy invariants");
+                assert_eq!(request.version, PROTOCOL_VERSION);
+            }
+        }
+    }
+
+    #[test]
+    fn response_decoder_survives_deterministic_mutation_corpus() {
+        let request = Request::new_ping().unwrap();
+        let baseline = encode_response(&Response::for_request(&request, ResultCode::Pong)).unwrap();
+        let mut state = 0x7265_7374_6f72_6531_u64;
+
+        for round in 0..512 {
+            let mut candidate = baseline.clone();
+            for _ in 0..(1 + (round % 5)) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let index = (state as usize) % candidate.len();
+                candidate[index] ^= ((state >> 32) as u8) | 1;
+            }
+            if round % 9 == 0 {
+                candidate.truncate((state as usize) % candidate.len());
+            } else if round % 13 == 0 {
+                candidate.push(0xff);
+            }
+
+            if let Ok(response) = decode_response(&candidate) {
+                assert_eq!(response.version, PROTOCOL_VERSION);
+            }
+        }
+
+        assert_eq!(
+            decode_response(&vec![b' '; MAX_MESSAGE_BYTES + 1]),
+            Err(ProtocolError::MessageTooLarge)
+        );
+    }
+
 }
 
 
