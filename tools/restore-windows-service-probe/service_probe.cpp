@@ -753,9 +753,11 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         // finish, then prevents later callbacks from touching a closed HANDLE.
         g_stop_event.CloseChecked("CloseHandle(service stop event)");
     } catch (const std::exception& error) {
-        try { AppendServiceReport(L"stop-event-close-error=" +
-            std::wstring(error.what(), error.what() + std::strlen(error.what()))); }
-        catch (...) {}
+        try {
+            const std::string message = error.what();
+            AppendServiceReport(L"stop-event-close-error=" +
+                std::wstring(message.begin(), message.end()));
+        } catch (...) {}
         ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
     }
 }
