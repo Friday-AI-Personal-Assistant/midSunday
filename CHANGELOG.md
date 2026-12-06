@@ -1,3 +1,7 @@
+## 2026-12-06 — Batch #681 follow-up
+- Corrected the `TOKEN_PRIVILEGES` member access in the SeRestorePrivilege helper after source review identified a malformed array/member expression. The corrected source is committed separately so the exact validated commit remains auditable.
+- CI verification pending.
+
 ## 2026-12-06 — Batch #681
 - Reused the scoped token owner for every remaining process-token acquisition in the disposable Windows Restore probe, including privilege setup, service identity reporting, both pipe-client types, peer probes, and the harness staging identity.
 - Applied scoped ownership to the duplicated impersonation token used by CheckTokenMembership and checked its normal closure.

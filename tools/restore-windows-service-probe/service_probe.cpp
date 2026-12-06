@@ -79,7 +79,7 @@ static void EnableRestorePrivilege() {
     TOKEN_PRIVILEGES privileges{};
     privileges.PrivilegeCount = 1;
     privileges.Privileges[0].Luid = luid;
-    privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
     SetLastError(ERROR_SUCCESS);
     const BOOL adjusted = AdjustTokenPrivileges(token.value, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
     const DWORD adjust_error = GetLastError();

@@ -4287,3 +4287,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens token-handle lifetime and checked closure in the disposable Windows test harness. Destructor fallback remains best-effort; this does not inject genuine CloseHandle failures, authenticate a particular executable, or establish production Restore token handling/recovery.
+
+
+### 2026-12-06 — Batch #681 follow-up
+
+- [x] Correct the SeRestorePrivilege TOKEN_PRIVILEGES member access found during source review before accepting the batch as CI-validated.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI on the corrected main-branch commit.
+
