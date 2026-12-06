@@ -80,3 +80,10 @@ The evidence is deliberately narrow: this proves the disposable hosted-Windows t
 The first abrupt-exit run exposed a harness permission mismatch: the staging ACL intentionally excluded the CI runner, but the parent harness then attempted to inspect the marker and clean the abandoned tree. Batch #662 explicitly adds the current harness token's user SID to the disposable staging-directory ACL and verifies that ACE. The separate standard-user peer remains excluded, and broad Everyone, Authenticated Users, and BUILTIN Users ACEs remain rejected for the protected staging root.
 
 This is a test-fixture access grant, not a production ACL recommendation. It does not authorize the unrelated peer and does not expand the production Restore security claim.
+
+
+### Batch #663 — correct SCM readiness reporting for the crash probe
+
+The service now reports SERVICE_RUNNING once its restricted identity, staging marker, and named-pipe listener are ready, rather than waiting until the client-session loop has finished. This aligns SCM state with the actual service lifecycle and ensures the harness can query the service process ID while the restarted service is listening for its next client. Failure diagnostics now include the SCM state, service type, and PID.
+
+This is a test-harness lifecycle correction only; it does not change production Restore behavior or weaken the existing authorization checks.

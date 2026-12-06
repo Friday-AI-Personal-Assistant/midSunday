@@ -4115,3 +4115,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This corrects the hosted-Windows test harness's access to its own disposable fixture. It does not change production Restore ACL design or establish production crash recovery.
+
+
+### 2026-12-06 — Batch #663: align SCM state with pipe readiness
+
+- [x] Report SERVICE_RUNNING immediately after the disposable service has created and validated its named-pipe listener.
+- [x] Avoid leaving a ready/listening service in SERVICE_START_PENDING while waiting for a client.
+- [x] Include SCM state, service type, and process ID in crash-probe precondition failures.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This corrects lifecycle reporting in the disposable Windows CI service. It does not change service authorization, production Restore integration, or establish production crash recovery.

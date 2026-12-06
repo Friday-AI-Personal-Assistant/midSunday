@@ -26,3 +26,10 @@ This validates only the disposable harness's bounded cleanup after an abruptly t
 ### Batch #662 — trusted harness access for crash-fixture verification
 
 The protected staging fixture now grants full access to three explicit principals: the restricted service SID, SYSTEM, and the current CI harness user SID. The unrelated standard-user peer is not added. The directory verifier checks that the harness SID is present and continues to reject broad Everyone, Authenticated Users, and BUILTIN Users access on the protected staging root. This allows the harness to inspect the marker after abrupt service termination and remove the abandoned fixture without weakening the separate-peer denial test.
+
+
+### Batch #663 — report service readiness while the pipe is listening
+
+The disposable service now reports SERVICE_RUNNING immediately after creating and validating its named pipe, before it waits for a client connection. Previously, the service wrote the `pipe=ready` report but remained in SERVICE_START_PENDING until the entire client-session sequence completed. That made the crash-probe harness observe a ready pipe while SCM still reported a non-running service with no process ID. The crash-probe guard now includes the SCM state, service type, and PID in any failure diagnostic.
+
+This corrects service lifecycle reporting in the test fixture. It does not relax service ACLs, pipe authorization, or production Restore boundaries.

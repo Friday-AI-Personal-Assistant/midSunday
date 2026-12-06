@@ -789,3 +789,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Kept the unrelated standard-user peer excluded and retained checks against broad principal ACEs on the protected staging root.
 - This is test-harness-only access, not a production Restore ACL change.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #663
+- Corrected the disposable Windows service lifecycle: it now reports SERVICE_RUNNING as soon as the protected named-pipe listener is ready, rather than remaining in SERVICE_START_PENDING while waiting for client sessions.
+- Added detailed SCM state, service-type, and process-ID diagnostics to the abrupt-exit probe precondition.
+- Preserved all service-object, named-pipe, staging ACL, peer-denial, and cleanup checks.
+- This is a test-harness lifecycle correction; production Restore remains unavailable.
+- Full platform CI verification is pending.

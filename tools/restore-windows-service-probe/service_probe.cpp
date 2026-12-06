@@ -308,6 +308,10 @@ static void RunPipeServer() {
     try {
         VerifyPipeDacl(pipe,service_sid,g_peer_sid);
         AppendServiceReport(L"pipe=ready");
+        // The service is fully initialized and now listening. Report RUNNING
+        // before waiting for a client so SCM exposes a valid process ID to
+        // lifecycle probes while the pipe server is idle.
+        ReportStatus(SERVICE_RUNNING);
         bool accepted=false;
         for(int session=0;session<3&&!accepted;++session) {
             bool connected=false;
@@ -534,7 +538,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     try {
         WriteIdentityReport();
         RunPipeServer();
-        ReportStatus(SERVICE_RUNNING);
         WaitForSingleObject(g_stop_event, 60000);
         const std::wstring marker = g_staging_path + L"\\service-marker.txt";
         if (!DeleteFileW(marker.c_str())) throw std::runtime_error("service could not delete its staging marker");
@@ -977,8 +980,13 @@ static void TerminateServiceProcessForCrashProbe(SC_HANDLE service) {
     Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
         reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
         "QueryServiceStatusEx(before crash probe)");
-    if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId == 0)
-        throw std::runtime_error("crash probe requires the disposable service to be running in its own process");
+    if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId == 0 ||
+        (status.dwServiceType & SERVICE_WIN32_OWN_PROCESS) == 0 ||
+        (status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) != 0) {
+        throw std::runtime_error("crash probe requires a running own-process service; SCM reported state=" +
+            std::to_string(status.dwCurrentState) + ", type=" + std::to_string(status.dwServiceType) +
+            ", pid=" + std::to_string(status.dwProcessId));
+    }
     HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, status.dwProcessId);
     Check(process != nullptr, "OpenProcess(disposable service for crash probe)");
     const BOOL terminated = TerminateProcess(process, 0xE1);
