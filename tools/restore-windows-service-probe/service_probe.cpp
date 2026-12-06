@@ -594,6 +594,7 @@ static int RunService() {
 
 struct ServiceCleanup {
     SC_HANDLE manager = nullptr;
+    HANDLE crash_process = nullptr;
     std::wstring service_name;
     SC_HANDLE service = nullptr;
     std::wstring report;
@@ -996,7 +997,7 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
     CloseHandle(token);
     return 0;
 }
-static void TerminateServiceProcessForCrashProbe(SC_HANDLE service) {
+static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& tracked_process) {
     SERVICE_STATUS_PROCESS status{};
     DWORD needed = 0;
     // The service writes its readiness checkpoint only after SetServiceStatus
@@ -1030,18 +1031,23 @@ static void TerminateServiceProcessForCrashProbe(SC_HANDLE service) {
             std::to_string(status.dwCurrentState) + ", type=" + std::to_string(status.dwServiceType) +
             ", pid=" + std::to_string(status.dwProcessId));
     }
-    HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, status.dwProcessId);
-    Check(process != nullptr, "OpenProcess(disposable service for crash probe)");
-    const BOOL terminated = TerminateProcess(process, 0xE1);
+    tracked_process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, status.dwProcessId);
+    Check(tracked_process != nullptr, "OpenProcess(disposable service for crash probe)");
+    const BOOL terminated = TerminateProcess(tracked_process, 0xE1);
     const DWORD terminate_error = GetLastError();
-    if (!terminated) {
-        CloseHandle(process);
+    if (!terminated)
         throw std::runtime_error("TerminateProcess(disposable service) failed with Win32 error " + std::to_string(terminate_error));
-    }
-    const DWORD waited = WaitForSingleObject(process, 10000);
-    CloseHandle(process);
+    const DWORD waited = WaitForSingleObject(tracked_process, 10000);
     if (waited != WAIT_OBJECT_0)
         throw std::runtime_error("disposable service process did not exit within the bounded crash-probe wait");
+    // If this close fails, retain the handle in ServiceCleanup for its finalizer.
+    std::vector<std::string> close_failures;
+    AttemptTrackedHandleCleanup(close_failures, tracked_process, "close crash-probe process handle",
+        [](HANDLE handle, const char*) {
+            Check(CloseHandle(handle), "CloseHandle(crash-probe process)");
+        });
+    if (!close_failures.empty())
+        throw std::runtime_error(close_failures.front());
     bool stopped = false;
     for (int i = 0; i < 100; ++i) {
         Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
@@ -1220,8 +1226,40 @@ static void VerifyTrackedServiceHandleCleanupBoundary() {
         throw std::runtime_error("tracked-handle cleanup proof failed: failed handle was cleared or later close did not complete");
     }
 }
+static void VerifyTrackedProcessHandleCleanupBoundary() {
+    HANDLE failed_handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(3));
+    HANDLE successful_handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(4));
+    const HANDLE failed_sentinel = failed_handle;
+    const HANDLE successful_sentinel = successful_handle;
+    std::vector<std::string> failures;
+    bool later_close_ran = false;
+
+    AttemptTrackedHandleCleanup(failures, failed_handle, "injected process-handle close failure",
+        [&](HANDLE handle, const char*) {
+            if (handle != failed_sentinel)
+                throw std::runtime_error("synthetic failed process handle changed before close");
+            throw std::runtime_error("injected process-handle close failure");
+        });
+    AttemptTrackedHandleCleanup(failures, successful_handle, "synthetic process-handle close success",
+        [&](HANDLE handle, const char*) {
+            if (handle != successful_sentinel)
+                throw std::runtime_error("synthetic successful process handle changed before close");
+            later_close_ran = true;
+        });
+
+    if (failures.size() != 1 ||
+        failures[0].find("injected process-handle close failure: injected process-handle close failure") == std::string::npos ||
+        failed_handle != failed_sentinel || successful_handle != nullptr || !later_close_ran) {
+        throw std::runtime_error("tracked-process-handle cleanup proof failed: failed handle was cleared or later close did not complete");
+    }
+}
 static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     std::vector<std::string> failures;
+
+    AttemptTrackedHandleCleanup(failures, cleanup.crash_process, "close crash-probe process handle",
+        [](HANDLE handle, const char*) {
+            Check(CloseHandle(handle), "CloseHandle(final crash-probe process)");
+        });
 
     if (cleanup.service) {
         AttemptCleanupStep(failures, "stop disposable service", [&]() {
@@ -1334,6 +1372,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Exercise tracked SCM-handle retention with opaque synthetic sentinels only.
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedServiceHandleCleanupBoundary();
+    // Exercise Win32 process-handle tracking with opaque sentinels only.
+    // The injected callbacks never pass these values to Windows APIs.
+    VerifyTrackedProcessHandleCleanupBoundary();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");
@@ -1576,7 +1617,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring crash_marker = cleanup.staging_root + L"\\service-marker.txt";
     if (!std::filesystem::exists(crash_marker))
         throw std::runtime_error("restarted service did not recreate its staging marker");
-    TerminateServiceProcessForCrashProbe(cleanup.service);
+    TerminateServiceProcessForCrashProbe(cleanup.service, cleanup.crash_process);
     if (!std::filesystem::exists(crash_marker))
         throw std::runtime_error("abrupt service termination unexpectedly removed the staging marker");
     std::ifstream marker_after_crash(std::filesystem::path(crash_marker), std::ios::binary);

@@ -4243,3 +4243,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This validates tracked-handle orchestration and callback ordering only. It does not inject a genuine CloseServiceHandle operating-system failure or establish production Restore recovery.
+
+
+### 2026-12-06 — Batch #676: tracked crash-probe process handle cleanup
+
+- [x] Transfer the crash-probe process handle into the disposable-resource tracker immediately after OpenProcess succeeds.
+- [x] Keep the process handle tracked when termination, waiting, or the first close attempt fails.
+- [x] Close the tracked process handle through the common cleanup wrapper and retain it for finalizer retry if closing fails.
+- [x] Add synthetic Win32-handle failure coverage without passing sentinel values to Windows APIs.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This validates process-handle ownership, tracking, and fallback-finalizer wiring in the disposable harness. It does not inject a genuine Windows CloseHandle failure or establish production Restore recovery.

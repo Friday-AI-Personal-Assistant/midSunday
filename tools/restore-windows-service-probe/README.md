@@ -106,3 +106,10 @@ This validates account-cleanup orchestration and identity tracking, not the beha
 The disposable-resource finalizer now uses a shared tracked-handle cleanup wrapper for its service and SCM manager handles. The wrapper clears a tracked handle only after the close callback succeeds; a failed close leaves the handle available to the fallback cleanup path and records the labeled error. A deterministic test uses two opaque synthetic handle sentinels, injects failure for the first, and verifies the later synthetic close callback runs and clears only its own handle. The sentinels are never passed to Windows APIs.
 
 This validates handle-tracking orchestration and callback ordering only. It does not inject a genuine CloseServiceHandle operating-system failure or prove recovery from a Windows handle-close failure. The destructor remains a best-effort fallback, and production Restore remains unavailable.
+
+
+## Batch #676 — tracked crash-probe process handle cleanup
+
+The crash-probe process handle is now owned by the shared disposable-resource tracker. If process termination or waiting fails, the handle remains in the cleanup record and the outer failure-path finalizer attempts to close it. The normal close path uses the same tracked-handle wrapper as the SCM handles; a failed close leaves the value tracked and is reported so finalization can retry. A deterministic synthetic-handle test injects a close failure, verifies retention, and confirms a later independent close callback succeeds. Synthetic values are never passed to Windows APIs.
+
+This validates ownership transfer, close bookkeeping, and fallback-finalizer wiring in the probe. It does not inject a genuine Windows CloseHandle failure or establish production Restore recovery.

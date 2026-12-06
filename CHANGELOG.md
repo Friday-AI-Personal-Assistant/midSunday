@@ -881,3 +881,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added deterministic synthetic-sentinel coverage: an injected close failure retains the first handle while a later successful callback clears only its own handle.
 - Synthetic handle values are never passed to Windows APIs. Genuine CloseServiceHandle failure injection and production Restore recovery remain unproven.
 - CI verification pending.
+
+
+## [Unreleased] — Batch #676: tracked crash-probe process handle cleanup
+- Moved the disposable service crash-probe process handle into the shared cleanup record so exceptional exits retain ownership for finalization.
+- Routed its normal close through the tracked-handle wrapper; failed termination, wait, or close paths no longer discard the tracked handle.
+- Added synthetic Win32-handle fault-injection coverage. Sentinels are never passed to Windows APIs.
+- Genuine CloseHandle failure injection and production Restore recovery remain unproven; CI verification pending.
