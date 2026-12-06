@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #694: scope disposable file-search handles
+- Added a non-copyable FindFirstFileW handle owner with the correct FindClose lifecycle, checked normal closure, and best-effort destructor fallback.
+- Applied it to the peer positive-control parent traversal and staging-root enumeration denial probe; an unexpected successful enumeration can no longer leak its search handle when the assertion throws.
+- Kept file-search handles separate from CloseHandle-based file, pipe, and token owners.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
 ## 2026-12-06 — Batch #693: enforce single ownership for disposable process handles
 - Made ServiceCleanup non-copyable because it owns raw SCM and crash-process handles whose duplicated ownership could cause double-close/use-after-close behavior.
 - Made ProcessInformationHandleOwner non-copyable and added an explicit adoption operation that transfers both CreateProcessWithLogonW handles and clears the API result fields.

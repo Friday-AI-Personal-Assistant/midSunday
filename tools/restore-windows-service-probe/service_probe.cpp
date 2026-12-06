@@ -143,6 +143,21 @@ struct ScopedFileHandle {
         value = INVALID_HANDLE_VALUE;
     }
 };
+struct ScopedFindHandle {
+    HANDLE value = INVALID_HANDLE_VALUE;
+    ScopedFindHandle() = default;
+    ScopedFindHandle(const ScopedFindHandle&) = delete;
+    ScopedFindHandle& operator=(const ScopedFindHandle&) = delete;
+    ~ScopedFindHandle() {
+        if (value != INVALID_HANDLE_VALUE) FindClose(value);
+    }
+    void CloseChecked(const char* label) {
+        if (value == INVALID_HANDLE_VALUE) return;
+        if (!FindClose(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = INVALID_HANDLE_VALUE;
+    }
+};
 struct ScopedTokenHandle {
     HANDLE value = nullptr;
     ScopedTokenHandle() = default;
@@ -1047,9 +1062,10 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     Check(readable.value != INVALID_HANDLE_VALUE, "peer positive-control read");
     readable.CloseChecked("CloseHandle(peer positive-control read)");
     WIN32_FIND_DATAW data{};
-    HANDLE parent_find = FindFirstFileW((parent + L"\\*").c_str(), &data);
-    Check(parent_find != INVALID_HANDLE_VALUE, "peer positive-control parent traversal");
-    FindClose(parent_find);
+    ScopedFindHandle parent_find;
+    parent_find.value = FindFirstFileW((parent + L"\\*").c_str(), &data);
+    Check(parent_find.value != INVALID_HANDLE_VALUE, "peer positive-control parent traversal");
+    parent_find.CloseChecked("FindClose(peer positive-control parent traversal)");
     checkpoint(L"positive-controls-passed");
     ScopedFileHandle file;
     file.value = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -1057,10 +1073,13 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     ExpectDenied("read staging marker", file.value != INVALID_HANDLE_VALUE, file.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
     checkpoint(L"marker-read-denied");
     if (file.value != INVALID_HANDLE_VALUE) file.CloseChecked("CloseHandle(peer staging marker read)");
-    HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
-    ExpectDenied("enumerate staging root", find != INVALID_HANDLE_VALUE, find != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    ScopedFindHandle find;
+    find.value = FindFirstFileW((root + L"\\*").c_str(), &data);
+    ExpectDenied("enumerate staging root", find.value != INVALID_HANDLE_VALUE,
+        find.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
     checkpoint(L"root-enumeration-denied");
-    if (find != INVALID_HANDLE_VALUE) FindClose(find);
+    if (find.value != INVALID_HANDLE_VALUE)
+        find.CloseChecked("FindClose(peer staging-root enumeration)");
     file.value = CreateFileW(marker.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     ExpectDenied("write staging marker", file.value != INVALID_HANDLE_VALUE, file.value != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());

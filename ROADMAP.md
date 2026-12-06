@@ -1,3 +1,5 @@
+> **2026-12-06 engineering note:** Batch #694 applies a dedicated FindClose-based owner to the remaining disposable peer-probe file-search handles. This is separate from CloseHandle-based owners and does not implement production Restore.
+
 > **2026-12-06 engineering note:** Batch #689 scopes SCM manager/service handles used by the disposable service-access denial and deletion-verification probes. The main ServiceCleanup handles remain on their existing tracked finalizer path; production Restore remains unavailable.
 
 > **2026-12-06 engineering note:** Batch #688 applies scoped ownership to the disposable Windows named-pipe server handle. The single pipe instance remains alive across its bounded sessions and is closed on both normal and exceptional exits; production Restore remains unavailable.
