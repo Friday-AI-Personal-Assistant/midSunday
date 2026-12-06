@@ -773,3 +773,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Retained the separate path-based delete/rename, write, DACL, owner, and cleanup assertions.
 - This is a hosted-Windows access-control proof only; administrator, kernel, service-SID, hostile same-SID, crash-recovery, and production Restore guarantees remain outside its scope.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #661
+- Added a second lifecycle to the disposable Windows service probe: restart the service, wait for its staging marker and pipe readiness, then terminate the service process without a graceful stop request.
+- Required the staging marker and exact fixture contents to remain after abrupt process termination.
+- Added explicit removal and post-removal verification for the abandoned staging root and parent.
+- Documented that this is harness cleanup evidence only, not production startup recovery, transaction journaling, or production Restore.
+- Full platform CI verification is pending.

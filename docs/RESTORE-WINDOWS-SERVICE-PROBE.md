@@ -66,3 +66,10 @@ The campaign is deliberately deterministic and dependency-free. It is useful reg
 The same-user standard-user peer now attempts to open both the service-created marker file and the protected staging directory with DELETE access requested directly through CreateFileW. The file and directory opens must each fail with ERROR_ACCESS_DENIED. These checks complement the existing path-based DeleteFileW and MoveFileExW attempts and help cover callers that request deletion rights through a handle rather than using a path helper.
 
 This remains a disposable hosted-Windows access-control proof. It does not establish resistance to local administrators, kernel access, the service SID, or hostile processes running with the same permitted service identity. It does not prove crash recovery or production Restore.
+
+
+## Stage D — abrupt-exit cleanup evidence (Batch #661)
+
+The Windows probe now runs a second lifecycle after its graceful-stop assertions. It restarts the disposable LocalService executable, waits until the marker has been recreated and the pipe is ready, and then terminates that service process directly without issuing SERVICE_CONTROL_STOP. The harness requires the marker to remain and verifies its exact fixture contents after the process exits. It then removes the abandoned staging root and parent and checks that neither path remains.
+
+The evidence is deliberately narrow: this proves the disposable hosted-Windows test harness can identify an abruptly terminated service and clean its abandoned staging tree. It does not implement production startup recovery, restore-transaction journaling, recovery-marker handling, or automatic cleanup of arbitrary stale directories. Production Restore remains unavailable.

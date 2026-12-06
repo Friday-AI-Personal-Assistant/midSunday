@@ -4093,3 +4093,14 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This adds two hosted-Windows handle-access denial checks to the disposable fixture. It does not prove protection from local administrators, kernel access, service-SID processes, hostile same-SID processes, or crash/tamper recovery. Production Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #661: verify abrupt service exit and abandoned staging cleanup
+
+- [x] After the graceful-stop control passes, restart the disposable LocalService and wait for a newly created marker plus pipe readiness.
+- [x] Terminate the disposable service process directly without sending SERVICE_CONTROL_STOP.
+- [x] Require the staging marker and its exact fixture contents to remain after abrupt termination.
+- [x] Remove the abandoned staging root and parent from the harness and verify both paths are absent.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a hosted-Windows test-harness cleanup proof after abrupt termination of the disposable service. It is not production crash recovery, startup scavenging, restore-transaction journaling, or automatic recovery of production state. Restore remains unavailable.

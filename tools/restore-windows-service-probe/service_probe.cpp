@@ -964,6 +964,51 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
     CloseHandle(token);
     return 0;
 }
+static void TerminateServiceProcessForCrashProbe(SC_HANDLE service) {
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+        reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
+        "QueryServiceStatusEx(before crash probe)");
+    if (status.dwCurrentState != SERVICE_RUNNING || status.dwProcessId == 0)
+        throw std::runtime_error("crash probe requires the disposable service to be running in its own process");
+    HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, status.dwProcessId);
+    Check(process != nullptr, "OpenProcess(disposable service for crash probe)");
+    const BOOL terminated = TerminateProcess(process, 0xE1);
+    const DWORD terminate_error = GetLastError();
+    if (!terminated) {
+        CloseHandle(process);
+        throw std::runtime_error("TerminateProcess(disposable service) failed with Win32 error " + std::to_string(terminate_error));
+    }
+    const DWORD waited = WaitForSingleObject(process, 10000);
+    CloseHandle(process);
+    if (waited != WAIT_OBJECT_0)
+        throw std::runtime_error("disposable service process did not exit within the bounded crash-probe wait");
+    bool stopped = false;
+    for (int i = 0; i < 100; ++i) {
+        Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
+            "QueryServiceStatusEx(after crash probe)");
+        if (status.dwCurrentState == SERVICE_STOPPED) {
+            stopped = true;
+            break;
+        }
+        Sleep(100);
+    }
+    if (!stopped)
+        throw std::runtime_error("SCM did not report the terminated disposable service as stopped");
+}
+static void RemoveTreeAndVerify(const std::wstring& path, const char* label) {
+    if (path.empty()) return;
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+    if (error)
+        throw std::runtime_error(std::string("cleanup of ") + label + " failed: " + error.message());
+    const bool remains = std::filesystem::exists(path, error);
+    if (error || remains)
+        throw std::runtime_error(std::string("cleanup verification failed for ") + label +
+            (error ? ": " + error.message() : ": path still exists"));
+}
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
     // Prove a genuinely separate standard account can launch a no-CRT child.
     ServiceCleanup cleanup;
@@ -1158,7 +1203,46 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
     const DWORD delete_peer_exit = LaunchStandardUserPeer(executable, delete_peer_command, cleanup.peer_username, cleanup.peer_password);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
-    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user service-control and named-pipe denials; protected staging; intended client PONG; protected filesystem denials.\n";
+    // Restart the disposable service, then terminate its process without sending
+    // SERVICE_CONTROL_STOP. The service must leave its marker behind; the harness
+    // then performs and verifies bounded cleanup of the abandoned staging tree.
+    Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW(crash-recovery probe)");
+    bool restarted = false;
+    for (int i = 0; i < 150; ++i) {
+        report = ReadFile(cleanup.report);
+        if (report.find(L"user=S-1-5-19") != std::wstring::npos &&
+            report.find(L"staging=created-read") != std::wstring::npos &&
+            report.find(L"pipe=ready") != std::wstring::npos) {
+            restarted = true;
+            break;
+        }
+        SERVICE_STATUS restart_status{};
+        if (!QueryServiceStatus(cleanup.service, &restart_status))
+            throw std::runtime_error("QueryServiceStatus failed while waiting for crash-probe restart");
+        if (restart_status.dwCurrentState == SERVICE_STOPPED)
+            throw std::runtime_error("service stopped before crash-probe restart became ready");
+        Sleep(100);
+    }
+    if (!restarted)
+        throw std::runtime_error("timed out waiting for restarted service and recreated staging marker");
+    const std::wstring crash_marker = cleanup.staging_root + L"\\service-marker.txt";
+    if (!std::filesystem::exists(crash_marker))
+        throw std::runtime_error("restarted service did not recreate its staging marker");
+    TerminateServiceProcessForCrashProbe(cleanup.service);
+    if (!std::filesystem::exists(crash_marker))
+        throw std::runtime_error("abrupt service termination unexpectedly removed the staging marker");
+    std::ifstream marker_after_crash(std::filesystem::path(crash_marker), std::ios::binary);
+    if (!marker_after_crash.is_open())
+        throw std::runtime_error("cannot reopen staging marker after abrupt service termination");
+    std::string marker_contents;
+    std::getline(marker_after_crash, marker_contents);
+    if (marker_contents != "midSunday restricted service staging proof")
+        throw std::runtime_error("staging marker contents changed after abrupt service termination");
+    RemoveTreeAndVerify(cleanup.staging_root, "abandoned staging root");
+    RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
+    cleanup.staging_root.clear();
+    cleanup.staging_parent.clear();
+    std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user service-control and named-pipe denials; protected staging; intended client PONG; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup.\\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {

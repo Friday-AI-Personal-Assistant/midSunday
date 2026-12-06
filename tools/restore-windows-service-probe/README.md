@@ -14,3 +14,10 @@ This remains a disposable CI fixture, not a production Restore service, installe
 
 
 The Stage D tamper slice additionally requests DELETE access directly on the existing marker file and staging directory handles. Both opens must fail with ERROR_ACCESS_DENIED for the same-user standard-user peer. This complements the existing DeleteFileW and MoveFileExW path-based denial checks; it does not claim protection from administrators, kernel-level access, or a hostile process with the service SID.
+
+
+## Stage D — abrupt service-exit cleanup probe (Batch #661)
+
+After the existing graceful-stop test succeeds, the harness restarts the same disposable service and waits for it to recreate its protected staging marker and named-pipe readiness. It then terminates the service process directly without sending SERVICE_CONTROL_STOP. The test requires the marker to remain present and its contents to remain intact, demonstrating that the graceful service cleanup path did not run. The parent harness then removes the abandoned staging root and parent and verifies that both paths are absent.
+
+This validates only the disposable harness's bounded cleanup after an abruptly terminated test service on the hosted Windows runner. It is not production crash recovery, startup scavenging, journal recovery, or proof that a production Restore transaction can recover safely. The test service, SCM object, accounts, and remaining temporary files are still handled by the harness cleanup guard. Restore remains unavailable.
