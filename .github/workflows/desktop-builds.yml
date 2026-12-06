@@ -236,15 +236,23 @@ jobs:
               exit 0
             fi
             build_status=${PIPESTATUS[0]}
-            if ! grep -Fq "hash mismatch of downloaded file" "$log_file"; then
+            retry_reason=""
+            if grep -Fq "hash mismatch of downloaded file" "$log_file"; then
+              retry_reason="Tauri asset checksum mismatch"
+            elif [ "${RUNNER_OS:-}" = "macOS" ] && grep -Fq "hdiutil: create failed - Resource busy" "$log_file"; then
+              # macOS disk-image creation can transiently report Resource busy
+              # after the app bundle has built successfully. Retry only this
+              # exact packaging error; never mask compiler or test failures.
+              retry_reason="macOS hdiutil reported a transient Resource busy error"
+            else
               exit "$build_status"
             fi
             if [ "$attempt" -eq 3 ]; then
-              echo "Tauri asset checksum mismatch persisted after 3 attempts." >&2
+              echo "$retry_reason persisted after 3 packaging attempts." >&2
               exit "$build_status"
             fi
-            echo "Tauri asset checksum mismatch; retrying verified download (attempt $((attempt + 1))/3)." >&2
-            sleep 5
+            echo "$retry_reason; retrying packaging (attempt $((attempt + 1))/3)." >&2
+            sleep 10
           done
 
       - name: Upload this platform's installer (manual runs only)

@@ -4398,3 +4398,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The self-test exercises successful NetAPI buffer release and scope-unwind cleanup in the disposable Windows probe. It does not inject a genuine NetApiBufferFree failure or establish production Restore account-management/recovery behavior.
+
+
+### 2026-12-06 — Batch #700: tolerate transient macOS DMG packaging contention
+
+- [x] Recognize the exact macOS `hdiutil: create failed - Resource busy` packaging error.
+- [x] Retry only that transient DMG-creation failure, with a bounded maximum of three total packaging attempts.
+- [x] Preserve immediate failure for compiler, test, and unrelated packaging errors.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This improves CI resilience when the hosted macOS runner temporarily reports a busy disk-image resource. It does not change the app, its runtime behavior, or the generated DMG contents.

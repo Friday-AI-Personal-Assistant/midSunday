@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #700: retry transient macOS disk-image packaging contention
+- Extend the existing bounded Tauri packaging retry to recognize only macOS `hdiutil: create failed - Resource busy` failures, in addition to the already-handled verified-asset checksum mismatch.
+- Retry the packaging command up to three total attempts with a short delay; compiler, test, and all unrelated packaging failures still fail immediately.
+- Do not forcibly detach or alter runner-mounted disks; avoid broad retries that could hide real build errors.
+- CI verification pending.
+
 ## 2026-12-06 — Batch #697: scope FreeSid-owned SID allocations
 - Added a non-copyable SID owner dedicated to AllocateAndInitializeSid resources, using FreeSid for checked normal closure and best-effort exception cleanup.
 - Applied it to the disposable standard-user peer's Administrators-membership check, removing manual cleanup from duplicate-token failure and membership-check paths.
