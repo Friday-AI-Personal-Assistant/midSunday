@@ -1,3 +1,9 @@
+## 2026-12-06 — Batch #684: exception-safe named-pipe client impersonation
+- Replaced the final raw OpenThreadToken handle with ScopedTokenHandle and checked normal closure.
+- Added a non-copyable scoped impersonation guard so RevertToSelf is attempted automatically if token acquisition, SID inspection, or checked token closure throws.
+- Explicitly reverts impersonation before evaluating the client SID and writing the fixed response.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains test-harness hardening; production Restore remains unavailable.
+
 ## 2026-12-06 — Batch #682 Windows compile correction
 - Fixed the remaining MSVC C2664 error by passing `token.value` (the owned HANDLE) to `TokenBuffer` rather than passing the non-convertible `ScopedTokenHandle` wrapper.
 - The preceding privilege-member typo is already corrected in the current source.

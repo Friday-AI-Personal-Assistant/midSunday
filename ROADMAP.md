@@ -4303,3 +4303,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI on the corrected commit.
 
 **Evidence boundary:** This corrects a Windows-only type mismatch in the disposable probe. CI has not yet established the result; production Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #684: exception-safe named-pipe client impersonation
+
+- [x] Replace the raw OpenThreadToken handle with the non-copyable scoped token owner.
+- [x] Keep the thread token owned if SID inspection or checked closure fails.
+- [x] Add a scoped impersonation guard so RevertToSelf runs on every exception path after successful impersonation.
+- [x] Check normal thread-token closure and explicit impersonation reversion before accepting the client.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens impersonation and token-handle cleanup in the disposable Windows named-pipe test service. The guard's destructor is best-effort; this does not inject genuine Windows token-close or RevertToSelf failures, authenticate a specific executable, or establish production Restore authorization/recovery. Restore remains unavailable.

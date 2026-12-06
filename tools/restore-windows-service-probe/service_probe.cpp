@@ -412,11 +412,27 @@ static void RunPipeServer() {
                 continue;
             }
             if(!ImpersonateNamedPipeClient(pipe))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
-            HANDLE client_token=nullptr;const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token);
-            const DWORD token_error=GetLastError();std::wstring client_sid;
-            if(token_ok){client_sid=TokenUserSid(client_token);CloseHandle(client_token);}
-            const BOOL reverted=RevertToSelf();
-            if(!token_ok||!reverted||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
+            struct ScopedImpersonation {
+                bool active = true;
+                ScopedImpersonation() = default;
+                ScopedImpersonation(const ScopedImpersonation&) = delete;
+                ScopedImpersonation& operator=(const ScopedImpersonation&) = delete;
+                ~ScopedImpersonation() { if(active) RevertToSelf(); }
+                void RevertChecked() {
+                    if(!active)return;
+                    if(!RevertToSelf())
+                        throw std::runtime_error("RevertToSelf failed with Win32 error "+std::to_string(GetLastError()));
+                    active=false;
+                }
+            } impersonation;
+            ScopedTokenHandle client_token;
+            const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token.value);
+            const DWORD token_error=GetLastError();
+            std::wstring client_sid;
+            if(token_ok)client_sid=TokenUserSid(client_token.value);
+            client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
+            impersonation.RevertChecked();
+            if(!token_ok||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
                 throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
             const char response[]="PONG";DWORD written=0;
             if(!WriteFile(pipe,response,4,&written,nullptr)||written!=4)
