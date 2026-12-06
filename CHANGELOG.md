@@ -765,3 +765,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Kept fuzz-style tests deterministic, bounded, dependency-free, and part of the existing cross-platform Rust test suite.
 - The campaign is parser/worker-protocol coverage, not a native named-pipe fuzzer, executable authentication proof, OS sandbox, or production Restore authorization.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #660
+- Added direct handle-based DELETE-access denial checks for the service-created staging marker and protected staging directory.
+- Required the same-user standard-user peer to receive ERROR_ACCESS_DENIED when opening either object with DELETE access requested.
+- Retained the separate path-based delete/rename, write, DACL, owner, and cleanup assertions.
+- This is a hosted-Windows access-control proof only; administrator, kernel, service-SID, hostile same-SID, crash-recovery, and production Restore guarantees remain outside its scope.
+- Full platform CI verification is pending.

@@ -4083,3 +4083,13 @@ This framer is device-independent and does not access the microphone or activate
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These are deterministic fuzz-style regression tests for the JSON protocol decoder and one-shot worker executable. They are not coverage-guided fuzzing, a native Windows named-pipe fuzzer, an OS sandbox, executable authentication, same-SID isolation, Stage D tamper/cleanup proof, or production Restore. Restore remains unavailable.
+
+
+### 2026-12-06 — Batch #660: add handle-based staging tamper checks
+
+- [x] Require the same-user standard-user peer to fail opening the service marker with DELETE access.
+- [x] Require the peer to fail opening the protected staging directory with DELETE access.
+- [x] Keep the existing DeleteFileW, MoveFileExW, DACL-change, owner-change, write, and cleanup checks as separate controls.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This adds two hosted-Windows handle-access denial checks to the disposable fixture. It does not prove protection from local administrators, kernel access, service-SID processes, hostile same-SID processes, or crash/tamper recovery. Production Restore remains unavailable.

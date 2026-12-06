@@ -59,3 +59,10 @@ Stage C now includes a bounded partial-disconnect and malformed-magic proof. Add
 The Restore Worker protocol crate now runs fixed-seed deterministic mutation campaigns against request and response decoding. The request corpus includes malformed JSON, invalid UTF-8, wrong JSON shapes, duplicate fields, unknown operations, truncation, appended garbage, byte mutations, and an oversized message. The response corpus mutates a valid correlated response and checks that any accepted response still carries the supported protocol version. A separate child-process regression sends a bounded malformed-input corpus to the actual one-shot worker and requires a failing exit with no stdout protocol response.
 
 The campaign is deliberately deterministic and dependency-free. It is useful regression coverage, but it is not coverage-guided fuzzing, a native named-pipe fuzzer, an executable-authentication mechanism, an OS sandbox, or evidence of same-SID process isolation. The Windows service probe still exposes only its harmless fixed ping proof. Restore remains unavailable.
+
+
+## Stage D — handle-based deletion-intent denial (Batch #660)
+
+The same-user standard-user peer now attempts to open both the service-created marker file and the protected staging directory with DELETE access requested directly through CreateFileW. The file and directory opens must each fail with ERROR_ACCESS_DENIED. These checks complement the existing path-based DeleteFileW and MoveFileExW attempts and help cover callers that request deletion rights through a handle rather than using a path helper.
+
+This remains a disposable hosted-Windows access-control proof. It does not establish resistance to local administrators, kernel access, the service SID, or hostile processes running with the same permitted service identity. It does not prove crash recovery or production Restore.

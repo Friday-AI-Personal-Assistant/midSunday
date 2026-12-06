@@ -886,6 +886,24 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
     const BOOL delete_ok = DeleteFileW(marker.c_str());
     ExpectDenied("delete staging marker", delete_ok, GetLastError());
     checkpoint(L"marker-delete-denied");
+    // Also test handle-based delete intent. Win32 path helpers alone do not
+    // cover callers that first request DELETE access on an existing object.
+    SetLastError(ERROR_SUCCESS);
+    HANDLE marker_delete = CreateFileW(marker.c_str(), DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ExpectDenied("open staging marker with DELETE access", marker_delete != INVALID_HANDLE_VALUE,
+        marker_delete != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (marker_delete != INVALID_HANDLE_VALUE) CloseHandle(marker_delete);
+    checkpoint(L"marker-delete-handle-denied");
+    SetLastError(ERROR_SUCCESS);
+    HANDLE root_delete = CreateFileW(root.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    ExpectDenied("open staging root with DELETE access", root_delete != INVALID_HANDLE_VALUE,
+        root_delete != INVALID_HANDLE_VALUE ? ERROR_SUCCESS : GetLastError());
+    if (root_delete != INVALID_HANDLE_VALUE) CloseHandle(root_delete);
+    checkpoint(L"root-delete-handle-denied");
     const std::wstring root_child = root + L"\\peer-child";
     SetLastError(ERROR_SUCCESS);
     const BOOL child_ok = CreateDirectoryW(root_child.c_str(), nullptr);
