@@ -221,48 +221,88 @@ static void RunPipeServer() {
         PIPE_TYPE_MESSAGE|PIPE_READMODE_MESSAGE|PIPE_NOWAIT|PIPE_REJECT_REMOTE_CLIENTS,1,64,64,0,&attributes);
     const DWORD create_error=GetLastError();LocalFree(descriptor);
     if(pipe==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
-    try{VerifyPipeDacl(pipe,service_sid,g_peer_sid);}catch(...){CloseHandle(pipe);throw;}
-    AppendServiceReport(L"pipe=ready");
-    bool connected=false;const ULONGLONG connect_deadline=GetTickCount64()+15000;
-    while(GetTickCount64()<connect_deadline){
-        if(WaitForSingleObject(g_stop_event,50)==WAIT_OBJECT_0){CloseHandle(pipe);throw std::runtime_error("service stop requested before pipe connection");}
-        if(ConnectNamedPipe(pipe,nullptr)){connected=true;break;}
-        const DWORD error=GetLastError();if(error==ERROR_PIPE_CONNECTED){connected=true;break;}
-        if(error!=ERROR_PIPE_LISTENING&&error!=ERROR_NO_DATA){CloseHandle(pipe);throw std::runtime_error("ConnectNamedPipe failed: "+std::to_string(error));}
+    try {
+        VerifyPipeDacl(pipe,service_sid,g_peer_sid);
+        AppendServiceReport(L"pipe=ready");
+        bool accepted=false;
+        for(int session=0;session<3&&!accepted;++session) {
+            bool connected=false;
+            const ULONGLONG connect_deadline=GetTickCount64()+15000;
+            while(GetTickCount64()<connect_deadline) {
+                if(WaitForSingleObject(g_stop_event,50)==WAIT_OBJECT_0)
+                    throw std::runtime_error("service stop requested before pipe connection");
+                if(ConnectNamedPipe(pipe,nullptr)){connected=true;break;}
+                const DWORD error=GetLastError();
+                if(error==ERROR_PIPE_CONNECTED){connected=true;break;}
+                if(error!=ERROR_PIPE_LISTENING&&error!=ERROR_NO_DATA)
+                    throw std::runtime_error("ConnectNamedPipe failed: "+std::to_string(error));
+            }
+            if(!connected)throw std::runtime_error("named-pipe connection timed out");
+            DWORD wait_mode=PIPE_READMODE_MESSAGE|PIPE_WAIT;
+            Check(SetNamedPipeHandleState(pipe,&wait_mode,nullptr,nullptr),"SetNamedPipeHandleState(wait)");
+            DWORD available=0;bool complete=false;bool disconnected=false;
+            const ULONGLONG read_deadline=GetTickCount64()+5000;
+            while(GetTickCount64()<read_deadline) {
+                if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)) {
+                    const DWORD error=GetLastError();
+                    if(error==ERROR_BROKEN_PIPE||error==ERROR_NO_DATA){disconnected=true;break;}
+                    throw std::runtime_error("PeekNamedPipe failed: "+std::to_string(error));
+                }
+                if(available>=36){complete=true;break;}
+                if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0)
+                    throw std::runtime_error("service stop requested during partial frame");
+                Sleep(25);
+            }
+            if(disconnected) {
+                AppendServiceReport(L"pipe=partial-disconnect-rejected");
+                DisconnectNamedPipe(pipe);
+                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after disconnect)");
+                continue;
+            }
+            if(!complete)throw std::runtime_error("request did not reach complete 36-byte frame deadline");
+            BYTE frame[36]{};DWORD received=0;
+            if(!ReadFile(pipe,frame,sizeof(frame),&received,nullptr)||received!=sizeof(frame)) {
+                const DWORD error=GetLastError();
+                AppendServiceReport(L"pipe=partial-frame-rejected");
+                DisconnectNamedPipe(pipe);
+                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after short frame)");
+                if(error!=ERROR_MORE_DATA&&error!=ERROR_BROKEN_PIPE&&error!=ERROR_NO_DATA)
+                    throw std::runtime_error("unexpected pipe frame read failure: "+std::to_string(error));
+                continue;
+            }
+            const bool valid=frame[0]=='M'&&frame[1]=='S'&&frame[2]=='R'&&frame[3]=='B'&&ReadU16(frame+4)==1&&
+                ReadU16(frame+6)==1&&ReadU32(frame+8)==0&&ReadU64(frame+12)!=0&&ReadU64(frame+20)!=0&&ReadU64(frame+28)!=0;
+            if(!valid) {
+                AppendServiceReport(L"pipe=malformed-frame-rejected");
+                DisconnectNamedPipe(pipe);
+                DWORD listen_mode=PIPE_READMODE_MESSAGE|PIPE_NOWAIT;
+                Check(SetNamedPipeHandleState(pipe,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after malformed frame)");
+                continue;
+            }
+            if(!ImpersonateNamedPipeClient(pipe))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
+            HANDLE client_token=nullptr;const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token);
+            const DWORD token_error=GetLastError();std::wstring client_sid;
+            if(token_ok){client_sid=TokenUserSid(client_token);CloseHandle(client_token);}
+            const BOOL reverted=RevertToSelf();
+            if(!token_ok||!reverted||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
+                throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
+            const char response[]="PONG";DWORD written=0;
+            if(!WriteFile(pipe,response,4,&written,nullptr)||written!=4)
+                throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
+            // DisconnectNamedPipe discards unread data. Flush waits until the
+            // intended client has consumed PONG before the server closes.
+            const BOOL flushed=FlushFileBuffers(pipe);const DWORD flush_error=GetLastError();
+            DisconnectNamedPipe(pipe);CloseHandle(pipe);pipe=INVALID_HANDLE_VALUE;
+            if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
+            AppendServiceReport(L"pipe=accepted");accepted=true;
+        }
+        if(!accepted)throw std::runtime_error("pipe server exhausted its bounded sessions without a valid request");
+    } catch(...) {
+        if(pipe!=INVALID_HANDLE_VALUE){DisconnectNamedPipe(pipe);CloseHandle(pipe);}
+        throw;
     }
-    if(!connected){CloseHandle(pipe);throw std::runtime_error("named-pipe connection timed out");}
-    DWORD mode=PIPE_READMODE_MESSAGE|PIPE_WAIT;
-    if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("SetNamedPipeHandleState failed: "+std::to_string(e));}
-    DWORD available=0;bool complete=false;const ULONGLONG read_deadline=GetTickCount64()+5000;
-    while(GetTickCount64()<read_deadline){
-        if(!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)){const DWORD e=GetLastError();CloseHandle(pipe);throw std::runtime_error("PeekNamedPipe failed: "+std::to_string(e));}
-        if(available>=36){complete=true;break;}
-        if(WaitForSingleObject(g_stop_event,25)==WAIT_OBJECT_0){CloseHandle(pipe);throw std::runtime_error("service stop requested during partial frame");}
-        Sleep(25);
-    }
-    if(!complete){DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("request did not reach complete 36-byte frame deadline");}
-    BYTE frame[36]{};DWORD received=0;
-    if(!ReadFile(pipe,frame,sizeof(frame),&received,nullptr)||received!=sizeof(frame)){
-        const DWORD e=GetLastError();DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("partial/oversized pipe frame rejected: "+std::to_string(e));}
-    const bool valid=frame[0]=='M'&&frame[1]=='S'&&frame[2]=='R'&&frame[3]=='B'&&ReadU16(frame+4)==1&&
-        ReadU16(frame+6)==1&&ReadU32(frame+8)==0&&ReadU64(frame+12)!=0&&ReadU64(frame+20)!=0&&ReadU64(frame+28)!=0;
-    if(!valid){DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("invalid fixed version-1 ping frame");}
-    if(!ImpersonateNamedPipeClient(pipe)){const DWORD e=GetLastError();DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(e));}
-    HANDLE client_token=nullptr;const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token);
-    const DWORD token_error=GetLastError();std::wstring client_sid;
-    if(token_ok){client_sid=TokenUserSid(client_token);CloseHandle(client_token);}
-    const BOOL reverted=RevertToSelf();
-    if(!token_ok||!reverted||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0){
-        DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));}
-    const char response[]="PONG";DWORD written=0;const BOOL wrote=WriteFile(pipe,response,4,&written,nullptr);
-    if(!wrote||written!=4){const DWORD e=GetLastError();DisconnectNamedPipe(pipe);CloseHandle(pipe);throw std::runtime_error("fixed PONG response write failed: "+std::to_string(e));}
-    // DisconnectNamedPipe discards unread data. FlushFileBuffers waits until the
-    // client has consumed the response before the server disconnects the pipe.
-    const BOOL flushed=FlushFileBuffers(pipe);
-    const DWORD flush_error=GetLastError();
-    DisconnectNamedPipe(pipe);CloseHandle(pipe);
-    if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
-    AppendServiceReport(L"pipe=accepted");
 }
 static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstring& stage) {
     std::wofstream out(std::filesystem::path(path),std::ios::app);
@@ -297,6 +337,44 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
     const DWORD read_error=GetLastError();CloseHandle(pipe);
     if(!read_ok||received!=4||std::string(response,received)!="PONG")throw std::runtime_error("fixed PONG response invalid: "+std::to_string(read_error));
     WritePipeClientCheckpoint(progress_path,L"client-pong-verified");
+    return 0;
+}
+static HANDLE OpenTestPipeClient(const std::wstring& name,const wchar_t* label) {
+    if(!WaitNamedPipeW(name.c_str(),10000))
+        throw std::runtime_error(std::string("WaitNamedPipeW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
+    HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(pipe==INVALID_HANDLE_VALUE)
+        throw std::runtime_error(std::string("CreateFileW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
+    DWORD mode=PIPE_READMODE_MESSAGE;
+    if(!SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr)){const DWORD error=GetLastError();CloseHandle(pipe);throw std::runtime_error("SetNamedPipeHandleState(test client) failed: "+std::to_string(error));}
+    return pipe;
+}
+static int RunPipeDisconnectClient(const std::wstring& name,const std::wstring& progress_path) {
+    WritePipeClientCheckpoint(progress_path,L"disconnect-client-entry");
+    HANDLE pipe=OpenTestPipeClient(name,L"disconnect client");
+    BYTE partial[8]={'M','S','R','B',1,0,1,0};
+    DWORD written=0;
+    if(!WriteFile(pipe,partial,sizeof(partial),&written,nullptr)||written!=sizeof(partial)) {
+        const DWORD error=GetLastError();CloseHandle(pipe);
+        throw std::runtime_error("partial-frame test write failed: "+std::to_string(error));
+    }
+    WritePipeClientCheckpoint(progress_path,L"partial-frame-sent");
+    CloseHandle(pipe);
+    WritePipeClientCheckpoint(progress_path,L"client-disconnected-before-frame-complete");
+    return 0;
+}
+static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& progress_path) {
+    WritePipeClientCheckpoint(progress_path,L"malformed-client-entry");
+    HANDLE pipe=OpenTestPipeClient(name,L"malformed client");
+    BYTE frame[36]{};frame[0]='X';frame[1]='S';frame[2]='R';frame[3]='B';
+    frame[4]=1;frame[6]=1;frame[12]=1;frame[20]=42;frame[28]=77;
+    DWORD written=0;
+    if(!WriteFile(pipe,frame,sizeof(frame),&written,nullptr)||written!=sizeof(frame)) {
+        const DWORD error=GetLastError();CloseHandle(pipe);
+        throw std::runtime_error("malformed-frame test write failed: "+std::to_string(error));
+    }
+    WritePipeClientCheckpoint(progress_path,L"malformed-frame-sent");
+    CloseHandle(pipe);
     return 0;
 }
 static int RunDeniedPipeClient(const std::wstring& name,const std::wstring& expected_sid,
@@ -385,6 +463,8 @@ struct ServiceCleanup {
     std::wstring unrelated_username;
     std::wstring unrelated_password;
     std::wstring unrelated_user_sid;
+    std::wstring disconnect_progress;
+    std::wstring malformed_progress;
     ~ServiceCleanup() {
         if (service) {
             SERVICE_STATUS status{};
@@ -407,6 +487,8 @@ struct ServiceCleanup {
         if (!peer_fixture.empty()) { std::error_code ec; std::filesystem::remove(peer_fixture, ec); }
         if (!peer_progress.empty()) { std::error_code ec; std::filesystem::remove(peer_progress, ec); }
         if (!unrelated_progress.empty()) { std::error_code ec; std::filesystem::remove(unrelated_progress, ec); }
+        if (!disconnect_progress.empty()) { std::error_code ec; std::filesystem::remove(disconnect_progress, ec); }
+        if (!malformed_progress.empty()) { std::error_code ec; std::filesystem::remove(malformed_progress, ec); }
     }
 };
 static std::wstring ReadFile(const std::wstring& path) {
@@ -827,12 +909,30 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     CreatePeerProgressFile(cleanup.peer_progress, cleanup.peer_user_sid);
     cleanup.unrelated_progress = std::wstring(temp) + unique + L"-unrelated-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.unrelated_progress, cleanup.unrelated_user_sid);
+    cleanup.disconnect_progress = std::wstring(temp) + unique + L"-disconnect-progress.txt";
+    CreatePeerProgressFile(cleanup.disconnect_progress, cleanup.peer_user_sid);
+    cleanup.malformed_progress = std::wstring(temp) + unique + L"-malformed-progress.txt";
+    CreatePeerProgressFile(cleanup.malformed_progress, cleanup.peer_user_sid);
     const std::wstring denied_pipe_command = Quote(executable) + L" --pipe-denied-client " + Quote(pipe_name) + L" " +
         Quote(cleanup.unrelated_user_sid) + L" " + Quote(cleanup.unrelated_progress);
     const DWORD denied_pipe_exit = LaunchStandardUserPeer(executable, denied_pipe_command,
         cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_progress);
     if (denied_pipe_exit != 0)
         throw std::runtime_error("unrelated local account was not denied by the named-pipe DACL");
+    const std::wstring disconnect_command = Quote(executable) + L" --pipe-disconnect-client " + Quote(pipe_name) + L" " + Quote(cleanup.disconnect_progress);
+    const DWORD disconnect_exit = LaunchStandardUserPeer(executable, disconnect_command,
+        cleanup.peer_username, cleanup.peer_password, cleanup.disconnect_progress);
+    if (disconnect_exit != 0) throw std::runtime_error("client disconnect-before-complete-frame probe failed");
+    bool disconnect_rejected=false;
+    for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=partial-disconnect-rejected")!=std::wstring::npos){disconnect_rejected=true;break;}Sleep(50);}
+    if(!disconnect_rejected)throw std::runtime_error("service did not record rejection of the disconnected partial frame");
+    const std::wstring malformed_command = Quote(executable) + L" --pipe-malformed-client " + Quote(pipe_name) + L" " + Quote(cleanup.malformed_progress);
+    const DWORD malformed_exit = LaunchStandardUserPeer(executable, malformed_command,
+        cleanup.peer_username, cleanup.peer_password, cleanup.malformed_progress);
+    if (malformed_exit != 0) throw std::runtime_error("malformed-frame client probe failed");
+    bool malformed_rejected=false;
+    for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=malformed-frame-rejected")!=std::wstring::npos){malformed_rejected=true;break;}Sleep(50);}
+    if(!malformed_rejected)throw std::runtime_error("service did not record rejection of the malformed frame");
     const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " +
         Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.peer_progress);
     const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password, cleanup.peer_progress);
@@ -917,6 +1017,8 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 6 && std::wstring(argv[1]) == L"--service") {
             g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];return RunService();
         }
+        if (argc == 4 && std::wstring(argv[1]) == L"--pipe-disconnect-client") return RunPipeDisconnectClient(argv[2],argv[3]);
+        if (argc == 4 && std::wstring(argv[1]) == L"--pipe-malformed-client") return RunPipeMalformedClient(argv[2],argv[3]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-denied-client") return RunDeniedPipeClient(argv[2],argv[3],argv[4]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3],argv[4]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);

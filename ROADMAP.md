@@ -3996,3 +3996,15 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Document that a distinct user SID is denied, while a hostile process under the same permitted SID is not distinguished.
 
 **Evidence boundary:** This is a test-only hosted-Windows proof for one separately provisioned unrelated standard-user account. It does not prove denial for every token/account configuration, same-SID executable authentication, service-object permissions, Stage D tamper resistance, installer protection, signed packaging, or production Restore. Restore remains unavailable.
+
+### 2026-12-06 — Batch #652: malformed-frame and disconnect recovery
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Extend the disposable pipe server to handle a bounded sequence of client sessions and return to listening after rejected sessions.
+- [x] Send an 8-byte valid-frame prefix, close the client, and require the service to record partial-disconnect rejection.
+- [x] Send a complete 36-byte frame with invalid magic and require explicit malformed-frame rejection.
+- [x] Wait for each server-side rejection marker before launching the next case.
+- [x] After both negative cases, require the intended client to complete impersonated-SID validation and receive the flushed PONG response.
+- [x] Retain the unrelated-account DACL denial and protected ACL checks from Batch #651.
+
+**Evidence boundary:** This is a bounded, test-only Windows pipe protocol robustness proof. It does not authenticate an executable under the permitted user SID, establish same-SID hostile-process resistance, replace fuzzing, prove production Restore, or complete Stage D.

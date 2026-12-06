@@ -708,3 +708,9 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Retained the intended-client positive path, effective protected-DACL inspection, impersonated-token SID validation, fixed 36-byte ping, and fixed PONG verification.
 - Added bounded diagnostics and cleanup for the second account and its progress file; updated the Restore security design and roadmap with the exact evidence boundary.
 - The proof remains test-only. It does not distinguish hostile processes under the same permitted user SID or enable production Restore.
+
+## 2026-12-06 — Batch #652
+- Extended the disposable Windows Restore pipe server to handle three bounded sessions, rejecting incomplete disconnects and malformed frames before accepting the intended valid ping.
+- Added dedicated standard-user test clients for an 8-byte partial-frame disconnect and a complete frame with invalid magic.
+- Required explicit service-side rejection markers before proceeding to the next client and retained the final impersonated-SID/PONG positive control.
+- Updated the Restore probe documentation and roadmap with the test-only scope and same-SID limitation.
