@@ -299,6 +299,28 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
     WritePipeClientCheckpoint(progress_path,L"client-pong-verified");
     return 0;
 }
+static int RunDeniedPipeClient(const std::wstring& name,const std::wstring& expected_sid,
+    const std::wstring& progress_path) {
+    WritePipeClientCheckpoint(progress_path,L"denied-client-entry");
+    HANDLE token=nullptr;
+    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token),"OpenProcessToken(unrelated pipe client)");
+    const std::wstring actual=TokenUserSid(token);CloseHandle(token);
+    if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)
+        throw std::runtime_error("unrelated pipe client SID does not match its disposable account");
+    WritePipeClientCheckpoint(progress_path,L"denied-client-token-verified");
+    if(!WaitNamedPipeW(name.c_str(),10000))
+        throw std::runtime_error("WaitNamedPipeW(unrelated client) failed: "+std::to_string(GetLastError()));
+    HANDLE pipe=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(pipe!=INVALID_HANDLE_VALUE) {
+        CloseHandle(pipe);
+        throw std::runtime_error("unrelated local account unexpectedly opened the protected named pipe");
+    }
+    const DWORD error=GetLastError();
+    if(error!=ERROR_ACCESS_DENIED)
+        throw std::runtime_error("unrelated local account pipe open returned "+std::to_string(error)+" instead of ERROR_ACCESS_DENIED");
+    WritePipeClientCheckpoint(progress_path,L"unrelated-account-access-denied");
+    return 0;
+}
 
 static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
@@ -359,6 +381,10 @@ struct ServiceCleanup {
     std::wstring peer_username;
     std::wstring peer_password;
     std::wstring peer_user_sid;
+    std::wstring unrelated_progress;
+    std::wstring unrelated_username;
+    std::wstring unrelated_password;
+    std::wstring unrelated_user_sid;
     ~ServiceCleanup() {
         if (service) {
             SERVICE_STATUS status{};
@@ -373,12 +399,14 @@ struct ServiceCleanup {
         }
         if (manager) CloseServiceHandle(manager);
         if (!peer_username.empty()) NetUserDel(nullptr, peer_username.c_str());
+        if (!unrelated_username.empty()) NetUserDel(nullptr, unrelated_username.c_str());
         if (!report.empty()) { std::error_code ec; std::filesystem::remove(report, ec); }
         if (!report_directory.empty()) { std::error_code ec; std::filesystem::remove(report_directory, ec); }
         if (!staging_root.empty()) { std::error_code ec; std::filesystem::remove_all(staging_root, ec); }
         if (!staging_parent.empty()) { std::error_code ec; std::filesystem::remove_all(staging_parent, ec); }
         if (!peer_fixture.empty()) { std::error_code ec; std::filesystem::remove(peer_fixture, ec); }
         if (!peer_progress.empty()) { std::error_code ec; std::filesystem::remove(peer_progress, ec); }
+        if (!unrelated_progress.empty()) { std::error_code ec; std::filesystem::remove(unrelated_progress, ec); }
     }
 };
 static std::wstring ReadFile(const std::wstring& path) {
@@ -509,37 +537,37 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (error != ERROR_ACCESS_DENIED)
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
-static void CreateDisposableStandardUser(ServiceCleanup& cleanup) {
-    cleanup.peer_username=L"msP"+std::to_wstring(GetCurrentProcessId())+L"_"+std::to_wstring(GetTickCount64()%1000000);
-    // Do not derive the password from the username's tick-count suffix:
-    // Windows password complexity rejects passwords containing the account name.
+static void CreateDisposableStandardUser(std::wstring& username, std::wstring& password,
+    std::wstring& user_sid, const wchar_t* prefix) {
+    const std::wstring candidate = std::wstring(prefix) + std::to_wstring(GetCurrentProcessId()) +
+        L"_" + std::to_wstring(GetTickCount64() % 1000000);
     GUID password_nonce{};
     const HRESULT nonce_status=CoCreateGuid(&password_nonce);
     if(FAILED(nonce_status)) throw std::runtime_error("CoCreateGuid(disposable peer password) failed with HRESULT "+std::to_string(static_cast<unsigned long>(nonce_status)));
     wchar_t nonce_text[40]{};
     if(!StringFromGUID2(password_nonce,nonce_text,40)) throw std::runtime_error("StringFromGUID2(disposable peer password) failed");
-    cleanup.peer_password=L"Violet!Copper7#"+std::wstring(nonce_text)+L"zQ9";
+    const std::wstring candidate_password=L"Violet!Copper7#"+std::wstring(nonce_text)+L"zQ9";
     USER_INFO_1 user{};
-    user.usri1_name=const_cast<LPWSTR>(cleanup.peer_username.c_str());
-    user.usri1_password=const_cast<LPWSTR>(cleanup.peer_password.c_str());
+    user.usri1_name=const_cast<LPWSTR>(candidate.c_str());
+    user.usri1_password=const_cast<LPWSTR>(candidate_password.c_str());
     user.usri1_priv=USER_PRIV_USER;
     user.usri1_flags=UF_SCRIPT|UF_DONT_EXPIRE_PASSWD;
     DWORD parameter_error=0;
     NET_API_STATUS status=NetUserAdd(nullptr,1,reinterpret_cast<LPBYTE>(&user),&parameter_error);
     if(status!=NERR_Success) throw std::runtime_error("NetUserAdd(disposable standard peer) failed: "+std::to_string(status)+", parameter "+std::to_string(parameter_error));
+    username=candidate;
+    password=candidate_password;
     DWORD sid_bytes=0,domain_chars=0; SID_NAME_USE use{};
-    LookupAccountNameW(nullptr,cleanup.peer_username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
+    LookupAccountNameW(nullptr,username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
     if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
     std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);
-    Check(LookupAccountNameW(nullptr,cleanup.peer_username.c_str(),sid.data(),&sid_bytes,domain.data(),&domain_chars,&use),"LookupAccountNameW(disposable peer)");
-    cleanup.peer_user_sid=SidText(sid.data());
-    // NetUserAdd creates the account; add that account's SID to the local
-    // Users group (not the BUILTIN\Users group SID as a nested member).
+    Check(LookupAccountNameW(nullptr,username.c_str(),sid.data(),&sid_bytes,domain.data(),&domain_chars,&use),"LookupAccountNameW(disposable peer)");
+    user_sid=SidText(sid.data());
     LOCALGROUP_MEMBERS_INFO_0 member{sid.data()};
     status=NetLocalGroupAddMembers(nullptr,L"Users",0,reinterpret_cast<LPBYTE>(&member),1);
     if(status!=NERR_Success&&status!=1378) throw std::runtime_error("NetLocalGroupAddMembers(BUILTIN Users) failed: "+std::to_string(status));
     HANDLE token=nullptr;
-    Check(LogonUserW(cleanup.peer_username.c_str(),L".",cleanup.peer_password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token),"LogonUserW(disposable standard peer)");
+    Check(LogonUserW(username.c_str(),L".",password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token),"LogonUserW(disposable standard peer)");
     auto groups=TokenSidList(token,TokenGroups); CloseHandle(token);
     if(!Contains(groups,L"S-1-5-32-545")) throw std::runtime_error("disposable peer is not a member of BUILTIN Users");
     if(Contains(groups,L"S-1-5-32-544")) throw std::runtime_error("disposable peer unexpectedly belongs to BUILTIN Administrators");
@@ -714,11 +742,16 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
     // Prove a genuinely separate standard account can launch a no-CRT child.
     ServiceCleanup cleanup;
-    CreateDisposableStandardUser(cleanup);
+    CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
+    CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");
     const DWORD minimal_exit = LaunchStandardUserPeer(minimal_peer, Quote(minimal_peer),
         cleanup.peer_username, cleanup.peer_password);
     if (minimal_exit != 0)
-        throw std::runtime_error("no-CRT executable did not start under the disposable standard-user account");
+        throw std::runtime_error("no-CRT executable did not start under the intended standard-user account");
+    const DWORD unrelated_minimal_exit = LaunchStandardUserPeer(minimal_peer, Quote(minimal_peer),
+        cleanup.unrelated_username, cleanup.unrelated_password);
+    if (unrelated_minimal_exit != 0)
+        throw std::runtime_error("no-CRT executable did not start under the unrelated standard-user account");
     cleanup.manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
     Check(cleanup.manager != nullptr, "OpenSCManagerW");
     const std::wstring unique = L"midSundayRestoreProbe_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
@@ -792,6 +825,14 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.peer_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.peer_progress, cleanup.peer_user_sid);
+    cleanup.unrelated_progress = std::wstring(temp) + unique + L"-unrelated-pipe-progress.txt";
+    CreatePeerProgressFile(cleanup.unrelated_progress, cleanup.unrelated_user_sid);
+    const std::wstring denied_pipe_command = Quote(executable) + L" --pipe-denied-client " + Quote(pipe_name) + L" " +
+        Quote(cleanup.unrelated_user_sid) + L" " + Quote(cleanup.unrelated_progress);
+    const DWORD denied_pipe_exit = LaunchStandardUserPeer(executable, denied_pipe_command,
+        cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_progress);
+    if (denied_pipe_exit != 0)
+        throw std::runtime_error("unrelated local account was not denied by the named-pipe DACL");
     const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " +
         Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.peer_progress);
     const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password, cleanup.peer_progress);
@@ -858,7 +899,7 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
     const DWORD delete_peer_exit = LaunchStandardUserPeer(executable, delete_peer_command, cleanup.peer_username, cleanup.peer_password);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
-    std::wcout << L"PASS: LocalService restricted service SID; protected ProgramData staging; disposable non-administrator standard-user peer positive control and filesystem denials.\n";
+    std::wcout << L"PASS: LocalService restricted service SID; protected staging; unrelated standard-user named-pipe denial; intended client PONG; protected filesystem denials.\n";
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
@@ -876,6 +917,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 6 && std::wstring(argv[1]) == L"--service") {
             g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];return RunService();
         }
+        if (argc == 5 && std::wstring(argv[1]) == L"--pipe-denied-client") return RunDeniedPipeClient(argv[2],argv[3],argv[4]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3],argv[4]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);

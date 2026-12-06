@@ -701,3 +701,10 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Removed the environment-dependent assertion that standard users cannot create children directly under the machine-wide ProgramData root; app-owned staging checks remain intact.
 - Verified Run #640 passed Windows, Linux, macOS, and Gitleaks.
 - Recorded the evidence limitation: a separate standard-user account is tested; same-account hostile-process isolation, named-pipe authorization, tamper response, installer protection, and production Restore remain unproven. Restore remains unavailable.
+
+## 2026-12-06 — Batch #651
+- Extended the disposable Windows Restore broker proof to provision two separate non-administrator standard-user accounts and verify both can launch the no-CRT control executable.
+- Added a negative named-pipe authorization test: the second account, which is absent from the protected pipe DACL, must receive exactly ERROR_ACCESS_DENIED before the intended client connects.
+- Retained the intended-client positive path, effective protected-DACL inspection, impersonated-token SID validation, fixed 36-byte ping, and fixed PONG verification.
+- Added bounded diagnostics and cleanup for the second account and its progress file; updated the Restore security design and roadmap with the exact evidence boundary.
+- The proof remains test-only. It does not distinguish hostile processes under the same permitted user SID or enable production Restore.

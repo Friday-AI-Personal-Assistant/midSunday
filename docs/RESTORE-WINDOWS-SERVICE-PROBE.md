@@ -31,13 +31,18 @@ Once started, the peer must:
 
 Windows requires both the normal-token and restricting-SID access checks to succeed. The Administrators allow ACE on the hosted runner's ProgramData directory therefore cannot independently authorize modifications unless one of the restricting SIDs is also granted the requested access.
 
+## Stage C — unrelated local-account pipe denial (Batch #651)
+
+The harness now provisions two distinct disposable non-administrator standard-user accounts. It verifies both accounts can launch the no-CRT control executable. The service pipe's protected DACL grants the intended client SID, the restricted service SID, and LocalSystem only. Before the intended client connects, the second account attempts to open the listening pipe and must receive exactly ERROR_ACCESS_DENIED. The intended account then connects, passes impersonated-token SID validation, sends the fixed 36-byte ping frame, and verifies PONG.
+
+This is a hosted-runner proof for the exact second local account created by the test. It does not establish denial for every possible account/token configuration, nor does it distinguish the intended application from a hostile process with the same permitted user SID.
+
 ## Safety and limitations
 
-- Service, parent, root, report directory, and marker names are unique to each invocation.
+- Service, parent, root, report directory, pipe, both local accounts, progress files, and marker names are unique to each invocation and are cleaned up by the harness.
 - The service account remains LocalService; no LocalSystem fallback is permitted.
 - SYSTEM and the restricted service SID have explicit access to the protected directories. A fully privileged local administrator can still control the machine and is outside the peer-token guarantee.
 - The staging path is passed to the disposable test service as a command-line fixture argument; this is not a production IPC design.
-- The hosted runner's peer token is derived from the runner account. The proof does not replace a test under a separately installed standard-user account or verify an installer-created production directory.
-- It does not verify service-object DACLs, named-pipe authorization, hostile IPC, tamper response, signed packaging, or production Restore.
+- The proof does not verify service-object DACLs, hostile same-SID IPC isolation, tamper response, signed packaging, or production Restore.
 
-Stages C and D remain mandatory. Restore remains unavailable.
+Stage C malformed-frame/disconnect coverage and Stage D remain mandatory. Restore remains unavailable.

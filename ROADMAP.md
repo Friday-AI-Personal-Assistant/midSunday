@@ -3983,3 +3983,16 @@ This framer is device-independent and does not access the microphone or activate
 **Evidence:** Commit `d58e65918b72b8718c31892bca08abb11be1d2e7`, Run #640 (`47528801368`). The Windows log reports the LocalService restricted service SID, protected ProgramData staging, a disposable non-administrator standard-user peer, and filesystem denials. The peer's checks remain scoped to the app-owned staging parent/root; no security claim is made about the entire ProgramData directory.
 
 **Next gate:** Stage C — explicit named-pipe security and bounded request authorization. A user-SID pipe ACL cannot distinguish the genuine application from another process running under the same user. The protocol must therefore remain narrowly allow-listed and must not expose arbitrary paths, file operations, shell execution, or staging-path disclosure. Restore remains unavailable.
+
+### 2026-12-06 — Batch #651: prove unrelated standard-user denial at the Windows Restore pipe
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Provision two independent disposable local standard-user accounts and verify each is a BUILTIN Users member but not an administrator.
+- [x] Prove the no-CRT test executable starts under both accounts before interpreting the pipe result.
+- [x] Keep the protected named-pipe DACL limited to LocalSystem, the exact restricted service SID, and the intended test-client SID; inspect the effective protected DACL.
+- [x] Attempt pipe access from the second account before the intended client connects; require exactly ERROR_ACCESS_DENIED.
+- [x] Retain the intended-client positive control: impersonated SID validation, fixed 36-byte version-1 ping, and verified fixed PONG response.
+- [x] Keep both accounts and all service, pipe, progress, and staging fixtures disposable with cleanup on failure.
+- [x] Document that a distinct user SID is denied, while a hostile process under the same permitted SID is not distinguished.
+
+**Evidence boundary:** This is a test-only hosted-Windows proof for one separately provisioned unrelated standard-user account. It does not prove denial for every token/account configuration, same-SID executable authentication, service-object permissions, Stage D tamper resistance, installer protection, signed packaging, or production Restore. Restore remains unavailable.
