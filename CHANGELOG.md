@@ -858,11 +858,18 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #672: fault-injected cleanup aggregation
 - Extracted the shared cleanup-step wrapper used by the disposable-resource finalizer.
 - Added deterministic fault injection for a standard exception and an unknown exception, with a successful step between them; the proof asserts every step runs and both failures are aggregated.
-- The proof runs in the native Windows Restore probe before disposable resources are created. Platform CI verification is pending.
+- The proof runs in the native Windows Restore probe before disposable resources are created. Verified by all four CI checks in #672.
 
 
 
 ## [Unreleased] — Batch #673: fault-inject tracked-path cleanup
 - Extracted a tracked-path cleanup wrapper shared by the real disposable-resource finalizer and its deterministic test.
 - Injected a failure at the path-removal callback boundary, verified the failed path remains tracked, and then verified a later independent fixture path is actually removed.
-- Added fixture cleanup after the proof, including catch-path fallback removal of the temporary root. CI verification pending.
+- Added fixture cleanup after the proof, including catch-path fallback removal of the temporary root. Verified by all four CI checks in #673.
+
+
+
+## [Unreleased] — Batch #674: fault-inject tracked-account cleanup
+- Added a tracked-account cleanup wrapper shared by the real disposable-account finalizer and a synthetic test.
+- Injected failure for one synthetic account name, verified that identity remains tracked, and verified a later successful synthetic cleanup clears its tracked name.
+- The test does not call Windows account-management APIs. CI verification pending.

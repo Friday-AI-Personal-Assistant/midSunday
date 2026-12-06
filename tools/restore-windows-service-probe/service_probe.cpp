@@ -1086,6 +1086,16 @@ static void AttemptTrackedPathCleanup(std::vector<std::string>& failures, std::w
     });
 }
 
+template <typename CleanupAction>
+static void AttemptTrackedAccountCleanup(std::vector<std::string>& failures, std::wstring& username,
+    const char* label, CleanupAction&& cleanup_action) {
+    if (username.empty()) return;
+    AttemptCleanupStep(failures, label, [&]() {
+        cleanup_action(username, label);
+        username.clear();
+    });
+}
+
 static void VerifyCleanupAttemptAggregation() {
     std::vector<std::string> failures;
     int attempted = 0;
@@ -1148,6 +1158,31 @@ static void VerifyTrackedPathCleanupBoundary() {
     }
 }
 
+static void VerifyTrackedAccountCleanupBoundary() {
+    std::wstring failed_username = L"midSundayInjectedAccountFailure";
+    std::wstring successful_username = L"midSundaySyntheticAccountSuccess";
+    std::vector<std::string> failures;
+    bool later_cleanup_ran = false;
+
+    AttemptTrackedAccountCleanup(failures, failed_username, "injected account cleanup failure",
+        [](const std::wstring&, const char*) {
+            throw std::runtime_error("injected account removal failure");
+        });
+    AttemptTrackedAccountCleanup(failures, successful_username, "synthetic account cleanup success",
+        [&](const std::wstring& username, const char*) {
+            if (username != L"midSundaySyntheticAccountSuccess")
+                throw std::runtime_error("synthetic account name changed before cleanup");
+            later_cleanup_ran = true;
+        });
+
+    if (failures.size() != 1 ||
+        failures[0].find("injected account cleanup failure: injected account removal failure") == std::string::npos ||
+        failed_username != L"midSundayInjectedAccountFailure" ||
+        !successful_username.empty() || !later_cleanup_ran) {
+        throw std::runtime_error("tracked-account cleanup proof failed: failed identity was not retained or later cleanup did not complete");
+    }
+}
+
 static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     std::vector<std::string> failures;
 
@@ -1206,22 +1241,20 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     }
 
     auto delete_account = [&](std::wstring& username, const char* label) {
-        if (username.empty()) return;
-        AttemptCleanupStep(failures, label, [&]() {
-            const std::wstring deleted_name = username;
-            const NET_API_STATUS status = NetUserDel(nullptr, deleted_name.c_str());
-            if (status != NERR_Success && status != NERR_UserNotFound)
-                throw std::runtime_error("NetUserDel returned status " + std::to_string(status));
-            LPUSER_INFO_0 info = nullptr;
-            const NET_API_STATUS verify = NetUserGetInfo(nullptr, deleted_name.c_str(), 0, reinterpret_cast<LPBYTE*>(&info));
-            if (verify == NERR_Success) {
-                if (info) NetApiBufferFree(info);
-                throw std::runtime_error("account still exists after deletion");
-            }
-            if (verify != NERR_UserNotFound)
-                throw std::runtime_error("NetUserGetInfo verification returned " + std::to_string(verify));
-            username.clear();
-        });
+        AttemptTrackedAccountCleanup(failures, username, label,
+            [](const std::wstring& account_name, const char*) {
+                const NET_API_STATUS status = NetUserDel(nullptr, account_name.c_str());
+                if (status != NERR_Success && status != NERR_UserNotFound)
+                    throw std::runtime_error("NetUserDel returned status " + std::to_string(status));
+                LPUSER_INFO_0 info = nullptr;
+                const NET_API_STATUS verify = NetUserGetInfo(nullptr, account_name.c_str(), 0, reinterpret_cast<LPBYTE*>(&info));
+                if (verify == NERR_Success) {
+                    if (info) NetApiBufferFree(info);
+                    throw std::runtime_error("account still exists after deletion");
+                }
+                if (verify != NERR_UserNotFound)
+                    throw std::runtime_error("NetUserGetInfo verification returned " + std::to_string(verify));
+            });
     };
     delete_account(cleanup.peer_username, "delete intended disposable account");
     delete_account(cleanup.unrelated_username, "delete unrelated disposable account");
@@ -1259,6 +1292,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Exercise the tracked-path wrapper with one injected removal failure and
     // a later real filesystem deletion in an isolated temporary fixture.
     VerifyTrackedPathCleanupBoundary();
+    // Exercise tracked account-name retention with synthetic identities only.
+    VerifyTrackedAccountCleanupBoundary();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");

@@ -4204,7 +4204,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Extract the cleanup-step exception collector into a shared helper used by the real disposable-resource finalizer.
 - [x] Inject a standard exception, a successful operation, and an unknown exception; assert all three operations execute and both failures are retained with their labels.
 - [x] Run the fault-injection proof as part of the native Windows Restore probe before creating disposable resources.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI in #672.
 
 **Evidence boundary:** The injected proof validates cleanup orchestration and error aggregation; it does not simulate operating-system failures for actual SCM, account, handle, or filesystem cleanup APIs, and does not establish production Restore recovery.
 
@@ -4216,6 +4216,18 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Inject a failure at the path-removal callback boundary and verify the failed path remains tracked.
 - [x] After that failure, perform and verify a real filesystem removal for a later independent fixture path.
 - [x] Verify the temporary test fixture is removed after the assertions, with catch-path fallback cleanup.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI in #673.
 
 **Evidence boundary:** This validates path-cleanup orchestration and a later real filesystem deletion in an isolated temporary fixture. It does not force an actual OS deletion denial, inject failures into SCM/account/handle APIs, or establish production Restore recovery.
+
+
+
+### 2026-12-06 — Batch #674: fault-inject tracked-account cleanup
+
+- [x] Extract a tracked-account cleanup wrapper and use it in the real disposable-account finalizer.
+- [x] Inject a failure for a synthetic account name and verify the failed identity remains tracked.
+- [x] Complete a later synthetic cleanup and verify successful identity tracking is cleared.
+- [x] Keep the proof isolated from Windows account APIs; it creates, deletes, or modifies no actual accounts.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This validates account-cleanup orchestration and identity tracking only. It does not inject failures into Windows NetUserDel/NetUserGetInfo or establish production Restore recovery.
