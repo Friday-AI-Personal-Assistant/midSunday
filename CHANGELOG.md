@@ -734,3 +734,11 @@ All notable project changes are recorded here. The project is in foundation/prot
 - Preserved the platform-specific expected transport errors while retaining the actual error value in failure diagnostics.
 - The #654 CI failure was a shared test-compilation error affecting Windows, Linux, and macOS; the named-pipe and process-containment runtime tests had not yet run in that attempt.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #656
+- Fixed the Windows partial-frame fixture's delivery race: after writing the 8-byte message, the disposable client now calls FlushFileBuffers before disconnecting.
+- The flush is a delivery barrier that waits until the service consumes the short message, preventing unread buffered pipe data from being discarded when the client closes.
+- Improved the failure diagnostic to include the client's progress checkpoints and the service report if short-frame rejection is still missing.
+- Updated both Windows probe documents to describe the delivery guarantee and the exact test boundary.
+- Full platform CI verification is pending.

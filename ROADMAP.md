@@ -4040,3 +4040,14 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Keep the returned transport error visible in assertion failure diagnostics.
 
 **Evidence boundary:** This fixes a test-compilation error only. It does not establish successful runtime process containment, production Restore, same-SID hostile-process resistance, or complete Stage D.
+
+
+### 2026-12-06 — Batch #656: make short-frame delivery deterministic
+
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Flush the disposable client's 8-byte named-pipe message before closing, making server consumption a required delivery barrier.
+- [x] Preserve the server's bounded nonblocking message-mode receive loop and explicit short-frame rejection.
+- [x] Include client progress checkpoints and service report contents when the rejection marker is missing.
+- [x] Document that the test verifies a delivered short message followed by client disconnect, not a partial byte-stream write.
+
+**Evidence boundary:** This hardens only the disposable Windows CI fixture. It does not prove same-SID hostile-process resistance, production Restore, or complete Stage D.

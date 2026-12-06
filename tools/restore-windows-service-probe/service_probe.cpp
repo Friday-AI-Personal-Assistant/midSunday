@@ -381,8 +381,18 @@ static int RunPipeDisconnectClient(const std::wstring& name,const std::wstring& 
         throw std::runtime_error("partial-frame test write failed: "+std::to_string(error));
     }
     WritePipeClientCheckpoint(progress_path,L"partial-frame-sent");
+    // A named-pipe client can close while a short message is still buffered.
+    // FlushFileBuffers is the delivery barrier: it returns only after the
+    // server has consumed the 8-byte message, so the server can reject its
+    // short frame deterministically before this client disconnects.
+    if(!FlushFileBuffers(pipe)) {
+        const DWORD error=GetLastError();
+        CloseHandle(pipe);
+        throw std::runtime_error("partial-frame delivery flush failed: "+std::to_string(error));
+    }
+    WritePipeClientCheckpoint(progress_path,L"partial-frame-consumed-by-server");
     CloseHandle(pipe);
-    WritePipeClientCheckpoint(progress_path,L"client-disconnected-before-frame-complete");
+    WritePipeClientCheckpoint(progress_path,L"client-disconnected-after-partial-frame");
     return 0;
 }
 static int RunPipeMalformedClient(const std::wstring& name,const std::wstring& progress_path) {
@@ -947,7 +957,16 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     if (disconnect_exit != 0) throw std::runtime_error("client disconnect-before-complete-frame probe failed");
     bool disconnect_rejected=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=partial-disconnect-rejected")!=std::wstring::npos){disconnect_rejected=true;break;}Sleep(50);}
-    if(!disconnect_rejected)throw std::runtime_error("service did not record rejection of the disconnected partial frame");
+    if(!disconnect_rejected) {
+        const std::wstring progress=ReadFile(cleanup.disconnect_progress);
+        std::string detail;
+        for(wchar_t c:progress)detail+=(c<=0x7f?static_cast<char>(c):'?');
+        if(detail.empty())detail="<no disconnect-client checkpoints>";
+        std::string service;
+        for(wchar_t c:report)service+=(c<=0x7f?static_cast<char>(c):'?');
+        if(service.empty())service="<empty service report>";
+        throw std::runtime_error("service did not record rejection of the disconnected partial frame; client progress: "+detail+"; service report: "+service);
+    }
     const std::wstring malformed_command = Quote(executable) + L" --pipe-malformed-client " + Quote(pipe_name) + L" " + Quote(cleanup.malformed_progress);
     const DWORD malformed_exit = LaunchStandardUserPeer(executable, malformed_command,
         cleanup.peer_username, cleanup.peer_password, cleanup.malformed_progress);
