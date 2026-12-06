@@ -1,3 +1,8 @@
+## 2026-12-06 — Batch #682 Windows compile correction
+- Fixed the remaining MSVC C2664 error by passing `token.value` (the owned HANDLE) to `TokenBuffer` rather than passing the non-convertible `ScopedTokenHandle` wrapper.
+- The preceding privilege-member typo is already corrected in the current source.
+- Windows, Linux, macOS, and Gitleaks verification pending.
+
 ## 2026-12-06 — Batch #681 follow-up
 - Corrected the `TOKEN_PRIVILEGES` member access in the SeRestorePrivilege helper after source review identified a malformed array/member expression. The corrected source is committed separately so the exact validated commit remains auditable.
 - CI verification pending.

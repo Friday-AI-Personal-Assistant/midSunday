@@ -4294,3 +4294,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Correct the SeRestorePrivilege TOKEN_PRIVILEGES member access found during source review before accepting the batch as CI-validated.
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI on the corrected main-branch commit.
 
+
+
+### 2026-12-06 — Batch #682 Windows compile correction
+
+- [x] Pass the underlying HANDLE from the scoped peer-token owner to TokenBuffer during the staging-owner denial assertion.
+- [x] Preserve scoped ownership through the token-information query and subsequent peer-probe checks.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI on the corrected commit.
+
+**Evidence boundary:** This corrects a Windows-only type mismatch in the disposable probe. CI has not yet established the result; production Restore remains unavailable.

@@ -928,7 +928,7 @@ static int RunPeerProbe(int argc, wchar_t** argv) {
         DACL_SECURITY_INFORMATION, nullptr, nullptr, &empty_acl, nullptr);
     ExpectDenied("change staging DACL", dacl_result == ERROR_SUCCESS, dacl_result);
     checkpoint(L"dacl-change-denied");
-    auto user_buffer = TokenBuffer(token, TokenUser);
+    auto user_buffer = TokenBuffer(token.value, TokenUser);
     PSID user_sid = reinterpret_cast<TOKEN_USER*>(user_buffer.data())->User.Sid;
     const DWORD owner_result = SetNamedSecurityInfoW(const_cast<LPWSTR>(root.c_str()), SE_FILE_OBJECT,
         OWNER_SECURITY_INFORMATION, user_sid, nullptr, nullptr, nullptr);
