@@ -1001,3 +1001,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Applied it to the NetUserGetInfo disposable-account deletion verification path so exceptions cannot leak a returned USER_INFO_0 buffer.
 - Checked normal release status and retained ownership for best-effort destructor cleanup if release reports failure.
 - Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #699: exercise NetAPI buffer owner cleanup
+- Added a native self-test using NetApiBufferAllocate to exercise the matching NetApiBufferFree owner.
+- Verified the checked-close path clears ownership and added an intentional exception-unwind path to exercise destructor fallback.
+- The test runs before disposable service/account resources are created; it does not inject a genuine NetApiBufferFree failure.
+- Full platform CI verification is pending.

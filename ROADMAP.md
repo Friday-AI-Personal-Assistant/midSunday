@@ -4385,6 +4385,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Add a non-copyable scoped owner that releases NetAPI-allocated buffers only with NetApiBufferFree.
 - [x] Apply it to the NetUserGetInfo disposable-account deletion verification result.
 - [x] Check the normal NetApiBufferFree status and preserve ownership for destructor fallback if release fails.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This closes the identified NetAPI buffer leak path in the disposable Windows service probe. It does not establish production Restore account-management or recovery behavior.
+
+
+### 2026-12-06 — Batch #699: exercise NetAPI buffer owner cleanup
+
+- [x] Add a native self-test that allocates test buffers with NetApiBufferAllocate, the matching NetAPI allocation family.
+- [x] Exercise checked release and verify the owner clears its pointer after successful NetApiBufferFree.
+- [x] Exercise destructor fallback during intentional exception unwinding.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The self-test exercises successful NetAPI buffer release and scope-unwind cleanup in the disposable Windows probe. It does not inject a genuine NetApiBufferFree failure or establish production Restore account-management/recovery behavior.

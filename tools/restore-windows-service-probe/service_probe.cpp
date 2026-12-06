@@ -1578,6 +1578,32 @@ static void VerifyTrackedProcessHandleCleanupBoundary() {
         throw std::runtime_error("tracked-process-handle cleanup proof failed: failed handle was cleared or later close did not complete");
     }
 }
+static void RunNetApiBufferOwnershipSelfTest() {
+    {
+        ScopedNetApiBuffer buffer;
+        const NET_API_STATUS allocated = NetApiBufferAllocate(32, reinterpret_cast<LPVOID*>(&buffer.value));
+        if (allocated != NERR_Success)
+            throw std::runtime_error("NetApiBufferAllocate(explicit-close self-test) failed with NetAPI status " + std::to_string(allocated));
+        for (DWORD i = 0; i < 32; ++i) buffer.value[i] = static_cast<BYTE>(i);
+        buffer.CloseChecked("NetApiBufferFree(explicit-close self-test)");
+        if (buffer.value != nullptr)
+            throw std::runtime_error("NetAPI buffer owner retained a pointer after checked closure");
+    }
+    bool exception_observed = false;
+    try {
+        ScopedNetApiBuffer buffer;
+        const NET_API_STATUS allocated = NetApiBufferAllocate(32, reinterpret_cast<LPVOID*>(&buffer.value));
+        if (allocated != NERR_Success)
+            throw std::runtime_error("NetApiBufferAllocate(exception-cleanup self-test) failed with NetAPI status " + std::to_string(allocated));
+        for (DWORD i = 0; i < 32; ++i) buffer.value[i] = static_cast<BYTE>(0xA5);
+        throw std::runtime_error("intentional NetAPI buffer scope-unwind test");
+    } catch (const std::runtime_error& error) {
+        exception_observed = std::string(error.what()) == "intentional NetAPI buffer scope-unwind test";
+        if (!exception_observed) throw;
+    }
+    if (!exception_observed)
+        throw std::runtime_error("NetAPI buffer exception-cleanup self-test did not observe its injected exception");
+}
 static void RunServiceStopEventLifecycleSelfTest() {
     ServiceStopEvent event;
     if (!event.Signal())
@@ -1975,6 +2001,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
+    RunNetApiBufferOwnershipSelfTest();
     RunServiceStopEventLifecycleSelfTest();
     ServiceCleanup cleanup;
     try {
