@@ -1275,7 +1275,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("timed out waiting for service identity, staging marker, and pipe readiness");
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.pipe_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
-    CreatePeerProgressFile(cleanup.peer_progress, cleanup.peer_user_sid);
+    CreatePeerProgressFile(cleanup.pipe_progress, cleanup.peer_user_sid);
     cleanup.unrelated_progress = std::wstring(temp) + unique + L"-unrelated-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.unrelated_progress, cleanup.unrelated_user_sid);
     cleanup.disconnect_progress = std::wstring(temp) + unique + L"-disconnect-progress.txt";
@@ -1314,8 +1314,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=malformed-frame-rejected")!=std::wstring::npos){malformed_rejected=true;break;}Sleep(50);}
     if(!malformed_rejected)throw std::runtime_error("service did not record rejection of the malformed frame");
     const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " +
-        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.peer_progress);
-    const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password, cleanup.peer_progress);
+        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.pipe_progress);
+    const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password, cleanup.pipe_progress);
     if (pipe_exit != 0) throw std::runtime_error("standard-user named-pipe client failed with exit code " + std::to_string(pipe_exit));
     bool pipe_accepted=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}

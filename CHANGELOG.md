@@ -844,7 +844,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 
 ## [Unreleased] — Batch #670: exhaustive failure-path probe cleanup
-- Preserved the initial pipe-client progress file separately so it is not overwritten by the later peer progress path.
+- Initialized and used the dedicated pipe-client progress file independently from the later same-user peer progress file; both paths are separately tracked for cleanup.
 - Cleanup now attempts all tracked resource removals and aggregates errors rather than stopping at the first failure.
 - Explicit cleanup now runs when setup or testing throws, with the destructor retained as a best-effort fallback.
 - CI verification is pending.
+
+
+## [Unreleased] — Batch #670 Windows follow-up
+- Corrected the pipe-client fixture to create, pass, and read its dedicated `pipe_progress` file. The separate `peer_progress` file is initialized later for the staging-access peer test; the two roles no longer share or accidentally use an empty path.
+- Windows CI had exposed the missing initialization as `CreateFileW(peer progress file)` failing with Win32 error 3. Cross-platform verification is pending.

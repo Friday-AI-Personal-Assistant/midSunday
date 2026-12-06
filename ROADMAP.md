@@ -4184,10 +4184,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 ### 2026-12-06 — Batch #670: make probe cleanup exhaustive and failure-path aware
 
-- [x] Preserve the initial pipe-client progress-file path separately from the later peer progress file.
+- [x] Preserve and initialize the initial pipe-client progress-file path separately from the later peer progress file.
 - [x] Attempt every tracked cleanup operation and aggregate failures instead of stopping at the first error.
 - [x] Run explicit teardown when the probe throws during setup or testing, not only after a successful run.
 - [x] Retain the destructor as a best-effort last-resort fallback.
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This improves cleanup behavior and diagnostics in the disposable Windows CI harness. It does not prove cleanup after runner termination, production Restore rollback, or production crash recovery.
+
+
+### Batch #670 Windows follow-up
+
+- [x] Pass the dedicated `pipe_progress` path to the intended named-pipe client and use the separate `peer_progress` path only for the later staging-access peer test.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI after correcting the missing path initialization.

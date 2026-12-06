@@ -73,3 +73,8 @@ This is test-harness cleanup verification only. It does not prove production Res
 The harness now keeps the initial pipe-client progress file in its own tracked field, independently from the later peer progress file. The explicit finalizer attempts service stop/deletion, SCM verification, both account deletions, and every tracked path removal even if an earlier step fails; it reports all observed cleanup failures together. The main probe wrapper invokes this finalizer when setup or a test assertion throws, while the destructor remains a last-resort best-effort fallback.
 
 This remains a hosted CI harness lifecycle improvement. It does not establish cleanup after runner termination or production Restore recovery.
+
+
+### Batch #670 Windows follow-up
+
+The intended named-pipe client now creates, receives, and reports progress through the dedicated `pipe_progress` path. The later same-user staging-access peer retains its separate `peer_progress` path, initialized immediately before that peer launches. This prevents the named-pipe client from receiving the still-empty staging-peer path and keeps both resources independently removable by the finalizer. CI verification is pending.
