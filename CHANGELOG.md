@@ -1146,3 +1146,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Apply the bounded parser to named-pipe, staging-directory, and SCM service-object DACL verification.
 - Add synthetic-ACL contract coverage for valid allow ACEs and malformed deny, truncated-header, padded-payload, invalid-revision, excessive-subauthority, and ACL-overrun cases.
 - This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #725: correct synthetic SID test access
+- Correct the synthetic ACE test to access SID revision and subauthority count through a SID* view of the SidStart payload; the SDK field itself is a DWORD.
+- No ACL parser behavior or production Restore capability changed. CI verification pending.

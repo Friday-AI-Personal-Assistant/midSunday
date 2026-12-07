@@ -212,3 +212,8 @@ This prevents malformed ACE payloads from making diagnostic reporting perform a 
 The simple allow-ACE SID parser now receives its containing ACL and proves that the ACE header and the complete declared ACE size fit inside the ACL extent before reading the access mask or SID payload. This closes the gap where a hostile ACE could claim a size larger than the remaining ACL bytes. All three disposable DACL verifiers use the bounded parser.
 
 A native synthetic-ACL self-test covers a valid allow ACE and rejection of deny ACEs, truncated SID headers, padded SID payloads, invalid SID revisions, excessive subauthority counts, and ACE sizes that overrun the containing ACL. The tests use in-memory fixtures only and do not alter Windows security descriptors. This remains disposable probe hardening, not production Restore authorization or recovery.
+
+
+## Synthetic ACE test compile correction (Batch #725)
+
+The synthetic allow-ACE test now views the ACE's SidStart storage through a SID* before mutating its revision and subauthority-count fields. SidStart itself is a DWORD field in the Windows SDK structure, not a nested SID object. This is a test-fixture compile correction only; the bounded ACL parser behavior is unchanged.

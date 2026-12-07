@@ -4591,3 +4591,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This strengthens parsing of ACLs returned to the disposable Windows probe and tests malformed in-memory ACL fixtures. It does not implement production Restore, authenticate a particular client executable, or establish production recovery behavior.
+
+
+### 2026-12-07 — Batch #725: correct synthetic SID test access
+
+- [x] Access the synthetic ACE SID header through a SID* view of the SidStart payload when mutating revision and subauthority-count test fields.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This corrects the Windows-native synthetic test fixture's structure access. The #724 ACL-bound parser behavior is unchanged; production Restore remains unavailable.

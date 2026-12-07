@@ -843,15 +843,16 @@ static void RunAllowedAceSidContractSelfTest() {
     expect_rejected("padded SID-payload ACE self-test");
     header->AceSize = valid_size;
 
-    const BYTE valid_revision = ace->SidStart.Revision;
-    ace->SidStart.Revision = static_cast<BYTE>(SID_REVISION + 1);
+    auto* synthetic_sid = reinterpret_cast<SID*>(&ace->SidStart);
+    const BYTE valid_revision = synthetic_sid->Revision;
+    synthetic_sid->Revision = static_cast<BYTE>(SID_REVISION + 1);
     expect_rejected("invalid SID-revision ACE self-test");
-    ace->SidStart.Revision = valid_revision;
+    synthetic_sid->Revision = valid_revision;
 
-    const BYTE valid_count = ace->SidStart.SubAuthorityCount;
-    ace->SidStart.SubAuthorityCount = static_cast<BYTE>(SID_MAX_SUB_AUTHORITIES + 1);
+    const BYTE valid_count = synthetic_sid->SubAuthorityCount;
+    synthetic_sid->SubAuthorityCount = static_cast<BYTE>(SID_MAX_SUB_AUTHORITIES + 1);
     expect_rejected("excessive SID-subauthority ACE self-test");
-    ace->SidStart.SubAuthorityCount = valid_count;
+    synthetic_sid->SubAuthorityCount = valid_count;
 
     const WORD valid_acl_size = acl->AclSize;
     acl->AclSize = static_cast<WORD>(sizeof(ACL) + valid_size - sizeof(DWORD));
