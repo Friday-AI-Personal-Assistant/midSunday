@@ -118,3 +118,8 @@ This validates ownership transfer, close bookkeeping, and fallback-finalizer wir
 ## Token-information parsing boundary (Batch #705)
 
 The disposable probe accepts SID-list token information only for TokenGroups and TokenRestrictedSids. It validates the returned TOKEN_GROUPS header and entry count against the actual buffer length, rejects invalid SID entries, and validates the TokenUser structure/SID before converting it to text. A native contract self-test confirms unsupported information classes are rejected and both supported list classes can be queried. These checks harden parsing of Windows API results in the test harness; they do not provide production Restore authorization or recovery.
+
+
+## Token SID pointer bounds (Batch #706)
+
+The token parser now verifies each SID pointer returned by GetTokenInformation is located wholly inside the API's returned byte buffer. It checks the minimum SID header is available before calling SID validation, then confirms the complete SID length fits before converting it to text. This protects the disposable harness against malformed or inconsistent token-information layouts; it does not authenticate a process or establish production Restore authorization.

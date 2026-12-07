@@ -1044,3 +1044,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Validated the TokenUser structure and user SID before SID conversion.
 - Added a native contract self-test for unsupported information-class rejection and both supported SID-list queries.
 - This hardens parsing in the disposable Windows test harness only; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #706: bound token SID pointers to returned buffers
+- Added a shared validator that requires TokenUser, TokenGroups, and TokenRestrictedSids SID pointers to reside wholly inside the GetTokenInformation result buffer.
+- Checks the minimum SID header is available before SID validation and confirms the full SID length fits before converting it to text.
+- Rejects address-range overflow and out-of-buffer SID pointers. This hardens parsing in the disposable Windows harness only; production Restore authorization remains unproven. CI verification pending.

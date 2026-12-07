@@ -11,6 +11,7 @@
 #include <objbase.h>
 #include <string>
 #include <cstddef>
+#include <cstdint>
 #include <atomic>
 #include <type_traits>
 #include <vector>
@@ -315,14 +316,30 @@ static std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS kind)
     Check(GetTokenInformation(token, kind, buffer.data(), needed, &needed), "GetTokenInformation");
     return buffer;
 }
+static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
+    constexpr size_t minimum_sid_size = offsetof(SID, SubAuthority);
+    if (!sid || buffer.empty())
+        throw std::runtime_error(std::string(label) + " returned a null SID or empty buffer");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(buffer.data());
+    if (buffer.size() > UINTPTR_MAX - begin)
+        throw std::runtime_error(std::string(label) + " buffer address range overflowed");
+    const uintptr_t end = begin + buffer.size();
+    const uintptr_t address = reinterpret_cast<uintptr_t>(sid);
+    if (address < begin || address > end || end - address < minimum_sid_size)
+        throw std::runtime_error(std::string(label) + " SID pointer is outside the returned token buffer");
+    if (!IsValidSid(sid))
+        throw std::runtime_error(std::string(label) + " returned an invalid SID");
+    const DWORD sid_bytes = GetLengthSid(sid);
+    if (sid_bytes < minimum_sid_size || sid_bytes > end - address)
+        throw std::runtime_error(std::string(label) + " SID extends beyond the returned token buffer");
+    return sid;
+}
 static std::wstring TokenUserSid(HANDLE token) {
     auto buffer = TokenBuffer(token, TokenUser);
     if (buffer.size() < sizeof(TOKEN_USER))
         throw std::runtime_error("GetTokenInformation(TokenUser) returned a truncated structure");
     PSID sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
-    if (!sid || !IsValidSid(sid))
-        throw std::runtime_error("GetTokenInformation(TokenUser) returned an invalid user SID");
-    return SidText(sid);
+    return SidText(ValidateTokenBufferSid(buffer, sid, "GetTokenInformation(TokenUser)"));
 }
 static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
     if (kind != TokenGroups && kind != TokenRestrictedSids)
@@ -339,9 +356,8 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
     result.reserve(groups->GroupCount);
     for (DWORD i = 0; i < groups->GroupCount; ++i) {
         PSID sid = groups->Groups[i].Sid;
-        if (!sid || !IsValidSid(sid))
-            throw std::runtime_error("GetTokenInformation(token SID list) returned an invalid group SID");
-        result.push_back(SidText(sid));
+        result.push_back(SidText(ValidateTokenBufferSid(buffer, sid,
+            "GetTokenInformation(token SID list)")));
     }
     return result;
 }

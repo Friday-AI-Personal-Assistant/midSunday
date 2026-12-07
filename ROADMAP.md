@@ -4443,3 +4443,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These checks validate Windows token-information structures consumed by the disposable service probe. They do not establish production Restore authorization, executable authentication, or recovery behavior.
+
+
+### 2026-12-07 — Batch #706: bound token SID pointers to returned buffers
+
+- [x] Validate each TokenUser, TokenGroups, and TokenRestrictedSids SID pointer against the actual GetTokenInformation buffer range.
+- [x] Check enough bytes exist for the SID header before validation, then ensure the complete SID length remains within the buffer.
+- [x] Reject address-range overflow and out-of-buffer SID pointers before SID conversion.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This validates pointer and length bounds for SID structures returned to the disposable Windows service probe. It does not establish executable authentication, production Restore authorization, or recovery behavior.
