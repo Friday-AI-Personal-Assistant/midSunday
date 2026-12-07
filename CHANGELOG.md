@@ -1062,3 +1062,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added a bounded SID-header extent check that reads SubAuthorityCount only after the SID header is proven to be inside the returned token buffer.
 - Requires the full declared SID to fit before calling IsValidSid/GetLengthSid, then verifies GetLengthSid agrees with the calculated extent.
 - Added synthetic-buffer contract checks for exact-length, truncated, and external-pointer cases; synthetic pointers are not passed to Windows APIs. Production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## 2026-12-07 — Batch #709: validate token SID-list parser boundaries
+- Extracted the TOKEN_GROUPS buffer parser from the live token query so malformed layouts can be tested directly.
+- Added synthetic-buffer checks for valid populated/empty lists and rejection of truncated headers/arrays, excessive entry counts, external SID pointers, and truncated declared SID extents.
+- Malformed synthetic pointers are rejected before SID conversion APIs are called. This remains disposable Windows test-harness hardening; production Restore authorization and recovery remain unproven. CI verification pending.

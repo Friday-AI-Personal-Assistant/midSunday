@@ -359,14 +359,11 @@ static std::wstring TokenUserSid(HANDLE token) {
     PSID sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
     return SidText(ValidateTokenBufferSid(buffer, sid, "GetTokenInformation(TokenUser)"));
 }
-static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
-    if (kind != TokenGroups && kind != TokenRestrictedSids)
-        throw std::invalid_argument("TokenSidList supports only TokenGroups and TokenRestrictedSids");
-    auto buffer = TokenBuffer(token, kind);
+static std::vector<std::wstring> ParseTokenSidListBuffer(const std::vector<BYTE>& buffer) {
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
     if (buffer.size() < groups_offset)
         throw std::runtime_error("GetTokenInformation(token SID list) returned a truncated header");
-    auto groups = reinterpret_cast<TOKEN_GROUPS*>(buffer.data());
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
     const size_t available_entries = (buffer.size() - groups_offset) / sizeof(SID_AND_ATTRIBUTES);
     if (groups->GroupCount > available_entries)
         throw std::runtime_error("GetTokenInformation(token SID list) returned a truncated group array");
@@ -378,6 +375,11 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
             "GetTokenInformation(token SID list)")));
     }
     return result;
+}
+static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
+    if (kind != TokenGroups && kind != TokenRestrictedSids)
+        throw std::invalid_argument("TokenSidList supports only TokenGroups and TokenRestrictedSids");
+    return ParseTokenSidListBuffer(TokenBuffer(token, kind));
 }
 static void RunTokenSidListContractSelfTest() {
     constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
@@ -409,6 +411,75 @@ static void RunTokenSidListContractSelfTest() {
     }
     if (!truncated_sid_rejected || !external_sid_rejected)
         throw std::runtime_error("SID extent self-test accepted a truncated or external SID pointer");
+    constexpr size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
+    constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
+    const size_t sid_offset = groups_offset + sizeof(SID_AND_ATTRIBUTES);
+    std::vector<BYTE> valid_groups(sid_offset + sid_header_size + sizeof(DWORD));
+    auto* valid_group_header = reinterpret_cast<TOKEN_GROUPS*>(valid_groups.data());
+    valid_group_header->GroupCount = 1;
+    valid_group_header->Groups[0].Sid = valid_groups.data() + sid_offset;
+    auto* valid_group_sid = reinterpret_cast<SID*>(valid_groups.data() + sid_offset);
+    valid_group_sid->Revision = SID_REVISION;
+    valid_group_sid->SubAuthorityCount = 1;
+    valid_group_sid->IdentifierAuthority.Value[5] = 5;
+    valid_group_sid->SubAuthority[0] = 42;
+    const auto parsed_groups = ParseTokenSidListBuffer(valid_groups);
+    if (parsed_groups.size() != 1 || parsed_groups[0] != L"S-1-5-42")
+        throw std::runtime_error("synthetic token SID-list self-test rejected a valid group");
+
+    std::vector<BYTE> empty_groups(groups_offset);
+    reinterpret_cast<TOKEN_GROUPS*>(empty_groups.data())->GroupCount = 0;
+    if (!ParseTokenSidListBuffer(empty_groups).empty())
+        throw std::runtime_error("synthetic token SID-list self-test rejected a valid empty list");
+
+    bool truncated_group_header_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(std::vector<BYTE>(groups_offset - 1));
+    } catch (const std::runtime_error&) {
+        truncated_group_header_rejected = true;
+    }
+    std::vector<BYTE> truncated_group_array(groups_offset);
+    reinterpret_cast<TOKEN_GROUPS*>(truncated_group_array.data())->GroupCount = 1;
+    bool truncated_group_array_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(truncated_group_array);
+    } catch (const std::runtime_error&) {
+        truncated_group_array_rejected = true;
+    }
+    auto excessive_group_count = valid_groups;
+    reinterpret_cast<TOKEN_GROUPS*>(excessive_group_count.data())->GroupCount = 2;
+    bool excessive_group_count_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(excessive_group_count);
+    } catch (const std::runtime_error&) {
+        excessive_group_count_rejected = true;
+    }
+    auto external_group_sid = valid_groups;
+    reinterpret_cast<TOKEN_GROUPS*>(external_group_sid.data())->Groups[0].Sid = valid_group_sid;
+    bool external_group_sid_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(external_group_sid);
+    } catch (const std::runtime_error&) {
+        external_group_sid_rejected = true;
+    }
+    std::vector<BYTE> truncated_group_sid(sid_offset + sid_header_size);
+    auto* truncated_group_header = reinterpret_cast<TOKEN_GROUPS*>(truncated_group_sid.data());
+    truncated_group_header->GroupCount = 1;
+    auto* truncated_group_sid_header = reinterpret_cast<SID*>(truncated_group_sid.data() + sid_offset);
+    truncated_group_header->Groups[0].Sid = truncated_group_sid_header;
+    truncated_group_sid_header->Revision = SID_REVISION;
+    truncated_group_sid_header->SubAuthorityCount = 1;
+    bool truncated_group_sid_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(truncated_group_sid);
+    } catch (const std::runtime_error&) {
+        truncated_group_sid_rejected = true;
+    }
+    if (!truncated_group_header_rejected || !truncated_group_array_rejected ||
+        !excessive_group_count_rejected || !external_group_sid_rejected ||
+        !truncated_group_sid_rejected)
+        throw std::runtime_error("synthetic token SID-list self-test accepted malformed group data");
+
     if (ValidateTokenBufferLength(16, 8, "token-buffer self-test") != 8 ||
         ValidateTokenBufferLength(16, 16, "token-buffer self-test") != 16)
         throw std::runtime_error("token-buffer self-test returned an incorrect valid length");

@@ -133,3 +133,10 @@ After GetTokenInformation succeeds, the probe now validates the API-reported byt
 ## SID declared-length validation (Batch #708)
 
 Before calling IsValidSid or GetLengthSid, the parser now reads the SID header only after proving the header itself lies inside the returned token buffer. It calculates the complete declared SID length from SubAuthorityCount and verifies that all declared subauthorities fit inside the buffer. The Windows SID APIs are called only after this structural extent check, and GetLengthSid must agree with the calculated length. The native contract self-test uses synthetic byte buffers to verify exact-length acceptance and rejection of truncated or external SID pointers without passing synthetic pointers to Windows APIs. This remains disposable test-harness hardening, not production Restore authorization or recovery.
+
+
+## Batch #709 — validate token SID-list parser boundaries
+
+The token SID-list parser is now separated from the live token query so its structure checks can be exercised with bounded synthetic buffers. The native contract test covers a valid SID entry and a valid empty list, plus truncated group headers, missing group entries, excessive GroupCount values, external SID pointers, and SIDs whose declared subauthority data extends beyond the buffer. Malformed synthetic pointers are rejected by the parser before SID conversion APIs are called.
+
+This remains test-harness parser validation. It does not authenticate an executable, establish production Restore authorization, or prove production recovery behavior.

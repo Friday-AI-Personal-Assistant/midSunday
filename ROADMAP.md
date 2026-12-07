@@ -4474,3 +4474,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This prevents the disposable Windows probe from asking SID APIs to inspect a SID whose declared extent has not first been bounded by the GetTokenInformation result. It does not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #709: exercise malformed token SID-list layouts
+
+- [x] Separate bounded TOKEN_GROUPS parsing from the live GetTokenInformation query so the parser can be tested with synthetic buffers.
+- [x] Verify a valid SID entry and a valid empty SID list.
+- [x] Reject truncated headers, missing entries, excessive GroupCount values, external SID pointers, and truncated declared SID data.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The contract tests exercise parser bounds and rejection paths using synthetic buffers before SID conversion. They do not establish executable authentication, production Restore authorization, or recovery behavior.
