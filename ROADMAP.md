@@ -4511,6 +4511,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Require TokenGroups and TokenRestrictedSids SID pointers to begin after the complete declared SID_AND_ATTRIBUTES array.
 - [x] Reject unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs.
 - [x] Add synthetic tests for SID pointers into the TokenUser structure, TOKEN_GROUPS header, and group-entry array.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens structure separation and SID validation in the disposable Windows probe. It does not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #713: reject overlapping token SID payloads
+
+- [x] Validate all SID extents in a token SID list before converting any entry to text.
+- [x] Reject overlapping byte ranges between distinct SID entries without rejecting equal SID values stored in separate ranges.
+- [x] Add synthetic-buffer tests for overlapping payload rejection and acceptance of separate duplicate SID values.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This prevents malformed token SID-list entries from aliasing one another's backing bytes while preserving legitimate duplicate SID values stored independently. It remains disposable Windows probe hardening and does not establish production Restore authorization, executable authentication, or recovery behavior.

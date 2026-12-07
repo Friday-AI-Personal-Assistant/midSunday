@@ -155,3 +155,8 @@ Before reading a SID header, the parser now requires the SID address to be DWORD
 ## Token SID metadata separation (Batch #712)
 
 SID pointers must now refer to bytes after the enclosing token structure metadata, not merely somewhere inside the returned buffer. TokenUser SIDs must begin after the TOKEN_USER structure, and TokenGroups/TokenRestrictedSids entries must begin after the complete declared SID_AND_ATTRIBUTES array. The parser also rejects unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs. Native contract tests cover pointers into the TokenUser structure, TOKEN_GROUPS header, and group-entry array. This remains disposable probe hardening, not production Restore authorization.
+
+
+## Token SID payload overlap validation (Batch #713)
+
+The token SID-list parser now validates every SID extent before converting any entry to text, then rejects overlapping byte ranges between distinct SID entries. Equal SID values remain valid when each entry has its own non-overlapping copy of the SID bytes. Native synthetic-buffer tests cover both cases, alongside the existing metadata, alignment, revision, and declared-length checks. This remains disposable Windows probe hardening; it does not establish production Restore authorization or recovery.

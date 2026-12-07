@@ -1083,4 +1083,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #712: separate SID payloads from token metadata
 - Reject SID pointers that overlap TokenUser, TOKEN_GROUPS, or SID_AND_ATTRIBUTES metadata, requiring SID payloads to start after the enclosing structure.
 - Explicitly reject unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs.
-- Added synthetic contract tests for pointers into each metadata region. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+- Added synthetic contract tests for pointers into each metadata region. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. All four CI jobs passed: Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #713: reject overlapping token SID payloads
+- Validate all SID extents in a token SID list before converting any entry to text, then reject overlapping backing byte ranges.
+- Preserve valid duplicate SID values when each entry points to a separate, non-overlapping copy.
+- Added synthetic contract tests for overlapping SID payload rejection and separate duplicate-value acceptance. This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.

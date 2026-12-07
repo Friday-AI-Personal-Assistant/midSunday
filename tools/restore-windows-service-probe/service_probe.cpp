@@ -15,6 +15,8 @@
 #include <atomic>
 #include <type_traits>
 #include <vector>
+#include <algorithm>
+#include <utility>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -384,13 +386,34 @@ static std::vector<std::wstring> ParseTokenSidListBuffer(const std::vector<BYTE>
         throw std::runtime_error("GetTokenInformation(token SID list) returned a truncated group array");
     const size_t sid_payload_offset = groups_offset +
         static_cast<size_t>(groups->GroupCount) * sizeof(SID_AND_ATTRIBUTES);
-    std::vector<std::wstring> result;
-    result.reserve(groups->GroupCount);
+
+    // Validate every extent before converting any SID. Distinct entries may
+    // contain equal SID values, but their backing byte ranges must not overlap.
+    const uintptr_t buffer_begin = reinterpret_cast<uintptr_t>(buffer.data());
+    std::vector<PSID> validated_sids;
+    std::vector<std::pair<size_t, size_t>> sid_extents;
+    validated_sids.reserve(groups->GroupCount);
+    sid_extents.reserve(groups->GroupCount);
     for (DWORD i = 0; i < groups->GroupCount; ++i) {
-        PSID sid = groups->Groups[i].Sid;
-        result.push_back(SidText(ValidateTokenBufferSid(buffer, sid,
-            "GetTokenInformation(token SID list)", sid_payload_offset)));
+        PSID sid = ValidateTokenBufferSid(buffer, groups->Groups[i].Sid,
+            "GetTokenInformation(token SID list)", sid_payload_offset);
+        const size_t offset = static_cast<size_t>(
+            reinterpret_cast<uintptr_t>(sid) - buffer_begin);
+        const size_t length = ValidateTokenSidDeclaredLength(buffer, sid,
+            "GetTokenInformation(token SID list)");
+        validated_sids.push_back(sid);
+        sid_extents.emplace_back(offset, offset + length);
     }
+    std::sort(sid_extents.begin(), sid_extents.end());
+    for (size_t i = 1; i < sid_extents.size(); ++i) {
+        if (sid_extents[i].first < sid_extents[i - 1].second)
+            throw std::runtime_error("GetTokenInformation(token SID list) contains overlapping SID payloads");
+    }
+
+    std::vector<std::wstring> result;
+    result.reserve(validated_sids.size());
+    for (PSID sid : validated_sids)
+        result.push_back(SidText(sid));
     return result;
 }
 static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
@@ -442,6 +465,48 @@ static void RunTokenSidListContractSelfTest() {
     const auto parsed_groups = ParseTokenSidListBuffer(valid_groups);
     if (parsed_groups.size() != 1 || parsed_groups[0] != L"S-1-5-42")
         throw std::runtime_error("synthetic token SID-list self-test rejected a valid group");
+
+    const size_t two_group_payload_offset = groups_offset + 2 * sizeof(SID_AND_ATTRIBUTES);
+    const size_t sid_size = sid_header_size + sizeof(DWORD);
+    std::vector<BYTE> duplicate_sid_groups(two_group_payload_offset + 2 * sid_size);
+    auto* duplicate_header = reinterpret_cast<TOKEN_GROUPS*>(duplicate_sid_groups.data());
+    duplicate_header->GroupCount = 2;
+    for (size_t i = 0; i < 2; ++i) {
+        auto* duplicate_sid = reinterpret_cast<SID*>(
+            duplicate_sid_groups.data() + two_group_payload_offset + i * sid_size);
+        duplicate_header->Groups[i].Sid = duplicate_sid;
+        duplicate_sid->Revision = SID_REVISION;
+        duplicate_sid->SubAuthorityCount = 1;
+        duplicate_sid->IdentifierAuthority.Value[5] = 5;
+        duplicate_sid->SubAuthority[0] = 42;
+    }
+    const auto parsed_duplicate_sids = ParseTokenSidListBuffer(duplicate_sid_groups);
+    if (parsed_duplicate_sids.size() != 2 ||
+        parsed_duplicate_sids[0] != L"S-1-5-42" ||
+        parsed_duplicate_sids[1] != L"S-1-5-42")
+        throw std::runtime_error("synthetic token SID-list self-test rejected separate duplicate SID values");
+
+    std::vector<BYTE> overlapping_sid_groups(two_group_payload_offset + sid_size + sizeof(DWORD));
+    auto* overlapping_header = reinterpret_cast<TOKEN_GROUPS*>(overlapping_sid_groups.data());
+    overlapping_header->GroupCount = 2;
+    auto* first_overlapping_sid = reinterpret_cast<SID*>(
+        overlapping_sid_groups.data() + two_group_payload_offset);
+    auto* second_overlapping_sid = reinterpret_cast<SID*>(
+        overlapping_sid_groups.data() + two_group_payload_offset + sizeof(DWORD));
+    overlapping_header->Groups[0].Sid = first_overlapping_sid;
+    overlapping_header->Groups[1].Sid = second_overlapping_sid;
+    first_overlapping_sid->Revision = SID_REVISION;
+    first_overlapping_sid->SubAuthorityCount = 1;
+    second_overlapping_sid->Revision = SID_REVISION;
+    second_overlapping_sid->SubAuthorityCount = 1;
+    bool overlapping_sid_payloads_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(overlapping_sid_groups);
+    } catch (const std::runtime_error&) {
+        overlapping_sid_payloads_rejected = true;
+    }
+    if (!overlapping_sid_payloads_rejected)
+        throw std::runtime_error("synthetic token SID-list self-test accepted overlapping SID payloads");
 
     auto group_header_sid = valid_groups;
     reinterpret_cast<TOKEN_GROUPS*>(group_header_sid.data())->Groups[0].Sid =
