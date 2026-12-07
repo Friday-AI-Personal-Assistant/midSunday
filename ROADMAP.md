@@ -4694,6 +4694,17 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Reject a null ACL pointer before accessing ACL fields.
 - [x] Require the ACL base address to be DWORD-aligned before reading the typed ACL header.
 - [x] Add a synthetic misaligned-base test that confirms rejection occurs at the pointer boundary.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens the disposable Windows probe's structural ACL parser. The synthetic misaligned pointer is rejected before typed ACL fields are read and is never passed to Windows security APIs. Production Restore remains unavailable; executable identity authentication and the documented same-SID limitation are unchanged.
+
+
+
+### 2026-12-07 — Batch #735: reject null and truncated ACL headers
+
+- [x] Verify that the ACL sequence validator rejects a null ACL pointer.
+- [x] Reject an ACL extent of zero bytes.
+- [x] Reject an ACL extent one byte shorter than the fixed ACL header, even when no ACE entries are declared.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These synthetic tests isolate the fixed ACL-header precondition in the disposable Windows probe. They do not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

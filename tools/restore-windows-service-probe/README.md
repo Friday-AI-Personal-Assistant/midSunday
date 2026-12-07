@@ -277,3 +277,11 @@ These checks strengthen structural validation in the disposable Windows probe on
 The reusable ACL sequence validator now checks that the ACL base address is DWORD-aligned before reading any typed ACL header fields. A synthetic test copies a valid ACL header to a deliberately misaligned address and confirms the validator rejects it at the pointer boundary. This complements the existing checks for aligned ACL sizes and ACE entries.
 
 The test uses an in-memory byte buffer and does not pass the malformed pointer to Windows security APIs. This remains disposable probe hardening; production Restore and executable identity authentication remain unavailable.
+
+
+
+## Null and truncated ACL header contracts (Batch #735)
+
+The native ACL sequence contract test now verifies that a null ACL pointer is rejected and that a declared ACL extent smaller than the fixed ACL header is rejected, including zero bytes and a one-byte-short header. The undersized cases use an otherwise valid in-memory ACL fixture with zero declared ACE entries, isolating the fixed-header size check from ACE parsing.
+
+These tests exercise the disposable probe's structural parser only; they do not change authorization policy or enable production Restore.

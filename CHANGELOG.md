@@ -1205,3 +1205,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Reject a null ACL pointer before reading ACL fields, then require its base address to be DWORD-aligned before accessing the typed ACL header.
 - Add a synthetic misaligned-base test using an in-memory byte buffer; the malformed pointer is rejected before typed field access and is never passed to Windows security APIs.
 - This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven.
+
+
+
+## [Unreleased] — Batch #735: reject null and truncated ACL headers
+- Add a native contract test that rejects a null ACL pointer.
+- Verify that zero-sized and one-byte-truncated ACL extents are rejected before ACE sequence processing, including the empty-ACE case.
+- This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable.

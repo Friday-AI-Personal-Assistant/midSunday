@@ -1014,6 +1014,12 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
             throw std::runtime_error(std::string(label) + " was unexpectedly accepted");
     };
 
+    bool null_acl_rejected = false;
+    try { (void)ValidateAclAceSequence(nullptr, "null ACL self-test"); }
+    catch (const std::exception&) { null_acl_rejected = true; }
+    if (!null_acl_rejected)
+        throw std::runtime_error("ACL validator accepted a null ACL pointer");
+
     const auto snapshot_with_slack =
         ValidateAclAceSequence(acl, "multi-entry ACL snapshot with slack");
     if (snapshot_with_slack.size() != 3 ||
@@ -1052,6 +1058,14 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     acl->AclSize = static_cast<WORD>(sizeof(ACL));
     if (!ValidateAclAceSequence(acl, "empty ACL snapshot self-test").empty())
         throw std::runtime_error("empty ACL snapshot unexpectedly contained ACE entries");
+
+    // A declared ACL must contain its complete fixed header, even when it
+    // declares no ACE entries.
+    acl->AclSize = 0;
+    expect_rejected("zero-sized ACL header self-test");
+    acl->AclSize = static_cast<WORD>(sizeof(ACL) - 1);
+    expect_rejected("truncated ACL header self-test");
+    acl->AclSize = static_cast<WORD>(sizeof(ACL));
 
     acl->AceCount = 4;
     acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes);
