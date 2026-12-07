@@ -761,6 +761,27 @@ static unsigned int ReadU32(const BYTE* p) {
 static unsigned long long ReadU64(const BYTE* p) {
     unsigned long long value = 0; for (int i=7; i>=0; --i) value=(value<<8)|p[i]; return value;
 }
+static PSID ValidateAllowedAceSid(PACE_HEADER header, const char* label) {
+    constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
+    constexpr size_t minimum_sid_header = offsetof(SID, SubAuthority);
+    if (!header || header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
+        header->AceSize < sid_offset + minimum_sid_header)
+        throw std::runtime_error(std::string(label) + " is not a complete simple allow ACE");
+    auto* ace = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+    PSID sid = &ace->SidStart;
+    if (reinterpret_cast<uintptr_t>(sid) % alignof(DWORD) != 0)
+        throw std::runtime_error(std::string(label) + " SID is not DWORD-aligned");
+    const auto* sid_header = reinterpret_cast<const SID*>(sid);
+    if (sid_header->Revision != SID_REVISION ||
+        sid_header->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
+        throw std::runtime_error(std::string(label) + " SID header is invalid");
+    const size_t sid_length = minimum_sid_header +
+        static_cast<size_t>(sid_header->SubAuthorityCount) * sizeof(DWORD);
+    if (sid_length > static_cast<size_t>(header->AceSize) - sid_offset ||
+        !IsValidSid(sid) || GetLengthSid(sid) != sid_length)
+        throw std::runtime_error(std::string(label) + " SID extends beyond its ACE or is malformed");
+    return sid;
+}
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
     PACL dacl=nullptr;
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
@@ -768,23 +789,42 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
     if(result!=ERROR_SUCCESS) throw std::runtime_error("GetSecurityInfo(named pipe) failed: "+std::to_string(result));
     SECURITY_DESCRIPTOR_CONTROL control{}; DWORD revision=0;
     const BOOL control_ok=GetSecurityDescriptorControl(descriptor.value,&control,&revision);
-    ScopedLocalAllocation<PSID> system_sid;
-    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value))
-        throw std::runtime_error("cannot construct LocalSystem SID");
-    bool sys=false,svc=false,peer=false,unexpected=false;
-    if(dacl) for(DWORD i=0;i<dacl->AceCount;++i){
-        void* raw=nullptr;if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
-        auto h=static_cast<ACE_HEADER*>(raw);if(h->AceType!=ACCESS_ALLOWED_ACE_TYPE)continue;
-        auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);PSID sid=&ace->SidStart;
-        if(EqualSid(sid,system_sid.value))sys=true;
-        else {const auto text=SidText(sid);if(_wcsicmp(text.c_str(),service_sid.c_str())==0)svc=true;
-            else if(_wcsicmp(text.c_str(),peer_sid.c_str())==0)peer=true;else unexpected=true;}
+    ScopedLocalAllocation<PSID> system_sid, service_sid_value, peer_sid_value;
+    if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value) ||
+       !ConvertStringSidToSidW(service_sid.c_str(),&service_sid_value.value) ||
+       !ConvertStringSidToSidW(peer_sid.c_str(),&peer_sid_value.value))
+        throw std::runtime_error("cannot construct named-pipe allow-list SIDs");
+    bool sys=false,svc=false,peer=false,unexpected=!dacl;
+    if(dacl) {
+        if(dacl->AceCount!=3) unexpected=true;
+        for(DWORD i=0;i<dacl->AceCount;++i) {
+            void* raw=nullptr;
+            if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
+            auto* header=static_cast<ACE_HEADER*>(raw);
+            if(header->AceFlags!=0) {unexpected=true;continue;}
+            PSID sid=nullptr;
+            try { sid=ValidateAllowedAceSid(header,"named-pipe DACL ACE"); }
+            catch(const std::exception&) { unexpected=true; continue; }
+            auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+            if(EqualSid(sid,system_sid.value)) {
+                if(ace->Mask!=GENERIC_ALL || sys) unexpected=true;
+                sys=true;
+            } else if(EqualSid(sid,service_sid_value.value)) {
+                if(ace->Mask!=GENERIC_ALL || svc) unexpected=true;
+                svc=true;
+            } else if(EqualSid(sid,peer_sid_value.value)) {
+                if(ace->Mask!=(GENERIC_READ|GENERIC_WRITE) || peer) unexpected=true;
+                peer=true;
+            } else unexpected=true;
+        }
     }
     const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
     system_sid.CloseChecked("LocalFree(named-pipe SYSTEM SID)");
+    service_sid_value.CloseChecked("LocalFree(named-pipe service SID)");
+    peer_sid_value.CloseChecked("LocalFree(named-pipe peer SID)");
     descriptor.CloseChecked("LocalFree(named-pipe security descriptor)");
     if(!dacl||!protected_dacl||!sys||!svc||!peer||unexpected)
-        throw std::runtime_error("named-pipe DACL is null, unprotected, missing an intended principal, or grants an unexpected allow ACE");
+        throw std::runtime_error("named-pipe DACL is not the exact protected SYSTEM/service-full, peer-read-write allow-list");
 }
 static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
     const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
@@ -1331,39 +1371,55 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     SECURITY_DESCRIPTOR_CONTROL control{};
     DWORD revision = 0;
     const BOOL control_ok = GetSecurityDescriptorControl(descriptor.value, &control, &revision);
-    ScopedLocalAllocation<PSID> expected_owner, expected_service, expected_harness;
+    ScopedLocalAllocation<PSID> expected_owner, expected_service, expected_harness, expected_system, expected_authenticated;
     const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value);
     const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value);
+    const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
+    const BOOL system_sid_ok = ConvertStringSidToSidW(L"S-1-5-18", &expected_system.value);
+    const BOOL authenticated_sid_ok = ConvertStringSidToSidW(L"S-1-5-11", &expected_authenticated.value);
     const bool valid_owner = control_ok && owner_sid_ok && owner && EqualSid(owner, expected_owner.value);
     const bool protected_dacl = control_ok && (control & SE_DACL_PROTECTED) != 0;
-    bool broad_ace = false, service_ace = false, harness_ace = false;
-    const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
-    ScopedLocalAllocation<PSID> broad_sids[3];
-    if (dacl) {
-        ConvertStringSidToSidW(L"S-1-1-0", &broad_sids[0].value);
-        ConvertStringSidToSidW(L"S-1-5-11", &broad_sids[1].value);
-        ConvertStringSidToSidW(L"S-1-5-32-545", &broad_sids[2].value);
-        for (DWORD i = 0; i < dacl->AceCount; ++i) {
-            void* ace = nullptr;
-            if (!GetAce(dacl, i, &ace)) continue;
-            auto header = static_cast<ACE_HEADER*>(ace);
-            if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-                auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
-                PSID ace_sid = &allowed->SidStart;
-                if (service_sid_ok && expected_service.value && EqualSid(ace_sid, expected_service.value)) service_ace = true;
-                if (harness_sid_ok && expected_harness.value && EqualSid(ace_sid, expected_harness.value)) harness_ace = true;
-                for (const auto& broad : broad_sids)
-                    if (broad.value && EqualSid(ace_sid, broad.value)) broad_ace = true;
+    bool service_ace=false, harness_ace=false, system_ace=false, authenticated_ace=false;
+    bool unexpected=!dacl || !service_sid_ok || !harness_sid_ok || !system_sid_ok ||
+        (allow_peer_traverse && !authenticated_sid_ok);
+    const DWORD expected_count = allow_peer_traverse ? 4 : 3;
+    if(dacl) {
+        if(dacl->AceCount!=expected_count) unexpected=true;
+        for(DWORD i=0;i<dacl->AceCount;++i) {
+            void* raw=nullptr;
+            if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
+            auto* header=static_cast<ACE_HEADER*>(raw);
+            if(header->AceFlags!=(OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) {
+                unexpected=true;continue;
             }
+            PSID sid=nullptr;
+            try { sid=ValidateAllowedAceSid(header,"staging-directory DACL ACE"); }
+            catch(const std::exception&) { unexpected=true;continue; }
+            auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+            if(EqualSid(sid,expected_service.value)) {
+                if(ace->Mask!=FILE_ALL_ACCESS || service_ace) unexpected=true;
+                service_ace=true;
+            } else if(EqualSid(sid,expected_harness.value)) {
+                if(ace->Mask!=FILE_ALL_ACCESS || harness_ace) unexpected=true;
+                harness_ace=true;
+            } else if(EqualSid(sid,expected_system.value)) {
+                if(ace->Mask!=FILE_ALL_ACCESS || system_ace) unexpected=true;
+                system_ace=true;
+            } else if(allow_peer_traverse && EqualSid(sid,expected_authenticated.value)) {
+                if(ace->Mask!=0x001200A9 || authenticated_ace) unexpected=true;
+                authenticated_ace=true;
+            } else unexpected=true;
         }
     }
-    for (auto& broad : broad_sids) broad.CloseChecked("LocalFree(broad principal SID)");
     expected_owner.CloseChecked("LocalFree(expected owner SID)");
     expected_service.CloseChecked("LocalFree(expected service SID)");
     expected_harness.CloseChecked("LocalFree(expected harness SID)");
+    expected_system.CloseChecked("LocalFree(expected SYSTEM SID)");
+    expected_authenticated.CloseChecked("LocalFree(expected authenticated-users SID)");
     descriptor.CloseChecked("LocalFree(staging directory descriptor)");
-    if (!valid_owner || !service_ace || !harness_ace || !protected_dacl || !dacl || (!allow_peer_traverse && broad_ace))
-        throw std::runtime_error("staging directory owner, protected DACL, or principal allow-list is invalid");
+    if (!valid_owner || !service_ace || !harness_ace || !system_ace ||
+        (allow_peer_traverse && !authenticated_ace) || !protected_dacl || !dacl || unexpected)
+        throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional parent traverse ACE");
 }
 static void CreatePeerProgressFile(const std::wstring& path, const std::wstring& peer_sid) {
     // The peer runs as a different local account. Pre-create its diagnostic

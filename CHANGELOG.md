@@ -1116,3 +1116,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added native contract tests for path-buffer growth and rejection of zero/overflowing capacities.
 - Tightened QueryServiceConfig2W sizing-call handling, preserving its immediate Win32 error and verifying the required SERVICE_SID_INFO size before consuming the allocated buffer.
 - These changes harden the disposable Windows probe only; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #720: verify exact pipe and staging ACL permissions
+- Added bounds-aware validation for simple allow-ACE SID headers and declared SID extents.
+- Tightened named-pipe ACL verification to require the exact three-principal allow-list and intended masks: SYSTEM/service full access, peer read/write only.
+- Tightened staging-directory ACL verification to require exact principal counts, masks, and inheritance flags, allowing the Authenticated Users traverse ACE only on the parent directory.
+- Reject duplicate, unexpected, deny, and unsupported ACE types rather than overlooking them. This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.

@@ -4557,3 +4557,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens executable-path discovery and the disposable service configuration query. It does not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #720: verify exact pipe and staging ACL permissions
+
+- Added bounded validation of simple allow-ACE SID headers and declared SID extents before SID comparison.
+- Require the named-pipe DACL to contain exactly SYSTEM and the restricted service SID with full access, plus the intended peer SID with read/write only; reject duplicate, unexpected, deny, object, or otherwise unsupported ACEs.
+- Require staging-directory DACLs to contain exactly the service, harness, and SYSTEM full-access ACEs, plus only the explicitly permitted Authenticated Users traverse ACE on the parent; verify each mask and inheritance flag.
+- Reject missing, duplicate, unexpected, or unsupported ACEs instead of silently ignoring them.
+
+**Evidence boundary:** These checks make the disposable Windows probe's ACL assertions stricter. They do not authenticate a particular executable, prove production Restore authorization, or establish production recovery behavior.

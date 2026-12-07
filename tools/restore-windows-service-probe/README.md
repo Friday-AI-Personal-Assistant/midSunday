@@ -177,3 +177,12 @@ The second LookupAccountNameW path used to resolve the disposable standard-user 
 The harness now resolves its own executable path with a dynamically growing buffer instead of rejecting paths at MAX_PATH. Growth is checked for zero and DWORD overflow, and the native contract self-test exercises both valid growth and invalid-capacity rejection. The service SID configuration query also captures the sizing-call result and Win32 error immediately, checks the required structure size before allocation/use, and passes the actual allocated capacity to the second call.
 
 These checks improve the disposable Windows test harness only. They do not establish production Restore authorization, executable authentication, or recovery behavior.
+
+
+## Exact ACL allow-list verification (Batch #720)
+
+The disposable probe now validates the SID header and declared byte extent inside each simple allow ACE before comparing its principal. The named-pipe DACL must contain exactly three non-inheriting allow ACEs: SYSTEM and the restricted service SID with full access, and the intended peer SID with read/write access only. Deny ACEs, duplicate principals, unexpected principals, and unsupported ACE types fail the check.
+
+Staging-directory verification now requires exact service, harness, and SYSTEM full-access ACEs with the expected object/container inheritance flags. The parent directory may additionally contain only the explicitly configured Authenticated Users traverse ACE; the staging root may not. Unexpected or duplicate ACEs and mismatched masks fail closed.
+
+This is stronger evidence about the disposable test fixture's ACLs only. It does not authenticate a particular client executable or establish production Restore authorization or recovery behavior.
