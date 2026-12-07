@@ -1198,3 +1198,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Extended the multi-entry synthetic ACL test to assert the remaining bounded byte extent for each ACE pointer.
 - Covered both trailing ACL slack and a sequence ending exactly at the ACL boundary, including first, middle, and final entry extents.
 - This protects the extent contract used by bounded SID parsing; production Restore remains unavailable.
+
+
+
+## [Unreleased] — Batch #734: validate ACL base-pointer alignment
+- Reject a null ACL pointer before reading ACL fields, then require its base address to be DWORD-aligned before accessing the typed ACL header.
+- Add a synthetic misaligned-base test using an in-memory byte buffer; the malformed pointer is rejected before typed field access and is never passed to Windows security APIs.
+- This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven.

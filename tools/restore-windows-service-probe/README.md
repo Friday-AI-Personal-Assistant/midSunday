@@ -269,3 +269,11 @@ This directly exercises the bound consumed by the simple allow-ACE SID parser an
 The ACL sequence validator now rejects nonzero reserved header fields and ACL sizes that are not DWORD-aligned before walking ACE entries. The native synthetic contract test exercises both reserved fields, a misaligned declared size, the exact maximum count of minimum-sized ACE headers that fit in the ACL, and a count one beyond that capacity.
 
 These checks strengthen structural validation in the disposable Windows probe only. They do not change the authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID process limitation.
+
+
+
+## ACL base-pointer alignment contract (Batch #734)
+
+The reusable ACL sequence validator now checks that the ACL base address is DWORD-aligned before reading any typed ACL header fields. A synthetic test copies a valid ACL header to a deliberately misaligned address and confirms the validator rejects it at the pointer boundary. This complements the existing checks for aligned ACL sizes and ACE entries.
+
+The test uses an in-memory byte buffer and does not pass the malformed pointer to Windows security APIs. This remains disposable probe hardening; production Restore and executable identity authentication remain unavailable.

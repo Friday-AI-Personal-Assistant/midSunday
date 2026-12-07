@@ -762,15 +762,19 @@ static unsigned long long ReadU64(const BYTE* p) {
     unsigned long long value = 0; for (int i=7; i>=0; --i) value=(value<<8)|p[i]; return value;
 }
 static std::vector<PACE_HEADER> ValidateAclAceSequence(PACL acl, const char* label) {
-    if (!acl || acl->AclSize < sizeof(ACL))
-        throw std::runtime_error(std::string(label) + " has an invalid ACL pointer or size");
+    if (!acl)
+        throw std::runtime_error(std::string(label) + " has a null ACL pointer");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
+    if (begin % alignof(DWORD) != 0)
+        throw std::runtime_error(std::string(label) + " ACL pointer is not DWORD-aligned");
+    if (acl->AclSize < sizeof(ACL))
+        throw std::runtime_error(std::string(label) + " has an invalid ACL size");
     if (acl->AclRevision != ACL_REVISION && acl->AclRevision != ACL_REVISION_DS)
         throw std::runtime_error(std::string(label) + " ACL revision is unsupported");
     if (acl->Sbz1 != 0 || acl->Sbz2 != 0)
         throw std::runtime_error(std::string(label) + " ACL reserved fields are nonzero");
     if (acl->AclSize % alignof(DWORD) != 0)
         throw std::runtime_error(std::string(label) + " ACL size is not DWORD-aligned");
-    const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
     if (static_cast<size_t>(acl->AclSize) > UINTPTR_MAX - begin ||
         begin > UINTPTR_MAX - sizeof(ACL))
         throw std::runtime_error(std::string(label) + " ACL address range overflowed");
@@ -972,6 +976,21 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     acl->AclSize = static_cast<WORD>(storage.size());
     acl->AceCount = 3;
     acl->Sbz2 = 0;
+
+    // Reject a misaligned ACL base before reading any typed ACL fields.
+    std::vector<BYTE> misaligned_acl_storage(sizeof(ACL) + 1);
+    std::copy(storage.begin(), storage.begin() + sizeof(ACL),
+        misaligned_acl_storage.begin() + 1);
+    bool misaligned_acl_rejected = false;
+    try {
+        (void)ValidateAclAceSequence(
+            reinterpret_cast<PACL>(misaligned_acl_storage.data() + 1),
+            "misaligned ACL base self-test");
+    } catch (const std::exception&) {
+        misaligned_acl_rejected = true;
+    }
+    if (!misaligned_acl_rejected)
+        throw std::runtime_error("ACL validator accepted a misaligned ACL base");
 
     auto* first = reinterpret_cast<PACE_HEADER>(storage.data() + sizeof(ACL));
     auto* second = reinterpret_cast<PACE_HEADER>(

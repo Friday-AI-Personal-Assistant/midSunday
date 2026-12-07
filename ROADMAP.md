@@ -4683,6 +4683,17 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Require the declared ACL size to be DWORD-aligned.
 - [x] Test the exact maximum number of minimum-sized ACE headers that physically fit in an ACL.
 - [x] Reject a declared ACE count one greater than that physical capacity.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These checks harden structural parsing in the disposable Windows probe. They do not change the authorization allow-lists, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+
+### 2026-12-07 — Batch #734: validate ACL base-pointer alignment
+
+- [x] Reject a null ACL pointer before accessing ACL fields.
+- [x] Require the ACL base address to be DWORD-aligned before reading the typed ACL header.
+- [x] Add a synthetic misaligned-base test that confirms rejection occurs at the pointer boundary.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens the disposable Windows probe's structural ACL parser. The synthetic misaligned pointer is rejected before typed ACL fields are read and is never passed to Windows security APIs. Production Restore remains unavailable; executable identity authentication and the documented same-SID limitation are unchanged.
