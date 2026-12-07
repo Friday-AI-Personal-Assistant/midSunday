@@ -773,6 +773,10 @@ static std::vector<PACE_HEADER> ValidateAclAceSequence(PACL acl, const char* lab
     const uintptr_t first_ace = begin + sizeof(ACL);
     const uintptr_t end = begin + acl->AclSize;
     uintptr_t cursor = first_ace;
+    const size_t ace_storage_bytes = static_cast<size_t>(end - first_ace);
+    const size_t maximum_ace_count = ace_storage_bytes / sizeof(ACE_HEADER);
+    if (static_cast<size_t>(acl->AceCount) > maximum_ace_count)
+        throw std::runtime_error(std::string(label) + " ACL AceCount cannot fit in its declared ACE storage");
     std::vector<PACE_HEADER> entries;
     entries.reserve(acl->AceCount);
     for (WORD index = 0; index < acl->AceCount; ++index) {
@@ -905,6 +909,20 @@ static void RunAllowedAceSidContractSelfTest() {
     acl->AceCount = static_cast<WORD>(valid_count_entries + 1);
     expect_current_rejected("excessive ACL AceCount self-test");
     acl->AceCount = valid_count_entries;
+
+    // The snapshot helper must reject impossible counts before reserving a
+    // vector based on attacker-controlled metadata.
+    const auto valid_snapshot = ValidateAclAceSequence(acl, "valid snapshot self-test");
+    if (valid_snapshot.size() != 1 || valid_snapshot[0] != header)
+        throw std::runtime_error("valid ACL snapshot did not preserve its declared ACE entry");
+    const WORD saved_snapshot_count = acl->AceCount;
+    acl->AceCount = static_cast<WORD>(0xFFFF);
+    bool impossible_count_rejected = false;
+    try { (void)ValidateAclAceSequence(acl, "impossible-count snapshot self-test"); }
+    catch (const std::exception&) { impossible_count_rejected = true; }
+    acl->AceCount = saved_snapshot_count;
+    if (!impossible_count_rejected)
+        throw std::runtime_error("ACL snapshot accepted an ACE count larger than its storage can hold");
 
     const WORD valid_acl_size = acl->AclSize;
     acl->AclSize = static_cast<WORD>(sizeof(ACL) + valid_size - sizeof(DWORD));

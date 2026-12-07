@@ -1174,3 +1174,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Refactored named-pipe, service-object, and staging-directory DACL verification to validate each complete ACE sequence once and iterate bounded ACE-header snapshots.
 - Per-ACE SID checks now use the remaining extent established by the validated snapshot rather than triggering another full ACL scan.
 - Preserved the exact allow-lists, masks, inheritance requirements, and fail-closed behavior. Production Restore remains unavailable; CI verification pending.
+
+
+## [Unreleased] — Batch #730: bound ACL snapshot allocation by declared storage
+- Added a physical-capacity preflight check so ACL AceCount must fit in the declared storage before the validator reserves snapshot memory.
+- Added native synthetic tests for valid snapshot identity/order and impossible ACE counts.
+- Existing ACL parsing and exact authorization checks are unchanged. Production Restore remains unavailable; CI verification pending.

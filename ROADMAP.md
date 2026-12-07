@@ -4644,3 +4644,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This reduces repeated validation work in the disposable Windows probe's authoritative ACL verifiers. It does not implement production Restore, authenticate a client executable, or resolve the same-SID process limitation. Production Restore remains unavailable.
+
+
+### 2026-12-07 — Batch #730: bound ACL snapshot allocation by declared storage
+
+- [x] Calculate the maximum physically possible ACE count from the ACL's remaining storage and minimum ACE-header size.
+- [x] Reject an impossible declared count before reserving memory for the ACE snapshot.
+- [x] Add synthetic native tests confirming valid snapshot order/identity and rejection of a count that cannot fit.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This prevents malformed ACL count metadata from driving an oversized snapshot reservation before structural validation. It does not implement production Restore, authenticate a client executable, or resolve the same-SID limitation.

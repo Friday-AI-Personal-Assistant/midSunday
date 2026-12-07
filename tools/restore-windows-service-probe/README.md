@@ -241,3 +241,10 @@ Directory ACL diagnostics now validate the complete declared ACE sequence once a
 The named-pipe, SCM service-object, and staging-directory DACL verifiers now validate each complete ACE sequence once and iterate the resulting bounded header snapshot. Per-ACE SID validation consumes the already-established remaining ACL extent rather than rescanning the full sequence. The strict principal allow-lists, exact access masks, inheritance checks, protected-DACL requirements, and malformed-ACE fail-closed behavior remain unchanged. Diagnostic enumeration continues to use the same bounded snapshot approach.
 
 This is disposable Windows probe hardening and does not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+## ACL snapshot allocation bounds (Batch #730)
+
+The reusable ACL sequence validator now checks whether the declared ACE count can physically fit in the ACL's remaining storage using the minimum ACE-header size before reserving its snapshot vector. Synthetic native tests verify that a valid snapshot preserves the declared entry and that an impossible count is rejected before allocation. Existing per-entry bounds, alignment, revision, SID validation, and fail-closed verifier policies remain unchanged.
+
+This is disposable Windows probe hardening, not production Restore implementation or executable identity authentication.
