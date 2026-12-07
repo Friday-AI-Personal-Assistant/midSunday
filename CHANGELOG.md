@@ -1099,7 +1099,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Windows follow-up: added forward declarations for the shared returned-length and SID validators because `LookupServiceSid` calls them before their definitions; this resolves the MSVC C3861 compile errors without changing validation behavior.
 
 
-## [Unreleased] — Batch #716: harden peer SID and path buffer boundaries
+## [Unreleased] — Batch #717: harden peer SID and path buffer boundaries
 - Applied the shared returned-buffer-length and structural SID validation to the disposable peer account's LookupAccountNameW path.
 - Replaced fixed MAX_PATH buffers for GetTempPathW and ProgramData environment lookup with dynamically sized buffers and explicit handling of API-reported lengths and errors.
 - These are disposable Windows probe/harness hardening changes; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #718 Windows follow-up: retain the dynamically resolved temp path
+- Fixed the Windows compile failure caused by the path-buffer refactor removing the `temp` string while later peer-progress fixture paths still referenced it.
+- Materialize the successfully resolved GetTempPathW buffer once as `temp`, then reuse it for the report directory and all progress-file paths.
+- No SID validation or access-control behavior changed; Windows CI verification pending.

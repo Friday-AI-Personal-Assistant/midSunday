@@ -2212,7 +2212,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         temp_capacity=temp_length+1;
         temp_buffer.resize(temp_capacity);
     }
-    cleanup.report_directory = std::wstring(temp_buffer.data(),temp_length) + unique;
+    const std::wstring temp(temp_buffer.data(),temp_length);
+    cleanup.report_directory = temp + unique;
     Check(CreateDirectoryW(cleanup.report_directory.c_str(), nullptr), "CreateDirectoryW(report directory)");
     cleanup.report = cleanup.report_directory + L"\\identity.txt";
     const std::wstring binary = Quote(executable) + L" --service " + Quote(unique) + L" " + Quote(cleanup.report);

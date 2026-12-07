@@ -4538,7 +4538,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 **Evidence boundary:** These checks validate the service SID returned by the Windows account lookup API before it is consumed by the disposable probe. They do not establish executable authentication, production Restore authorization, or recovery behavior.
 
 
-### 2026-12-07 — Batch #716: harden peer SID and path buffer boundaries
+### 2026-12-07 — Batch #717: harden peer SID and path buffer boundaries
 
 - [x] Apply returned SID/domain capacity validation to the disposable standard-user peer LookupAccountNameW path.
 - [x] Preserve the actual Win32 sizing error and validate the resolved peer SID before conversion.
