@@ -4580,3 +4580,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Windows #720 runtime evidence showed the verifier—not compilation—rejected the created pipe ACL. Linux, macOS, and Gitleaks passed #720.
 
 **Evidence boundary:** This corrects the disposable probe's Windows ACL assertion. It does not establish production Restore authorization, executable authentication, or recovery behavior.
+
+
+### 2026-12-07 — Batch #724: bound allow-ACE parsing to its containing ACL
+
+- [x] Pass the containing ACL into the shared simple allow-ACE SID validator.
+- [x] Validate the ACL address range, ACE-header location/alignment, and available bytes before reading ACE fields or SID payloads.
+- [x] Reject ACE sizes that exceed the remaining ACL extent, in addition to malformed type, SID header, SID length, and padded payload checks.
+- [x] Add a native synthetic-ACL contract test for a valid allow ACE and malformed deny, truncated, padded, invalid-revision, excessive-subauthority, and ACL-overrun cases.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This strengthens parsing of ACLs returned to the disposable Windows probe and tests malformed in-memory ACL fixtures. It does not implement production Restore, authenticate a particular client executable, or establish production recovery behavior.

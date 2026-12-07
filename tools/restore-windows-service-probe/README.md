@@ -205,3 +205,10 @@ This strengthens verification of the disposable Windows test service only. It do
 The staging-directory ACL diagnostic no longer converts or dereferences SIDs embedded in allow/deny ACEs while formatting an error report. It reports ACE type, flags, size, and—only when the ACE header is large enough—the access mask. Failed `GetAce` calls are recorded rather than silently omitted, and a missing or invalid owner SID is reported explicitly.
 
 This prevents malformed ACE payloads from making diagnostic reporting perform a second unsafe SID parse. The authoritative staging-directory verifier remains responsible for strict ACE/SID validation. This is disposable CI probe hardening only; production Restore remains unavailable.
+
+
+## ACL-bounded allow-ACE parsing and synthetic contracts (Batch #724)
+
+The simple allow-ACE SID parser now receives its containing ACL and proves that the ACE header and the complete declared ACE size fit inside the ACL extent before reading the access mask or SID payload. This closes the gap where a hostile ACE could claim a size larger than the remaining ACL bytes. All three disposable DACL verifiers use the bounded parser.
+
+A native synthetic-ACL self-test covers a valid allow ACE and rejection of deny ACEs, truncated SID headers, padded SID payloads, invalid SID revisions, excessive subauthority counts, and ACE sizes that overrun the containing ACL. The tests use in-memory fixtures only and do not alter Windows security descriptors. This remains disposable probe hardening, not production Restore authorization or recovery.

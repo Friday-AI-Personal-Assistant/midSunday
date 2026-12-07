@@ -761,12 +761,28 @@ static unsigned int ReadU32(const BYTE* p) {
 static unsigned long long ReadU64(const BYTE* p) {
     unsigned long long value = 0; for (int i=7; i>=0; --i) value=(value<<8)|p[i]; return value;
 }
-static PSID ValidateAllowedAceSid(PACE_HEADER header, const char* label) {
+static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* label) {
+    if (!acl || !header || acl->AclSize < sizeof(ACL))
+        throw std::runtime_error(std::string(label) + " has an invalid ACL or ACE pointer");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
+    if (static_cast<size_t>(acl->AclSize) > UINTPTR_MAX - begin ||
+        begin > UINTPTR_MAX - sizeof(ACL))
+        throw std::runtime_error(std::string(label) + " ACL address range overflowed");
+    const uintptr_t first_ace = begin + sizeof(ACL);
+    const uintptr_t end = begin + acl->AclSize;
+    const uintptr_t address = reinterpret_cast<uintptr_t>(header);
+    if (address % alignof(DWORD) != 0 || address < first_ace ||
+        address > end || end - address < sizeof(ACE_HEADER))
+        throw std::runtime_error(std::string(label) + " ACE header is outside the ACL extent");
+    return static_cast<size_t>(end - address);
+}
+static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* label) {
     constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
     constexpr size_t minimum_sid_header = offsetof(SID, SubAuthority);
-    if (!header || header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
-        header->AceSize < sid_offset + minimum_sid_header)
-        throw std::runtime_error(std::string(label) + " is not a complete simple allow ACE");
+    const size_t available = GetAclAceAvailableBytes(acl, header, label);
+    if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
+        header->AceSize < sid_offset + minimum_sid_header || header->AceSize > available)
+        throw std::runtime_error(std::string(label) + " is not a complete, ACL-bounded simple allow ACE");
     auto* ace = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
     PSID sid = &ace->SidStart;
     if (reinterpret_cast<uintptr_t>(sid) % alignof(DWORD) != 0)
@@ -781,6 +797,66 @@ static PSID ValidateAllowedAceSid(PACE_HEADER header, const char* label) {
         !IsValidSid(sid) || GetLengthSid(sid) != sid_length)
         throw std::runtime_error(std::string(label) + " SID does not exactly fill its ACE payload or is malformed");
     return sid;
+}
+static void RunAllowedAceSidContractSelfTest() {
+    constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
+    constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
+    constexpr size_t sid_size = sid_header_size + sizeof(DWORD);
+    constexpr size_t ace_size = sid_offset + sid_size;
+    std::vector<BYTE> synthetic_acl(sizeof(ACL) + ace_size);
+    auto* acl = reinterpret_cast<PACL>(synthetic_acl.data());
+    acl->AclRevision = ACL_REVISION;
+    acl->Sbz1 = 0;
+    acl->AclSize = static_cast<WORD>(synthetic_acl.size());
+    acl->AceCount = 1;
+    acl->Sbz2 = 0;
+    auto* header = reinterpret_cast<PACE_HEADER>(synthetic_acl.data() + sizeof(ACL));
+    header->AceType = ACCESS_ALLOWED_ACE_TYPE;
+    header->AceFlags = 0;
+    header->AceSize = static_cast<WORD>(ace_size);
+    auto* ace = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+    ace->Mask = FILE_ALL_ACCESS;
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    Check(InitializeSid(&ace->SidStart, &authority, 1), "InitializeSid(allow-ACE self-test)");
+    *GetSidSubAuthority(&ace->SidStart, 0) = 42;
+    PSID parsed = ValidateAllowedAceSid(acl, header, "valid synthetic allow ACE");
+    if (!EqualSid(parsed, &ace->SidStart))
+        throw std::runtime_error("valid synthetic allow ACE returned a different SID");
+
+    auto expect_rejected = [&](const char* label) {
+        bool rejected = false;
+        try { (void)ValidateAllowedAceSid(acl, header, label); }
+        catch (const std::exception&) { rejected = true; }
+        if (!rejected)
+            throw std::runtime_error(std::string(label) + " was unexpectedly accepted");
+    };
+    header->AceType = ACCESS_DENIED_ACE_TYPE;
+    expect_rejected("deny ACE self-test");
+    header->AceType = ACCESS_ALLOWED_ACE_TYPE;
+
+    const WORD valid_size = header->AceSize;
+    header->AceSize = static_cast<WORD>(sid_offset + sid_header_size - 1);
+    expect_rejected("truncated SID-header ACE self-test");
+    header->AceSize = valid_size;
+
+    header->AceSize = static_cast<WORD>(valid_size + sizeof(DWORD));
+    expect_rejected("padded SID-payload ACE self-test");
+    header->AceSize = valid_size;
+
+    const BYTE valid_revision = ace->SidStart.Revision;
+    ace->SidStart.Revision = static_cast<BYTE>(SID_REVISION + 1);
+    expect_rejected("invalid SID-revision ACE self-test");
+    ace->SidStart.Revision = valid_revision;
+
+    const BYTE valid_count = ace->SidStart.SubAuthorityCount;
+    ace->SidStart.SubAuthorityCount = static_cast<BYTE>(SID_MAX_SUB_AUTHORITIES + 1);
+    expect_rejected("excessive SID-subauthority ACE self-test");
+    ace->SidStart.SubAuthorityCount = valid_count;
+
+    const WORD valid_acl_size = acl->AclSize;
+    acl->AclSize = static_cast<WORD>(sizeof(ACL) + valid_size - sizeof(DWORD));
+    expect_rejected("ACE-overruns-ACL self-test");
+    acl->AclSize = valid_acl_size;
 }
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
     PACL dacl=nullptr;
@@ -803,7 +879,7 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
             auto* header=static_cast<ACE_HEADER*>(raw);
             if(header->AceFlags!=0) {unexpected=true;continue;}
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(header,"named-pipe DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(dacl, header,"named-pipe DACL ACE"); }
             catch(const std::exception&) { unexpected=true; continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,system_sid.value)) {
@@ -867,7 +943,7 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
             auto* header=static_cast<ACE_HEADER*>(raw);
             if(header->AceFlags!=0){unexpected=true;continue;}
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(header,"service-object DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(dacl, header,"service-object DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,system_sid.value)) {
@@ -1406,7 +1482,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
                 unexpected=true;continue;
             }
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(header,"staging-directory DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(dacl, header,"staging-directory DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,expected_service.value)) {
@@ -2274,6 +2350,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Exercise Win32 process-handle tracking with opaque sentinels only.
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedProcessHandleCleanupBoundary();
+    RunAllowedAceSidContractSelfTest();
     RunTokenSidListContractSelfTest();
     RunDisposableAccountIdentitySelfTest();
     // Prove a genuinely separate standard account can launch a no-CRT child.

@@ -1139,3 +1139,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #721: compare mapped named-pipe access masks
 - Corrected named-pipe ACL checks to use file-object-mapped access masks: `FILE_ALL_ACCESS` for SYSTEM/service and `FILE_GENERIC_READ | FILE_GENERIC_WRITE` for the peer.
 - Retained exact ACE allow-list and fail-closed handling. This fixes a disposable probe assertion exposed by Windows #720; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #724: bound allow-ACE parsing to its containing ACL
+- Pass the containing ACL into the shared simple allow-ACE SID validator and verify the ACE header and declared size fit within the ACL extent before reading its payload.
+- Apply the bounded parser to named-pipe, staging-directory, and SCM service-object DACL verification.
+- Add synthetic-ACL contract coverage for valid allow ACEs and malformed deny, truncated-header, padded-payload, invalid-revision, excessive-subauthority, and ACL-overrun cases.
+- This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
