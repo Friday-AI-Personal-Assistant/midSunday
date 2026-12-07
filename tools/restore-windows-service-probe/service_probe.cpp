@@ -325,7 +325,7 @@ static std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS kind)
     buffer.resize(ValidateTokenBufferLength(buffer.size(), returned, "GetTokenInformation"));
     return buffer;
 }
-static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
+static size_t ValidateTokenSidDeclaredLength(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
     constexpr size_t minimum_sid_size = offsetof(SID, SubAuthority);
     if (!sid || buffer.empty())
         throw std::runtime_error(std::string(label) + " returned a null SID or empty buffer");
@@ -336,11 +336,20 @@ static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, co
     const uintptr_t address = reinterpret_cast<uintptr_t>(sid);
     if (address < begin || address > end || end - address < minimum_sid_size)
         throw std::runtime_error(std::string(label) + " SID pointer is outside the returned token buffer");
+    const auto* header = reinterpret_cast<const SID*>(sid);
+    const size_t declared_length = minimum_sid_size +
+        static_cast<size_t>(header->SubAuthorityCount) * sizeof(DWORD);
+    if (declared_length > end - address)
+        throw std::runtime_error(std::string(label) + " declared SID length extends beyond the returned token buffer");
+    return declared_length;
+}
+static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
+    const size_t declared_length = ValidateTokenSidDeclaredLength(buffer, sid, label);
     if (!IsValidSid(sid))
         throw std::runtime_error(std::string(label) + " returned an invalid SID");
     const DWORD sid_bytes = GetLengthSid(sid);
-    if (sid_bytes < minimum_sid_size || sid_bytes > end - address)
-        throw std::runtime_error(std::string(label) + " SID extends beyond the returned token buffer");
+    if (sid_bytes != declared_length)
+        throw std::runtime_error(std::string(label) + " SID length disagrees with its validated header");
     return sid;
 }
 static std::wstring TokenUserSid(HANDLE token) {
@@ -371,6 +380,35 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
     return result;
 }
 static void RunTokenSidListContractSelfTest() {
+    constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
+    std::vector<BYTE> synthetic_sid(sid_header_size + sizeof(DWORD));
+    auto* synthetic_header = reinterpret_cast<SID*>(synthetic_sid.data());
+    synthetic_header->Revision = SID_REVISION;
+    synthetic_header->SubAuthorityCount = 1;
+    synthetic_header->SubAuthority[0] = 42;
+    if (ValidateTokenSidDeclaredLength(synthetic_sid, synthetic_header,
+            "synthetic SID extent self-test") != synthetic_sid.size())
+        throw std::runtime_error("synthetic SID extent self-test calculated an incorrect length");
+    std::vector<BYTE> truncated_sid(sid_header_size);
+    auto* truncated_header = reinterpret_cast<SID*>(truncated_sid.data());
+    truncated_header->Revision = SID_REVISION;
+    truncated_header->SubAuthorityCount = 1;
+    bool truncated_sid_rejected = false;
+    try {
+        (void)ValidateTokenSidDeclaredLength(truncated_sid, truncated_header,
+            "truncated SID extent self-test");
+    } catch (const std::runtime_error&) {
+        truncated_sid_rejected = true;
+    }
+    bool external_sid_rejected = false;
+    try {
+        (void)ValidateTokenSidDeclaredLength(truncated_sid, synthetic_header,
+            "external SID extent self-test");
+    } catch (const std::runtime_error&) {
+        external_sid_rejected = true;
+    }
+    if (!truncated_sid_rejected || !external_sid_rejected)
+        throw std::runtime_error("SID extent self-test accepted a truncated or external SID pointer");
     if (ValidateTokenBufferLength(16, 8, "token-buffer self-test") != 8 ||
         ValidateTokenBufferLength(16, 16, "token-buffer self-test") != 16)
         throw std::runtime_error("token-buffer self-test returned an incorrect valid length");

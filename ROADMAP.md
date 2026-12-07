@@ -4463,3 +4463,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This ensures the disposable Windows probe validates token structures against the byte count actually reported by GetTokenInformation, not unused vector capacity. It does not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #708: validate SID declared lengths before API inspection
+
+- [x] Validate that the SID header is inside the returned token buffer before reading its SubAuthorityCount.
+- [x] Calculate the complete SID extent from the header and require every declared subauthority to fit in the buffer before calling IsValidSid or GetLengthSid.
+- [x] Require GetLengthSid to agree with the safely calculated header length.
+- [x] Add synthetic-buffer tests for exact-length acceptance and truncated/external-pointer rejection; synthetic pointers are never passed to Windows APIs.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This prevents the disposable Windows probe from asking SID APIs to inspect a SID whose declared extent has not first been bounded by the GetTokenInformation result. It does not establish executable authentication, production Restore authorization, or recovery behavior.

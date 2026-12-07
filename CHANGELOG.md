@@ -1056,3 +1056,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Captured the successful GetTokenInformation byte count separately from the input capacity, rejected zero or over-capacity results, and resized the token buffer to the exact returned length.
 - Added native contract checks for shorter and exact valid lengths plus zero and oversized invalid lengths.
 - Subsequent token structure and SID bounds checks now operate on the API-reported result length. This remains disposable Windows harness hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #708: validate SID declared lengths before API inspection
+- Added a bounded SID-header extent check that reads SubAuthorityCount only after the SID header is proven to be inside the returned token buffer.
+- Requires the full declared SID to fit before calling IsValidSid/GetLengthSid, then verifies GetLengthSid agrees with the calculated extent.
+- Added synthetic-buffer contract checks for exact-length, truncated, and external-pointer cases; synthetic pointers are not passed to Windows APIs. Production Restore authorization and recovery remain unproven. CI verification pending.
