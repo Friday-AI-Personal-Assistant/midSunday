@@ -4672,6 +4672,17 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Assert the remaining ACL byte extent returned for each ACE in a three-entry snapshot.
 - [x] Verify that trailing ACL slack is included only as remaining bounded storage, not treated as an ACE entry.
 - [x] Verify exact-boundary extents for first, middle, and final ACE entries.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These assertions exercise the bounded extent supplied to the simple allow-ACE SID parser. They do not change authorization policy or implement production Restore.
+
+
+### 2026-12-07 — Batch #733: validate ACL header metadata and capacity boundaries
+
+- [x] Reject nonzero reserved ACL header fields before inspecting ACE entries.
+- [x] Require the declared ACL size to be DWORD-aligned.
+- [x] Test the exact maximum number of minimum-sized ACE headers that physically fit in an ACL.
+- [x] Reject a declared ACE count one greater than that physical capacity.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These checks harden structural parsing in the disposable Windows probe. They do not change the authorization allow-lists, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

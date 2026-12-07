@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #733: validate ACL header metadata and physical capacity
+- Reject nonzero reserved ACL header fields and ACL sizes that are not DWORD-aligned before walking ACE entries.
+- Add synthetic native contract coverage for both reserved fields, misaligned ACL size, the exact maximum count of minimum-sized ACE headers that physically fit, and one entry beyond that capacity.
+- Preserve existing ACE parsing and authorization allow-lists. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.
+
 ## 2026-12-07 — Batch #723: make ACL diagnostics defensive
 - Remove SID conversion from the staging-directory ACL diagnostic path; report ACE metadata and read masks only when the ACE header is large enough.
 - Record failed GetAce calls instead of silently skipping them, and report null/invalid owner SIDs explicitly.

@@ -262,3 +262,10 @@ Negative cases cover a declared count that runs beyond the actual sequence, a mi
 The multi-entry ACL snapshot test now also verifies the exact remaining byte extent reported for each declared ACE entry. With trailing ACL slack present, each result includes the bytes from that ACE through the ACL's declared end; when the same sequence is tested with its final ACE ending exactly at the ACL boundary, the reported extents shrink to the remaining declared ACE bytes with no slack.
 
 This directly exercises the bound consumed by the simple allow-ACE SID parser and protects against off-by-one or wrong-entry extent calculations. The tests remain synthetic parser contracts only; production Restore is unavailable.
+
+
+## ACL header metadata and physical-capacity contracts (Batch #733)
+
+The ACL sequence validator now rejects nonzero reserved header fields and ACL sizes that are not DWORD-aligned before walking ACE entries. The native synthetic contract test exercises both reserved fields, a misaligned declared size, the exact maximum count of minimum-sized ACE headers that fit in the ACL, and a count one beyond that capacity.
+
+These checks strengthen structural validation in the disposable Windows probe only. They do not change the authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID process limitation.

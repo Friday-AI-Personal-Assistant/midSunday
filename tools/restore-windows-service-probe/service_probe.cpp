@@ -766,6 +766,10 @@ static std::vector<PACE_HEADER> ValidateAclAceSequence(PACL acl, const char* lab
         throw std::runtime_error(std::string(label) + " has an invalid ACL pointer or size");
     if (acl->AclRevision != ACL_REVISION && acl->AclRevision != ACL_REVISION_DS)
         throw std::runtime_error(std::string(label) + " ACL revision is unsupported");
+    if (acl->Sbz1 != 0 || acl->Sbz2 != 0)
+        throw std::runtime_error(std::string(label) + " ACL reserved fields are nonzero");
+    if (acl->AclSize % alignof(DWORD) != 0)
+        throw std::runtime_error(std::string(label) + " ACL size is not DWORD-aligned");
     const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
     if (static_cast<size_t>(acl->AclSize) > UINTPTR_MAX - begin ||
         begin > UINTPTR_MAX - sizeof(ACL))
@@ -1034,6 +1038,52 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes);
     expect_rejected("multi-entry ACL count-overrun self-test");
     acl->AceCount = 3;
+
+    // Reserved ACL metadata and the declared ACL size must obey the SDK
+    // structural contract before the ACE sequence is inspected.
+    acl->Sbz1 = 1;
+    expect_rejected("nonzero ACL Sbz1 self-test");
+    acl->Sbz1 = 0;
+    acl->Sbz2 = 1;
+    expect_rejected("nonzero ACL Sbz2 self-test");
+    acl->Sbz2 = 0;
+    acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes + 1);
+    expect_rejected("non-DWORD-aligned ACL size self-test");
+    acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes);
+
+    // Exercise the exact physical capacity boundary: every minimum-sized
+    // ACE header fits, but one additional declared entry cannot fit.
+    constexpr WORD maximum_fit_count = 8;
+    std::vector<BYTE> maximum_fit_storage(
+        sizeof(ACL) + maximum_fit_count * sizeof(ACE_HEADER));
+    auto* maximum_fit_acl = reinterpret_cast<PACL>(maximum_fit_storage.data());
+    maximum_fit_acl->AclRevision = ACL_REVISION;
+    maximum_fit_acl->Sbz1 = 0;
+    maximum_fit_acl->AclSize = static_cast<WORD>(maximum_fit_storage.size());
+    maximum_fit_acl->AceCount = maximum_fit_count;
+    maximum_fit_acl->Sbz2 = 0;
+    for (WORD index = 0; index < maximum_fit_count; ++index) {
+        auto* entry = reinterpret_cast<PACE_HEADER>(
+            maximum_fit_storage.data() + sizeof(ACL) + index * sizeof(ACE_HEADER));
+        entry->AceType = static_cast<BYTE>(0x70 + index);
+        entry->AceFlags = 0;
+        entry->AceSize = static_cast<WORD>(sizeof(ACE_HEADER));
+    }
+    const auto maximum_fit_snapshot =
+        ValidateAclAceSequence(maximum_fit_acl, "maximum physically fitting ACE count");
+    if (maximum_fit_snapshot.size() != maximum_fit_count ||
+        maximum_fit_snapshot.front() != reinterpret_cast<PACE_HEADER>(
+            maximum_fit_storage.data() + sizeof(ACL)) ||
+        maximum_fit_snapshot.back() != reinterpret_cast<PACE_HEADER>(
+            maximum_fit_storage.data() + sizeof(ACL) +
+            (maximum_fit_count - 1) * sizeof(ACE_HEADER)))
+        throw std::runtime_error("maximum physically fitting ACE count changed snapshot identity or order");
+    maximum_fit_acl->AceCount = static_cast<WORD>(maximum_fit_count + 1);
+    bool excessive_count_rejected = false;
+    try { (void)ValidateAclAceSequence(maximum_fit_acl, "one beyond maximum fitting ACE count"); }
+    catch (const std::exception&) { excessive_count_rejected = true; }
+    if (!excessive_count_rejected)
+        throw std::runtime_error("ACL accepted one ACE beyond its physical storage capacity");
 
     second->AceSize = static_cast<WORD>(second_size - sizeof(WORD));
     expect_rejected("multi-entry ACL mis-sized middle ACE self-test");
