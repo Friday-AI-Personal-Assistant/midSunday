@@ -113,3 +113,8 @@ This validates handle-tracking orchestration and callback ordering only. It does
 The crash-probe process handle is now owned by the shared disposable-resource tracker. If process termination or waiting fails, the handle remains in the cleanup record and the outer failure-path finalizer attempts to close it. The normal close path uses the same tracked-handle wrapper as the SCM handles; a failed close leaves the value tracked and is reported so finalization can retry. A deterministic synthetic-handle test injects a close failure, verifies retention, and confirms a later independent close callback succeeds. Synthetic values are never passed to Windows APIs.
 
 This validates ownership transfer, close bookkeeping, and fallback-finalizer wiring in the probe. It does not inject a genuine Windows CloseHandle failure or establish production Restore recovery.
+
+
+## Token-information parsing boundary (Batch #705)
+
+The disposable probe accepts SID-list token information only for TokenGroups and TokenRestrictedSids. It validates the returned TOKEN_GROUPS header and entry count against the actual buffer length, rejects invalid SID entries, and validates the TokenUser structure/SID before converting it to text. A native contract self-test confirms unsupported information classes are rejected and both supported list classes can be queried. These checks harden parsing of Windows API results in the test harness; they do not provide production Restore authorization or recovery.

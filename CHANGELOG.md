@@ -1036,3 +1036,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Verified the checked-close path clears ownership and added an intentional exception-unwind path to exercise destructor fallback.
 - The test runs before disposable service/account resources are created; it does not inject a genuine NetApiBufferFree failure.
 - Full platform CI verification is pending.
+
+
+## [Unreleased] — Batch #705: validate Windows token-information structures
+- Restricted SID-list parsing to TokenGroups and TokenRestrictedSids, removing the redundant fallback that treated every other information class as TOKEN_GROUPS.
+- Validated the TOKEN_GROUPS header and entry count against the returned buffer size before iteration; invalid SID entries are rejected.
+- Validated the TokenUser structure and user SID before SID conversion.
+- Added a native contract self-test for unsupported information-class rejection and both supported SID-list queries.
+- This hardens parsing in the disposable Windows test harness only; production Restore authorization and recovery remain unproven. CI verification pending.

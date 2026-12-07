@@ -4432,3 +4432,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This prevents a failed NetUserAdd attempt from causing cleanup to delete an unrelated pre-existing account with a colliding generated name, while preserving cleanup tracking immediately after successful creation. Tests use synthetic account names and injected callbacks; they do not simulate a real NetUserAdd collision or a production Restore account lifecycle.
+
+
+### 2026-12-07 — Batch #705: validate Windows token-information structures
+
+- [x] Restrict SID-list parsing to TokenGroups and TokenRestrictedSids instead of silently treating every other information class as TOKEN_GROUPS.
+- [x] Validate the TOKEN_GROUPS header and declared entry count against the returned buffer length before iterating.
+- [x] Reject invalid group/restricted SIDs and validate the TokenUser structure and SID before conversion.
+- [x] Add a native contract self-test for unsupported information-class rejection and both supported SID-list classes.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These checks validate Windows token-information structures consumed by the disposable service probe. They do not establish production Restore authorization, executable authentication, or recovery behavior.

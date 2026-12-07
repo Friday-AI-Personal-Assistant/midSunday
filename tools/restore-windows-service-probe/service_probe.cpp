@@ -10,6 +10,7 @@
 #include <lm.h>
 #include <objbase.h>
 #include <string>
+#include <cstddef>
 #include <atomic>
 #include <type_traits>
 #include <vector>
@@ -316,19 +317,49 @@ static std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS kind)
 }
 static std::wstring TokenUserSid(HANDLE token) {
     auto buffer = TokenBuffer(token, TokenUser);
-    return SidText(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid);
+    if (buffer.size() < sizeof(TOKEN_USER))
+        throw std::runtime_error("GetTokenInformation(TokenUser) returned a truncated structure");
+    PSID sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
+    if (!sid || !IsValidSid(sid))
+        throw std::runtime_error("GetTokenInformation(TokenUser) returned an invalid user SID");
+    return SidText(sid);
 }
 static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
+    if (kind != TokenGroups && kind != TokenRestrictedSids)
+        throw std::invalid_argument("TokenSidList supports only TokenGroups and TokenRestrictedSids");
     auto buffer = TokenBuffer(token, kind);
+    const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
+    if (buffer.size() < groups_offset)
+        throw std::runtime_error("GetTokenInformation(token SID list) returned a truncated header");
+    auto groups = reinterpret_cast<TOKEN_GROUPS*>(buffer.data());
+    const size_t available_entries = (buffer.size() - groups_offset) / sizeof(SID_AND_ATTRIBUTES);
+    if (groups->GroupCount > available_entries)
+        throw std::runtime_error("GetTokenInformation(token SID list) returned a truncated group array");
     std::vector<std::wstring> result;
-    if (kind == TokenGroups) {
-        auto groups = reinterpret_cast<TOKEN_GROUPS*>(buffer.data());
-        for (DWORD i = 0; i < groups->GroupCount; ++i) result.push_back(SidText(groups->Groups[i].Sid));
-    } else {
-        auto groups = reinterpret_cast<TOKEN_GROUPS*>(buffer.data());
-        for (DWORD i = 0; i < groups->GroupCount; ++i) result.push_back(SidText(groups->Groups[i].Sid));
+    result.reserve(groups->GroupCount);
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        PSID sid = groups->Groups[i].Sid;
+        if (!sid || !IsValidSid(sid))
+            throw std::runtime_error("GetTokenInformation(token SID list) returned an invalid group SID");
+        result.push_back(SidText(sid));
     }
     return result;
+}
+static void RunTokenSidListContractSelfTest() {
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value),
+        "OpenProcessToken(token SID-list contract self-test)");
+    bool unsupported_kind_rejected = false;
+    try {
+        (void)TokenSidList(token.value, TokenUser);
+    } catch (const std::invalid_argument&) {
+        unsupported_kind_rejected = true;
+    }
+    if (!unsupported_kind_rejected)
+        throw std::runtime_error("token SID-list self-test accepted unsupported TokenUser information");
+    (void)TokenSidList(token.value, TokenGroups);
+    (void)TokenSidList(token.value, TokenRestrictedSids);
+    token.CloseChecked("CloseHandle(token SID-list contract self-test)");
 }
 static void WriteIdentityReport() {
     const std::wstring marker = g_staging_path + L"\\service-marker.txt";
@@ -1817,6 +1848,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Exercise Win32 process-handle tracking with opaque sentinels only.
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedProcessHandleCleanupBoundary();
+    RunTokenSidListContractSelfTest();
     RunDisposableAccountIdentitySelfTest();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_account_created, cleanup.peer_user_sid, L"msP");
