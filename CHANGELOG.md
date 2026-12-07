@@ -1,3 +1,7 @@
+## [Unreleased] — Batch #742: fix self-relative descriptor test field access
+- Correct the unsupported-revision synthetic test to access the revision byte through an explicit SECURITY_DESCRIPTOR_RELATIVE pointer view; PSECURITY_DESCRIPTOR is a generic void pointer in the Windows SDK.
+- No descriptor validation logic, authorization principals, access masks, or inheritance policy changed. CI verification pending.
+
 ## [Unreleased] — Batch #741: require self-relative protected DACL descriptors
 - Require the shared security-descriptor metadata validator to confirm the self-relative representation returned by the Windows security-information query APIs, in addition to a supported revision and present/protected DACL.
 - Add native contract tests rejecting absolute descriptors and unprotected self-relative DACLs, accepting a protected self-relative DACL, and rejecting an unsupported revision.

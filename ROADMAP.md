@@ -4758,3 +4758,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This tightens representation checks for descriptors read by the disposable Windows probe. Authorization principals, masks, and ACE inheritance policy are unchanged. It does not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-07 — Batch #742: fix self-relative descriptor test field access
+
+- [x] Access the revision byte in the self-relative synthetic descriptor through an explicit `SECURITY_DESCRIPTOR_RELATIVE*` view, rather than dereferencing the generic `PSECURITY_DESCRIPTOR` pointer.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This corrects the Windows-native test fixture compile error from #741. The descriptor validator and authorization policy are unchanged; production Restore remains unavailable.

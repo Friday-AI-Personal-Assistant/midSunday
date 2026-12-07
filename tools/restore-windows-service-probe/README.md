@@ -327,3 +327,8 @@ A native in-memory contract test covers a null descriptor, absent DACL, present 
 Security descriptors returned by the probe's Windows security-information queries are required to be self-relative. The shared DACL metadata validator therefore requires the supported descriptor revision together with `SE_SELF_RELATIVE`, `SE_DACL_PRESENT`, and `SE_DACL_PROTECTED`, before each verifier evaluates its existing exact ACE allow-list.
 
 The native contract test rejects absolute descriptors and self-relative descriptors with an unprotected DACL, accepts a self-relative descriptor with a present protected DACL, and rejects an unsupported descriptor revision. Authorization principals, access masks, and inheritance policy are unchanged. This remains disposable Windows probe hardening; it does not implement production Restore or executable identity authentication.
+
+
+## Windows compiler follow-up (Batch #742)
+
+The unsupported-revision regression case writes the first-byte revision field through an explicit `SECURITY_DESCRIPTOR_RELATIVE*` view. The Windows SDK declares `PSECURITY_DESCRIPTOR` as a generic pointer, so direct member access is not valid C++. This is a test-fixture type correction only; the validator and authorization policy are unchanged.
