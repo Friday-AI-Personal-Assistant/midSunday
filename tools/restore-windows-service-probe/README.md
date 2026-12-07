@@ -329,6 +329,6 @@ Security descriptors returned by the probe's Windows security-information querie
 The native contract test rejects absolute descriptors and self-relative descriptors with an unprotected DACL, accepts a self-relative descriptor with a present protected DACL, and rejects an unsupported descriptor revision. Authorization principals, access masks, and inheritance policy are unchanged. This remains disposable Windows probe hardening; it does not implement production Restore or executable identity authentication.
 
 
-## Windows compiler follow-up (Batch #742)
+## Windows compiler follow-up (Batch #743)
 
-The unsupported-revision regression case writes the first-byte revision field through an explicit `SECURITY_DESCRIPTOR_RELATIVE*` view. The Windows SDK declares `PSECURITY_DESCRIPTOR` as a generic pointer, so direct member access is not valid C++. This is a test-fixture type correction only; the validator and authorization policy are unchanged.
+The unsupported-revision regression case now changes the first descriptor byte through a `BYTE*` view. This avoids relying on a relative-descriptor pointer typedef that is not available in the Windows SDK used by CI. The test still changes only the revision byte; descriptor validation and authorization policy are unchanged.

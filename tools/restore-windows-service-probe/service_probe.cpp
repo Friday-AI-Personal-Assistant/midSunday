@@ -1277,7 +1277,7 @@ static void RunSecurityDescriptorControlContractSelfTest() {
     if (!HasProtectedPresentDacl(relative_descriptor))
         throw std::runtime_error("security-descriptor control validator rejected a protected relative DACL");
 
-    reinterpret_cast<PSECURITY_DESCRIPTOR_RELATIVE>(relative_descriptor)->Revision =
+    reinterpret_cast<BYTE*>(relative_descriptor)[0] =
         static_cast<BYTE>(SECURITY_DESCRIPTOR_REVISION + 1);
     if (HasProtectedPresentDacl(relative_descriptor))
         throw std::runtime_error("security-descriptor control validator accepted an unsupported revision");

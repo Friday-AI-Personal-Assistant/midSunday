@@ -1,3 +1,5 @@
+> **2026-12-07 engineering note:** Batch #743 fixes the Windows SDK portability issue in the unsupported-revision descriptor test by mutating the revision byte through a byte pointer, without relying on an unavailable relative-descriptor typedef. Validator behavior and authorization policy are unchanged; production Restore remains unavailable.
+
 > **2026-12-07 engineering note:** Batch #728 makes directory ACL diagnostics validate the full ACE sequence once before reading bounded headers; malformed ACLs are reported without further ACE reads or SID dereferences. Production Restore remains unavailable.
 
 > **2026-12-07 engineering note:** Batch #727 validates complete ACL entry sequences and requires ACE pointers to match declared entry boundaries; synthetic tests cover revision/count/layout and interior-pointer failures. This remains disposable probe hardening; production Restore remains unavailable.

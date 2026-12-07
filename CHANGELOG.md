@@ -1,3 +1,7 @@
+## [Unreleased] — Batch #743: use SDK-independent descriptor revision test access
+- Change the synthetic unsupported-revision test to write the first descriptor byte through a BYTE pointer, avoiding the unavailable PSECURITY_DESCRIPTOR_RELATIVE typedef in the Windows SDK.
+- No descriptor validation logic, authorization principals, access masks, or inheritance policy changed. CI verification pending.
+
 ## [Unreleased] — Batch #742: fix self-relative descriptor test field access
 - Correct the unsupported-revision synthetic test to access the revision byte through an explicit SECURITY_DESCRIPTOR_RELATIVE pointer view; PSECURITY_DESCRIPTOR is a generic void pointer in the Windows SDK.
 - No descriptor validation logic, authorization principals, access masks, or inheritance policy changed. CI verification pending.
