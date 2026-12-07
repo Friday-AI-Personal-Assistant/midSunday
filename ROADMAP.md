@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #745 extracts and exhaustively tests the required security-descriptor control predicate: all eight combinations of DACL-present, DACL-protected, and self-relative bits, optional DACL metadata flags, and supported/unsupported revisions. Existing API-backed descriptor fixtures remain in place; production Restore remains unavailable.
+
 > **2026-12-08 engineering note:** Batch #744 corrects the self-relative descriptor regression fixture: clear the DACL protection flag before MakeSelfRelativeSD copies the control bits, so the negative test actually represents an unprotected descriptor. The validator itself was already rejecting that state; production Restore remains unavailable.
 
 > **2026-12-07 engineering note:** Batch #743 fixes the Windows SDK portability issue in the unsupported-revision descriptor test by mutating the revision byte through a byte pointer, without relying on an unavailable relative-descriptor typedef. Validator behavior and authorization policy are unchanged; production Restore remains unavailable.

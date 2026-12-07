@@ -1,3 +1,9 @@
+## [Unreleased] — Batch #745: exhaustively test required DACL descriptor control flags
+- Extract the required security-descriptor control predicate from the Windows descriptor-query wrapper so its policy can be tested directly.
+- Exercise all eight combinations of DACL-present, DACL-protected, and self-relative flags; only the combination containing all three is accepted.
+- Verify unrelated optional DACL control flags remain compatible, while unsupported and zero descriptor revisions are rejected.
+- Keep the existing Windows API-backed self-relative descriptor fixtures as integration coverage. No ACE allow-list, access mask, or production Restore behavior changes. CI verification pending.
+
 ## [Unreleased] — Batch #744: correct unprotected self-relative descriptor test fixture
 - Clear SE_DACL_PROTECTED on the absolute source descriptor before MakeSelfRelativeSD creates the unprotected self-relative test case; restore protection before creating the positive case.
 - This corrects the regression fixture only. The validator and authorization policy are unchanged. CI verification pending.

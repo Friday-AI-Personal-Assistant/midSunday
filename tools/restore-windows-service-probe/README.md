@@ -336,3 +336,12 @@ The unsupported-revision regression case now changes the first descriptor byte t
 ## Windows self-test fixture correction (Batch #744)
 
 The unprotected self-relative descriptor test now clears `SE_DACL_PROTECTED` on the absolute source descriptor before calling `MakeSelfRelativeSD`. The API copies the source descriptor's control flags, so the previous fixture accidentally produced a protected relative descriptor while labeling it unprotected. The validator itself was correctly rejecting unprotected descriptors; the regression fixture was wrong.
+
+
+## Required security-descriptor control-bit matrix (Batch #745)
+
+The shared descriptor check now delegates to a small predicate that requires all three policy bits: `SE_DACL_PRESENT`, `SE_DACL_PROTECTED`, and `SE_SELF_RELATIVE`, together with the supported descriptor revision.
+
+A native contract matrix exercises all eight combinations of those three bits and accepts only the complete combination. It also confirms that optional DACL metadata flags do not cause false rejection and that zero or unsupported descriptor revisions fail. The existing Windows API-backed fixtures continue to verify the actual self-relative descriptor representation and its protected/unprotected cases.
+
+This is test coverage and refactoring for the disposable Windows probe only. It does not implement production Restore or change the documented same-SID executable-authentication limitation.

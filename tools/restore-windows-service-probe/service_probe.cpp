@@ -1212,17 +1212,22 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     expect_rejected("multi-entry ACL truncated final ACE self-test");
 }
 
+static bool HasRequiredProtectedPresentDaclControl(
+    SECURITY_DESCRIPTOR_CONTROL control, DWORD revision) noexcept {
+    constexpr SECURITY_DESCRIPTOR_CONTROL required_control =
+        static_cast<SECURITY_DESCRIPTOR_CONTROL>(
+            SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_SELF_RELATIVE);
+    return revision == SECURITY_DESCRIPTOR_REVISION &&
+        (control & required_control) == required_control;
+}
+
 static bool HasProtectedPresentDacl(PSECURITY_DESCRIPTOR descriptor) noexcept {
     if (!descriptor) return false;
     SECURITY_DESCRIPTOR_CONTROL control{};
     DWORD revision = 0;
     if (!GetSecurityDescriptorControl(descriptor, &control, &revision))
         return false;
-    constexpr SECURITY_DESCRIPTOR_CONTROL required_control =
-        static_cast<SECURITY_DESCRIPTOR_CONTROL>(
-            SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_SELF_RELATIVE);
-    return revision == SECURITY_DESCRIPTOR_REVISION &&
-        (control & required_control) == required_control;
+    return HasRequiredProtectedPresentDaclControl(control, revision);
 }
 
 static void RunSecurityDescriptorControlContractSelfTest() {
@@ -1232,6 +1237,51 @@ static void RunSecurityDescriptorControlContractSelfTest() {
         "InitializeSecurityDescriptor(control self-test)");
     Check(InitializeAcl(&dacl, sizeof(dacl), ACL_REVISION),
         "InitializeAcl(control self-test)");
+
+    // Exercise every combination of the three mandatory control bits. Only
+    // the complete DACL-present, DACL-protected, self-relative combination
+    // may pass, independent of the order in which flags are considered.
+    constexpr SECURITY_DESCRIPTOR_CONTROL required_bits[] = {
+        SE_DACL_PRESENT,
+        SE_DACL_PROTECTED,
+        SE_SELF_RELATIVE
+    };
+    for (unsigned int combination = 0; combination < 8; ++combination) {
+        SECURITY_DESCRIPTOR_CONTROL candidate = 0;
+        for (unsigned int bit = 0; bit < 3; ++bit) {
+            if ((combination & (1u << bit)) != 0) {
+                candidate = static_cast<SECURITY_DESCRIPTOR_CONTROL>(
+                    candidate | required_bits[bit]);
+            }
+        }
+        const bool expected = combination == 7;
+        if (HasRequiredProtectedPresentDaclControl(
+                candidate, SECURITY_DESCRIPTOR_REVISION) != expected) {
+            throw std::runtime_error(
+                "security-descriptor control matrix accepted or rejected an invalid flag combination");
+        }
+    }
+
+    constexpr SECURITY_DESCRIPTOR_CONTROL optional_control =
+        static_cast<SECURITY_DESCRIPTOR_CONTROL>(
+            SE_DACL_DEFAULTED | SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED);
+    constexpr SECURITY_DESCRIPTOR_CONTROL all_required_control =
+        static_cast<SECURITY_DESCRIPTOR_CONTROL>(
+            SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_SELF_RELATIVE);
+    if (!HasRequiredProtectedPresentDaclControl(
+            static_cast<SECURITY_DESCRIPTOR_CONTROL>(
+                all_required_control | optional_control),
+            SECURITY_DESCRIPTOR_REVISION)) {
+        throw std::runtime_error(
+            "security-descriptor control validator rejected unrelated optional DACL flags");
+    }
+    if (HasRequiredProtectedPresentDaclControl(
+            all_required_control, 0) ||
+        HasRequiredProtectedPresentDaclControl(
+            all_required_control, SECURITY_DESCRIPTOR_REVISION + 1)) {
+        throw std::runtime_error(
+            "security-descriptor control validator accepted an unsupported revision");
+    }
 
     if (HasProtectedPresentDacl(nullptr))
         throw std::runtime_error("security-descriptor control validator accepted a null descriptor");
