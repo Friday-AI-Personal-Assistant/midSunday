@@ -1168,3 +1168,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Validate the complete ACL ACE sequence once before diagnostic enumeration and read only bounded ACE headers from the validated snapshot.
 - Report malformed diagnostic ACLs without further ACE reads or SID dereferences; avoid repeated full-ACL scans.
 - Production Restore behavior remains unchanged. CI verification pending.
+
+
+## [Unreleased] — Batch #729: reuse validated ACL snapshots in verifiers
+- Refactored named-pipe, service-object, and staging-directory DACL verification to validate each complete ACE sequence once and iterate bounded ACE-header snapshots.
+- Per-ACE SID checks now use the remaining extent established by the validated snapshot rather than triggering another full ACL scan.
+- Preserved the exact allow-lists, masks, inheritance requirements, and fail-closed behavior. Production Restore remains unavailable; CI verification pending.

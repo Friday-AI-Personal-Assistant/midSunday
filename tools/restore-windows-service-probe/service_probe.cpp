@@ -803,10 +803,9 @@ static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* 
         throw std::runtime_error(std::string(label) + " ACE pointer is outside the ACL extent");
     return static_cast<size_t>(end - address);
 }
-static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* label) {
+static PSID ValidateAllowedAceSid(PACE_HEADER header, size_t available, const char* label) {
     constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
     constexpr size_t minimum_sid_header = offsetof(SID, SubAuthority);
-    const size_t available = GetAclAceAvailableBytes(acl, header, label);
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
         header->AceSize < sid_offset + minimum_sid_header || header->AceSize > available)
         throw std::runtime_error(std::string(label) + " is not a complete, ACL-bounded simple allow ACE");
@@ -825,6 +824,10 @@ static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* labe
         throw std::runtime_error(std::string(label) + " SID does not exactly fill its ACE payload or is malformed");
     return sid;
 }
+static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* label) {
+    return ValidateAllowedAceSid(header, GetAclAceAvailableBytes(acl, header, label), label);
+}
+
 static void RunAllowedAceSidContractSelfTest() {
     constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
     constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
@@ -946,14 +949,15 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
         throw std::runtime_error("cannot construct named-pipe allow-list SIDs");
     bool sys=false,svc=false,peer=false,unexpected=!dacl;
     if(dacl) {
-        if(dacl->AceCount!=3) unexpected=true;
-        for(DWORD i=0;i<dacl->AceCount;++i) {
-            void* raw=nullptr;
-            if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
-            auto* header=static_cast<ACE_HEADER*>(raw);
+        const auto entries = ValidateAclAceSequence(dacl, "named-pipe DACL");
+        if(entries.size()!=3) unexpected=true;
+        const uintptr_t acl_end = reinterpret_cast<uintptr_t>(dacl) + dacl->AclSize;
+        for(size_t i=0;i<entries.size();++i) {
+            auto* header=entries[i];
             if(header->AceFlags!=0) {unexpected=true;continue;}
+            const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(dacl, header,"named-pipe DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(header, available,"named-pipe DACL ACE"); }
             catch(const std::exception&) { unexpected=true; continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,system_sid.value)) {
@@ -1010,14 +1014,15 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
     bool system=false,administrators=false,unexpected=!actual_dacl;
     const bool exact_count=actual_dacl&&actual_dacl->AceCount==2;
     if(actual_dacl) {
+        const auto entries = ValidateAclAceSequence(actual_dacl, "service-object DACL");
         if(!exact_count) unexpected=true;
-        for(DWORD i=0;i<actual_dacl->AceCount;++i) {
-            void* raw=nullptr;
-            if(!GetAce(actual_dacl,i,&raw)){unexpected=true;continue;}
-            auto* header=static_cast<ACE_HEADER*>(raw);
+        const uintptr_t acl_end = reinterpret_cast<uintptr_t>(actual_dacl) + actual_dacl->AclSize;
+        for(size_t i=0;i<entries.size();++i) {
+            auto* header=entries[i];
             if(header->AceFlags!=0){unexpected=true;continue;}
+            const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(actual_dacl, header,"service-object DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(header, available,"service-object DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,system_sid.value)) {
@@ -1550,16 +1555,17 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
         (allow_peer_traverse && !authenticated_sid_ok);
     const DWORD expected_count = allow_peer_traverse ? 4 : 3;
     if(dacl) {
-        if(dacl->AceCount!=expected_count) unexpected=true;
-        for(DWORD i=0;i<dacl->AceCount;++i) {
-            void* raw=nullptr;
-            if(!GetAce(dacl,i,&raw)){unexpected=true;continue;}
-            auto* header=static_cast<ACE_HEADER*>(raw);
+        const auto entries = ValidateAclAceSequence(dacl, "staging-directory DACL");
+        if(entries.size()!=expected_count) unexpected=true;
+        const uintptr_t acl_end = reinterpret_cast<uintptr_t>(dacl) + dacl->AclSize;
+        for(size_t i=0;i<entries.size();++i) {
+            auto* header=entries[i];
             if(header->AceFlags!=(OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) {
                 unexpected=true;continue;
             }
+            const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(dacl, header,"staging-directory DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(header, available,"staging-directory DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,expected_service.value)) {

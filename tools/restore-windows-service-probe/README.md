@@ -234,3 +234,10 @@ The native synthetic-ACL contract test now covers both supported ACL revisions, 
 ## Safe diagnostic ACL enumeration (Batch #728)
 
 Directory ACL diagnostics now validate the complete declared ACE sequence once and enumerate only bounded ACE headers from that validated sequence. Malformed ACL metadata or truncated/misaligned ACE entries produce a concise `dacl=<malformed>` diagnostic rather than attempting further ACE reads. The diagnostic continues to avoid dereferencing ACE SIDs. This is diagnostic hardening for the disposable probe, not production Restore behavior.
+
+
+## Single-pass ACL verifier snapshots (Batch #729)
+
+The named-pipe, SCM service-object, and staging-directory DACL verifiers now validate each complete ACE sequence once and iterate the resulting bounded header snapshot. Per-ACE SID validation consumes the already-established remaining ACL extent rather than rescanning the full sequence. The strict principal allow-lists, exact access masks, inheritance checks, protected-DACL requirements, and malformed-ACE fail-closed behavior remain unchanged. Diagnostic enumeration continues to use the same bounded snapshot approach.
+
+This is disposable Windows probe hardening and does not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

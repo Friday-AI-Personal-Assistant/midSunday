@@ -4634,3 +4634,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens error-reporting behavior in the disposable Windows probe. It does not change production Restore, authenticate a client executable, or resolve the same-SID process limitation. Production Restore remains unavailable.
+
+
+### 2026-12-07 — Batch #729: reuse validated ACL snapshots in verifiers
+
+- [x] Validate named-pipe, SCM service-object, and staging-directory ACE sequences once before enumeration.
+- [x] Reuse the bounded ACE-header snapshot and remaining ACL extent for each ACE SID check instead of rescanning the full sequence per entry.
+- [x] Preserve exact principal allow-lists, access masks, inheritance flags, protected-DACL checks, and fail-closed behavior.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This reduces repeated validation work in the disposable Windows probe's authoritative ACL verifiers. It does not implement production Restore, authenticate a client executable, or resolve the same-SID process limitation. Production Restore remains unavailable.
