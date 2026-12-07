@@ -165,3 +165,8 @@ The token SID-list parser now validates every SID extent before converting any e
 ## Service SID lookup returned-length validation (Batch #714)
 
 The service-account SID lookup now preserves the sizing-call error, passes explicit capacities matching the allocated SID and domain buffers, and validates the API-reported output lengths before using either result. The returned SID buffer is trimmed to its reported length and checked for a structurally valid, fully contained Windows SID before conversion to text. The shared returned-buffer-length contract tests cover zero, exact, shorter, and oversized lengths. This remains disposable probe hardening and does not establish production Restore authorization.
+
+
+## Disposable peer SID and path buffer validation (Batch #716)
+
+The second LookupAccountNameW path used to resolve the disposable standard-user peer now preserves the sizing-call error, passes capacities matching the allocated SID/domain buffers, validates both returned lengths, and validates the returned SID structure before conversion. The service harness also obtains its temporary directory and ProgramData path with dynamically sized buffers instead of assuming MAX_PATH is sufficient; API-reported required lengths are handled with bounded growth and explicit error reporting. These changes remain test-harness hardening and do not establish production Restore authorization or executable authentication.

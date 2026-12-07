@@ -1447,12 +1447,21 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     account_created = true;
     DWORD sid_bytes=0,domain_chars=0; SID_NAME_USE use{};
     LookupAccountNameW(nullptr,username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
-    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
+    const DWORD peer_sizing_error = GetLastError();
+    if(peer_sizing_error!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes)
+        throw std::runtime_error("LookupAccountNameW(disposable peer) sizing failed with Win32 error "+std::to_string(peer_sizing_error));
     std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);
-    Check(LookupAccountNameW(nullptr,username.c_str(),sid.data(),&sid_bytes,domain.data(),&domain_chars,&use),"LookupAccountNameW(disposable peer)");
-    if (use != SidTypeUser || !IsValidSid(sid.data()) || GetLengthSid(sid.data()) != sid_bytes)
-        throw std::runtime_error("LookupAccountNameW(disposable peer) did not return a valid user SID");
-    user_sid=SidText(sid.data());
+    DWORD sid_capacity=static_cast<DWORD>(sid.size());
+    DWORD domain_capacity=static_cast<DWORD>(domain.size());
+    Check(LookupAccountNameW(nullptr,username.c_str(),sid.data(),&sid_capacity,domain.data(),&domain_capacity,&use),
+        "LookupAccountNameW(disposable peer)");
+    sid.resize(ValidateReturnedBufferLength(sid.size(),sid_capacity,"LookupAccountNameW disposable peer SID"));
+    if(domain_capacity>domain.size())
+        throw std::runtime_error("LookupAccountNameW(disposable peer) returned a domain length larger than its buffer");
+    if(use!=SidTypeUser)
+        throw std::runtime_error("LookupAccountNameW(disposable peer) did not resolve to a user SID");
+    (void)ValidateTokenBufferSid(sid,reinterpret_cast<PSID>(sid.data()),"LookupAccountNameW disposable peer SID");
+    user_sid=SidText(reinterpret_cast<PSID>(sid.data()));
     LOCALGROUP_MEMBERS_INFO_0 member{sid.data()};
     status=NetLocalGroupAddMembers(nullptr,L"Users",0,reinterpret_cast<LPBYTE>(&member),1);
     if(status!=NERR_Success&&status!=1378) throw std::runtime_error("NetLocalGroupAddMembers(BUILTIN Users) failed: "+std::to_string(status));
@@ -2188,9 +2197,22 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     Check(cleanup.manager != nullptr, "OpenSCManagerW");
     const std::wstring unique = L"midSundayRestoreProbe_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
     cleanup.service_name = unique;
-    wchar_t temp[MAX_PATH]{};
-    Check(GetTempPathW(MAX_PATH, temp) != 0, "GetTempPathW");
-    cleanup.report_directory = std::wstring(temp) + unique;
+    DWORD temp_capacity=MAX_PATH;
+    std::vector<wchar_t> temp_buffer(temp_capacity);
+    DWORD temp_length=0;
+    for (;;) {
+        temp_length=GetTempPathW(temp_capacity,temp_buffer.data());
+        if(!temp_length) {
+            const DWORD error=GetLastError();
+            throw std::runtime_error("GetTempPathW failed with Win32 error "+std::to_string(error));
+        }
+        if(temp_length<temp_capacity) break;
+        if(temp_length==MAXDWORD)
+            throw std::runtime_error("GetTempPathW required length overflowed");
+        temp_capacity=temp_length+1;
+        temp_buffer.resize(temp_capacity);
+    }
+    cleanup.report_directory = std::wstring(temp_buffer.data(),temp_length) + unique;
     Check(CreateDirectoryW(cleanup.report_directory.c_str(), nullptr), "CreateDirectoryW(report directory)");
     cleanup.report = cleanup.report_directory + L"\\identity.txt";
     const std::wstring binary = Quote(executable) + L" --service " + Quote(unique) + L" " + Quote(cleanup.report);
@@ -2220,11 +2242,28 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED) throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED");
 
     const std::wstring service_sid = LookupServiceSid(unique);
-    wchar_t program_data_buffer[MAX_PATH]{};
-    const DWORD program_data_length = GetEnvironmentVariableW(L"ProgramData", program_data_buffer, MAX_PATH);
-    if (program_data_length == 0 || program_data_length >= MAX_PATH)
-        throw std::runtime_error("ProgramData path is unavailable or truncated");
-    const std::wstring program_data(program_data_buffer);
+    DWORD program_data_required=GetEnvironmentVariableW(L"ProgramData",nullptr,0);
+    if(!program_data_required) {
+        const DWORD error=GetLastError();
+        throw std::runtime_error("ProgramData environment variable is unavailable; Win32 error "+
+            std::to_string(error));
+    }
+    std::vector<wchar_t> program_data_buffer(program_data_required);
+    DWORD program_data_length=0;
+    for (;;) {
+        program_data_length=GetEnvironmentVariableW(L"ProgramData",program_data_buffer.data(),
+            static_cast<DWORD>(program_data_buffer.size()));
+        if(!program_data_length) {
+            const DWORD error=GetLastError();
+            throw std::runtime_error("ProgramData environment variable read failed; Win32 error "+
+                std::to_string(error));
+        }
+        if(static_cast<size_t>(program_data_length)<program_data_buffer.size()) break;
+        if(program_data_length==MAXDWORD)
+            throw std::runtime_error("ProgramData environment variable length overflowed");
+        program_data_buffer.resize(static_cast<size_t>(program_data_length)+1);
+    }
+    const std::wstring program_data(program_data_buffer.data(),program_data_length);
     cleanup.staging_parent = program_data + L"\\midSundayRestoreProbe_" + unique;
     cleanup.staging_root = cleanup.staging_parent + L"\\staging";
     EnableRestorePrivilege();

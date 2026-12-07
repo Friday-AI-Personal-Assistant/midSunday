@@ -4536,3 +4536,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These checks validate the service SID returned by the Windows account lookup API before it is consumed by the disposable probe. They do not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #716: harden peer SID and path buffer boundaries
+
+- [x] Apply returned SID/domain capacity validation to the disposable standard-user peer LookupAccountNameW path.
+- [x] Preserve the actual Win32 sizing error and validate the resolved peer SID before conversion.
+- [x] Replace fixed MAX_PATH assumptions for GetTempPathW and ProgramData environment lookup with dynamically sized buffers and bounded growth.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens disposable probe account resolution and harness path handling. It does not establish production Restore authorization, executable authentication, or recovery behavior.
