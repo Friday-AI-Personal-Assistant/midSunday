@@ -1,3 +1,10 @@
+## 2026-12-07 — Batch #701: make disposable account credentials failure-safe
+- Record each disposable account name and its generated password in the cleanup owner before calling NetUserAdd, so a successful account creation is already tracked if any later setup step fails.
+- Add optimizer-resistant SecureZeroMemory clearing for the temporary generated password on every exit path.
+- Clear retained peer-account passwords after account cleanup is attempted, with destructor fallback clearing for exceptional cleanup paths.
+- Preserve existing account deletion and NetUserGetInfo absence verification; no credential is logged or added to command-line arguments.
+- Scope remains the disposable Windows service probe, not production Restore. CI verification pending.
+
 ## 2026-12-06 — Batch #700: retry transient macOS disk-image packaging contention
 - Extend the existing bounded Tauri packaging retry to recognize only macOS `hdiutil: create failed - Resource busy` failures, in addition to the already-handled verified-asset checksum mismatch.
 - Retry the packaging command up to three total attempts with a short delay; compiler, test, and all unrelated packaging failures still fail immediately.

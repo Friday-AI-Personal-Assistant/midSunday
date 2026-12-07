@@ -4408,3 +4408,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This improves CI resilience when the hosted macOS runner temporarily reports a busy disk-image resource. It does not change the app, its runtime behavior, or the generated DMG contents.
+
+
+### 2026-12-07 — Batch #701: failure-safe disposable account credential lifecycle
+
+- [x] Record each intended disposable account name and generated password in the aggregate cleanup owner before calling NetUserAdd.
+- [x] Ensure any successful account creation is already represented in tracked cleanup state before later SID, group-membership, or logon validation can fail.
+- [x] Securely overwrite the temporary generated password with SecureZeroMemory on normal return and exception unwinding.
+- [x] Clear retained account passwords after deletion/absence verification is attempted, and retain destructor fallback clearing.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This narrows the lifetime of generated disposable test-account credentials and closes a cleanup-tracking gap if post-creation setup fails. SecureZeroMemory clears the owned std::wstring buffers; it cannot guarantee erasure of copies made internally by the operating system or runtime. This remains disposable test-harness hardening and does not implement production Restore credential handling.

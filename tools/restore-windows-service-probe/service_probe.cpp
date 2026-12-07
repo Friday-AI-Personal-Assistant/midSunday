@@ -113,6 +113,11 @@ static ServiceStopEvent g_stop_event;
 static void Check(BOOL ok, const char* what) {
     if (!ok) throw std::runtime_error(std::string(what) + " failed with Win32 error " + std::to_string(GetLastError()));
 }
+static void SecureClear(std::wstring& value) noexcept {
+    if (!value.empty())
+        SecureZeroMemory(&value[0], value.size() * sizeof(wchar_t));
+    value.clear();
+}
 struct ScopedPipeHandle {
     HANDLE value = INVALID_HANDLE_VALUE;
     ScopedPipeHandle() = default;
@@ -889,6 +894,8 @@ struct ServiceCleanup {
         if (!disconnect_progress.empty()) { std::error_code ec; std::filesystem::remove(disconnect_progress, ec); }
         if (!malformed_progress.empty()) { std::error_code ec; std::filesystem::remove(malformed_progress, ec); }
         if (!same_sid_progress.empty()) { std::error_code ec; std::filesystem::remove(same_sid_progress, ec); }
+        SecureClear(peer_password);
+        SecureClear(unrelated_password);
     }
 };
 static std::wstring ReadFile(const std::wstring& path) {
@@ -1033,7 +1040,17 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     if(FAILED(nonce_status)) throw std::runtime_error("CoCreateGuid(disposable peer password) failed with HRESULT "+std::to_string(static_cast<unsigned long>(nonce_status)));
     wchar_t nonce_text[40]{};
     if(!StringFromGUID2(password_nonce,nonce_text,40)) throw std::runtime_error("StringFromGUID2(disposable peer password) failed");
-    const std::wstring candidate_password=L"Violet!Copper7#"+std::wstring(nonce_text)+L"zQ9";
+    std::wstring candidate_password=L"Violet!Copper7#"+std::wstring(nonce_text)+L"zQ9";
+    struct CandidatePasswordWiper {
+        std::wstring& value;
+        ~CandidatePasswordWiper() { SecureClear(value); }
+    } candidate_password_wiper{candidate_password};
+
+    // Publish cleanup identity and password ownership before creating the account.
+    // If NetUserAdd succeeds and any later setup step throws, ServiceCleanup already
+    // knows which account to remove. If NetUserAdd fails, deleting the absent name is safe.
+    username=candidate;
+    password=candidate_password;
     USER_INFO_1 user{};
     user.usri1_name=const_cast<LPWSTR>(candidate.c_str());
     user.usri1_password=const_cast<LPWSTR>(candidate_password.c_str());
@@ -1042,8 +1059,6 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     DWORD parameter_error=0;
     NET_API_STATUS status=NetUserAdd(nullptr,1,reinterpret_cast<LPBYTE>(&user),&parameter_error);
     if(status!=NERR_Success) throw std::runtime_error("NetUserAdd(disposable standard peer) failed: "+std::to_string(status)+", parameter "+std::to_string(parameter_error));
-    username=candidate;
-    password=candidate_password;
     DWORD sid_bytes=0,domain_chars=0; SID_NAME_USE use{};
     LookupAccountNameW(nullptr,username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
     if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
@@ -1693,6 +1708,9 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     };
     delete_account(cleanup.peer_username, "delete intended disposable account");
     delete_account(cleanup.unrelated_username, "delete unrelated disposable account");
+    // Credentials are no longer needed once account cleanup has been attempted.
+    SecureClear(cleanup.peer_password);
+    SecureClear(cleanup.unrelated_password);
 
     auto remove_path = [&](std::wstring& path, const char* label) {
         AttemptTrackedPathCleanup(failures, path, label,
