@@ -1,3 +1,9 @@
+## 2026-12-07 — Batch #722: enforce exact service-object DACL structure
+- Reuse the bounded simple-allow-ACE SID validator when inspecting the disposable SCM service object's effective DACL.
+- Require each ACE to be non-inheriting, contain a structurally valid SID that exactly fills its ACE payload, and carry exactly SERVICE_ALL_ACCESS.
+- Require exactly one SYSTEM ACE and one BUILTIN Administrators ACE under a protected DACL; reject duplicate, unexpected, deny, unsupported, malformed, or size-padded ACEs.
+- Preserve the service ACL access-denial probes and the separate named-pipe/staging-directory checks. This remains disposable Windows test-harness hardening; production Restore remains unavailable. CI verification pending.
+
 ## 2026-12-07 — Batch #704: verify disposable account identity end-to-end
 - Require LookupAccountNameW to resolve a valid SID of type SidTypeUser with a structurally valid SID length.
 - After LogonUserW, compare TokenUserSid against the SID resolved for the exact account before accepting group membership results.

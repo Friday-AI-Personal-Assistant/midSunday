@@ -1,3 +1,5 @@
+> **2026-12-07 engineering note:** Batch #722 hardens read-back verification of the disposable SCM service-object DACL: exactly one non-inheriting SYSTEM and BUILTIN Administrators allow ACE, each with a bounded SID payload and exact SERVICE_ALL_ACCESS mask; production Restore remains unavailable.
+
 > **2026-12-07 engineering note:** Batch #704 verifies that each disposable local account resolves to a valid user SID, that its LogonUserW token carries that exact SID, and that the intended and unrelated test accounts have distinct SIDs. Synthetic checks cover mismatch and duplicate rejection; production Restore remains unavailable.
 
 > **2026-12-07 engineering note:** Batch #703 restores the `SID_NAME_USE` declaration required by the disposable Windows service probe's account SID lookup after #702's account-ownership change. This is a narrow Windows compile correction; production Restore remains unavailable.\n\n> **2026-12-06 engineering note:** Batch #695 adds scoped LocalFree ownership for security descriptors and converted SID allocations in the disposable Windows service probe. Borrowed ACL/ACE pointers remain non-owning; production Restore remains unavailable.
@@ -15,7 +17,7 @@
 > **Roadmap version:** 0.1  
 > **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-12-06  
+> **Last updated:** 2026-12-07  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.

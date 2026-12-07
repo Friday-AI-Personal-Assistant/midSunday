@@ -777,9 +777,9 @@ static PSID ValidateAllowedAceSid(PACE_HEADER header, const char* label) {
         throw std::runtime_error(std::string(label) + " SID header is invalid");
     const size_t sid_length = minimum_sid_header +
         static_cast<size_t>(sid_header->SubAuthorityCount) * sizeof(DWORD);
-    if (sid_length > static_cast<size_t>(header->AceSize) - sid_offset ||
+    if (sid_length != static_cast<size_t>(header->AceSize) - sid_offset ||
         !IsValidSid(sid) || GetLengthSid(sid) != sid_length)
-        throw std::runtime_error(std::string(label) + " SID extends beyond its ACE or is malformed");
+        throw std::runtime_error(std::string(label) + " SID does not exactly fill its ACE payload or is malformed");
     return sid;
 }
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
@@ -856,29 +856,35 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
     if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value)||
        !ConvertStringSidToSidW(L"S-1-5-32-544",&administrators_sid.value))
         throw std::runtime_error("cannot construct service-object allow-list SIDs");
-    bool system=false,administrators=false,unexpected=false;
+
+    bool system=false,administrators=false,unexpected=!actual_dacl;
+    const bool exact_count=actual_dacl&&actual_dacl->AceCount==2;
     if(actual_dacl) {
+        if(!exact_count) unexpected=true;
         for(DWORD i=0;i<actual_dacl->AceCount;++i) {
             void* raw=nullptr;
             if(!GetAce(actual_dacl,i,&raw)){unexpected=true;continue;}
-            auto header=static_cast<ACE_HEADER*>(raw);
-            if(header->AceType!=ACCESS_ALLOWED_ACE_TYPE){unexpected=true;continue;}
-            auto ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
-            PSID sid=&ace->SidStart;
-            if(EqualSid(sid,system_sid.value))system=true;
-            else if(EqualSid(sid,administrators_sid.value))administrators=true;
-            else unexpected=true;
-            const DWORD required=SERVICE_ALL_ACCESS;
-            if((ace->Mask&required)!=required)unexpected=true;
+            auto* header=static_cast<ACE_HEADER*>(raw);
+            if(header->AceFlags!=0){unexpected=true;continue;}
+            PSID sid=nullptr;
+            try { sid=ValidateAllowedAceSid(header,"service-object DACL ACE"); }
+            catch(const std::exception&) { unexpected=true;continue; }
+            auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+            if(EqualSid(sid,system_sid.value)) {
+                if(ace->Mask!=SERVICE_ALL_ACCESS||system) unexpected=true;
+                system=true;
+            } else if(EqualSid(sid,administrators_sid.value)) {
+                if(ace->Mask!=SERVICE_ALL_ACCESS||administrators) unexpected=true;
+                administrators=true;
+            } else unexpected=true;
         }
     }
     const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
-    const bool exact_count=actual_dacl&&actual_dacl->AceCount==2;
     system_sid.CloseChecked("LocalFree(service-object SYSTEM SID)");
     administrators_sid.CloseChecked("LocalFree(service-object Administrators SID)");
     actual.CloseChecked("LocalFree(actual service-object descriptor)");
     if(!actual_dacl||!protected_dacl||!exact_count||!system||!administrators||unexpected)
-        throw std::runtime_error("service-object DACL is not protected or does not contain exactly SYSTEM and BUILTIN Administrators full-control ACEs");
+        throw std::runtime_error("service-object DACL is not the exact protected SYSTEM/Administrators full-control allow-list");
 }
 static int RunServiceAccessDeniedClient(const std::wstring& service_name,const std::wstring& expected_sid) {
     ScopedTokenHandle token;

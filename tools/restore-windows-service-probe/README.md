@@ -191,3 +191,10 @@ This is stronger evidence about the disposable test fixture's ACLs only. It does
 ## Named-pipe access-mask mapping correction (Batch #721)
 
 Windows maps generic access rights to the file-object-specific access mask when applying a named-pipe security descriptor. The verifier therefore checks the mapped masks: `FILE_ALL_ACCESS` for SYSTEM and the service SID, and `FILE_GENERIC_READ | FILE_GENERIC_WRITE` for the peer. It still requires exactly the three intended non-inheriting allow ACEs and rejects every unexpected, duplicate, deny, or unsupported ACE.
+
+
+## Service-object DACL exactness (Batch #722)
+
+The disposable SCM service object's read-back DACL is now validated with the same bounded simple-allow-ACE SID parser used for the pipe and staging-directory checks. Each ACE must have no inheritance flags, a structurally valid SID that exactly fills its ACE payload, and an exact `SERVICE_ALL_ACCESS` mask. The protected DACL must contain exactly one SYSTEM ACE and one BUILTIN Administrators ACE; duplicate, extra, deny, unsupported, malformed, oversized, or undersized ACEs fail closed.
+
+This strengthens verification of the disposable Windows test service only. It does not implement production Restore, authenticate a specific executable, or change the documented same-SID limitation.
