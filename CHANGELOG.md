@@ -1068,3 +1068,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Extracted the TOKEN_GROUPS buffer parser from the live token query so malformed layouts can be tested directly.
 - Added synthetic-buffer checks for valid populated/empty lists and rejection of truncated headers/arrays, excessive entry counts, external SID pointers, and truncated declared SID extents.
 - Malformed synthetic pointers are rejected before SID conversion APIs are called. This remains disposable Windows test-harness hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## 2026-12-07 — Batch #709 Windows follow-up: fix duplicate test constant
+- Removed the duplicate local SID header-size declaration reported by MSVC; the contract test reuses its existing constant. No parser behavior changed. Full CI verification pending.

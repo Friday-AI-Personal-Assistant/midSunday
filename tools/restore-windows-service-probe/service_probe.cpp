@@ -412,7 +412,6 @@ static void RunTokenSidListContractSelfTest() {
     if (!truncated_sid_rejected || !external_sid_rejected)
         throw std::runtime_error("SID extent self-test accepted a truncated or external SID pointer");
     constexpr size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
-    constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
     const size_t sid_offset = groups_offset + sizeof(SID_AND_ATTRIBUTES);
     std::vector<BYTE> valid_groups(sid_offset + sid_header_size + sizeof(DWORD));
     auto* valid_group_header = reinterpret_cast<TOKEN_GROUPS*>(valid_groups.data());

@@ -140,3 +140,8 @@ Before calling IsValidSid or GetLengthSid, the parser now reads the SID header o
 The token SID-list parser is now separated from the live token query so its structure checks can be exercised with bounded synthetic buffers. The native contract test covers a valid SID entry and a valid empty list, plus truncated group headers, missing group entries, excessive GroupCount values, external SID pointers, and SIDs whose declared subauthority data extends beyond the buffer. Malformed synthetic pointers are rejected by the parser before SID conversion APIs are called.
 
 This remains test-harness parser validation. It does not authenticate an executable, establish production Restore authorization, or prove production recovery behavior.
+
+
+### Batch #709 Windows follow-up — remove duplicate test constant
+
+The Windows compiler caught a duplicate local declaration of the SID header-size constant in the expanded contract self-test. The test now reuses the constant declared at the start of the function; no parser behavior or validation coverage changes.

@@ -4484,3 +4484,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The contract tests exercise parser bounds and rejection paths using synthetic buffers before SID conversion. They do not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #709 Windows follow-up: fix duplicate test constant
+
+- [x] Reuse the SID header-size constant already declared at the start of the native self-test instead of redeclaring it in the same scope.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a compile-only correction to the #709 synthetic parser test. It does not change runtime parsing behavior or the production Restore security boundary.
