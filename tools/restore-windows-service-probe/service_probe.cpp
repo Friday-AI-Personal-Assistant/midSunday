@@ -944,7 +944,7 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
             auto* header=static_cast<ACE_HEADER*>(raw);
             if(header->AceFlags!=0){unexpected=true;continue;}
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(dacl, header,"service-object DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(actual_dacl, header,"service-object DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,system_sid.value)) {

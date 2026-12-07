@@ -4599,3 +4599,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This corrects the Windows-native synthetic test fixture's structure access. The #724 ACL-bound parser behavior is unchanged; production Restore remains unavailable.
+
+
+### 2026-12-07 — Batch #726: fix service-object ACL verifier argument
+
+- [x] Pass `actual_dacl`, the queried service-object ACL, into the ACL-bounded ACE parser instead of the out-of-scope `dacl` identifier.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This resolves the MSVC C2065 compile failure observed in #724 and #725. The service-object ACL policy is unchanged; production Restore remains unavailable.

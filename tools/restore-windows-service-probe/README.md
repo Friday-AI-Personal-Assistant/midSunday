@@ -217,3 +217,8 @@ A native synthetic-ACL self-test covers a valid allow ACE and rejection of deny 
 ## Synthetic ACE test compile correction (Batch #725)
 
 The synthetic allow-ACE test now views the ACE's SidStart storage through a SID* before mutating its revision and subauthority-count fields. SidStart itself is a DWORD field in the Windows SDK structure, not a nested SID object. This is a test-fixture compile correction only; the bounded ACL parser behavior is unchanged.
+
+
+## Service-object ACL argument correction (Batch #726)
+
+The service-object DACL verifier now passes its queried `actual_dacl` pointer to the shared ACL-bounded ACE parser. The prior argument name referred to no variable in that function and caused MSVC C2065. The named-pipe and staging-directory verifier calls already use their local `dacl` variables. No authorization rules changed.

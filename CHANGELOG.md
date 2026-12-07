@@ -1151,3 +1151,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #725: correct synthetic SID test access
 - Correct the synthetic ACE test to access SID revision and subauthority count through a SID* view of the SidStart payload; the SDK field itself is a DWORD.
 - No ACL parser behavior or production Restore capability changed. CI verification pending.
+
+
+## [Unreleased] — Batch #726: fix service-object ACL verifier argument
+- Correct the service-object DACL parser call to pass `actual_dacl`, fixing MSVC C2065 caused by an out-of-scope identifier.
+- No ACL policy or production Restore behavior changed. CI verification pending.
