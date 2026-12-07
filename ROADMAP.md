@@ -4503,3 +4503,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These checks harden SID parsing in the disposable Windows service probe. They do not establish executable authentication, production Restore authorization, or recovery behavior.
+
+
+### 2026-12-07 — Batch #712: separate SID payloads from token metadata
+
+- [x] Require TokenUser SID pointers to begin after the TOKEN_USER structure.
+- [x] Require TokenGroups and TokenRestrictedSids SID pointers to begin after the complete declared SID_AND_ATTRIBUTES array.
+- [x] Reject unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs.
+- [x] Add synthetic tests for SID pointers into the TokenUser structure, TOKEN_GROUPS header, and group-entry array.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens structure separation and SID validation in the disposable Windows probe. It does not establish executable authentication, production Restore authorization, or recovery behavior.

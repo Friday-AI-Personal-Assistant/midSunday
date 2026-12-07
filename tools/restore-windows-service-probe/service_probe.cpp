@@ -339,13 +339,26 @@ static size_t ValidateTokenSidDeclaredLength(const std::vector<BYTE>& buffer, PS
     if (address % alignof(DWORD) != 0)
         throw std::runtime_error(std::string(label) + " SID pointer is not DWORD-aligned");
     const auto* header = reinterpret_cast<const SID*>(sid);
+    if (header->Revision != SID_REVISION)
+        throw std::runtime_error(std::string(label) + " SID revision is unsupported");
+    if (header->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
+        throw std::runtime_error(std::string(label) + " SID has too many subauthorities");
     const size_t declared_length = minimum_sid_size +
         static_cast<size_t>(header->SubAuthorityCount) * sizeof(DWORD);
     if (declared_length > end - address)
         throw std::runtime_error(std::string(label) + " declared SID length extends beyond the returned token buffer");
     return declared_length;
 }
-static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
+static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label,
+        size_t minimum_offset = 0) {
+    if (minimum_offset > buffer.size())
+        throw std::runtime_error(std::string(label) + " token structure metadata exceeds the returned buffer");
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(buffer.data());
+    if (buffer.size() > UINTPTR_MAX - begin)
+        throw std::runtime_error(std::string(label) + " buffer address range overflowed");
+    const uintptr_t address = reinterpret_cast<uintptr_t>(sid);
+    if (!sid || address < begin + minimum_offset)
+        throw std::runtime_error(std::string(label) + " SID pointer overlaps token structure metadata");
     const size_t declared_length = ValidateTokenSidDeclaredLength(buffer, sid, label);
     if (!IsValidSid(sid))
         throw std::runtime_error(std::string(label) + " returned an invalid SID");
@@ -359,7 +372,7 @@ static std::wstring TokenUserSid(HANDLE token) {
     if (buffer.size() < sizeof(TOKEN_USER))
         throw std::runtime_error("GetTokenInformation(TokenUser) returned a truncated structure");
     PSID sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
-    return SidText(ValidateTokenBufferSid(buffer, sid, "GetTokenInformation(TokenUser)"));
+    return SidText(ValidateTokenBufferSid(buffer, sid, "GetTokenInformation(TokenUser)", sizeof(TOKEN_USER)));
 }
 static std::vector<std::wstring> ParseTokenSidListBuffer(const std::vector<BYTE>& buffer) {
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
@@ -369,12 +382,14 @@ static std::vector<std::wstring> ParseTokenSidListBuffer(const std::vector<BYTE>
     const size_t available_entries = (buffer.size() - groups_offset) / sizeof(SID_AND_ATTRIBUTES);
     if (groups->GroupCount > available_entries)
         throw std::runtime_error("GetTokenInformation(token SID list) returned a truncated group array");
+    const size_t sid_payload_offset = groups_offset +
+        static_cast<size_t>(groups->GroupCount) * sizeof(SID_AND_ATTRIBUTES);
     std::vector<std::wstring> result;
     result.reserve(groups->GroupCount);
     for (DWORD i = 0; i < groups->GroupCount; ++i) {
         PSID sid = groups->Groups[i].Sid;
         result.push_back(SidText(ValidateTokenBufferSid(buffer, sid,
-            "GetTokenInformation(token SID list)")));
+            "GetTokenInformation(token SID list)", sid_payload_offset)));
     }
     return result;
 }
@@ -427,6 +442,40 @@ static void RunTokenSidListContractSelfTest() {
     const auto parsed_groups = ParseTokenSidListBuffer(valid_groups);
     if (parsed_groups.size() != 1 || parsed_groups[0] != L"S-1-5-42")
         throw std::runtime_error("synthetic token SID-list self-test rejected a valid group");
+
+    auto group_header_sid = valid_groups;
+    reinterpret_cast<TOKEN_GROUPS*>(group_header_sid.data())->Groups[0].Sid =
+        reinterpret_cast<PSID>(group_header_sid.data());
+    bool group_header_sid_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(group_header_sid);
+    } catch (const std::runtime_error&) {
+        group_header_sid_rejected = true;
+    }
+
+    auto group_array_sid = valid_groups;
+    reinterpret_cast<TOKEN_GROUPS*>(group_array_sid.data())->Groups[0].Sid =
+        reinterpret_cast<PSID>(group_array_sid.data() + groups_offset);
+    bool group_array_sid_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(group_array_sid);
+    } catch (const std::runtime_error&) {
+        group_array_sid_rejected = true;
+    }
+
+    std::vector<BYTE> token_user_metadata(sizeof(TOKEN_USER) + sid_header_size + sizeof(DWORD));
+    auto* synthetic_token_user = reinterpret_cast<TOKEN_USER*>(token_user_metadata.data());
+    synthetic_token_user->User.Sid = reinterpret_cast<PSID>(token_user_metadata.data());
+    bool token_user_metadata_sid_rejected = false;
+    try {
+        (void)ValidateTokenBufferSid(token_user_metadata, synthetic_token_user->User.Sid,
+            "synthetic TokenUser metadata self-test", sizeof(TOKEN_USER));
+    } catch (const std::runtime_error&) {
+        token_user_metadata_sid_rejected = true;
+    }
+    if (!group_header_sid_rejected || !group_array_sid_rejected ||
+        !token_user_metadata_sid_rejected)
+        throw std::runtime_error("synthetic token SID parser accepted a SID pointer into structure metadata");
 
     std::vector<BYTE> empty_groups(groups_offset);
     reinterpret_cast<TOKEN_GROUPS*>(empty_groups.data())->GroupCount = 0;

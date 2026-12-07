@@ -1078,3 +1078,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Require SID pointers to be DWORD-aligned before reading the SID header, in addition to existing returned-buffer bounds checks.
 - Added synthetic parser tests for misaligned pointers, invalid SID revision, and subauthority counts exceeding the Windows SID maximum.
 - Malformed SID structures must be rejected before SID text conversion. This remains disposable Windows probe hardening; production Restore authorization and executable authentication remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #712: separate SID payloads from token metadata
+- Reject SID pointers that overlap TokenUser, TOKEN_GROUPS, or SID_AND_ATTRIBUTES metadata, requiring SID payloads to start after the enclosing structure.
+- Explicitly reject unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs.
+- Added synthetic contract tests for pointers into each metadata region. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. CI verification pending.

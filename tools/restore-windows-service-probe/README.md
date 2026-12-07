@@ -150,3 +150,8 @@ The Windows compiler caught a duplicate local declaration of the SID header-size
 ## Token SID alignment and semantic validation (Batch #711)
 
 Before reading a SID header, the parser now requires the SID address to be DWORD-aligned as well as fully contained in the returned token buffer. The native contract self-test also exercises misaligned SID pointers, an invalid SID revision, and a subauthority count above the Windows SID limit. Each malformed case must be rejected before SID text conversion. These checks harden the disposable Windows probe only; they do not establish production Restore authorization or executable authentication.
+
+
+## Token SID metadata separation (Batch #712)
+
+SID pointers must now refer to bytes after the enclosing token structure metadata, not merely somewhere inside the returned buffer. TokenUser SIDs must begin after the TOKEN_USER structure, and TokenGroups/TokenRestrictedSids entries must begin after the complete declared SID_AND_ATTRIBUTES array. The parser also rejects unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs. Native contract tests cover pointers into the TokenUser structure, TOKEN_GROUPS header, and group-entry array. This remains disposable probe hardening, not production Restore authorization.
