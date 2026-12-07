@@ -123,3 +123,8 @@ The disposable probe accepts SID-list token information only for TokenGroups and
 ## Token SID pointer bounds (Batch #706)
 
 The token parser now verifies each SID pointer returned by GetTokenInformation is located wholly inside the API's returned byte buffer. It checks the minimum SID header is available before calling SID validation, then confirms the complete SID length fits before converting it to text. This protects the disposable harness against malformed or inconsistent token-information layouts; it does not authenticate a process or establish production Restore authorization.
+
+
+## Token-information returned-length validation (Batch #707)
+
+After GetTokenInformation succeeds, the probe now validates the API-reported byte count against the allocated buffer capacity and trims the vector to the actual returned length. Zero-length and over-capacity results are rejected. The native contract self-test covers valid shorter/exact lengths and both invalid cases. This makes subsequent structure and SID bounds checks operate on the reported result length rather than unused allocation capacity; it remains test-harness hardening, not production Restore authorization or recovery.

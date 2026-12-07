@@ -308,12 +308,21 @@ static std::wstring LookupServiceSid(const std::wstring& name) {
     Check(LookupAccountNameW(nullptr, account.c_str(), sid.data(), &sid_bytes, domain.data(), &domain_chars, &use), "LookupAccountNameW");
     return SidText(sid.data());
 }
+static size_t ValidateTokenBufferLength(size_t capacity, DWORD returned, const char* label) {
+    if (returned == 0 || static_cast<size_t>(returned) > capacity)
+        throw std::runtime_error(std::string(label) + " returned an invalid byte count");
+    return static_cast<size_t>(returned);
+}
 static std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
     DWORD needed = 0;
     GetTokenInformation(token, kind, nullptr, 0, &needed);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed == 0) throw std::runtime_error("GetTokenInformation sizing failed");
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed == 0)
+        throw std::runtime_error("GetTokenInformation sizing failed");
     std::vector<BYTE> buffer(needed);
-    Check(GetTokenInformation(token, kind, buffer.data(), needed, &needed), "GetTokenInformation");
+    DWORD returned = 0;
+    Check(GetTokenInformation(token, kind, buffer.data(), static_cast<DWORD>(buffer.size()), &returned),
+        "GetTokenInformation");
+    buffer.resize(ValidateTokenBufferLength(buffer.size(), returned, "GetTokenInformation"));
     return buffer;
 }
 static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
@@ -362,6 +371,23 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
     return result;
 }
 static void RunTokenSidListContractSelfTest() {
+    if (ValidateTokenBufferLength(16, 8, "token-buffer self-test") != 8 ||
+        ValidateTokenBufferLength(16, 16, "token-buffer self-test") != 16)
+        throw std::runtime_error("token-buffer self-test returned an incorrect valid length");
+    bool zero_length_rejected = false;
+    try {
+        (void)ValidateTokenBufferLength(16, 0, "token-buffer zero-length self-test");
+    } catch (const std::runtime_error&) {
+        zero_length_rejected = true;
+    }
+    bool oversized_length_rejected = false;
+    try {
+        (void)ValidateTokenBufferLength(16, 17, "token-buffer oversized-length self-test");
+    } catch (const std::runtime_error&) {
+        oversized_length_rejected = true;
+    }
+    if (!zero_length_rejected || !oversized_length_rejected)
+        throw std::runtime_error("token-buffer self-test did not reject zero or oversized returned lengths");
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value),
         "OpenProcessToken(token SID-list contract self-test)");

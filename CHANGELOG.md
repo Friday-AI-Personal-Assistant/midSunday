@@ -1050,3 +1050,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added a shared validator that requires TokenUser, TokenGroups, and TokenRestrictedSids SID pointers to reside wholly inside the GetTokenInformation result buffer.
 - Checks the minimum SID header is available before SID validation and confirms the full SID length fits before converting it to text.
 - Rejects address-range overflow and out-of-buffer SID pointers. This hardens parsing in the disposable Windows harness only; production Restore authorization remains unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #707: validate GetTokenInformation returned lengths
+- Captured the successful GetTokenInformation byte count separately from the input capacity, rejected zero or over-capacity results, and resized the token buffer to the exact returned length.
+- Added native contract checks for shorter and exact valid lengths plus zero and oversized invalid lengths.
+- Subsequent token structure and SID bounds checks now operate on the API-reported result length. This remains disposable Windows harness hardening; production Restore authorization and recovery remain unproven. CI verification pending.
