@@ -1090,3 +1090,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Validate all SID extents in a token SID list before converting any entry to text, then reject overlapping backing byte ranges.
 - Preserve valid duplicate SID values when each entry points to a separate, non-overlapping copy.
 - Added synthetic contract tests for overlapping SID payload rejection and separate duplicate-value acceptance. This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #714: validate service SID lookup output lengths
+- Validate LookupAccountNameW's returned SID and domain lengths against their allocated capacities before consuming the outputs.
+- Pass explicit capacities matching allocated buffers, preserve the sizing-call error, and validate the complete returned SID before string conversion.
+- Generalized the shared returned-buffer-length validator used by token information and added this lookup path to its coverage. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. CI verification pending.

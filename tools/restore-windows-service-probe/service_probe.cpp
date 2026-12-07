@@ -304,13 +304,24 @@ static std::wstring LookupServiceSid(const std::wstring& name) {
     DWORD sid_bytes = 0, domain_chars = 0;
     SID_NAME_USE use{};
     LookupAccountNameW(nullptr, account.c_str(), nullptr, &sid_bytes, nullptr, &domain_chars, &use);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || sid_bytes == 0) throw std::runtime_error("LookupAccountNameW sizing failed for service SID");
+    const DWORD sizing_error = GetLastError();
+    if (sizing_error != ERROR_INSUFFICIENT_BUFFER || sid_bytes == 0)
+        throw std::runtime_error("LookupAccountNameW sizing failed for service SID with Win32 error " + std::to_string(sizing_error));
+
     std::vector<BYTE> sid(sid_bytes);
     std::vector<wchar_t> domain(domain_chars ? domain_chars : 1);
-    Check(LookupAccountNameW(nullptr, account.c_str(), sid.data(), &sid_bytes, domain.data(), &domain_chars, &use), "LookupAccountNameW");
-    return SidText(sid.data());
+    DWORD sid_capacity = static_cast<DWORD>(sid.size());
+    DWORD domain_capacity = static_cast<DWORD>(domain.size());
+    Check(LookupAccountNameW(nullptr, account.c_str(), sid.data(), &sid_capacity,
+        domain.data(), &domain_capacity, &use), "LookupAccountNameW");
+
+    sid.resize(ValidateReturnedBufferLength(sid.size(), sid_capacity, "LookupAccountNameW SID"));
+    if (domain_capacity > domain.size())
+        throw std::runtime_error("LookupAccountNameW returned a domain length larger than its buffer");
+    (void)ValidateTokenBufferSid(sid, reinterpret_cast<PSID>(sid.data()), "LookupAccountNameW SID");
+    return SidText(reinterpret_cast<PSID>(sid.data()));
 }
-static size_t ValidateTokenBufferLength(size_t capacity, DWORD returned, const char* label) {
+static size_t ValidateReturnedBufferLength(size_t capacity, DWORD returned, const char* label) {
     if (returned == 0 || static_cast<size_t>(returned) > capacity)
         throw std::runtime_error(std::string(label) + " returned an invalid byte count");
     return static_cast<size_t>(returned);
@@ -324,7 +335,7 @@ static std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS kind)
     DWORD returned = 0;
     Check(GetTokenInformation(token, kind, buffer.data(), static_cast<DWORD>(buffer.size()), &returned),
         "GetTokenInformation");
-    buffer.resize(ValidateTokenBufferLength(buffer.size(), returned, "GetTokenInformation"));
+    buffer.resize(ValidateReturnedBufferLength(buffer.size(), returned, "GetTokenInformation"));
     return buffer;
 }
 static size_t ValidateTokenSidDeclaredLength(const std::vector<BYTE>& buffer, PSID sid, const char* label) {
@@ -636,18 +647,18 @@ static void RunTokenSidListContractSelfTest() {
         !invalid_revision_rejected || !excessive_subauthority_count_rejected)
         throw std::runtime_error("synthetic token SID-list self-test accepted malformed group data");
 
-    if (ValidateTokenBufferLength(16, 8, "token-buffer self-test") != 8 ||
-        ValidateTokenBufferLength(16, 16, "token-buffer self-test") != 16)
+    if (ValidateReturnedBufferLength(16, 8, "token-buffer self-test") != 8 ||
+        ValidateReturnedBufferLength(16, 16, "token-buffer self-test") != 16)
         throw std::runtime_error("token-buffer self-test returned an incorrect valid length");
     bool zero_length_rejected = false;
     try {
-        (void)ValidateTokenBufferLength(16, 0, "token-buffer zero-length self-test");
+        (void)ValidateReturnedBufferLength(16, 0, "token-buffer zero-length self-test");
     } catch (const std::runtime_error&) {
         zero_length_rejected = true;
     }
     bool oversized_length_rejected = false;
     try {
-        (void)ValidateTokenBufferLength(16, 17, "token-buffer oversized-length self-test");
+        (void)ValidateReturnedBufferLength(16, 17, "token-buffer oversized-length self-test");
     } catch (const std::runtime_error&) {
         oversized_length_rejected = true;
     }

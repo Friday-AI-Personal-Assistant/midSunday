@@ -4524,3 +4524,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This prevents malformed token SID-list entries from aliasing one another's backing bytes while preserving legitimate duplicate SID values stored independently. It remains disposable Windows probe hardening and does not establish production Restore authorization, executable authentication, or recovery behavior.
+
+
+### 2026-12-07 — Batch #714: validate service SID lookup output lengths
+
+- [x] Preserve and report the actual Win32 error from the LookupAccountNameW sizing call.
+- [x] Pass explicit SID/domain capacities matching the allocated buffers, including the nonzero minimum domain buffer.
+- [x] Reject zero or oversized returned SID lengths and domain lengths exceeding their allocated buffer.
+- [x] Trim the SID buffer to the API-reported length and validate its complete SID structure before conversion.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These checks validate the service SID returned by the Windows account lookup API before it is consumed by the disposable probe. They do not establish executable authentication, production Restore authorization, or recovery behavior.

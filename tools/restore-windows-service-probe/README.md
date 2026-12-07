@@ -160,3 +160,8 @@ SID pointers must now refer to bytes after the enclosing token structure metadat
 ## Token SID payload overlap validation (Batch #713)
 
 The token SID-list parser now validates every SID extent before converting any entry to text, then rejects overlapping byte ranges between distinct SID entries. Equal SID values remain valid when each entry has its own non-overlapping copy of the SID bytes. Native synthetic-buffer tests cover both cases, alongside the existing metadata, alignment, revision, and declared-length checks. This remains disposable Windows probe hardening; it does not establish production Restore authorization or recovery.
+
+
+## Service SID lookup returned-length validation (Batch #714)
+
+The service-account SID lookup now preserves the sizing-call error, passes explicit capacities matching the allocated SID and domain buffers, and validates the API-reported output lengths before using either result. The returned SID buffer is trimmed to its reported length and checked for a structurally valid, fully contained Windows SID before conversion to text. The shared returned-buffer-length contract tests cover zero, exact, shorter, and oversized lengths. This remains disposable probe hardening and does not establish production Restore authorization.
