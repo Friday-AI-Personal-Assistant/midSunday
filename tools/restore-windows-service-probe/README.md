@@ -186,3 +186,8 @@ The disposable probe now validates the SID header and declared byte extent insid
 Staging-directory verification now requires exact service, harness, and SYSTEM full-access ACEs with the expected object/container inheritance flags. The parent directory may additionally contain only the explicitly configured Authenticated Users traverse ACE; the staging root may not. Unexpected or duplicate ACEs and mismatched masks fail closed.
 
 This is stronger evidence about the disposable test fixture's ACLs only. It does not authenticate a particular client executable or establish production Restore authorization or recovery behavior.
+
+
+## Named-pipe access-mask mapping correction (Batch #721)
+
+Windows maps generic access rights to the file-object-specific access mask when applying a named-pipe security descriptor. The verifier therefore checks the mapped masks: `FILE_ALL_ACCESS` for SYSTEM and the service SID, and `FILE_GENERIC_READ | FILE_GENERIC_WRITE` for the peer. It still requires exactly the three intended non-inheriting allow ACEs and rejects every unexpected, duplicate, deny, or unsupported ACE.

@@ -4567,3 +4567,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Reject missing, duplicate, unexpected, or unsupported ACEs instead of silently ignoring them.
 
 **Evidence boundary:** These checks make the disposable Windows probe's ACL assertions stricter. They do not authenticate a particular executable, prove production Restore authorization, or establish production recovery behavior.
+
+
+### 2026-12-07 — Batch #721: compare mapped named-pipe access masks
+
+- Corrected the named-pipe DACL verifier to compare file-object-mapped masks (`FILE_ALL_ACCESS` and `FILE_GENERIC_READ | FILE_GENERIC_WRITE`) rather than the generic access constants supplied in SDDL.
+- Preserved the exact principal count, non-inheriting ACE requirement, duplicate rejection, unsupported-ACE rejection, and protected-DACL requirement.
+- Windows #720 runtime evidence showed the verifier—not compilation—rejected the created pipe ACL. Linux, macOS, and Gitleaks passed #720.
+
+**Evidence boundary:** This corrects the disposable probe's Windows ACL assertion. It does not establish production Restore authorization, executable authentication, or recovery behavior.

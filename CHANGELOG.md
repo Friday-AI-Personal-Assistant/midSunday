@@ -1123,3 +1123,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Tightened named-pipe ACL verification to require the exact three-principal allow-list and intended masks: SYSTEM/service full access, peer read/write only.
 - Tightened staging-directory ACL verification to require exact principal counts, masks, and inheritance flags, allowing the Authenticated Users traverse ACE only on the parent directory.
 - Reject duplicate, unexpected, deny, and unsupported ACE types rather than overlooking them. This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #721: compare mapped named-pipe access masks
+- Corrected named-pipe ACL checks to use file-object-mapped access masks: `FILE_ALL_ACCESS` for SYSTEM/service and `FILE_GENERIC_READ | FILE_GENERIC_WRITE` for the peer.
+- Retained exact ACE allow-list and fail-closed handling. This fixes a disposable probe assertion exposed by Windows #720; production Restore authorization and recovery remain unproven. CI verification pending.

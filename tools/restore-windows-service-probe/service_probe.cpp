@@ -807,13 +807,13 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
             catch(const std::exception&) { unexpected=true; continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,system_sid.value)) {
-                if(ace->Mask!=GENERIC_ALL || sys) unexpected=true;
+                if(ace->Mask!=FILE_ALL_ACCESS || sys) unexpected=true;
                 sys=true;
             } else if(EqualSid(sid,service_sid_value.value)) {
-                if(ace->Mask!=GENERIC_ALL || svc) unexpected=true;
+                if(ace->Mask!=FILE_ALL_ACCESS || svc) unexpected=true;
                 svc=true;
             } else if(EqualSid(sid,peer_sid_value.value)) {
-                if(ace->Mask!=(GENERIC_READ|GENERIC_WRITE) || peer) unexpected=true;
+                if(ace->Mask!=(FILE_GENERIC_READ|FILE_GENERIC_WRITE) || peer) unexpected=true;
                 peer=true;
             } else unexpected=true;
         }
@@ -824,7 +824,7 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
     peer_sid_value.CloseChecked("LocalFree(named-pipe peer SID)");
     descriptor.CloseChecked("LocalFree(named-pipe security descriptor)");
     if(!dacl||!protected_dacl||!sys||!svc||!peer||unexpected)
-        throw std::runtime_error("named-pipe DACL is not the exact protected SYSTEM/service-full, peer-read-write allow-list");
+        throw std::runtime_error("named-pipe DACL is not the exact protected SYSTEM/service-full, peer-read-write allow-list (file-object generic rights must be compared after mapping)");
 }
 static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
     const std::wstring sddl=L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
