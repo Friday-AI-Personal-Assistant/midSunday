@@ -1,3 +1,5 @@
+> **2026-12-07 engineering note:** Batch #728 makes directory ACL diagnostics validate the full ACE sequence once before reading bounded headers; malformed ACLs are reported without further ACE reads or SID dereferences. Production Restore remains unavailable.
+
 > **2026-12-07 engineering note:** Batch #727 validates complete ACL entry sequences and requires ACE pointers to match declared entry boundaries; synthetic tests cover revision/count/layout and interior-pointer failures. This remains disposable probe hardening; production Restore remains unavailable.
 
 > **2026-12-07 engineering note:** Batch #723 makes staging ACL diagnostics defensive: it no longer dereferences ACE SIDs, reports bounded ACE metadata, and records retrieval/owner validation failures. Strict ACL acceptance remains in the dedicated verifier; production Restore remains unavailable.
@@ -4621,3 +4623,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This strengthens structural validation of ACLs read by the disposable Windows probe. It does not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID process limitation. Production Restore remains unavailable.
+
+
+### 2026-12-07 — Batch #728: validate ACLs before diagnostic enumeration
+
+- [x] Extract full ACL ACE-sequence validation into a reusable bounded snapshot helper.
+- [x] Validate directory diagnostic ACL revision, count, each ACE header, aligned size, and in-ACL extent before reading any ACE metadata.
+- [x] Enumerate only the validated ACE-header snapshot, avoiding repeated full-ACL scans.
+- [x] Report malformed diagnostic ACLs as `dacl=<malformed>` and continue avoiding ACE SID dereferences.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens error-reporting behavior in the disposable Windows probe. It does not change production Restore, authenticate a client executable, or resolve the same-SID process limitation. Production Restore remains unavailable.

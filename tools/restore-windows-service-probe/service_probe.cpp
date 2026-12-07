@@ -761,46 +761,46 @@ static unsigned int ReadU32(const BYTE* p) {
 static unsigned long long ReadU64(const BYTE* p) {
     unsigned long long value = 0; for (int i=7; i>=0; --i) value=(value<<8)|p[i]; return value;
 }
-static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* label) {
-    if (!acl || !header || acl->AclSize < sizeof(ACL))
-        throw std::runtime_error(std::string(label) + " has an invalid ACL or ACE pointer");
+static std::vector<PACE_HEADER> ValidateAclAceSequence(PACL acl, const char* label) {
+    if (!acl || acl->AclSize < sizeof(ACL))
+        throw std::runtime_error(std::string(label) + " has an invalid ACL pointer or size");
     if (acl->AclRevision != ACL_REVISION && acl->AclRevision != ACL_REVISION_DS)
         throw std::runtime_error(std::string(label) + " ACL revision is unsupported");
-
     const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
     if (static_cast<size_t>(acl->AclSize) > UINTPTR_MAX - begin ||
         begin > UINTPTR_MAX - sizeof(ACL))
         throw std::runtime_error(std::string(label) + " ACL address range overflowed");
     const uintptr_t first_ace = begin + sizeof(ACL);
     const uintptr_t end = begin + acl->AclSize;
-    const uintptr_t address = reinterpret_cast<uintptr_t>(header);
-    if (address % alignof(DWORD) != 0 || address < first_ace ||
-        address >= end)
-        throw std::runtime_error(std::string(label) + " ACE header is outside the ACL extent or misaligned");
-
-    // GetAce normally supplies an ACE boundary, but keep that assumption
-    // explicit: validate the complete declared ACE sequence and require the
-    // supplied pointer to identify one of those exact entries. This also
-    // rejects pointers into an ACE payload and inconsistent AceCount values.
     uintptr_t cursor = first_ace;
-    bool found = false;
+    std::vector<PACE_HEADER> entries;
+    entries.reserve(acl->AceCount);
     for (WORD index = 0; index < acl->AceCount; ++index) {
         if (cursor > end || end - cursor < sizeof(ACE_HEADER))
             throw std::runtime_error(std::string(label) + " ACL AceCount exceeds its bounded ACE storage");
-        const auto* current = reinterpret_cast<const ACE_HEADER*>(cursor);
+        auto* current = reinterpret_cast<PACE_HEADER>(cursor);
         const size_t ace_size = current->AceSize;
         if (ace_size < sizeof(ACE_HEADER) || ace_size % alignof(DWORD) != 0 ||
             ace_size > end - cursor)
             throw std::runtime_error(std::string(label) + " ACL contains a truncated or mis-sized ACE");
-        if (cursor == address) {
-            found = true;
-        } else if (cursor < address && address < cursor + ace_size) {
-            throw std::runtime_error(std::string(label) + " ACE pointer does not identify an ACL entry boundary");
-        }
+        entries.push_back(current);
         cursor += ace_size;
     }
-    if (!found)
-        throw std::runtime_error(std::string(label) + " ACE pointer is not present in the declared ACL entries");
+    return entries;
+}
+static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* label) {
+    if (!header)
+        throw std::runtime_error(std::string(label) + " has a null ACE pointer");
+    const auto entries = ValidateAclAceSequence(acl, label);
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
+    const uintptr_t end = begin + acl->AclSize;
+    const uintptr_t address = reinterpret_cast<uintptr_t>(header);
+    if (address % alignof(DWORD) != 0)
+        throw std::runtime_error(std::string(label) + " ACE pointer is misaligned");
+    if (std::find(entries.begin(), entries.end(), header) == entries.end())
+        throw std::runtime_error(std::string(label) + " ACE pointer is not a declared ACL entry boundary");
+    if (address < begin + sizeof(ACL) || address >= end)
+        throw std::runtime_error(std::string(label) + " ACE pointer is outside the ACL extent");
     return static_cast<size_t>(end - address);
 }
 static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* label) {
@@ -1481,26 +1481,29 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
     } else out << "owner=<null>";
     if (!dacl) out << " dacl=<null>";
     else {
-        for (DWORD i = 0; i < dacl->AceCount; ++i) {
-            void* raw = nullptr;
-            if (!GetAce(dacl, i, &raw)) {
-                out << " ace[" << i << "]=<GetAce-failed>";
-                continue;
+        try {
+            // Validate the entire ACE sequence once before diagnostic reads.
+            // A malformed ACL must not make error reporting dereference a
+            // truncated ACE header or spend quadratic time re-walking it.
+            const auto entries = ValidateAclAceSequence(dacl, "directory diagnostic DACL");
+            for (size_t i = 0; i < entries.size(); ++i) {
+                const auto* header = entries[i];
+                out << " ace[" << i << "](type=" << static_cast<unsigned>(header->AceType)
+                    << ",flags=0x" << std::hex << static_cast<unsigned>(header->AceFlags)
+                    << ",size=" << std::dec << header->AceSize;
+                // This routine is diagnostic only. Never dereference an ACE SID:
+                // malformed ACE payloads must not turn an error report into a
+                // second unsafe SID parse.
+                if ((header->AceType == ACCESS_ALLOWED_ACE_TYPE ||
+                     header->AceType == ACCESS_DENIED_ACE_TYPE) &&
+                    header->AceSize >= offsetof(ACCESS_ALLOWED_ACE, SidStart)) {
+                    const auto* ace = reinterpret_cast<const ACCESS_ALLOWED_ACE*>(header);
+                    out << ",mask=0x" << std::hex << ace->Mask << std::dec;
+                }
+                out << ")";
             }
-            const auto* header = static_cast<const ACE_HEADER*>(raw);
-            out << " ace[" << i << "](type=" << static_cast<unsigned>(header->AceType)
-                << ",flags=0x" << std::hex << static_cast<unsigned>(header->AceFlags)
-                << ",size=" << std::dec << header->AceSize;
-            // This routine is diagnostic only. Never dereference an ACE SID:
-            // malformed ACE payloads must not turn an error report into a
-            // second unsafe SID parse.
-            if ((header->AceType == ACCESS_ALLOWED_ACE_TYPE ||
-                 header->AceType == ACCESS_DENIED_ACE_TYPE) &&
-                header->AceSize >= offsetof(ACCESS_ALLOWED_ACE, SidStart)) {
-                const auto* ace = reinterpret_cast<const ACCESS_ALLOWED_ACE*>(raw);
-                out << ",mask=0x" << std::hex << ace->Mask << std::dec;
-            }
-            out << ")";
+        } catch (const std::exception&) {
+            out << " dacl=<malformed>";
         }
     }
     descriptor.CloseChecked("LocalFree(directory ACL descriptor)");
