@@ -1226,3 +1226,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added direct contract tests for an exact ACE extent and rejection of a remaining extent shorter than the declared ACE size.
 - Added malformed SID subauthority-count/payload mismatch cases, including zero-count metadata paired with a non-empty payload.
 - Authorization principals and masks are unchanged. This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #737 Windows follow-up
+- Explicitly select the lower-level `PACE_HEADER` overload in the null-pointer contract test, avoiding overload ambiguity with the ACL-based parser.
+- Declare the synthetic SID view and its baseline subauthority count before the malformed-count cases, keeping the test variables in scope.
+- No parser behavior, authorization principals, or access masks changed. Full CI verification pending.

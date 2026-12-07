@@ -941,10 +941,13 @@ static void RunAllowedAceSidContractSelfTest() {
     header->AceType = ACCESS_ALLOWED_ACE_TYPE;
 
     const WORD valid_size = header->AceSize;
+    auto* synthetic_sid = reinterpret_cast<SID*>(&ace->SidStart);
+    const BYTE valid_count = synthetic_sid->SubAuthorityCount;
     // Exercise the lower-level parser's own null and extent preconditions,
     // independently of the ACL snapshot wrapper.
     bool null_header_rejected = false;
-    try { (void)ValidateAllowedAceSid(nullptr, 0, "null ACE header self-test"); }
+    try { (void)ValidateAllowedAceSid(static_cast<PACE_HEADER>(nullptr), size_t{0},
+        "null ACE header self-test"); }
     catch (const std::exception&) { null_header_rejected = true; }
     if (!null_header_rejected)
         throw std::runtime_error("simple allow-ACE SID parser accepted a null header");
@@ -980,7 +983,6 @@ static void RunAllowedAceSidContractSelfTest() {
     expect_current_rejected("padded SID-payload ACE self-test");
     header->AceSize = valid_size;
 
-    auto* synthetic_sid = reinterpret_cast<SID*>(&ace->SidStart);
     const BYTE valid_revision = synthetic_sid->Revision;
     synthetic_sid->Revision = static_cast<BYTE>(SID_REVISION + 1);
     expect_current_rejected("invalid SID-revision ACE self-test");

@@ -303,3 +303,8 @@ The lower-level simple allow-ACE SID parser now explicitly rejects a null ACE-he
 Additional cases exercise SID subauthority-count metadata that does not match the bytes actually present in the ACE payload, including a zero count paired with a non-empty payload. These checks ensure malformed SID length claims fail before Windows SID validation helpers are called.
 
 This is parser hardening for the disposable Windows probe only. Authorization principals and masks remain unchanged; production Restore and executable identity authentication remain unavailable.
+
+
+## Windows #737 compiler follow-up
+
+The direct null-header contract test explicitly selects the `PACE_HEADER` overload to avoid ambiguity with the ACL-based overload. The synthetic SID view and its valid subauthority count are declared before the malformed-count cases so all checks use the same initialized fixture. This is test-only compile correction; parser behavior and authorization policy are unchanged.
