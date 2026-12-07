@@ -255,3 +255,10 @@ This is disposable Windows probe hardening, not production Restore implementatio
 A dedicated native contract test now exercises the reusable ACL sequence snapshot with three structurally distinct ACE headers. It checks that the snapshot preserves every entry's identity and order, accepts a sequence ending exactly at the ACL boundary, and does not mistake unused ACL slack for a declared ACE. It also confirms that an empty ACL produces an empty structural snapshot while policy verifiers remain responsible for requiring their exact ACE allow-lists.
 
 Negative cases cover a declared count that runs beyond the actual sequence, a mis-sized middle ACE, and a final ACE whose declared extent exceeds the remaining ACL bytes. These are in-memory parser tests only; production Restore remains unavailable and the documented same-SID process limitation is unchanged.
+
+
+## Remaining ACE extent contract tests (Batch #732)
+
+The multi-entry ACL snapshot test now also verifies the exact remaining byte extent reported for each declared ACE entry. With trailing ACL slack present, each result includes the bytes from that ACE through the ACL's declared end; when the same sequence is tested with its final ACE ending exactly at the ACL boundary, the reported extents shrink to the remaining declared ACE bytes with no slack.
+
+This directly exercises the bound consumed by the simple allow-ACE SID parser and protects against off-by-one or wrong-entry extent calculations. The tests remain synthetic parser contracts only; production Restore is unavailable.

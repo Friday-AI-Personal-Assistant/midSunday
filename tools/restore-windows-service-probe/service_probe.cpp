@@ -999,12 +999,29 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
         snapshot_with_slack[2] != third)
         throw std::runtime_error("multi-entry ACL snapshot changed ACE count, order, or identity");
 
+    // The extent returned for each declared entry is measured from that
+    // entry to the ACL end, including any unused trailing ACL slack.
+    const size_t slack_bytes = sizeof(DWORD);
+    if (GetAclAceAvailableBytes(acl, first, "first multi-entry ACE extent") !=
+            used_ace_bytes + slack_bytes ||
+        GetAclAceAvailableBytes(acl, second, "second multi-entry ACE extent") !=
+            second_size + third_size + slack_bytes ||
+        GetAclAceAvailableBytes(acl, third, "third multi-entry ACE extent") !=
+            third_size + slack_bytes)
+        throw std::runtime_error("multi-entry ACL ACE extents did not match their remaining ACL storage");
+
     // The declared sequence may end exactly at the ACL boundary.
     acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes);
     const auto exact_boundary =
         ValidateAclAceSequence(acl, "multi-entry ACL snapshot at exact boundary");
     if (exact_boundary.size() != 3 || exact_boundary.back() != third)
         throw std::runtime_error("exact-boundary ACL snapshot did not preserve its final ACE");
+
+    if (GetAclAceAvailableBytes(acl, first, "first exact-boundary ACE extent") != used_ace_bytes ||
+        GetAclAceAvailableBytes(acl, second, "second exact-boundary ACE extent") !=
+            second_size + third_size ||
+        GetAclAceAvailableBytes(acl, third, "final exact-boundary ACE extent") != third_size)
+        throw std::runtime_error("exact-boundary ACE extents did not shrink to the declared remaining sequence");
 
     // A structurally valid empty ACL has no entries; policy verifiers impose
     // their own required principal counts separately.

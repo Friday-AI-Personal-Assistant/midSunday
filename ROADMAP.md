@@ -4662,6 +4662,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Verify exact-boundary sequences and structurally valid empty ACL snapshots.
 - [x] Preserve the distinction between declared ACE entries and unused ACL storage.
 - [x] Reject count overruns, a malformed middle ACE, and a final ACE that exceeds the remaining ACL extent.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These native synthetic tests exercise the disposable probe's ACL sequence parser. Empty structural ACLs are not accepted by policy verifiers that require exact principals and ACE counts. Production Restore remains unavailable; executable identity authentication and the same-SID limitation are unchanged.
+
+
+### 2026-12-07 — Batch #732: verify per-entry remaining ACL extents
+
+- [x] Assert the remaining ACL byte extent returned for each ACE in a three-entry snapshot.
+- [x] Verify that trailing ACL slack is included only as remaining bounded storage, not treated as an ACE entry.
+- [x] Verify exact-boundary extents for first, middle, and final ACE entries.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These assertions exercise the bounded extent supplied to the simple allow-ACE SID parser. They do not change authorization policy or implement production Restore.

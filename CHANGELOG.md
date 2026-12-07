@@ -1187,3 +1187,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Covered exact-boundary and empty structural ACL snapshots while retaining unused ACL slack as distinct from declared entries.
 - Added rejection checks for a sequence count overrun, a malformed middle ACE, and a final ACE extending beyond the ACL.
 - These are disposable Windows probe parser tests; production Restore and executable identity authentication remain unavailable.
+
+
+## [Unreleased] — Batch #732: per-entry ACL extent contracts
+- Extended the multi-entry synthetic ACL test to assert the remaining bounded byte extent for each ACE pointer.
+- Covered both trailing ACL slack and a sequence ending exactly at the ACL boundary, including first, middle, and final entry extents.
+- This protects the extent contract used by bounded SID parsing; production Restore remains unavailable.
