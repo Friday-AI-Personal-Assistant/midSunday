@@ -248,3 +248,10 @@ This is disposable Windows probe hardening and does not implement production Res
 The reusable ACL sequence validator now checks whether the declared ACE count can physically fit in the ACL's remaining storage using the minimum ACE-header size before reserving its snapshot vector. Synthetic native tests verify that a valid snapshot preserves the declared entry and that an impossible count is rejected before allocation. Existing per-entry bounds, alignment, revision, SID validation, and fail-closed verifier policies remain unchanged.
 
 This is disposable Windows probe hardening, not production Restore implementation or executable identity authentication.
+
+
+## Multi-entry ACL snapshot contract tests (Batch #731)
+
+A dedicated native contract test now exercises the reusable ACL sequence snapshot with three structurally distinct ACE headers. It checks that the snapshot preserves every entry's identity and order, accepts a sequence ending exactly at the ACL boundary, and does not mistake unused ACL slack for a declared ACE. It also confirms that an empty ACL produces an empty structural snapshot while policy verifiers remain responsible for requiring their exact ACE allow-lists.
+
+Negative cases cover a declared count that runs beyond the actual sequence, a mis-sized middle ACE, and a final ACE whose declared extent exceeds the remaining ACL bytes. These are in-memory parser tests only; production Restore remains unavailable and the documented same-SID process limitation is unchanged.

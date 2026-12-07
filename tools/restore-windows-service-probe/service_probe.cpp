@@ -953,6 +953,79 @@ static void RunAllowedAceSidContractSelfTest() {
     acl->AceCount = valid_count_entries;
     trailing->AceSize = static_cast<WORD>(sizeof(ACE_HEADER));
 }
+
+static void RunAclAceSequenceSnapshotContractSelfTest() {
+    constexpr size_t first_size = sizeof(ACE_HEADER);
+    constexpr size_t second_size = sizeof(ACE_HEADER) + sizeof(DWORD);
+    constexpr size_t third_size = sizeof(ACE_HEADER);
+    constexpr size_t used_ace_bytes = first_size + second_size + third_size;
+    // Include one DWORD of unused ACL slack to verify that declared ACE
+    // entries remain distinct from storage that is not part of the sequence.
+    std::vector<BYTE> storage(sizeof(ACL) + used_ace_bytes + sizeof(DWORD));
+    auto* acl = reinterpret_cast<PACL>(storage.data());
+    acl->AclRevision = ACL_REVISION;
+    acl->Sbz1 = 0;
+    acl->AclSize = static_cast<WORD>(storage.size());
+    acl->AceCount = 3;
+    acl->Sbz2 = 0;
+
+    auto* first = reinterpret_cast<PACE_HEADER>(storage.data() + sizeof(ACL));
+    auto* second = reinterpret_cast<PACE_HEADER>(
+        reinterpret_cast<BYTE*>(first) + first_size);
+    auto* third = reinterpret_cast<PACE_HEADER>(
+        reinterpret_cast<BYTE*>(second) + second_size);
+    const auto initialize_header = [](PACE_HEADER header, WORD size, BYTE type) {
+        header->AceType = type;
+        header->AceFlags = 0;
+        header->AceSize = size;
+    };
+    initialize_header(first, static_cast<WORD>(first_size), 0x7F);
+    initialize_header(second, static_cast<WORD>(second_size), 0x7E);
+    initialize_header(third, static_cast<WORD>(third_size), 0x7D);
+
+    const auto expect_rejected = [&](const char* label) {
+        bool rejected = false;
+        try { (void)ValidateAclAceSequence(acl, label); }
+        catch (const std::exception&) { rejected = true; }
+        if (!rejected)
+            throw std::runtime_error(std::string(label) + " was unexpectedly accepted");
+    };
+
+    const auto snapshot_with_slack =
+        ValidateAclAceSequence(acl, "multi-entry ACL snapshot with slack");
+    if (snapshot_with_slack.size() != 3 ||
+        snapshot_with_slack[0] != first ||
+        snapshot_with_slack[1] != second ||
+        snapshot_with_slack[2] != third)
+        throw std::runtime_error("multi-entry ACL snapshot changed ACE count, order, or identity");
+
+    // The declared sequence may end exactly at the ACL boundary.
+    acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes);
+    const auto exact_boundary =
+        ValidateAclAceSequence(acl, "multi-entry ACL snapshot at exact boundary");
+    if (exact_boundary.size() != 3 || exact_boundary.back() != third)
+        throw std::runtime_error("exact-boundary ACL snapshot did not preserve its final ACE");
+
+    // A structurally valid empty ACL has no entries; policy verifiers impose
+    // their own required principal counts separately.
+    acl->AceCount = 0;
+    acl->AclSize = static_cast<WORD>(sizeof(ACL));
+    if (!ValidateAclAceSequence(acl, "empty ACL snapshot self-test").empty())
+        throw std::runtime_error("empty ACL snapshot unexpectedly contained ACE entries");
+
+    acl->AceCount = 4;
+    acl->AclSize = static_cast<WORD>(sizeof(ACL) + used_ace_bytes);
+    expect_rejected("multi-entry ACL count-overrun self-test");
+    acl->AceCount = 3;
+
+    second->AceSize = static_cast<WORD>(second_size - sizeof(WORD));
+    expect_rejected("multi-entry ACL mis-sized middle ACE self-test");
+    second->AceSize = static_cast<WORD>(second_size);
+
+    third->AceSize = static_cast<WORD>(third_size + sizeof(DWORD));
+    expect_rejected("multi-entry ACL truncated final ACE self-test");
+}
+
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
     PACL dacl=nullptr;
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
@@ -2452,6 +2525,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedProcessHandleCleanupBoundary();
     RunAllowedAceSidContractSelfTest();
+    RunAclAceSequenceSnapshotContractSelfTest();
     RunTokenSidListContractSelfTest();
     RunDisposableAccountIdentitySelfTest();
     // Prove a genuinely separate standard account can launch a no-CRT child.

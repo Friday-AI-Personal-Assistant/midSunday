@@ -1180,3 +1180,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added a physical-capacity preflight check so ACL AceCount must fit in the declared storage before the validator reserves snapshot memory.
 - Added native synthetic tests for valid snapshot identity/order and impossible ACE counts.
 - Existing ACL parsing and exact authorization checks are unchanged. Production Restore remains unavailable; CI verification pending.
+
+
+## [Unreleased] — Batch #731: multi-entry ACL snapshot contracts
+- Added a three-entry synthetic ACL test proving that validated snapshots preserve ACE count, pointer identity, and order.
+- Covered exact-boundary and empty structural ACL snapshots while retaining unused ACL slack as distinct from declared entries.
+- Added rejection checks for a sequence count overrun, a malformed middle ACE, and a final ACE extending beyond the ACL.
+- These are disposable Windows probe parser tests; production Restore and executable identity authentication remain unavailable.
