@@ -1248,6 +1248,13 @@ static void RunSecurityDescriptorControlContractSelfTest() {
     if (HasProtectedPresentDacl(&descriptor))
         throw std::runtime_error("security-descriptor control validator accepted an absolute descriptor");
 
+    // Clear protection before creating the self-relative fixture. MakeSelfRelativeSD
+    // copies the descriptor's current control bits into the output representation.
+    Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, 0),
+        "SetSecurityDescriptorControl(unprotect relative self-test)");
+    if (HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator accepted a cleared protection flag");
+
     std::vector<BYTE> unprotected_relative_storage(256);
     DWORD unprotected_relative_size = static_cast<DWORD>(unprotected_relative_storage.size());
     Check(MakeSelfRelativeSD(&descriptor,
@@ -1258,11 +1265,6 @@ static void RunSecurityDescriptorControlContractSelfTest() {
         reinterpret_cast<PSECURITY_DESCRIPTOR>(unprotected_relative_storage.data());
     if (HasProtectedPresentDacl(unprotected_relative))
         throw std::runtime_error("security-descriptor control validator accepted an unprotected relative DACL");
-
-    Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, 0),
-        "SetSecurityDescriptorControl(unprotect self-test)");
-    if (HasProtectedPresentDacl(&descriptor))
-        throw std::runtime_error("security-descriptor control validator accepted a cleared protection flag");
 
     Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
         "SetSecurityDescriptorControl(reprotect self-test)");

@@ -1,3 +1,7 @@
+## [Unreleased] — Batch #744: correct unprotected self-relative descriptor test fixture
+- Clear SE_DACL_PROTECTED on the absolute source descriptor before MakeSelfRelativeSD creates the unprotected self-relative test case; restore protection before creating the positive case.
+- This corrects the regression fixture only. The validator and authorization policy are unchanged. CI verification pending.
+
 ## [Unreleased] — Batch #743: use SDK-independent descriptor revision test access
 - Change the synthetic unsupported-revision test to write the first descriptor byte through a BYTE pointer, avoiding the unavailable PSECURITY_DESCRIPTOR_RELATIVE typedef in the Windows SDK.
 - No descriptor validation logic, authorization principals, access masks, or inheritance policy changed. CI verification pending.

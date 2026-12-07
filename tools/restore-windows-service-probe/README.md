@@ -332,3 +332,7 @@ The native contract test rejects absolute descriptors and self-relative descript
 ## Windows compiler follow-up (Batch #743)
 
 The unsupported-revision regression case now changes the first descriptor byte through a `BYTE*` view. This avoids relying on a relative-descriptor pointer typedef that is not available in the Windows SDK used by CI. The test still changes only the revision byte; descriptor validation and authorization policy are unchanged.
+
+## Windows self-test fixture correction (Batch #744)
+
+The unprotected self-relative descriptor test now clears `SE_DACL_PROTECTED` on the absolute source descriptor before calling `MakeSelfRelativeSD`. The API copies the source descriptor's control flags, so the previous fixture accidentally produced a protected relative descriptor while labeling it unprotected. The validator itself was correctly rejecting unprotected descriptors; the regression fixture was wrong.
