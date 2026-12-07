@@ -1219,3 +1219,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added synthetic checks for the exact non-inheriting and object/container-inheriting policies, rejecting inheritance-only, no-propagate, inherited, audit, and mixed flag combinations.
 - Extended simple allow-ACE contract tests to reject object, callback, audit, and mandatory-label ACE types in addition to deny ACEs.
 - Authorization allow-lists and masks are unchanged. This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #737: test simple allow-ACE SID parser boundaries
+- Added an explicit null ACE-header check before the lower-level SID parser reads ACE fields.
+- Added direct contract tests for an exact ACE extent and rejection of a remaining extent shorter than the declared ACE size.
+- Added malformed SID subauthority-count/payload mismatch cases, including zero-count metadata paired with a non-empty payload.
+- Authorization principals and masks are unchanged. This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven. CI verification pending.

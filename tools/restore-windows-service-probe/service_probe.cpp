@@ -821,6 +821,8 @@ static bool HasExactAceFlags(PACE_HEADER header, BYTE expected) noexcept {
 static PSID ValidateAllowedAceSid(PACE_HEADER header, size_t available, const char* label) {
     constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
     constexpr size_t minimum_sid_header = offsetof(SID, SubAuthority);
+    if (!header)
+        throw std::runtime_error(std::string(label) + " has a null ACE header");
     if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
         header->AceSize < sid_offset + minimum_sid_header || header->AceSize > available)
         throw std::runtime_error(std::string(label) + " is not a complete, ACL-bounded simple allow ACE");
@@ -939,6 +941,37 @@ static void RunAllowedAceSidContractSelfTest() {
     header->AceType = ACCESS_ALLOWED_ACE_TYPE;
 
     const WORD valid_size = header->AceSize;
+    // Exercise the lower-level parser's own null and extent preconditions,
+    // independently of the ACL snapshot wrapper.
+    bool null_header_rejected = false;
+    try { (void)ValidateAllowedAceSid(nullptr, 0, "null ACE header self-test"); }
+    catch (const std::exception&) { null_header_rejected = true; }
+    if (!null_header_rejected)
+        throw std::runtime_error("simple allow-ACE SID parser accepted a null header");
+
+    PSID exact_extent_sid = ValidateAllowedAceSid(
+        header, valid_size, "exact ACE extent self-test");
+    if (!EqualSid(exact_extent_sid, &ace->SidStart))
+        throw std::runtime_error("exact ACE extent did not preserve the validated SID");
+    bool short_extent_rejected = false;
+    try {
+        (void)ValidateAllowedAceSid(header, valid_size - sizeof(DWORD),
+            "short ACE extent self-test");
+    } catch (const std::exception&) {
+        short_extent_rejected = true;
+    }
+    if (!short_extent_rejected)
+        throw std::runtime_error("simple allow-ACE SID parser accepted an extent shorter than AceSize");
+
+    // A structurally in-range SID header can still claim more subauthority
+    // bytes than the ACE actually contains. Reject that mismatch before
+    // calling the Windows SID validation helpers.
+    synthetic_sid->SubAuthorityCount = static_cast<BYTE>(valid_count + 1);
+    expect_current_rejected("SID-subauthority-payload-overrun self-test");
+    synthetic_sid->SubAuthorityCount = 0;
+    expect_current_rejected("SID-empty-count-with-nonempty-payload self-test");
+    synthetic_sid->SubAuthorityCount = valid_count;
+
     header->AceSize = static_cast<WORD>(sid_offset + sid_header_size - 1);
     expect_current_rejected("truncated SID-header ACE self-test");
     header->AceSize = valid_size;

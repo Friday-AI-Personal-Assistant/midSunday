@@ -4716,6 +4716,17 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Test the exact non-inheriting and object/container-inheriting flag sets used by those verifiers.
 - [x] Reject unapproved inheritance, inherited, audit, and mixed ACE-flag combinations in synthetic contract tests.
 - [x] Extend simple allow-ACE tests to reject object, callback, audit, and mandatory-label ACE types.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This adds regression coverage for the disposable Windows probe's existing fail-closed ACE format and inheritance policy. It does not broaden authorization, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-07 — Batch #737: test simple allow-ACE SID parser boundaries
+
+- [x] Reject a null ACE-header pointer before reading ACE fields.
+- [x] Test direct-parser acceptance at the exact declared ACE extent.
+- [x] Reject a caller-supplied remaining extent shorter than the ACE's declared size.
+- [x] Reject SID subauthority counts whose implied payload length does not match the ACE bytes, including zero-count/non-empty-payload metadata.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These synthetic tests exercise the disposable Windows probe's lower-level simple allow-ACE SID parser and preserve its fail-closed behavior. They do not change authorization principals or masks, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

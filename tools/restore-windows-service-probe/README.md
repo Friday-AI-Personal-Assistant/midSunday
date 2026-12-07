@@ -294,3 +294,12 @@ The named-pipe and SCM service-object verifiers now share an exact non-inheritin
 The simple allow-ACE contract tests now also reject object, callback, audit, and mandatory-label ACE types, in addition to deny ACEs. The verifier continues to accept only the explicitly supported simple allow-ACE format and retains its existing principal and access-mask policy.
 
 These tests harden the disposable Windows probe only; they do not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+## Simple allow-ACE SID boundary contracts (Batch #737)
+
+The lower-level simple allow-ACE SID parser now explicitly rejects a null ACE-header pointer before reading its fields. Native synthetic contract tests call this parser directly to verify its null-pointer handling, acceptance when the supplied remaining extent exactly matches the ACE size, and rejection when that extent is shorter than the declared ACE.
+
+Additional cases exercise SID subauthority-count metadata that does not match the bytes actually present in the ACE payload, including a zero count paired with a non-empty payload. These checks ensure malformed SID length claims fail before Windows SID validation helpers are called.
+
+This is parser hardening for the disposable Windows probe only. Authorization principals and masks remain unchanged; production Restore and executable identity authentication remain unavailable.
