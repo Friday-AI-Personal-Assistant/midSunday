@@ -1212,3 +1212,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add a native contract test that rejects a null ACL pointer.
 - Verify that zero-sized and one-byte-truncated ACL extents are rejected before ACE sequence processing, including the empty-ACE case.
 - This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable.
+
+
+## [Unreleased] — Batch #736: test exact ACE flags and supported ACE types
+- Added a shared exact ACE-flag predicate used by the named-pipe, SCM service-object, and staging-directory DACL verifiers without changing their expected flags.
+- Added synthetic checks for the exact non-inheriting and object/container-inheriting policies, rejecting inheritance-only, no-propagate, inherited, audit, and mixed flag combinations.
+- Extended simple allow-ACE contract tests to reject object, callback, audit, and mandatory-label ACE types in addition to deny ACEs.
+- Authorization allow-lists and masks are unchanged. This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven. CI verification pending.

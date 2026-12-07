@@ -815,6 +815,9 @@ static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* 
         throw std::runtime_error(std::string(label) + " ACE pointer is outside the ACL extent");
     return static_cast<size_t>(end - address);
 }
+static bool HasExactAceFlags(PACE_HEADER header, BYTE expected) noexcept {
+    return header && header->AceFlags == expected;
+}
 static PSID ValidateAllowedAceSid(PACE_HEADER header, size_t available, const char* label) {
     constexpr size_t sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
     constexpr size_t minimum_sid_header = offsetof(SID, SubAuthority);
@@ -838,6 +841,41 @@ static PSID ValidateAllowedAceSid(PACE_HEADER header, size_t available, const ch
 }
 static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* label) {
     return ValidateAllowedAceSid(header, GetAclAceAvailableBytes(acl, header, label), label);
+}
+
+static void RunAceFlagContractSelfTest() {
+    ACE_HEADER header{};
+    header.AceFlags = 0;
+    if (!HasExactAceFlags(&header, 0) ||
+        HasExactAceFlags(&header, OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE))
+        throw std::runtime_error("non-inheriting ACE flag contract failed");
+
+    const BYTE inherited_flags = OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE;
+    header.AceFlags = inherited_flags;
+    if (!HasExactAceFlags(&header, inherited_flags) ||
+        HasExactAceFlags(&header, 0))
+        throw std::runtime_error("staging-directory ACE inheritance flag contract failed");
+
+    // Every individual or combined flag outside the exact policy is rejected.
+    const BYTE forbidden_flags[] = {
+        OBJECT_INHERIT_ACE,
+        CONTAINER_INHERIT_ACE,
+        NO_PROPAGATE_INHERIT_ACE,
+        INHERIT_ONLY_ACE,
+        INHERITED_ACE,
+        SUCCESSFUL_ACCESS_ACE_FLAG,
+        FAILED_ACCESS_ACE_FLAG,
+        static_cast<BYTE>(OBJECT_INHERIT_ACE|INHERIT_ONLY_ACE),
+        static_cast<BYTE>(CONTAINER_INHERIT_ACE|NO_PROPAGATE_INHERIT_ACE)
+    };
+    for (BYTE flags : forbidden_flags) {
+        header.AceFlags = flags;
+        if (HasExactAceFlags(&header, 0) ||
+            HasExactAceFlags(&header, inherited_flags))
+            throw std::runtime_error("ACE flag validator accepted an unapproved flag combination");
+    }
+    if (HasExactAceFlags(nullptr, 0))
+        throw std::runtime_error("ACE flag validator accepted a null header");
 }
 
 static void RunAllowedAceSidContractSelfTest() {
@@ -884,6 +922,20 @@ static void RunAllowedAceSidContractSelfTest() {
 
     header->AceType = ACCESS_DENIED_ACE_TYPE;
     expect_current_rejected("deny ACE self-test");
+    // The verifier accepts only simple ACCESS_ALLOWED_ACE entries. Object,
+    // callback, audit, and mandatory-label forms must fail closed as well.
+    const BYTE unsupported_types[] = {
+        ACCESS_ALLOWED_OBJECT_ACE_TYPE,
+        ACCESS_DENIED_OBJECT_ACE_TYPE,
+        ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+        ACCESS_DENIED_CALLBACK_ACE_TYPE,
+        SYSTEM_AUDIT_ACE_TYPE,
+        SYSTEM_MANDATORY_LABEL_ACE_TYPE
+    };
+    for (BYTE type : unsupported_types) {
+        header->AceType = type;
+        expect_current_rejected("unsupported ACE type self-test");
+    }
     header->AceType = ACCESS_ALLOWED_ACE_TYPE;
 
     const WORD valid_size = header->AceSize;
@@ -1145,7 +1197,7 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
         const uintptr_t acl_end = reinterpret_cast<uintptr_t>(dacl) + dacl->AclSize;
         for(size_t i=0;i<entries.size();++i) {
             auto* header=entries[i];
-            if(header->AceFlags!=0) {unexpected=true;continue;}
+            if(!HasExactAceFlags(header, 0)) {unexpected=true;continue;}
             const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
             try { sid=ValidateAllowedAceSid(header, available,"named-pipe DACL ACE"); }
@@ -1210,7 +1262,7 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
         const uintptr_t acl_end = reinterpret_cast<uintptr_t>(actual_dacl) + actual_dacl->AclSize;
         for(size_t i=0;i<entries.size();++i) {
             auto* header=entries[i];
-            if(header->AceFlags!=0){unexpected=true;continue;}
+            if(!HasExactAceFlags(header, 0)){unexpected=true;continue;}
             const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
             try { sid=ValidateAllowedAceSid(header, available,"service-object DACL ACE"); }
@@ -1751,7 +1803,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
         const uintptr_t acl_end = reinterpret_cast<uintptr_t>(dacl) + dacl->AclSize;
         for(size_t i=0;i<entries.size();++i) {
             auto* header=entries[i];
-            if(header->AceFlags!=(OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) {
+            if(!HasExactAceFlags(header, OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) {
                 unexpected=true;continue;
             }
             const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
@@ -2624,6 +2676,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Exercise Win32 process-handle tracking with opaque sentinels only.
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedProcessHandleCleanupBoundary();
+    RunAceFlagContractSelfTest();
     RunAllowedAceSidContractSelfTest();
     RunAclAceSequenceSnapshotContractSelfTest();
     RunTokenSidListContractSelfTest();

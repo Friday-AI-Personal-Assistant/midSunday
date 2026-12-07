@@ -4705,6 +4705,17 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Verify that the ACL sequence validator rejects a null ACL pointer.
 - [x] Reject an ACL extent of zero bytes.
 - [x] Reject an ACL extent one byte shorter than the fixed ACL header, even when no ACE entries are declared.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These synthetic tests isolate the fixed ACL-header precondition in the disposable Windows probe. They do not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-07 — Batch #736: test exact ACE flags and supported ACE types
+
+- [x] Centralize exact ACE-flag comparisons across named-pipe, service-object, and staging-directory DACL verification.
+- [x] Test the exact non-inheriting and object/container-inheriting flag sets used by those verifiers.
+- [x] Reject unapproved inheritance, inherited, audit, and mixed ACE-flag combinations in synthetic contract tests.
+- [x] Extend simple allow-ACE tests to reject object, callback, audit, and mandatory-label ACE types.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This adds regression coverage for the disposable Windows probe's existing fail-closed ACE format and inheritance policy. It does not broaden authorization, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

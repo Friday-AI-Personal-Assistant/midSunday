@@ -285,3 +285,12 @@ The test uses an in-memory byte buffer and does not pass the malformed pointer t
 The native ACL sequence contract test now verifies that a null ACL pointer is rejected and that a declared ACL extent smaller than the fixed ACL header is rejected, including zero bytes and a one-byte-short header. The undersized cases use an otherwise valid in-memory ACL fixture with zero declared ACE entries, isolating the fixed-header size check from ACE parsing.
 
 These tests exercise the disposable probe's structural parser only; they do not change authorization policy or enable production Restore.
+
+
+## Exact ACE flag and type contracts (Batch #736)
+
+The named-pipe and SCM service-object verifiers now share an exact non-inheriting ACE-flag predicate, while the staging-directory verifier uses the same predicate with its required object/container inheritance flags. Synthetic native tests cover the two accepted flag sets and reject inheritance-only, no-propagate, already-inherited, audit, and mixed flag combinations.
+
+The simple allow-ACE contract tests now also reject object, callback, audit, and mandatory-label ACE types, in addition to deny ACEs. The verifier continues to accept only the explicitly supported simple allow-ACE format and retains its existing principal and access-mask policy.
+
+These tests harden the disposable Windows probe only; they do not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
