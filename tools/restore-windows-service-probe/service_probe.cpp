@@ -988,7 +988,6 @@ static void RunAllowedAceSidContractSelfTest() {
     expect_current_rejected("invalid SID-revision ACE self-test");
     synthetic_sid->Revision = valid_revision;
 
-    const BYTE valid_count = synthetic_sid->SubAuthorityCount;
     synthetic_sid->SubAuthorityCount = static_cast<BYTE>(SID_MAX_SUB_AUTHORITIES + 1);
     expect_current_rejected("excessive SID-subauthority ACE self-test");
     synthetic_sid->SubAuthorityCount = valid_count;

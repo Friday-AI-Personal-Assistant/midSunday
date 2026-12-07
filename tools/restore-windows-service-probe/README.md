@@ -308,3 +308,8 @@ This is parser hardening for the disposable Windows probe only. Authorization pr
 ## Windows #737 compiler follow-up
 
 The direct null-header contract test explicitly selects the `PACE_HEADER` overload to avoid ambiguity with the ACL-based overload. The synthetic SID view and its valid subauthority count are declared before the malformed-count cases so all checks use the same initialized fixture. This is test-only compile correction; parser behavior and authorization policy are unchanged.
+
+
+## Windows #738 compiler follow-up
+
+The baseline SID subauthority count is captured once before all malformed-count cases and reused after each temporary mutation. The later excessive-count test no longer redeclares that local, avoiding an MSVC same-scope redefinition. This is a test-only correction; parser behavior and authorization policy are unchanged.

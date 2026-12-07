@@ -1232,3 +1232,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Explicitly select the lower-level `PACE_HEADER` overload in the null-pointer contract test, avoiding overload ambiguity with the ACL-based parser.
 - Declare the synthetic SID view and its baseline subauthority count before the malformed-count cases, keeping the test variables in scope.
 - No parser behavior, authorization principals, or access masks changed. Full CI verification pending.
+
+
+## [Unreleased] — Batch #739: fix duplicate SID test local
+- Removed the second same-scope declaration of `valid_count` in the native synthetic SID contract test; the test now reuses the baseline captured before its malformed-count mutations.
+- No runtime parser behavior or authorization policy changed. Full CI verification pending.

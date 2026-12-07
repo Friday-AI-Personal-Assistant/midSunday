@@ -4730,3 +4730,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These synthetic tests exercise the disposable Windows probe's lower-level simple allow-ACE SID parser and preserve its fail-closed behavior. They do not change authorization principals or masks, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-07 — Batch #739: reuse the SID test baseline count
+
+- [x] Reuse the original synthetic SID subauthority count for the excessive-count regression case instead of redeclaring the same local in the function scope.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This corrects a native test compilation error only. The SID parser, authorization principals, and access masks are unchanged. The #738 macOS cancellation occurred while its runner was queued and is an infrastructure cancellation, not a macOS test failure.
