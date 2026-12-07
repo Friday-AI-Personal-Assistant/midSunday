@@ -859,10 +859,12 @@ struct ServiceCleanup {
     std::wstring pipe_progress;
     std::wstring peer_username;
     std::wstring peer_password;
+    bool peer_account_created = false;
     std::wstring peer_user_sid;
     std::wstring unrelated_progress;
     std::wstring unrelated_username;
     std::wstring unrelated_password;
+    bool unrelated_account_created = false;
     std::wstring unrelated_user_sid;
     std::wstring disconnect_progress;
     std::wstring malformed_progress;
@@ -881,8 +883,8 @@ struct ServiceCleanup {
         }
         if (manager) CloseServiceHandle(manager);
         if (crash_process) CloseHandle(crash_process);
-        if (!peer_username.empty()) NetUserDel(nullptr, peer_username.c_str());
-        if (!unrelated_username.empty()) NetUserDel(nullptr, unrelated_username.c_str());
+        if (peer_account_created && !peer_username.empty()) NetUserDel(nullptr, peer_username.c_str());
+        if (unrelated_account_created && !unrelated_username.empty()) NetUserDel(nullptr, unrelated_username.c_str());
         if (!report.empty()) { std::error_code ec; std::filesystem::remove(report, ec); }
         if (!report_directory.empty()) { std::error_code ec; std::filesystem::remove(report_directory, ec); }
         if (!staging_root.empty()) { std::error_code ec; std::filesystem::remove_all(staging_root, ec); }
@@ -1032,7 +1034,7 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
 static void CreateDisposableStandardUser(std::wstring& username, std::wstring& password,
-    std::wstring& user_sid, const wchar_t* prefix) {
+    bool& account_created, std::wstring& user_sid, const wchar_t* prefix) {
     const std::wstring candidate = std::wstring(prefix) + std::to_wstring(GetCurrentProcessId()) +
         L"_" + std::to_wstring(GetTickCount64() % 1000000);
     GUID password_nonce{};
@@ -1059,7 +1061,8 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     DWORD parameter_error=0;
     NET_API_STATUS status=NetUserAdd(nullptr,1,reinterpret_cast<LPBYTE>(&user),&parameter_error);
     if(status!=NERR_Success) throw std::runtime_error("NetUserAdd(disposable standard peer) failed: "+std::to_string(status)+", parameter "+std::to_string(parameter_error));
-    DWORD sid_bytes=0,domain_chars=0; SID_NAME_USE use{};
+    account_created = true;
+    DWORD sid_bytes=0,domain_chars=0;
     LookupAccountNameW(nullptr,username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
     if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
     std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);
@@ -1326,6 +1329,24 @@ static void AttemptTrackedAccountCleanup(std::vector<std::string>& failures, std
     });
 }
 
+template <typename CleanupAction>
+static void AttemptTrackedCreatedAccountCleanup(std::vector<std::string>& failures,
+    std::wstring& username, bool& account_created, const char* label,
+    CleanupAction&& cleanup_action) {
+    // A candidate name is recorded before NetUserAdd so successful creation is
+    // already trackable. Only delete it after NetUserAdd confirms ownership.
+    if (!account_created) return;
+    if (username.empty()) {
+        failures.emplace_back(std::string(label) + ": created account has no tracked name");
+        return;
+    }
+    AttemptCleanupStep(failures, label, [&]() {
+        cleanup_action(username, label);
+        username.clear();
+        account_created = false;
+    });
+}
+
 template <typename Handle, typename CloseAction>
 static void AttemptTrackedHandleCleanup(std::vector<std::string>& failures, Handle& handle,
     const char* label, CloseAction&& close_action) {
@@ -1515,17 +1536,26 @@ static void VerifyTrackedPathCleanupBoundary() {
 }
 
 static void VerifyTrackedAccountCleanupBoundary() {
+    std::wstring uncreated_username = L"midSundayCandidateNotCreated";
+    bool uncreated_account = false;
     std::wstring failed_username = L"midSundayInjectedAccountFailure";
+    bool failed_account_created = true;
     std::wstring successful_username = L"midSundaySyntheticAccountSuccess";
+    bool successful_account_created = true;
     std::vector<std::string> failures;
+    bool uncreated_cleanup_ran = false;
     bool later_cleanup_ran = false;
 
-    AttemptTrackedAccountCleanup(failures, failed_username, "injected account cleanup failure",
-        [](const std::wstring&, const char*) {
+    AttemptTrackedCreatedAccountCleanup(failures, uncreated_username, uncreated_account,
+        "candidate account was never created", [&](const std::wstring&, const char*) {
+            uncreated_cleanup_ran = true;
+        });
+    AttemptTrackedCreatedAccountCleanup(failures, failed_username, failed_account_created,
+        "injected account cleanup failure", [](const std::wstring&, const char*) {
             throw std::runtime_error("injected account removal failure");
         });
-    AttemptTrackedAccountCleanup(failures, successful_username, "synthetic account cleanup success",
-        [&](const std::wstring& username, const char*) {
+    AttemptTrackedCreatedAccountCleanup(failures, successful_username, successful_account_created,
+        "synthetic account cleanup success", [&](const std::wstring& username, const char*) {
             if (username != L"midSundaySyntheticAccountSuccess")
                 throw std::runtime_error("synthetic account name changed before cleanup");
             later_cleanup_ran = true;
@@ -1533,9 +1563,10 @@ static void VerifyTrackedAccountCleanupBoundary() {
 
     if (failures.size() != 1 ||
         failures[0].find("injected account cleanup failure: injected account removal failure") == std::string::npos ||
-        failed_username != L"midSundayInjectedAccountFailure" ||
-        !successful_username.empty() || !later_cleanup_ran) {
-        throw std::runtime_error("tracked-account cleanup proof failed: failed identity was not retained or later cleanup did not complete");
+        uncreated_username != L"midSundayCandidateNotCreated" || uncreated_account || uncreated_cleanup_ran ||
+        failed_username != L"midSundayInjectedAccountFailure" || !failed_account_created ||
+        !successful_username.empty() || successful_account_created || !later_cleanup_ran) {
+        throw std::runtime_error("tracked-account cleanup proof failed: creation ownership, failed-identity retention, or later cleanup was incorrect");
     }
 }
 
@@ -1690,8 +1721,8 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             });
     }
 
-    auto delete_account = [&](std::wstring& username, const char* label) {
-        AttemptTrackedAccountCleanup(failures, username, label,
+    auto delete_account = [&](std::wstring& username, bool& account_created, const char* label) {
+        AttemptTrackedCreatedAccountCleanup(failures, username, account_created, label,
             [](const std::wstring& account_name, const char*) {
                 const NET_API_STATUS status = NetUserDel(nullptr, account_name.c_str());
                 if (status != NERR_Success && status != NERR_UserNotFound)
@@ -1706,8 +1737,8 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
                     throw std::runtime_error("NetUserGetInfo verification returned " + std::to_string(verify));
             });
     };
-    delete_account(cleanup.peer_username, "delete intended disposable account");
-    delete_account(cleanup.unrelated_username, "delete unrelated disposable account");
+    delete_account(cleanup.peer_username, cleanup.peer_account_created, "delete intended disposable account");
+    delete_account(cleanup.unrelated_username, cleanup.unrelated_account_created, "delete unrelated disposable account");
     // Credentials are no longer needed once account cleanup has been attempted.
     SecureClear(cleanup.peer_password);
     SecureClear(cleanup.unrelated_password);
@@ -1754,8 +1785,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedProcessHandleCleanupBoundary();
     // Prove a genuinely separate standard account can launch a no-CRT child.
-    CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_user_sid, L"msP");
-    CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_user_sid, L"msU");
+    CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_account_created, cleanup.peer_user_sid, L"msP");
+    CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_account_created, cleanup.unrelated_user_sid, L"msU");
     const DWORD minimal_exit = LaunchStandardUserPeer(minimal_peer, Quote(minimal_peer),
         cleanup.peer_username, cleanup.peer_password);
     if (minimal_exit != 0)

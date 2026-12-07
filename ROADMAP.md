@@ -4419,3 +4419,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This narrows the lifetime of generated disposable test-account credentials and closes a cleanup-tracking gap if post-creation setup fails. SecureZeroMemory clears the owned std::wstring buffers; it cannot guarantee erasure of copies made internally by the operating system or runtime. This remains disposable test-harness hardening and does not implement production Restore credential handling.
+
+
+### 2026-12-07 — Batch #702: track disposable-account creation ownership explicitly
+
+- [x] Retain candidate account names before NetUserAdd so successful creations are already tracked if later setup fails.
+- [x] Add explicit per-account creation flags, set only after NetUserAdd returns NERR_Success.
+- [x] Gate checked account deletion and destructor fallback deletion on confirmed creation ownership.
+- [x] Extend the synthetic cleanup self-test for an uncreated candidate, failed deletion retention, and successful deletion.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This prevents a failed NetUserAdd attempt from causing cleanup to delete an unrelated pre-existing account with a colliding generated name, while preserving cleanup tracking immediately after successful creation. Tests use synthetic account names and injected callbacks; they do not simulate a real NetUserAdd collision or a production Restore account lifecycle.

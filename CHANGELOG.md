@@ -1,3 +1,9 @@
+## 2026-12-07 — Batch #702: distinguish account candidates from created accounts
+- Keep candidate usernames recorded before NetUserAdd, but add an explicit ownership flag set only after NetUserAdd succeeds.
+- Gate both checked finalizer deletion and destructor fallback deletion on confirmed account creation, preventing cleanup from deleting a pre-existing account if a generated candidate collides and NetUserAdd fails.
+- Extend the synthetic account-cleanup self-test to cover an uncreated candidate, a created account whose deletion fails and must remain tracked, and a successfully deleted account.
+- Preserve password clearing and NetUserGetInfo absence verification. Scope remains the disposable Windows service probe, not production Restore. CI verification pending.
+
 ## 2026-12-07 — Batch #701: make disposable account credentials failure-safe
 - Record each disposable account name and its generated password in the cleanup owner before calling NetUserAdd, so a successful account creation is already tracked if any later setup step fails.
 - Add optimizer-resistant SecureZeroMemory clearing for the temporary generated password on every exit path.
