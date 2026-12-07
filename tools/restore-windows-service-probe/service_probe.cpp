@@ -1062,7 +1062,7 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     NET_API_STATUS status=NetUserAdd(nullptr,1,reinterpret_cast<LPBYTE>(&user),&parameter_error);
     if(status!=NERR_Success) throw std::runtime_error("NetUserAdd(disposable standard peer) failed: "+std::to_string(status)+", parameter "+std::to_string(parameter_error));
     account_created = true;
-    DWORD sid_bytes=0,domain_chars=0;
+    DWORD sid_bytes=0,domain_chars=0; SID_NAME_USE use{};
     LookupAccountNameW(nullptr,username.c_str(),nullptr,&sid_bytes,nullptr,&domain_chars,&use);
     if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
     std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);

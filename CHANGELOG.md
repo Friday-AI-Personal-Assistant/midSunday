@@ -1,4 +1,7 @@
-## 2026-12-07 — Batch #702: distinguish account candidates from created accounts
+## 2026-12-07 — Batch #703: restore SID-name type declaration in Windows probe
+- Fix the Windows-only C++ compile failure introduced while adding confirmed-created-account tracking in #702: retain the required `SID_NAME_USE` local used by both `LookupAccountNameW` calls.
+- Keep the #702 ownership flags and cleanup gating unchanged; this is a narrow compile correction, not a behavior change to account deletion.
+- Windows CI must verify the native service probe compiles and executes; other platform checks remain required.\n\n## 2026-12-07 — Batch #702: distinguish account candidates from created accounts
 - Keep candidate usernames recorded before NetUserAdd, but add an explicit ownership flag set only after NetUserAdd succeeds.
 - Gate both checked finalizer deletion and destructor fallback deletion on confirmed account creation, preventing cleanup from deleting a pre-existing account if a generated candidate collides and NetUserAdd fails.
 - Extend the synthetic account-cleanup self-test to cover an uncreated candidate, a created account whose deletion fails and must remain tracked, and a successfully deleted account.
