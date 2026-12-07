@@ -1219,7 +1219,8 @@ static bool HasProtectedPresentDacl(PSECURITY_DESCRIPTOR descriptor) noexcept {
     if (!GetSecurityDescriptorControl(descriptor, &control, &revision))
         return false;
     constexpr SECURITY_DESCRIPTOR_CONTROL required_control =
-        static_cast<SECURITY_DESCRIPTOR_CONTROL>(SE_DACL_PRESENT | SE_DACL_PROTECTED);
+        static_cast<SECURITY_DESCRIPTOR_CONTROL>(
+            SE_DACL_PRESENT | SE_DACL_PROTECTED | SE_SELF_RELATIVE);
     return revision == SECURITY_DESCRIPTOR_REVISION &&
         (control & required_control) == required_control;
 }
@@ -1244,8 +1245,19 @@ static void RunSecurityDescriptorControlContractSelfTest() {
 
     Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
         "SetSecurityDescriptorControl(protect self-test)");
-    if (!HasProtectedPresentDacl(&descriptor))
-        throw std::runtime_error("security-descriptor control validator rejected a present protected DACL");
+    if (HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator accepted an absolute descriptor");
+
+    std::vector<BYTE> unprotected_relative_storage(256);
+    DWORD unprotected_relative_size = static_cast<DWORD>(unprotected_relative_storage.size());
+    Check(MakeSelfRelativeSD(&descriptor,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(unprotected_relative_storage.data()),
+            &unprotected_relative_size),
+        "MakeSelfRelativeSD(unprotected self-test)");
+    auto* unprotected_relative =
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(unprotected_relative_storage.data());
+    if (HasProtectedPresentDacl(unprotected_relative))
+        throw std::runtime_error("security-descriptor control validator accepted an unprotected relative DACL");
 
     Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, 0),
         "SetSecurityDescriptorControl(unprotect self-test)");
@@ -1254,8 +1266,19 @@ static void RunSecurityDescriptorControlContractSelfTest() {
 
     Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
         "SetSecurityDescriptorControl(reprotect self-test)");
-    descriptor.Revision = static_cast<BYTE>(SECURITY_DESCRIPTOR_REVISION + 1);
-    if (HasProtectedPresentDacl(&descriptor))
+    std::vector<BYTE> relative_storage(256);
+    DWORD relative_size = static_cast<DWORD>(relative_storage.size());
+    Check(MakeSelfRelativeSD(&descriptor,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(relative_storage.data()),
+            &relative_size),
+        "MakeSelfRelativeSD(protected self-test)");
+    auto* relative_descriptor =
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(relative_storage.data());
+    if (!HasProtectedPresentDacl(relative_descriptor))
+        throw std::runtime_error("security-descriptor control validator rejected a protected relative DACL");
+
+    relative_descriptor->Revision = static_cast<BYTE>(SECURITY_DESCRIPTOR_REVISION + 1);
+    if (HasProtectedPresentDacl(relative_descriptor))
         throw std::runtime_error("security-descriptor control validator accepted an unsupported revision");
 }
 

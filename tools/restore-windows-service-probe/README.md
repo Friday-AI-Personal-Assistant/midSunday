@@ -320,3 +320,10 @@ The baseline SID subauthority count is captured once before all malformed-count 
 The disposable named-pipe, SCM service-object, and staging-directory verifiers now share one check for the security-descriptor control metadata. A DACL is accepted only when the descriptor reports the supported security-descriptor revision and both `SE_DACL_PRESENT` and `SE_DACL_PROTECTED` are set. Each verifier still separately requires a non-null ACL and validates its exact ACE allow-list, masks, SID payloads, and inheritance flags.
 
 A native in-memory contract test covers a null descriptor, absent DACL, present but unprotected DACL, protected DACL, cleared protection flag, and unsupported descriptor revision. This is disposable Windows probe hardening only; it does not implement production Restore or resolve executable identity authentication and the documented same-SID limitation.
+
+
+## Security-descriptor representation contract (Batch #741)
+
+Security descriptors returned by the probe's Windows security-information queries are required to be self-relative. The shared DACL metadata validator therefore requires the supported descriptor revision together with `SE_SELF_RELATIVE`, `SE_DACL_PRESENT`, and `SE_DACL_PROTECTED`, before each verifier evaluates its existing exact ACE allow-list.
+
+The native contract test rejects absolute descriptors and self-relative descriptors with an unprotected DACL, accepts a self-relative descriptor with a present protected DACL, and rejects an unsupported descriptor revision. Authorization principals, access masks, and inheritance policy are unchanged. This remains disposable Windows probe hardening; it does not implement production Restore or executable identity authentication.

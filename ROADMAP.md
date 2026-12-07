@@ -4748,3 +4748,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This tightens metadata checks around the disposable Windows probe's existing exact ACL allow-lists. It does not broaden authorization, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-07 — Batch #741: require self-relative protected DACL descriptors
+
+- [x] Require the shared security-descriptor validator to see the self-relative representation returned by the Windows security-information query APIs.
+- [x] Preserve the supported descriptor revision and both DACL-present and DACL-protected requirements.
+- [x] Add native contract coverage rejecting absolute descriptors and unprotected self-relative DACLs, accepting a protected self-relative DACL, and rejecting an unsupported revision.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This tightens representation checks for descriptors read by the disposable Windows probe. Authorization principals, masks, and ACE inheritance policy are unchanged. It does not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #741: require self-relative protected DACL descriptors
+- Require the shared security-descriptor metadata validator to confirm the self-relative representation returned by the Windows security-information query APIs, in addition to a supported revision and present/protected DACL.
+- Add native contract tests rejecting absolute descriptors and unprotected self-relative DACLs, accepting a protected self-relative DACL, and rejecting an unsupported revision.
+- Authorization principals, access masks, and ACE inheritance policy are unchanged. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.
+
 ## [Unreleased] — Batch #733: validate ACL header metadata and physical capacity
 - Reject nonzero reserved ACL header fields and ACL sizes that are not DWORD-aligned before walking ACE entries.
 - Add synthetic native contract coverage for both reserved fields, misaligned ACL size, the exact maximum count of minimum-sized ACE headers that physically fit, and one entry beyond that capacity.
