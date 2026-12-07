@@ -1,3 +1,9 @@
+## 2026-12-07 — Batch #704: verify disposable account identity end-to-end
+- Require LookupAccountNameW to resolve a valid SID of type SidTypeUser with a structurally valid SID length.
+- After LogonUserW, compare TokenUserSid against the SID resolved for the exact account before accepting group membership results.
+- Require the intended and unrelated disposable accounts to resolve to distinct non-empty SIDs; add synthetic positive/mismatch/duplicate identity checks.
+- Update the probe documentation. This strengthens identity validation in the disposable Windows harness only; it does not implement production Restore. CI verification pending.
+
 ## 2026-12-07 — Batch #703: restore SID-name type declaration in Windows probe
 - Fix the Windows-only C++ compile failure introduced while adding confirmed-created-account tracking in #702: retain the required `SID_NAME_USE` local used by both `LookupAccountNameW` calls.
 - Keep the #702 ownership flags and cleanup gating unchanged; this is a narrow compile correction, not a behavior change to account deletion.

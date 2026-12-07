@@ -1033,6 +1033,36 @@ static void ExpectDenied(const char* operation, BOOL succeeded, DWORD error) {
     if (error != ERROR_ACCESS_DENIED)
         throw std::runtime_error(std::string("same-user peer ") + operation + " returned " + std::to_string(error) + " instead of ERROR_ACCESS_DENIED");
 }
+static void VerifyResolvedAccountMatchesTokenSid(const std::wstring& resolved_sid,
+    const std::wstring& token_sid, const char* label) {
+    if (resolved_sid.empty() || token_sid.empty() || _wcsicmp(resolved_sid.c_str(), token_sid.c_str()) != 0)
+        throw std::runtime_error(std::string(label) + ": logon token user SID does not match the created account SID");
+}
+static void VerifyDisposableAccountSidsAreDistinct(const std::wstring& first_sid,
+    const std::wstring& second_sid) {
+    if (first_sid.empty() || second_sid.empty() || _wcsicmp(first_sid.c_str(), second_sid.c_str()) == 0)
+        throw std::runtime_error("disposable standard-user accounts did not resolve to distinct non-empty SIDs");
+}
+static void RunDisposableAccountIdentitySelfTest() {
+    const std::wstring first = L"S-1-5-21-100-200-300-1001";
+    const std::wstring second = L"S-1-5-21-100-200-300-1002";
+    VerifyResolvedAccountMatchesTokenSid(first, first, "synthetic account identity positive control");
+    VerifyDisposableAccountSidsAreDistinct(first, second);
+    bool mismatch_rejected = false;
+    try {
+        VerifyResolvedAccountMatchesTokenSid(first, second, "synthetic account identity mismatch");
+    } catch (const std::runtime_error&) {
+        mismatch_rejected = true;
+    }
+    bool duplicate_rejected = false;
+    try {
+        VerifyDisposableAccountSidsAreDistinct(first, first);
+    } catch (const std::runtime_error&) {
+        duplicate_rejected = true;
+    }
+    if (!mismatch_rejected || !duplicate_rejected)
+        throw std::runtime_error("disposable account identity self-test failed to reject mismatched or duplicate SIDs");
+}
 static void CreateDisposableStandardUser(std::wstring& username, std::wstring& password,
     bool& account_created, std::wstring& user_sid, const wchar_t* prefix) {
     const std::wstring candidate = std::wstring(prefix) + std::to_wstring(GetCurrentProcessId()) +
@@ -1067,12 +1097,15 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!sid_bytes) throw std::runtime_error("LookupAccountNameW(disposable peer sizing) failed");
     std::vector<BYTE> sid(sid_bytes); std::vector<wchar_t> domain(domain_chars?domain_chars:1);
     Check(LookupAccountNameW(nullptr,username.c_str(),sid.data(),&sid_bytes,domain.data(),&domain_chars,&use),"LookupAccountNameW(disposable peer)");
+    if (use != SidTypeUser || !IsValidSid(sid.data()) || GetLengthSid(sid.data()) != sid_bytes)
+        throw std::runtime_error("LookupAccountNameW(disposable peer) did not return a valid user SID");
     user_sid=SidText(sid.data());
     LOCALGROUP_MEMBERS_INFO_0 member{sid.data()};
     status=NetLocalGroupAddMembers(nullptr,L"Users",0,reinterpret_cast<LPBYTE>(&member),1);
     if(status!=NERR_Success&&status!=1378) throw std::runtime_error("NetLocalGroupAddMembers(BUILTIN Users) failed: "+std::to_string(status));
     ScopedTokenHandle token;
     Check(LogonUserW(username.c_str(),L".",password.c_str(),LOGON32_LOGON_INTERACTIVE,LOGON32_PROVIDER_DEFAULT,&token.value),"LogonUserW(disposable standard peer)");
+    VerifyResolvedAccountMatchesTokenSid(user_sid, TokenUserSid(token.value), "LogonUserW(disposable standard peer)");
     auto groups=TokenSidList(token.value,TokenGroups);
     token.CloseChecked("CloseHandle(disposable standard peer token)");
     if(!Contains(groups,L"S-1-5-32-545")) throw std::runtime_error("disposable peer is not a member of BUILTIN Users");
@@ -1784,9 +1817,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // Exercise Win32 process-handle tracking with opaque sentinels only.
     // The injected callbacks never pass these values to Windows APIs.
     VerifyTrackedProcessHandleCleanupBoundary();
+    RunDisposableAccountIdentitySelfTest();
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_account_created, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_account_created, cleanup.unrelated_user_sid, L"msU");
+    VerifyDisposableAccountSidsAreDistinct(cleanup.peer_user_sid, cleanup.unrelated_user_sid);
     const DWORD minimal_exit = LaunchStandardUserPeer(minimal_peer, Quote(minimal_peer),
         cleanup.peer_username, cleanup.peer_password);
     if (minimal_exit != 0)

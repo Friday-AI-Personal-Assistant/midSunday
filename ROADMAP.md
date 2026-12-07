@@ -1,3 +1,5 @@
+> **2026-12-07 engineering note:** Batch #704 verifies that each disposable local account resolves to a valid user SID, that its LogonUserW token carries that exact SID, and that the intended and unrelated test accounts have distinct SIDs. Synthetic checks cover mismatch and duplicate rejection; production Restore remains unavailable.
+
 > **2026-12-07 engineering note:** Batch #703 restores the `SID_NAME_USE` declaration required by the disposable Windows service probe's account SID lookup after #702's account-ownership change. This is a narrow Windows compile correction; production Restore remains unavailable.\n\n> **2026-12-06 engineering note:** Batch #695 adds scoped LocalFree ownership for security descriptors and converted SID allocations in the disposable Windows service probe. Borrowed ACL/ACE pointers remain non-owning; production Restore remains unavailable.
 
 > **2026-12-06 engineering note:** Batch #694 applies a dedicated FindClose-based owner to the remaining disposable peer-probe file-search handles. This is separate from CloseHandle-based owners and does not implement production Restore.
