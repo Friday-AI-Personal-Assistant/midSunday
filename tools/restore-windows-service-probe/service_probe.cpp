@@ -764,6 +764,9 @@ static unsigned long long ReadU64(const BYTE* p) {
 static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* label) {
     if (!acl || !header || acl->AclSize < sizeof(ACL))
         throw std::runtime_error(std::string(label) + " has an invalid ACL or ACE pointer");
+    if (acl->AclRevision != ACL_REVISION && acl->AclRevision != ACL_REVISION_DS)
+        throw std::runtime_error(std::string(label) + " ACL revision is unsupported");
+
     const uintptr_t begin = reinterpret_cast<uintptr_t>(acl);
     if (static_cast<size_t>(acl->AclSize) > UINTPTR_MAX - begin ||
         begin > UINTPTR_MAX - sizeof(ACL))
@@ -772,8 +775,32 @@ static size_t GetAclAceAvailableBytes(PACL acl, PACE_HEADER header, const char* 
     const uintptr_t end = begin + acl->AclSize;
     const uintptr_t address = reinterpret_cast<uintptr_t>(header);
     if (address % alignof(DWORD) != 0 || address < first_ace ||
-        address > end || end - address < sizeof(ACE_HEADER))
-        throw std::runtime_error(std::string(label) + " ACE header is outside the ACL extent");
+        address >= end)
+        throw std::runtime_error(std::string(label) + " ACE header is outside the ACL extent or misaligned");
+
+    // GetAce normally supplies an ACE boundary, but keep that assumption
+    // explicit: validate the complete declared ACE sequence and require the
+    // supplied pointer to identify one of those exact entries. This also
+    // rejects pointers into an ACE payload and inconsistent AceCount values.
+    uintptr_t cursor = first_ace;
+    bool found = false;
+    for (WORD index = 0; index < acl->AceCount; ++index) {
+        if (cursor > end || end - cursor < sizeof(ACE_HEADER))
+            throw std::runtime_error(std::string(label) + " ACL AceCount exceeds its bounded ACE storage");
+        const auto* current = reinterpret_cast<const ACE_HEADER*>(cursor);
+        const size_t ace_size = current->AceSize;
+        if (ace_size < sizeof(ACE_HEADER) || ace_size % alignof(DWORD) != 0 ||
+            ace_size > end - cursor)
+            throw std::runtime_error(std::string(label) + " ACL contains a truncated or mis-sized ACE");
+        if (cursor == address) {
+            found = true;
+        } else if (cursor < address && address < cursor + ace_size) {
+            throw std::runtime_error(std::string(label) + " ACE pointer does not identify an ACL entry boundary");
+        }
+        cursor += ace_size;
+    }
+    if (!found)
+        throw std::runtime_error(std::string(label) + " ACE pointer is not present in the declared ACL entries");
     return static_cast<size_t>(end - address);
 }
 static PSID ValidateAllowedAceSid(PACL acl, PACE_HEADER header, const char* label) {
@@ -803,7 +830,7 @@ static void RunAllowedAceSidContractSelfTest() {
     constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
     constexpr size_t sid_size = sid_header_size + sizeof(DWORD);
     constexpr size_t ace_size = sid_offset + sid_size;
-    std::vector<BYTE> synthetic_acl(sizeof(ACL) + ace_size);
+    std::vector<BYTE> synthetic_acl(sizeof(ACL) + ace_size + 2 * sizeof(DWORD));
     auto* acl = reinterpret_cast<PACL>(synthetic_acl.data());
     acl->AclRevision = ACL_REVISION;
     acl->Sbz1 = 0;
@@ -823,41 +850,87 @@ static void RunAllowedAceSidContractSelfTest() {
     if (!EqualSid(parsed, &ace->SidStart))
         throw std::runtime_error("valid synthetic allow ACE returned a different SID");
 
-    auto expect_rejected = [&](const char* label) {
+    auto expect_rejected = [&](PACE_HEADER candidate, const char* label) {
         bool rejected = false;
-        try { (void)ValidateAllowedAceSid(acl, header, label); }
+        try { (void)ValidateAllowedAceSid(acl, candidate, label); }
         catch (const std::exception&) { rejected = true; }
         if (!rejected)
             throw std::runtime_error(std::string(label) + " was unexpectedly accepted");
     };
+    auto expect_current_rejected = [&](const char* label) {
+        expect_rejected(header, label);
+    };
+
+    // Both supported ACL revisions are accepted for the simple ACE forms
+    // this verifier permits.
+    acl->AclRevision = ACL_REVISION_DS;
+    (void)ValidateAllowedAceSid(acl, header, "valid DS-revision synthetic ACL");
+    acl->AclRevision = ACL_REVISION;
+
     header->AceType = ACCESS_DENIED_ACE_TYPE;
-    expect_rejected("deny ACE self-test");
+    expect_current_rejected("deny ACE self-test");
     header->AceType = ACCESS_ALLOWED_ACE_TYPE;
 
     const WORD valid_size = header->AceSize;
     header->AceSize = static_cast<WORD>(sid_offset + sid_header_size - 1);
-    expect_rejected("truncated SID-header ACE self-test");
+    expect_current_rejected("truncated SID-header ACE self-test");
     header->AceSize = valid_size;
 
     header->AceSize = static_cast<WORD>(valid_size + sizeof(DWORD));
-    expect_rejected("padded SID-payload ACE self-test");
+    expect_current_rejected("padded SID-payload ACE self-test");
     header->AceSize = valid_size;
 
     auto* synthetic_sid = reinterpret_cast<SID*>(&ace->SidStart);
     const BYTE valid_revision = synthetic_sid->Revision;
     synthetic_sid->Revision = static_cast<BYTE>(SID_REVISION + 1);
-    expect_rejected("invalid SID-revision ACE self-test");
+    expect_current_rejected("invalid SID-revision ACE self-test");
     synthetic_sid->Revision = valid_revision;
 
     const BYTE valid_count = synthetic_sid->SubAuthorityCount;
     synthetic_sid->SubAuthorityCount = static_cast<BYTE>(SID_MAX_SUB_AUTHORITIES + 1);
-    expect_rejected("excessive SID-subauthority ACE self-test");
+    expect_current_rejected("excessive SID-subauthority ACE self-test");
     synthetic_sid->SubAuthorityCount = valid_count;
+
+    // ACL metadata must describe a supported revision and the actual ACE list.
+    acl->AclRevision = static_cast<BYTE>(ACL_REVISION + 1);
+    expect_current_rejected("unsupported ACL-revision self-test");
+    acl->AclRevision = ACL_REVISION;
+
+    const WORD valid_count_entries = acl->AceCount;
+    acl->AceCount = 0;
+    expect_current_rejected("zero ACL AceCount self-test");
+    acl->AceCount = static_cast<WORD>(valid_count_entries + 1);
+    expect_current_rejected("excessive ACL AceCount self-test");
+    acl->AceCount = valid_count_entries;
 
     const WORD valid_acl_size = acl->AclSize;
     acl->AclSize = static_cast<WORD>(sizeof(ACL) + valid_size - sizeof(DWORD));
-    expect_rejected("ACE-overruns-ACL self-test");
+    expect_current_rejected("ACE-overruns-ACL self-test");
     acl->AclSize = valid_acl_size;
+
+    header->AceSize = static_cast<WORD>(valid_size + 1);
+    expect_current_rejected("misaligned ACE-size self-test");
+    header->AceSize = valid_size;
+
+    auto* interior = reinterpret_cast<PACE_HEADER>(
+        reinterpret_cast<BYTE*>(header) + sizeof(DWORD));
+    expect_rejected(interior, "pointer-inside-ACE-payload self-test");
+
+    auto* unused_acl_space = reinterpret_cast<PACE_HEADER>(
+        reinterpret_cast<BYTE*>(header) + valid_size);
+    expect_rejected(unused_acl_space, "pointer-in-unused-ACL-space self-test");
+
+    // Even when the requested ACE is first, a malformed later entry makes the
+    // declared ACL sequence inconsistent and must fail closed.
+    auto* trailing = reinterpret_cast<PACE_HEADER>(
+        reinterpret_cast<BYTE*>(header) + valid_size);
+    trailing->AceType = ACCESS_ALLOWED_ACE_TYPE;
+    trailing->AceFlags = 0;
+    trailing->AceSize = 0;
+    acl->AceCount = 2;
+    expect_current_rejected("malformed-trailing-ACE self-test");
+    acl->AceCount = valid_count_entries;
+    trailing->AceSize = static_cast<WORD>(sizeof(ACE_HEADER));
 }
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
     PACL dacl=nullptr;

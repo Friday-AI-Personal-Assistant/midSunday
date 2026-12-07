@@ -1,3 +1,5 @@
+> **2026-12-07 engineering note:** Batch #727 validates complete ACL entry sequences and requires ACE pointers to match declared entry boundaries; synthetic tests cover revision/count/layout and interior-pointer failures. This remains disposable probe hardening; production Restore remains unavailable.
+
 > **2026-12-07 engineering note:** Batch #723 makes staging ACL diagnostics defensive: it no longer dereferences ACE SIDs, reports bounded ACE metadata, and records retrieval/owner validation failures. Strict ACL acceptance remains in the dedicated verifier; production Restore remains unavailable.
 
 > **2026-12-07 engineering note:** Batch #722 hardens read-back verification of the disposable SCM service-object DACL: exactly one non-inheriting SYSTEM and BUILTIN Administrators allow ACE, each with a bounded SID payload and exact SERVICE_ALL_ACCESS mask; production Restore remains unavailable.
@@ -4607,3 +4609,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This resolves the MSVC C2065 compile failure observed in #724 and #725. The service-object ACL policy is unchanged; production Restore remains unavailable.
+
+
+### 2026-12-07 — Batch #727: validate ACL entry boundaries and sequence metadata
+
+- [x] Accept only the supported ACL revisions used by the simple ACE verifier.
+- [x] Walk every declared ACE entry and validate complete headers, DWORD-aligned sizes, and bounds within the ACL extent.
+- [x] Require a supplied ACE pointer to match an actual declared entry boundary; reject pointers into ACE payloads or unused ACL storage.
+- [x] Reject zero, excessive, or otherwise inconsistent AceCount values and malformed trailing ACE entries.
+- [x] Extend the synthetic ACL contract tests for supported/unsupported revisions, count mismatches, misaligned sizes, interior pointers, unused space, and malformed trailing entries.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This strengthens structural validation of ACLs read by the disposable Windows probe. It does not implement production Restore, authenticate a particular client executable, or resolve the documented same-SID process limitation. Production Restore remains unavailable.

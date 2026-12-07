@@ -222,3 +222,10 @@ The synthetic allow-ACE test now views the ACE's SidStart storage through a SID*
 ## Service-object ACL argument correction (Batch #726)
 
 The service-object DACL verifier now passes its queried `actual_dacl` pointer to the shared ACL-bounded ACE parser. The prior argument name referred to no variable in that function and caused MSVC C2065. The named-pipe and staging-directory verifier calls already use their local `dacl` variables. No authorization rules changed.
+
+
+## ACL entry-boundary and sequence validation (Batch #727)
+
+The ACL-bounded ACE parser now validates the ACL revision and walks the complete declared ACE sequence before accepting a supplied ACE pointer. Every entry must have a complete header, a DWORD-aligned size, and an extent contained by the ACL. The pointer must identify an actual entry boundary—not an aligned address inside an ACE payload or unused ACL storage—and the declared AceCount must fit the available bytes.
+
+The native synthetic-ACL contract test now covers both supported ACL revisions, unsupported revisions, zero/excessive AceCount values, malformed trailing entries, misaligned ACE sizes, pointers into an ACE payload, and pointers into unused ACL space, in addition to the existing SID and ACL-overrun cases. This remains disposable Windows probe hardening; it does not implement production Restore or resolve the documented same-SID executable-authentication limitation.

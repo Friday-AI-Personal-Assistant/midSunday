@@ -1156,3 +1156,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #726: fix service-object ACL verifier argument
 - Correct the service-object DACL parser call to pass `actual_dacl`, fixing MSVC C2065 caused by an out-of-scope identifier.
 - No ACL policy or production Restore behavior changed. CI verification pending.
+
+
+## [Unreleased] — Batch #727: validate ACL entry boundaries and sequence metadata
+- Validate supported ACL revisions and walk the complete declared ACE sequence with bounded headers, DWORD-aligned sizes, and in-ACL extents before accepting an ACE pointer.
+- Require the supplied ACE pointer to match a declared entry boundary; reject pointers into ACE payloads or unused ACL storage and inconsistent AceCount values.
+- Extend synthetic ACL contracts for revision, count, trailing-entry, alignment, and pointer-boundary failures. No production Restore behavior or authorization policy is enabled. CI verification pending.
