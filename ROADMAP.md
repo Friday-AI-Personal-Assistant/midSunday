@@ -4735,6 +4735,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ### 2026-12-07 — Batch #739: reuse the SID test baseline count
 
 - [x] Reuse the original synthetic SID subauthority count for the excessive-count regression case instead of redeclaring the same local in the function scope.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI (all passed on workflow #739 attempt 3).
 
 **Evidence boundary:** This corrects a native test compilation error only. The SID parser, authorization principals, and access masks are unchanged. The #738 macOS cancellation occurred while its runner was queued and is an infrastructure cancellation, not a macOS test failure.
+
+
+### 2026-12-07 — Batch #740: verify protected DACL descriptor metadata
+
+- [x] Centralize security-descriptor control validation for the named-pipe, SCM service-object, and staging-directory DACL verifiers.
+- [x] Require the supported security-descriptor revision plus both DACL-present and DACL-protected control bits.
+- [x] Add synthetic native tests for null descriptors, absent DACLs, unprotected DACLs, protected DACLs, cleared protection, and unsupported descriptor revisions.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This tightens metadata checks around the disposable Windows probe's existing exact ACL allow-lists. It does not broaden authorization, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

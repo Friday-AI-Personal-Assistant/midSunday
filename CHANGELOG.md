@@ -1237,3 +1237,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #739: fix duplicate SID test local
 - Removed the second same-scope declaration of `valid_count` in the native synthetic SID contract test; the test now reuses the baseline captured before its malformed-count mutations.
 - No runtime parser behavior or authorization policy changed. Full CI verification pending.
+
+
+## [Unreleased] — Batch #740: validate protected DACL descriptor metadata
+- Centralize the security-descriptor control check shared by the named-pipe, service-object, and staging-directory DACL verifiers.
+- Require a supported descriptor revision and both DACL-present and DACL-protected control bits, in addition to the existing non-null ACL and exact ACE checks.
+- Add synthetic native contract tests for null/absent/unprotected/protected DACL states, cleared protection, and unsupported descriptor revisions.
+- No authorization principals or access masks changed. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.

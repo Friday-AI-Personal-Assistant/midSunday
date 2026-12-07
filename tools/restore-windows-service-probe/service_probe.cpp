@@ -1212,13 +1212,59 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     expect_rejected("multi-entry ACL truncated final ACE self-test");
 }
 
+static bool HasProtectedPresentDacl(PSECURITY_DESCRIPTOR descriptor) noexcept {
+    if (!descriptor) return false;
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision = 0;
+    if (!GetSecurityDescriptorControl(descriptor, &control, &revision))
+        return false;
+    constexpr SECURITY_DESCRIPTOR_CONTROL required_control =
+        static_cast<SECURITY_DESCRIPTOR_CONTROL>(SE_DACL_PRESENT | SE_DACL_PROTECTED);
+    return revision == SECURITY_DESCRIPTOR_REVISION &&
+        (control & required_control) == required_control;
+}
+
+static void RunSecurityDescriptorControlContractSelfTest() {
+    SECURITY_DESCRIPTOR descriptor{};
+    ACL dacl{};
+    Check(InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION),
+        "InitializeSecurityDescriptor(control self-test)");
+    Check(InitializeAcl(&dacl, sizeof(dacl), ACL_REVISION),
+        "InitializeAcl(control self-test)");
+
+    if (HasProtectedPresentDacl(nullptr))
+        throw std::runtime_error("security-descriptor control validator accepted a null descriptor");
+    if (HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator accepted an absent DACL");
+
+    Check(SetSecurityDescriptorDacl(&descriptor, TRUE, &dacl, FALSE),
+        "SetSecurityDescriptorDacl(control self-test)");
+    if (HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator accepted an unprotected DACL");
+
+    Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
+        "SetSecurityDescriptorControl(protect self-test)");
+    if (!HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator rejected a present protected DACL");
+
+    Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, 0),
+        "SetSecurityDescriptorControl(unprotect self-test)");
+    if (HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator accepted a cleared protection flag");
+
+    Check(SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
+        "SetSecurityDescriptorControl(reprotect self-test)");
+    descriptor.Revision = static_cast<BYTE>(SECURITY_DESCRIPTOR_REVISION + 1);
+    if (HasProtectedPresentDacl(&descriptor))
+        throw std::runtime_error("security-descriptor control validator accepted an unsupported revision");
+}
+
 static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const std::wstring& peer_sid) {
     PACL dacl=nullptr;
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
     const DWORD result=GetSecurityInfo(pipe,SE_KERNEL_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&dacl,nullptr,&descriptor.value);
     if(result!=ERROR_SUCCESS) throw std::runtime_error("GetSecurityInfo(named pipe) failed: "+std::to_string(result));
-    SECURITY_DESCRIPTOR_CONTROL control{}; DWORD revision=0;
-    const BOOL control_ok=GetSecurityDescriptorControl(descriptor.value,&control,&revision);
+    const bool protected_dacl = HasProtectedPresentDacl(descriptor.value);
     ScopedLocalAllocation<PSID> system_sid, service_sid_value, peer_sid_value;
     if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value) ||
        !ConvertStringSidToSidW(service_sid.c_str(),&service_sid_value.value) ||
@@ -1249,7 +1295,6 @@ static void VerifyPipeDacl(HANDLE pipe, const std::wstring& service_sid, const s
             } else unexpected=true;
         }
     }
-    const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
     system_sid.CloseChecked("LocalFree(named-pipe SYSTEM SID)");
     service_sid_value.CloseChecked("LocalFree(named-pipe service SID)");
     peer_sid_value.CloseChecked("LocalFree(named-pipe peer SID)");
@@ -1281,8 +1326,7 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
         DACL_SECURITY_INFORMATION,nullptr,nullptr,&actual_dacl,nullptr,&actual.value);
     if(query_result!=ERROR_SUCCESS)
         throw std::runtime_error("GetSecurityInfo(service object) failed: "+std::to_string(query_result));
-    SECURITY_DESCRIPTOR_CONTROL control{};DWORD revision=0;
-    const BOOL control_ok=GetSecurityDescriptorControl(actual.value,&control,&revision);
+    const bool protected_dacl = HasProtectedPresentDacl(actual.value);
     ScopedLocalAllocation<PSID> system_sid,administrators_sid;
     if(!ConvertStringSidToSidW(L"S-1-5-18",&system_sid.value)||
        !ConvertStringSidToSidW(L"S-1-5-32-544",&administrators_sid.value))
@@ -1311,7 +1355,6 @@ static void ApplyAndVerifyServiceObjectDacl(SC_HANDLE service) {
             } else unexpected=true;
         }
     }
-    const bool protected_dacl=control_ok&&(control&SE_DACL_PROTECTED)!=0;
     system_sid.CloseChecked("LocalFree(service-object SYSTEM SID)");
     administrators_sid.CloseChecked("LocalFree(service-object Administrators SID)");
     actual.CloseChecked("LocalFree(actual service-object descriptor)");
@@ -1816,17 +1859,14 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     const DWORD result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor.value);
     if (result != ERROR_SUCCESS) throw std::runtime_error("GetNamedSecurityInfoW(staging directory) failed with Win32 error " + std::to_string(result));
-    SECURITY_DESCRIPTOR_CONTROL control{};
-    DWORD revision = 0;
-    const BOOL control_ok = GetSecurityDescriptorControl(descriptor.value, &control, &revision);
+    const bool protected_dacl = HasProtectedPresentDacl(descriptor.value);
     ScopedLocalAllocation<PSID> expected_owner, expected_service, expected_harness, expected_system, expected_authenticated;
     const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value);
     const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value);
     const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
     const BOOL system_sid_ok = ConvertStringSidToSidW(L"S-1-5-18", &expected_system.value);
     const BOOL authenticated_sid_ok = ConvertStringSidToSidW(L"S-1-5-11", &expected_authenticated.value);
-    const bool valid_owner = control_ok && owner_sid_ok && owner && EqualSid(owner, expected_owner.value);
-    const bool protected_dacl = control_ok && (control & SE_DACL_PROTECTED) != 0;
+    const bool valid_owner = protected_dacl && owner_sid_ok && owner && EqualSid(owner, expected_owner.value);
     bool service_ace=false, harness_ace=false, system_ace=false, authenticated_ace=false;
     bool unexpected=!dacl || !service_sid_ok || !harness_sid_ok || !system_sid_ok ||
         (allow_peer_traverse && !authenticated_sid_ok);
@@ -2713,6 +2753,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     RunAceFlagContractSelfTest();
     RunAllowedAceSidContractSelfTest();
     RunAclAceSequenceSnapshotContractSelfTest();
+    RunSecurityDescriptorControlContractSelfTest();
     RunTokenSidListContractSelfTest();
     RunDisposableAccountIdentitySelfTest();
     // Prove a genuinely separate standard account can launch a no-CRT child.

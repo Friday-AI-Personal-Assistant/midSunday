@@ -313,3 +313,10 @@ The direct null-header contract test explicitly selects the `PACE_HEADER` overlo
 ## Windows #738 compiler follow-up
 
 The baseline SID subauthority count is captured once before all malformed-count cases and reused after each temporary mutation. The later excessive-count test no longer redeclares that local, avoiding an MSVC same-scope redefinition. This is a test-only correction; parser behavior and authorization policy are unchanged.
+
+
+## Protected DACL security-descriptor control contract (Batch #740)
+
+The disposable named-pipe, SCM service-object, and staging-directory verifiers now share one check for the security-descriptor control metadata. A DACL is accepted only when the descriptor reports the supported security-descriptor revision and both `SE_DACL_PRESENT` and `SE_DACL_PROTECTED` are set. Each verifier still separately requires a non-null ACL and validates its exact ACE allow-list, masks, SID payloads, and inheritance flags.
+
+A native in-memory contract test covers a null descriptor, absent DACL, present but unprotected DACL, protected DACL, cleared protection flag, and unsupported descriptor revision. This is disposable Windows probe hardening only; it does not implement production Restore or resolve executable identity authentication and the documented same-SID limitation.
