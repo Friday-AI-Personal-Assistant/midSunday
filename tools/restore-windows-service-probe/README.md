@@ -167,6 +167,13 @@ The token SID-list parser now validates every SID extent before converting any e
 The service-account SID lookup now preserves the sizing-call error, passes explicit capacities matching the allocated SID and domain buffers, and validates the API-reported output lengths before using either result. The returned SID buffer is trimmed to its reported length and checked for a structurally valid, fully contained Windows SID before conversion to text. The shared returned-buffer-length contract tests cover zero, exact, shorter, and oversized lengths. This remains disposable probe hardening and does not establish production Restore authorization.
 
 
-## Disposable peer SID and path buffer validation (Batch #716)
+## Disposable peer SID and path buffer validation (Batch #717)
 
 The second LookupAccountNameW path used to resolve the disposable standard-user peer now preserves the sizing-call error, passes capacities matching the allocated SID/domain buffers, validates both returned lengths, and validates the returned SID structure before conversion. The service harness also obtains its temporary directory and ProgramData path with dynamically sized buffers instead of assuming MAX_PATH is sufficient; API-reported required lengths are handled with bounded growth and explicit error reporting. These changes remain test-harness hardening and do not establish production Restore authorization or executable authentication.
+
+
+## Executable path and SCM query buffer contracts (Batch #719)
+
+The harness now resolves its own executable path with a dynamically growing buffer instead of rejecting paths at MAX_PATH. Growth is checked for zero and DWORD overflow, and the native contract self-test exercises both valid growth and invalid-capacity rejection. The service SID configuration query also captures the sizing-call result and Win32 error immediately, checks the required structure size before allocation/use, and passes the actual allocated capacity to the second call.
+
+These checks improve the disposable Windows test harness only. They do not establish production Restore authorization, executable authentication, or recovery behavior.

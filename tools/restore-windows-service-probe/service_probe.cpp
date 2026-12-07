@@ -287,6 +287,11 @@ static void EnableRestorePrivilege() {
     if (!adjusted || adjust_error != ERROR_SUCCESS)
         throw std::runtime_error("Enabling SeRestorePrivilege failed with Win32 error " + std::to_string(adjust_error));
 }
+static DWORD GrowPathBufferCapacity(DWORD current) {
+    if (current == 0 || current > MAXDWORD / 2)
+        throw std::runtime_error("module path buffer capacity cannot be increased safely");
+    return current * 2;
+}
 static std::wstring Quote(const std::wstring& value) {
     std::wstring out = L"\"";
     for (wchar_t c : value) { if (c == L'\"') out += L'\\'; out += c; }
@@ -1868,6 +1873,26 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
     return exit_code;
 }
 
+static void VerifyPathBufferGrowthContract() {
+    if (GrowPathBufferCapacity(1) != 2 ||
+        GrowPathBufferCapacity(MAXDWORD / 2) != (MAXDWORD / 2) * 2)
+        throw std::runtime_error("path buffer growth returned an incorrect capacity");
+    bool zero_capacity_rejected = false;
+    try {
+        (void)GrowPathBufferCapacity(0);
+    } catch (const std::runtime_error&) {
+        zero_capacity_rejected = true;
+    }
+    bool overflow_capacity_rejected = false;
+    try {
+        (void)GrowPathBufferCapacity(MAXDWORD / 2 + 1);
+    } catch (const std::runtime_error&) {
+        overflow_capacity_rejected = true;
+    }
+    if (!zero_capacity_rejected || !overflow_capacity_rejected)
+        throw std::runtime_error("path buffer growth accepted a zero or overflowing capacity");
+}
+
 static void VerifyCleanupAttemptAggregation() {
     std::vector<std::string> failures;
     int attempted = 0;
@@ -2165,6 +2190,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
 }
 
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, ServiceCleanup& cleanup) {
+    VerifyPathBufferGrowthContract();
     // Inject standard and unknown exceptions into the shared cleanup wrapper
     // and prove later steps still execute and errors accumulate.
     VerifyCleanupAttemptAggregation();
@@ -2235,10 +2261,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info), "ChangeServiceConfig2W(restricted service SID)");
 
     DWORD needed = 0;
-    QueryServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, nullptr, 0, &needed);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed < sizeof(SERVICE_SID_INFO)) throw std::runtime_error("service SID configuration query sizing failed");
+    const BOOL sizing_ok = QueryServiceConfig2W(cleanup.service,
+        SERVICE_CONFIG_SERVICE_SID_INFO, nullptr, 0, &needed);
+    const DWORD sizing_error = GetLastError();
+    if (sizing_ok || sizing_error != ERROR_INSUFFICIENT_BUFFER ||
+        needed < sizeof(SERVICE_SID_INFO))
+        throw std::runtime_error("service SID configuration query sizing failed with Win32 error " +
+            std::to_string(sizing_error));
     std::vector<BYTE> config(needed);
-    Check(QueryServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, config.data(), needed, &needed), "QueryServiceConfig2W");
+    Check(QueryServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO,
+        config.data(), static_cast<DWORD>(config.size()), &needed), "QueryServiceConfig2W");
+    if (config.size() < sizeof(SERVICE_SID_INFO))
+        throw std::runtime_error("QueryServiceConfig2W returned a buffer too small for SERVICE_SID_INFO");
     auto actual_config = reinterpret_cast<SERVICE_SID_INFO*>(config.data());
     if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED) throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED");
 
@@ -2520,10 +2554,26 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         if (argc != 2)
             throw std::runtime_error("unexpected native probe command or argument count");
-        wchar_t module[MAX_PATH]{};
-        DWORD length = GetModuleFileNameW(nullptr, module, MAX_PATH);
-        if (!length || length == MAX_PATH) throw std::runtime_error("GetModuleFileNameW failed or path was truncated");
-        return RunTest(module, argv[1]);
+        DWORD module_capacity = MAX_PATH;
+        std::vector<wchar_t> module_buffer(module_capacity);
+        DWORD module_length = 0;
+        for (;;) {
+            SetLastError(ERROR_SUCCESS);
+            module_length = GetModuleFileNameW(nullptr, module_buffer.data(), module_capacity);
+            if (!module_length) {
+                const DWORD error = GetLastError();
+                throw std::runtime_error("GetModuleFileNameW failed with Win32 error " +
+                    std::to_string(error));
+            }
+            if (module_length < module_capacity) break;
+            const DWORD error = GetLastError();
+            if (error != ERROR_INSUFFICIENT_BUFFER)
+                throw std::runtime_error("GetModuleFileNameW returned a full buffer without the expected truncation error");
+            module_capacity = GrowPathBufferCapacity(module_capacity);
+            module_buffer.resize(module_capacity);
+        }
+        const std::wstring module_path(module_buffer.data(), module_length);
+        return RunTest(module_path, argv[1]);
     } catch (const std::exception& error) {
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") {
             try {

@@ -1109,3 +1109,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Fixed the Windows compile failure caused by the path-buffer refactor removing the `temp` string while later peer-progress fixture paths still referenced it.
 - Materialize the successfully resolved GetTempPathW buffer once as `temp`, then reuse it for the report directory and all progress-file paths.
 - No SID validation or access-control behavior changed; Windows CI verification pending.
+
+
+## [Unreleased] — Batch #719: harden executable-path and SCM query buffers
+- Replaced the harness's fixed MAX_PATH GetModuleFileNameW call with bounded dynamic buffer growth and explicit handling of zero results, truncation, and DWORD-capacity overflow.
+- Added native contract tests for path-buffer growth and rejection of zero/overflowing capacities.
+- Tightened QueryServiceConfig2W sizing-call handling, preserving its immediate Win32 error and verifying the required SERVICE_SID_INFO size before consuming the allocated buffer.
+- These changes harden the disposable Windows probe only; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.

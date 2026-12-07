@@ -4546,3 +4546,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This hardens disposable probe account resolution and harness path handling. It does not establish production Restore authorization, executable authentication, or recovery behavior.
+
+
+### 2026-12-07 — Batch #719: harden executable-path and SCM query buffers
+
+- [x] Replace the fixed MAX_PATH executable lookup with a dynamically growing GetModuleFileNameW buffer.
+- [x] Reject zero and overflowing path-buffer capacities before growth; add native contract tests for normal growth and invalid capacities.
+- [x] Capture the QueryServiceConfig2W sizing-call result and Win32 error immediately.
+- [x] Verify the required SERVICE_SID_INFO size before allocation and structure access, and pass the actual allocated byte capacity to the query.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This hardens executable-path discovery and the disposable service configuration query. It does not establish executable authentication, production Restore authorization, or recovery behavior.
