@@ -1,3 +1,8 @@
+## 2026-12-07 — Batch #723: make ACL diagnostics defensive
+- Remove SID conversion from the staging-directory ACL diagnostic path; report ACE metadata and read masks only when the ACE header is large enough.
+- Record failed GetAce calls instead of silently skipping them, and report null/invalid owner SIDs explicitly.
+- Keep strict authorization decisions in VerifyProtectedDirectory; diagnostics must not introduce a second unchecked ACE/SID parser. Production Restore remains unavailable; CI verification pending.
+
 ## 2026-12-07 — Batch #722: enforce exact service-object DACL structure
 - Reuse the bounded simple-allow-ACE SID validator when inspecting the disposable SCM service object's effective DACL.
 - Require each ACE to be non-inheriting, contain a structurally valid SID that exactly fills its ACE payload, and carry exactly SERVICE_ALL_ACCESS.

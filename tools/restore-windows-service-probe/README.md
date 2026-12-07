@@ -198,3 +198,10 @@ Windows maps generic access rights to the file-object-specific access mask when 
 The disposable SCM service object's read-back DACL is now validated with the same bounded simple-allow-ACE SID parser used for the pipe and staging-directory checks. Each ACE must have no inheritance flags, a structurally valid SID that exactly fills its ACE payload, and an exact `SERVICE_ALL_ACCESS` mask. The protected DACL must contain exactly one SYSTEM ACE and one BUILTIN Administrators ACE; duplicate, extra, deny, unsupported, malformed, oversized, or undersized ACEs fail closed.
 
 This strengthens verification of the disposable Windows test service only. It does not implement production Restore, authenticate a specific executable, or change the documented same-SID limitation.
+
+
+## Defensive ACL diagnostics (Batch #723)
+
+The staging-directory ACL diagnostic no longer converts or dereferences SIDs embedded in allow/deny ACEs while formatting an error report. It reports ACE type, flags, size, and—only when the ACE header is large enough—the access mask. Failed `GetAce` calls are recorded rather than silently omitted, and a missing or invalid owner SID is reported explicitly.
+
+This prevents malformed ACE payloads from making diagnostic reporting perform a second unsafe SID parse. The authoritative staging-directory verifier remains responsible for strict ACE/SID validation. This is disposable CI probe hardening only; production Restore remains unavailable.

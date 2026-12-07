@@ -1,3 +1,5 @@
+> **2026-12-07 engineering note:** Batch #723 makes staging ACL diagnostics defensive: it no longer dereferences ACE SIDs, reports bounded ACE metadata, and records retrieval/owner validation failures. Strict ACL acceptance remains in the dedicated verifier; production Restore remains unavailable.
+
 > **2026-12-07 engineering note:** Batch #722 hardens read-back verification of the disposable SCM service-object DACL: exactly one non-inheriting SYSTEM and BUILTIN Administrators allow ACE, each with a bounded SID payload and exact SERVICE_ALL_ACCESS mask; production Restore remains unavailable.
 
 > **2026-12-07 engineering note:** Batch #704 verifies that each disposable local account resolves to a valid user SID, that its LogonUserW token carries that exact SID, and that the intended and unrelated test accounts have distinct SIDs. Synthetic checks cover mismatch and duplicate rejection; production Restore remains unavailable.

@@ -1324,26 +1324,33 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
         return "GetNamedSecurityInfoW error=" + std::to_string(result);
     std::ostringstream out;
     if (owner) {
-        const auto owner_sid = SidText(owner);
-        out << "owner=" << std::string(owner_sid.begin(), owner_sid.end());
-    }
+        if (IsValidSid(owner)) {
+            const auto owner_sid = SidText(owner);
+            out << "owner=" << std::string(owner_sid.begin(), owner_sid.end());
+        } else out << "owner=<invalid-sid>";
+    } else out << "owner=<null>";
     if (!dacl) out << " dacl=<null>";
     else {
         for (DWORD i = 0; i < dacl->AceCount; ++i) {
             void* raw = nullptr;
-            if (!GetAce(dacl, i, &raw)) continue;
-            auto header = static_cast<ACE_HEADER*>(raw);
-            if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-                auto ace = static_cast<ACCESS_ALLOWED_ACE*>(raw);
-                const auto sid = SidText(&ace->SidStart);
-                out << " allow(" << std::string(sid.begin(), sid.end()) << ",0x"
-                    << std::hex << ace->Mask << std::dec << ")";
-            } else if (header->AceType == ACCESS_DENIED_ACE_TYPE) {
-                auto ace = static_cast<ACCESS_DENIED_ACE*>(raw);
-                const auto sid = SidText(&ace->SidStart);
-                out << " deny(" << std::string(sid.begin(), sid.end()) << ",0x"
-                    << std::hex << ace->Mask << std::dec << ")";
-            } else out << " ace-type=" << static_cast<unsigned>(header->AceType);
+            if (!GetAce(dacl, i, &raw)) {
+                out << " ace[" << i << "]=<GetAce-failed>";
+                continue;
+            }
+            const auto* header = static_cast<const ACE_HEADER*>(raw);
+            out << " ace[" << i << "](type=" << static_cast<unsigned>(header->AceType)
+                << ",flags=0x" << std::hex << static_cast<unsigned>(header->AceFlags)
+                << ",size=" << std::dec << header->AceSize;
+            // This routine is diagnostic only. Never dereference an ACE SID:
+            // malformed ACE payloads must not turn an error report into a
+            // second unsafe SID parse.
+            if ((header->AceType == ACCESS_ALLOWED_ACE_TYPE ||
+                 header->AceType == ACCESS_DENIED_ACE_TYPE) &&
+                header->AceSize >= offsetof(ACCESS_ALLOWED_ACE, SidStart)) {
+                const auto* ace = reinterpret_cast<const ACCESS_ALLOWED_ACE*>(raw);
+                out << ",mask=0x" << std::hex << ace->Mask << std::dec;
+            }
+            out << ")";
         }
     }
     descriptor.CloseChecked("LocalFree(directory ACL descriptor)");
