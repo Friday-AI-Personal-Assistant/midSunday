@@ -299,6 +299,10 @@ static std::wstring SidText(PSID sid) {
     text.CloseChecked("LocalFree(SID text)");
     return result;
 }
+// Forward declarations: LookupServiceSid uses these validators before their definitions below.
+static size_t ValidateReturnedBufferLength(size_t capacity, DWORD returned, const char* label);
+static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label,
+        size_t minimum_offset = 0);
 static std::wstring LookupServiceSid(const std::wstring& name) {
     const std::wstring account = L"NT SERVICE\\" + name;
     DWORD sid_bytes = 0, domain_chars = 0;
@@ -363,7 +367,7 @@ static size_t ValidateTokenSidDeclaredLength(const std::vector<BYTE>& buffer, PS
     return declared_length;
 }
 static PSID ValidateTokenBufferSid(const std::vector<BYTE>& buffer, PSID sid, const char* label,
-        size_t minimum_offset = 0) {
+        size_t minimum_offset) {
     if (minimum_offset > buffer.size())
         throw std::runtime_error(std::string(label) + " token structure metadata exceeds the returned buffer");
     const uintptr_t begin = reinterpret_cast<uintptr_t>(buffer.data());

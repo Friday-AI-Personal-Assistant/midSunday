@@ -4532,6 +4532,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Pass explicit SID/domain capacities matching the allocated buffers, including the nonzero minimum domain buffer.
 - [x] Reject zero or oversized returned SID lengths and domain lengths exceeding their allocated buffer.
 - [x] Trim the SID buffer to the API-reported length and validate its complete SID structure before conversion.
+- [x] Declare shared validators before their first use so the native MSVC build sees both function signatures.
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These checks validate the service SID returned by the Windows account lookup API before it is consumed by the disposable probe. They do not establish executable authentication, production Restore authorization, or recovery behavior.

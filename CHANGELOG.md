@@ -1096,3 +1096,4 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Validate LookupAccountNameW's returned SID and domain lengths against their allocated capacities before consuming the outputs.
 - Pass explicit capacities matching allocated buffers, preserve the sizing-call error, and validate the complete returned SID before string conversion.
 - Generalized the shared returned-buffer-length validator used by token information and added this lookup path to its coverage. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+- Windows follow-up: added forward declarations for the shared returned-length and SID validators because `LookupServiceSid` calls them before their definitions; this resolves the MSVC C3861 compile errors without changing validation behavior.
