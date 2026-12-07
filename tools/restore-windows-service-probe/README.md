@@ -145,3 +145,8 @@ This remains test-harness parser validation. It does not authenticate an executa
 ### Batch #709 Windows follow-up — remove duplicate test constant
 
 The Windows compiler caught a duplicate local declaration of the SID header-size constant in the expanded contract self-test. The test now reuses the constant declared at the start of the function; no parser behavior or validation coverage changes.
+
+
+## Token SID alignment and semantic validation (Batch #711)
+
+Before reading a SID header, the parser now requires the SID address to be DWORD-aligned as well as fully contained in the returned token buffer. The native contract self-test also exercises misaligned SID pointers, an invalid SID revision, and a subauthority count above the Windows SID limit. Each malformed case must be rejected before SID text conversion. These checks harden the disposable Windows probe only; they do not establish production Restore authorization or executable authentication.

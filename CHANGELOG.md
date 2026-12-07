@@ -1072,3 +1072,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 ## 2026-12-07 — Batch #709 Windows follow-up: fix duplicate test constant
 - Removed the duplicate local SID header-size declaration reported by MSVC; the contract test reuses its existing constant. No parser behavior changed. Full CI verification pending.
+
+
+## [Unreleased] — Batch #711: validate SID alignment and semantic limits
+- Require SID pointers to be DWORD-aligned before reading the SID header, in addition to existing returned-buffer bounds checks.
+- Added synthetic parser tests for misaligned pointers, invalid SID revision, and subauthority counts exceeding the Windows SID maximum.
+- Malformed SID structures must be rejected before SID text conversion. This remains disposable Windows probe hardening; production Restore authorization and executable authentication remain unproven. CI verification pending.

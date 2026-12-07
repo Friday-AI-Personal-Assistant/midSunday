@@ -336,6 +336,8 @@ static size_t ValidateTokenSidDeclaredLength(const std::vector<BYTE>& buffer, PS
     const uintptr_t address = reinterpret_cast<uintptr_t>(sid);
     if (address < begin || address > end || end - address < minimum_sid_size)
         throw std::runtime_error(std::string(label) + " SID pointer is outside the returned token buffer");
+    if (address % alignof(DWORD) != 0)
+        throw std::runtime_error(std::string(label) + " SID pointer is not DWORD-aligned");
     const auto* header = reinterpret_cast<const SID*>(sid);
     const size_t declared_length = minimum_sid_size +
         static_cast<size_t>(header->SubAuthorityCount) * sizeof(DWORD);
@@ -474,9 +476,50 @@ static void RunTokenSidListContractSelfTest() {
     } catch (const std::runtime_error&) {
         truncated_group_sid_rejected = true;
     }
+    std::vector<BYTE> misaligned_group_sid(sid_offset + 1 + sid_header_size + sizeof(DWORD));
+    auto* misaligned_group_header = reinterpret_cast<TOKEN_GROUPS*>(misaligned_group_sid.data());
+    misaligned_group_header->GroupCount = 1;
+    misaligned_group_header->Groups[0].Sid = misaligned_group_sid.data() + sid_offset + 1;
+    bool misaligned_group_sid_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(misaligned_group_sid);
+    } catch (const std::runtime_error&) {
+        misaligned_group_sid_rejected = true;
+    }
+
+    auto invalid_revision_groups = valid_groups;
+    auto* invalid_revision_sid = reinterpret_cast<SID*>(
+        invalid_revision_groups.data() + sid_offset);
+    invalid_revision_sid->Revision = 0;
+    bool invalid_revision_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(invalid_revision_groups);
+    } catch (const std::runtime_error&) {
+        invalid_revision_rejected = true;
+    }
+
+    const size_t excessive_sid_size = sid_header_size +
+        (static_cast<size_t>(SID_MAX_SUB_AUTHORITIES) + 1) * sizeof(DWORD);
+    std::vector<BYTE> excessive_subauthority_groups(sid_offset + excessive_sid_size);
+    auto* excessive_subauthority_header =
+        reinterpret_cast<TOKEN_GROUPS*>(excessive_subauthority_groups.data());
+    excessive_subauthority_header->GroupCount = 1;
+    auto* excessive_subauthority_sid =
+        reinterpret_cast<SID*>(excessive_subauthority_groups.data() + sid_offset);
+    excessive_subauthority_header->Groups[0].Sid = excessive_subauthority_sid;
+    excessive_subauthority_sid->Revision = SID_REVISION;
+    excessive_subauthority_sid->SubAuthorityCount = SID_MAX_SUB_AUTHORITIES + 1;
+    bool excessive_subauthority_count_rejected = false;
+    try {
+        (void)ParseTokenSidListBuffer(excessive_subauthority_groups);
+    } catch (const std::runtime_error&) {
+        excessive_subauthority_count_rejected = true;
+    }
+
     if (!truncated_group_header_rejected || !truncated_group_array_rejected ||
         !excessive_group_count_rejected || !external_group_sid_rejected ||
-        !truncated_group_sid_rejected)
+        !truncated_group_sid_rejected || !misaligned_group_sid_rejected ||
+        !invalid_revision_rejected || !excessive_subauthority_count_rejected)
         throw std::runtime_error("synthetic token SID-list self-test accepted malformed group data");
 
     if (ValidateTokenBufferLength(16, 8, "token-buffer self-test") != 8 ||

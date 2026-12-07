@@ -4492,3 +4492,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a compile-only correction to the #709 synthetic parser test. It does not change runtime parsing behavior or the production Restore security boundary.
+
+
+### 2026-12-07 — Batch #711: validate SID alignment and semantic limits
+
+- [x] Require each SID pointer to be DWORD-aligned before reading its header.
+- [x] Add synthetic parser coverage for a misaligned SID pointer.
+- [x] Reject malformed SID revisions through the Windows SID validator.
+- [x] Reject subauthority counts above the Windows SID maximum, even when the synthetic buffer contains enough bytes for the declared extent.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These checks harden SID parsing in the disposable Windows service probe. They do not establish executable authentication, production Restore authorization, or recovery behavior.
