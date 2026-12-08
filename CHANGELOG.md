@@ -1323,3 +1323,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Asserted that neither requested nor rollback copy, candidate verification, nor marker clearing runs after the marker write fails.
 - Verified the original live database remains unchanged and normal startup is not blocked by a marker that was never created.
 - Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #758: restore marker after directory-sync failure
+- Hardened Unix recovery-marker clearing: if unlink succeeds but syncing the containing directory fails, midSunday attempts to recreate and durably persist the marker before returning an error.
+- Added deterministic coverage for the unlink-success/directory-sync-failure boundary and verified the recreated marker continues blocking startup.
+- If marker recreation also fails, the operation returns a critical error and instructs preserving the encrypted safety archive.
+- Restore remains unavailable to users; CI verification pending.

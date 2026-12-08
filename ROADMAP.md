@@ -4856,3 +4856,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This verifies the restore lifecycle's pre-write fail-closed boundary using deterministic failure injection. It does not establish physical power-loss durability or enable Restore for users.
+
+
+### 2026-12-08 — Batch #758: preserve recovery block after marker-removal durability failure
+
+- [x] Add a recovery-marker clearing operation seam for deterministic filesystem failure testing.
+- [x] If Unix directory synchronization fails after marker removal, attempt to recreate and durably persist the recovery marker before returning an error.
+- [x] Test the unlink-success/directory-sync-failure boundary and confirm fresh startup remains blocked by the recreated marker.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a best-effort fail-closed recovery path when directory synchronization reports failure. If marker recreation also fails, the operation returns a critical error and explicitly warns that the encrypted safety archive must be preserved; it cannot guarantee recovery under simultaneous filesystem failures.

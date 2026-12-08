@@ -57,6 +57,15 @@ fn open_marker_for_read(path: &Path) -> std::io::Result<File> {
     file
 }
 
+#[cfg(unix)]
+fn sync_marker_parent_directory(marker_path: &Path) -> Result<(), String> {
+    let parent = marker_path.parent()
+        .ok_or_else(|| "The database recovery marker location is invalid.".to_owned())?;
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| "The recovery marker's directory update could not be confirmed durable.".to_owned())
+}
+
 /// A durable fail-closed marker kept outside SQLite so it remains readable even
 /// when the database itself cannot be trusted.
 pub(crate) struct RecoveryState {
@@ -116,17 +125,45 @@ impl RecoveryState {
     /// rollback candidate. A missing, damaged, or unsupported marker is never
     /// silently removed.
     pub(crate) fn clear_after_verified_restore(&self) -> Result<(), String> {
-        self.validate_existing_marker()?;
-        fs::remove_file(&self.marker_path)
-            .map_err(|_| "The verified database is ready, but the persistent recovery marker could not be removed. Normal startup must remain blocked until recovery is confirmed.".to_owned())?;
+        self.clear_after_verified_restore_with_operations(
+            || fs::remove_file(&self.marker_path).map_err(|_| "The verified database is ready, but the persistent recovery marker could not be removed. Normal startup must remain blocked until recovery is confirmed.".to_owned()),
+            || sync_marker_parent_directory(&self.marker_path),
+            || self.mark_required(),
+        )
+    }
 
-        // Make the marker removal durable on Unix before reporting success.
+    /// Keeps the startup block fail-closed if the marker unlink succeeds but
+    /// the containing-directory durability check fails. The recovery marker
+    /// is recreated before this operation returns an error.
+    fn clear_after_verified_restore_with_operations<R, S, RESTORE>(
+        &self,
+        mut remove_marker: R,
+        mut sync_directory: S,
+        mut restore_marker: RESTORE,
+    ) -> Result<(), String>
+    where
+        R: FnMut() -> Result<(), String>,
+        S: FnMut() -> Result<(), String>,
+        RESTORE: FnMut() -> Result<(), String>,
+    {
+        self.validate_existing_marker()?;
+        remove_marker()?;
+
         #[cfg(unix)]
-        if let Some(parent) = self.marker_path.parent() {
-            File::open(parent)
-                .and_then(|directory| directory.sync_all())
-                .map_err(|_| "The recovery marker was removed, but its directory update could not be confirmed durable. Keep the encrypted safety archive and do not assume normal startup is safe.".to_owned())?;
+        if let Err(sync_error) = sync_directory() {
+            return match restore_marker() {
+                Ok(()) => Err(format!(
+                    "The recovery marker was removed, but its directory update could not be confirmed durable ({sync_error}); the recovery marker was recreated and normal startup remains blocked."
+                )),
+                Err(restore_error) => Err(format!(
+                    "CRITICAL: the recovery marker was removed, its directory update could not be confirmed durable ({sync_error}), and the recovery marker could not be recreated ({restore_error}). Keep the encrypted safety archive and do not continue using this database."
+                )),
+            };
         }
+
+        #[cfg(not(unix))]
+        let _ = (&mut sync_directory, &mut restore_marker);
+
         Ok(())
     }
 
@@ -493,6 +530,27 @@ mod tests {
         assert!(!directory.path().join(MARKER_FILE).exists());
         ensure_database_not_blocked(directory.path()).unwrap();
         assert_fresh_process_result(directory.path(), "allow");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_marker_is_recreated_when_directory_sync_fails_after_unlink() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        state.mark_required().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+
+        let error = state.clear_after_verified_restore_with_operations(
+            || fs::remove_file(&marker_path).map_err(|error| error.to_string()),
+            || Err("injected directory sync failure".to_owned()),
+            || state.mark_required(),
+        ).unwrap_err();
+
+        assert!(error.contains("injected directory sync failure"));
+        assert!(error.contains("marker was recreated"));
+        assert!(marker_path.is_file(), "the recovery marker must be restored before returning");
+        assert!(ensure_database_not_blocked(directory.path()).unwrap_err().contains("recovery is required"));
+        state.validate_existing_marker().unwrap();
     }
 
     #[test]
