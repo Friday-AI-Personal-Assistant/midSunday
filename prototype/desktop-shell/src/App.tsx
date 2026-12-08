@@ -70,6 +70,7 @@ type BenchmarkRunReport = {
   summaries: BenchmarkCaseSummary[];
 };
 
+type BenchmarkHistoryEntry = { id:number; status:string; suiteVersion:string; startedAtUnixSeconds:number; completedAtUnixSeconds:number; options:{warmupRunsPerCase:number;measuredRunsPerCase:number}; totalRuns:number; completedRuns:number; contextTokens:number; modelFileSizeBytes:number|null; summaries:BenchmarkCaseSummary[] };
 type RuntimeGenerationMemoryReport = {
   status: string;
   firstContentLatencyMs: number | null;
@@ -471,6 +472,9 @@ export default function App() {
   const [benchmarkProgress, setBenchmarkProgress] = useState<BenchmarkProgress | null>(null);
   const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkRunReport | null>(null);
   const [benchmarkError, setBenchmarkError] = useState("");
+  const [benchmarkHistory, setBenchmarkHistory] = useState<BenchmarkHistoryEntry[]>([]);
+  const [benchmarkHistoryBusy, setBenchmarkHistoryBusy] = useState(false);
+  const [benchmarkHistoryError, setBenchmarkHistoryError] = useState("");
   const [hardwareSnapshot, setHardwareSnapshot] = useState<HardwareSnapshot | null>(null);
   const [hardwareBusy, setHardwareBusy] = useState(false);
   const [hardwareError, setHardwareError] = useState("");
@@ -2721,6 +2725,21 @@ export default function App() {
     }
   }
 
+  async function refreshLocalBenchmarkHistory() {
+    setBenchmarkHistoryBusy(true); setBenchmarkHistoryError("");
+    try { setBenchmarkHistory(await invoke<BenchmarkHistoryEntry[]>("get_local_benchmark_history")); }
+    catch(error) { setBenchmarkHistoryError(String(error)); }
+    finally { setBenchmarkHistoryBusy(false); }
+  }
+  async function deleteLocalBenchmarkHistory(id:number) {
+    try { await invoke<boolean>("delete_local_benchmark_report",{id}); await refreshLocalBenchmarkHistory(); }
+    catch(error) { setBenchmarkHistoryError(String(error)); }
+  }
+  async function clearLocalBenchmarkHistory() {
+    if(!benchmarkHistory.length || !window.confirm("Delete all saved benchmark reports from this device?")) return;
+    try { await invoke<number>("clear_local_benchmark_history"); setBenchmarkHistory([]); setBenchmarkHistoryError(""); }
+    catch(error) { setBenchmarkHistoryError(String(error)); }
+  }
   async function runLocalBenchmark() {
     if (benchmarkBusy || isGenerating || runtimeBusy || runtimeStatus.status !== "ready") return;
     setBenchmarkBusy(true);
@@ -2739,6 +2758,7 @@ export default function App() {
         onProgress: channel,
       });
       setBenchmarkReport(report);
+      if(report.summaries.length){try{await invoke<BenchmarkHistoryEntry>("save_local_benchmark_report",{report});await refreshLocalBenchmarkHistory();}catch(error){setBenchmarkHistoryError("Benchmark finished, but history could not be saved: "+String(error));}}
       setBenchmarkProgress({
         status: report.status,
         caseId: null,
@@ -3238,6 +3258,19 @@ export default function App() {
                   {benchmarkProgress.caseId && <p className="settings-footnote">Current case: {benchmarkProgress.caseId.replace(/-/g, " ")} · {benchmarkProgress.isWarmup ? "warm-up" : "measured run"} {benchmarkProgress.currentRun}</p>}
                 </div>}
                 {benchmarkError && <p className="runtime-error" role="alert">{benchmarkError}</p>}
+                <div className="memory-list-heading"><strong>Saved benchmark history</strong><div className="runtime-actions">
+                  <button type="button" className="secondary-action" onClick={() => void refreshLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy}>{benchmarkHistoryBusy?"Refreshing…":"Refresh"}</button>
+                  <button type="button" className="danger-action" onClick={() => void clearLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy||!benchmarkHistory.length}>Clear all</button>
+                </div></div>
+                <p className="settings-footnote">Up to 30 reports are kept in a private database on this device. Only run metadata and aggregate measurements are saved; prompts, generated answers, raw samples, conversations, memories, and local paths are excluded. History is not uploaded or included in conversation exports.</p>
+                {benchmarkHistoryError&&<p className="runtime-error" role="alert">{benchmarkHistoryError}</p>}
+                {!benchmarkHistory.length?<p className="settings-footnote">{benchmarkHistoryBusy?"Loading saved reports…":"No saved benchmark reports yet."}</p>:benchmarkHistory.map(entry=><details className="setup-check-results" key={entry.id}>
+                  <summary>{new Date(entry.startedAtUnixSeconds*1000).toLocaleString()} · {entry.status} · suite {entry.suiteVersion}</summary>
+                  <div className="model-kv-grid"><span>Completed runs<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
+                  {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p></div>)}
+                  <button type="button" className="danger-action" onClick={()=>void deleteLocalBenchmarkHistory(entry.id)} disabled={benchmarkHistoryBusy}>Delete this report</button>
+                </details>)}
+
                 {benchmarkReport && <>
                   <div className="model-kv-grid">
                     <span>Run status<strong>{benchmarkReport.status}</strong></span>
@@ -3257,7 +3290,7 @@ export default function App() {
                       <p>Peak sampled resident memory: {summary.peakResidentBytes === null ? "Unavailable" : formatModelSize(summary.peakResidentBytes)}</p>
                       <p className="settings-footnote">{summary.measuredRuns} measured runs · {summary.samplesWithoutTokenUsage} run(s) without tokenizer usage</p>
                     </div>)}
-                  <p className="settings-footnote">Warm-ups are excluded from summaries. Output-token rate uses full wall-clock generation time, including prompt processing and first-content wait; it is not pure decode speed. Process memory is sampled and may miss short-lived peaks. Results are shown only for this app session and are not saved to disk yet.</p>
+                  <p className="settings-footnote">Warm-ups are excluded from summaries. Output-token rate uses full wall-clock generation time, including prompt processing and first-content wait; it is not pure decode speed. Process memory is sampled and may miss short-lived peaks. Reports with measured results are saved to private local history.</p>
                 </>}
               </div>
               {runtimeStatus.session && <div className="model-kv-estimate">

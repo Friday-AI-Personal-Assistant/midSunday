@@ -271,3 +271,14 @@ Generated responses are discarded. The report includes the suite version, runtim
 ## 15. User-facing benchmark panel
 
 Settings → Local AI engine exposes the suite 1.0.0 runner when the managed local model is ready. Run starts the fixed six-case plan (one warm-up plus three measured runs per case); Cancel requests interruption of the active generation and prevents later cases from starting. Live progress identifies case, repetition, warm-up/measured phase, and completed count. A completed or cancelled report displays per-case median and min/max generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory. Missing tokenizer usage remains unavailable rather than estimated. The panel explicitly states that generated answers are discarded, warm-ups are excluded from summaries, and reports are not persisted. Comparisons require matching suite and runtime settings.
+
+
+## 16. Private local benchmark history
+
+Reports with measured summaries are stored in a separate SQLite database under the app's local application-data directory. The database is opened lazily, so a damaged or unsupported history file cannot block application startup or conversation storage. Writes are transactional and durable; schema versioning is independent from conversation backups.
+
+At most **30** reports are retained. Insertion and pruning happen in one transaction. Settings provides refresh, individual deletion, and clear-all controls.
+
+Only status, suite version, timestamps, repetition settings, context length, model-file size, and aggregate per-case summaries are persisted. Raw samples, prompts, generated answers, conversations, memories, model/executable paths, and process identifiers are excluded. History is local-only, is not uploaded, and is not included in conversation export or backup.
+
+If the history database is damaged, unreadable, or uses a newer schema, history commands report an error and leave the file untouched. Matching model-file sizes do not prove model identity; controlled model comparisons remain future work.

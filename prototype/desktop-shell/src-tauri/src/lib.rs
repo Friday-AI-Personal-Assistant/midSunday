@@ -25,6 +25,7 @@ mod restore_workspace;
 mod speech;
 mod audio_devices;
 mod benchmark;
+mod benchmark_history;
 mod audio_capture;
 mod voice_activity;
 mod voice_audio_framer;
@@ -55,6 +56,7 @@ use model_catalog::{LocalModel, ModelAuditReport, ModelCatalog, ModelVerificatio
 use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus, SpeechModelManager, SpeechModelVerification};
 use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
+use benchmark_history::{BenchmarkHistoryEntry, BenchmarkHistoryStore};
 
 #[derive(Default)]
 struct PcControlActionGate(std::sync::Mutex<()>);
@@ -1391,6 +1393,10 @@ async fn run_local_benchmark(
 fn cancel_local_benchmark(manager: State<'_, RuntimeManager>) -> Result<bool, String> {
     manager.cancel_benchmark()
 }
+#[tauri::command] fn get_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>)->Result<Vec<BenchmarkHistoryEntry>,String>{history.list()}
+#[tauri::command] fn save_local_benchmark_report(history:State<'_,BenchmarkHistoryStore>,report:benchmark::BenchmarkRunReport)->Result<BenchmarkHistoryEntry,String>{history.save(&report)}
+#[tauri::command] fn delete_local_benchmark_report(history:State<'_,BenchmarkHistoryStore>,id:i64)->Result<bool,String>{history.delete(id)}
+#[tauri::command] fn clear_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>)->Result<usize,String>{history.clear()}
 
 #[tauri::command]
 async fn start_local_runtime(
@@ -1556,6 +1562,8 @@ pub fn run() {
             let database_path = data_dir.join("midsunday.sqlite3");
             let store = ConversationStore::open(&database_path)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            // Lazy history opening prevents a damaged history file from blocking startup.
+            let benchmark_history = BenchmarkHistoryStore::new(data_dir.join("benchmark-history.sqlite3"));
             let settings = EngineSettingsStore::open(&data_dir.join("engine-settings.json"))
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let models = ModelCatalog::open(&data_dir.join("models.json"))
@@ -1568,6 +1576,7 @@ pub fn run() {
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             app.manage(instance_guard);
             app.manage(store);
+            app.manage(benchmark_history);
             app.manage(settings);
             app.manage(models);
             app.manage(speech_models);
@@ -1699,6 +1708,10 @@ pub fn run() {
             get_runtime_process_memory,
             run_local_benchmark,
             cancel_local_benchmark,
+            get_local_benchmark_history,
+            save_local_benchmark_report,
+            delete_local_benchmark_report,
+            clear_local_benchmark_history,
             start_local_runtime,
             generate_local_response,
             analyze_conversation_for_awareness,

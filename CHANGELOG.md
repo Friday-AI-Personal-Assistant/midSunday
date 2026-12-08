@@ -1,3 +1,10 @@
+## [Unreleased] — Batch #777: persist private local benchmark history
+- Add a separate, versioned SQLite database opened lazily so damaged history cannot block application startup or conversation storage.
+- Persist only run metadata and aggregate summaries; exclude raw samples, prompts, generated answers, conversation content, local paths, and process identifiers.
+- Use durable transactions and enforce a 30-report retention cap atomically.
+- Add refresh, individual delete, and clear-all controls with safe handling for damaged and future-schema files.
+- Keep history local-only and outside conversation export/backup; matching file sizes are not treated as proof of model identity.
+
 ## [Unreleased] — Batch #776: benchmark runner UI
 - Add a local benchmark screen with live progress, cancellation, per-case summary metrics, and explicit limitations.
 - Prevent chat submission and runtime start/stop actions from overlapping the active benchmark.

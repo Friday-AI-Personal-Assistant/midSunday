@@ -1,4 +1,10 @@
-> **2026-12-08 engineering note:** Batch #771 adds llama.cpp tokenizer-reported prompt/completion/total token usage when the server supports streaming usage metadata, plus a completion-token rate divided by full wall-clock stream duration. This is an end-to-end rate, not pure decode throughput; repeatable benchmark execution and physical-device validation remain outstanding.
+> **2026-12-08 engineering note:** Batch #777 adds private on-device benchmark history in a separate versioned SQLite database, with durable transactions, a 30-report cap, and refresh/delete/clear controls. Only aggregate summaries and safe metadata are stored; prompts, generated answers, raw samples, conversations, and local paths are excluded. Model-identity-aware comparison and physical-device validation remain outstanding.
+
+> **2026-12-08 engineering note:** Batch #776 adds the Settings → Local AI engine benchmark panel with progress, cancellation, and per-case metrics.
+
+> **2026-12-08 engineering note:** Batch #775 adds exclusive execution of the fixed local benchmark suite with bounded repetitions, progress events, cancellation, and partial reports.
+
+> **2026-12-08 engineering note:** Batch #771 adds llama.cpp tokenizer-reported prompt/completion/total token usage when the server supports streaming usage metadata, plus a completion-token rate divided by full wall-clock stream duration. This is an end-to-end rate, not pure decode throughput; physical-device validation remains outstanding.
 
 > **2026-12-08 engineering note:** Batch #770 adds local generation telemetry for first visible content latency, complete stream duration, and Unicode response-character count alongside existing process-memory sampling. It explicitly does not infer tokenizer-level first-token latency or tokens/second; repeatable benchmark execution and physical-device validation remain outstanding.
 
