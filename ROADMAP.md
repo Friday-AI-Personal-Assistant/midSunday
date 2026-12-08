@@ -4885,3 +4885,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These tests distinguish a recreation error from proof that no marker exists, and lock down the existing non-Unix behavior. They do not establish physical power-loss durability or enable Restore for users.
+
+
+### 2026-12-08 — Batch #762: adversarial recovery-marker document validation
+
+- [x] Add a malformed-document matrix covering empty/scalar/non-object JSON, missing and duplicate fields, wrong types, invalid timestamps, unsupported reason codes, unknown fields, and trailing data.
+- [x] Verify every rejected marker continues blocking startup, cannot be cleared, and remains byte-for-byte unchanged.
+- [x] Verify both the current recovery reason and the explicitly supported legacy reason remain valid blocking markers.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This expands parser/schema regression coverage for the recovery marker. It does not establish resistance to every filesystem race or physical power-loss durability, and does not enable Restore for users.

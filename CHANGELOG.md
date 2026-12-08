@@ -1343,3 +1343,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added a Unix failure-injection test where marker recreation writes a valid marker but reports a durability error; the test verifies the marker remains valid and blocks both current and fresh-process startup.
 - Added a non-Unix contract test proving marker clearing does not invoke Unix-only directory-sync or marker-recreation callbacks and that a fresh process is allowed after successful removal.
 - Restore remains unavailable to users pending broader validation; CI verification pending.
+
+
+## [Unreleased] — Batch #762: adversarial recovery-marker parsing coverage
+- Added a malformed-document matrix for non-object JSON, missing/duplicate fields, type mismatches, invalid timestamps, unsupported reasons, unknown fields, and trailing data.
+- Verified malformed marker bytes remain unchanged and cannot be cleared while startup stays fail-closed.
+- Verified current and explicitly supported legacy reason codes are accepted as valid recovery markers.
+- Restore remains unavailable to users pending broader validation; CI verification pending.

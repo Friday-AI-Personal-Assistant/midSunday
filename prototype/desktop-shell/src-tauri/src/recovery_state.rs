@@ -466,6 +466,70 @@ mod tests {
     }
 
     #[test]
+    fn recovery_marker_parser_rejects_adversarial_document_matrix_without_mutation() {
+        let malformed_documents: &[(&str, &[u8])] = &[
+            ("empty", b""),
+            ("whitespace", b" \n\t "),
+            ("null", b"null"),
+            ("array", b"[]"),
+            ("string", b"\"marker\""),
+            ("missing version", br#"{"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("missing reason", br#"{"formatVersion":1,"createdAt":1}"#),
+            ("missing timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified"}"#),
+            ("duplicate version", br#"{"formatVersion":1,"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("duplicate reason", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","reasonCode":"restore_interrupted_or_rollback_unverified","createdAt":1}"#),
+            ("duplicate timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1,"createdAt":2}"#),
+            ("string version", br#"{"formatVersion":"1","reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("negative timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":-1}"#),
+            ("zero timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":0}"#),
+            ("unknown reason", br#"{"formatVersion":1,"reasonCode":"unknown","createdAt":1}"#),
+            ("unknown field", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1,"extra":true}"#),
+            ("trailing document", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1}{}"#),
+            ("trailing garbage", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1}garbage"#),
+        ];
+
+        for (label, document) in malformed_documents {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join(MARKER_FILE);
+            fs::write(&path, document).unwrap();
+            let state = RecoveryState::in_data_dir(directory.path());
+
+            let startup_error = match ensure_database_not_blocked(directory.path()) {
+                Err(error) => error,
+                Ok(()) => panic!("{label}: malformed marker unexpectedly allowed startup"),
+            };
+            assert!(
+                !startup_error.is_empty(),
+                "{label}: malformed marker must fail closed"
+            );
+
+            let clear_error = state.clear_after_verified_restore().unwrap_err();
+            assert!(!clear_error.is_empty(), "{label}: malformed marker must not be cleared");
+            assert_eq!(fs::read(&path).unwrap(), *document, "{label}: rejected marker bytes must remain unchanged");
+        }
+    }
+
+    #[test]
+    fn recovery_marker_accepts_only_the_current_and_supported_legacy_reason_codes() {
+        for reason in [RECOVERY_REASON, LEGACY_RECOVERY_REASON] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join(MARKER_FILE);
+            let encoded = serde_json::to_vec(&RecoveryMarker {
+                format_version: MARKER_VERSION,
+                reason_code: reason.to_owned(),
+                created_at: 1,
+            }).unwrap();
+            fs::write(&path, &encoded).unwrap();
+
+            let state = RecoveryState::in_data_dir(directory.path());
+            state.validate_existing_marker().unwrap();
+            assert!(ensure_database_not_blocked(directory.path())
+                .unwrap_err().contains("recovery is required"));
+            assert_eq!(fs::read(path).unwrap(), encoded);
+        }
+    }
+
+    #[test]
     fn unsupported_marker_version_fails_closed() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(MARKER_FILE);
