@@ -23,7 +23,7 @@ export type BenchmarkComparison = {
   cases: BenchmarkComparisonCase[];
 };
 
-type MetricSummary = { sampleCount: number; median: number };
+type MetricSummary = { sampleCount: number; minimum: number; median: number; maximum: number };
 type CaseSummary = {
   caseId: string;
   measuredRuns: number;
