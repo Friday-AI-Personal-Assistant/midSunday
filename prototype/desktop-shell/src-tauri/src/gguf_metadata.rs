@@ -1207,7 +1207,7 @@ mod tests{
         assert!(critical.guidance.contains("shorter context"));
         let caution = assess_model_resource_advisory(2 * 1024 * mib, Some(512 * mib), Some(2_100 * mib), 0, "complete");
         assert_eq!(caution.level, "caution");
-        assert!(caution.guidance.contains("not a fit verdict"));
+        assert!(caution.guidance.contains("rather than a fit verdict"));
         let incomplete = assess_model_resource_advisory(8 * 1024 * mib, Some(512 * mib), Some(1024 * mib), 2, "partial");
         assert_eq!(incomplete.level, "incomplete");
         assert!(incomplete.guidance.contains("incomplete"));

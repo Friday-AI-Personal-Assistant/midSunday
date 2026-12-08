@@ -1,3 +1,9 @@
+## 2026-12-08 — Batch #784: correct resource-advisory test expectation
+
+- Corrected the caution-state test to assert the wording actually returned by the known-component lower-bound advisory.
+- No production behavior changed; the #783 implementation was already returning the intended conservative warning.
+- macOS #783 also encountered an npm registry timeout during dependency installation; full CI is being rerun to distinguish transient runner connectivity from code failures.
+
 ## 2026-12-08 — Batch #783: explain model resource readiness
 
 - Added a conservative model resource advisory beside existing GGUF memory evidence.
