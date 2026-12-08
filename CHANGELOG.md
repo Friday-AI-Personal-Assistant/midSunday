@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #775: execute the local performance benchmark
+- Add exclusive local benchmark execution with bounded fixed repetitions, streamed progress events, cancellation, and partial result reports.
+- Keep benchmark observations privacy-safe: generated responses are discarded and samples retain case IDs plus numeric timing/token/memory values only.
+- Block ordinary chat and runtime lifecycle changes while a benchmark owns the runtime.
+
 ## [Unreleased] — Batch #774: author the versioned local LLM performance suite
 - Add a six-case synthetic LLM performance suite with stable versioned IDs for short/medium/long English, Pakistani Urdu script, Roman Urdu, and Urdu-English code-switching.
 - Define bounded warm-up and measured repetitions plus deterministic min/median/max aggregation for generation latency, first-content latency, tokenizer-backed end-to-end output rate, and peak sampled process memory.

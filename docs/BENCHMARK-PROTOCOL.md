@@ -259,3 +259,10 @@ The default plan is one warm-up and three measured runs per case (24 generations
 The aggregation contract reports minimum, median, and maximum generation duration; first-content latency where available; median end-to-end completion-token rate where tokenizer usage is available; and peak sampled process memory. Missing tokenizer or memory observations remain unavailable rather than being estimated as zero. Token rate retains the same end-to-end limitation described above and is not pure decode throughput.
 
 The suite uses synthetic prompts only. The measurement schema stores case IDs and numeric observations, not prompt text, model replies, conversation history, or user memory. This commit establishes the versioned dataset and deterministic aggregation contract; it does **not** yet execute the suite, persist result records, or certify any model or hardware tier.
+
+
+## 14. Executing the local benchmark
+
+The Rust runtime coordinator now exposes an execution path for suite 1.0.0 against an already-ready managed local model. The default plan performs one warm-up and three measured repetitions for each of six fixed cases. It refuses to start while another runtime operation is active and gates ordinary chat/start/stop/recovery until it finishes or is cancelled. Progress events carry case IDs, run counters, and status only. Cancellation interrupts the current generation where the local server supports stream disconnect detection and otherwise stops before the next case. A cancelled run returns summaries for completed samples only.
+
+Generated responses are discarded. The report includes the suite version, runtime context length and model file size, numeric per-run observations, and per-case summaries. This commit exposes the execution API; it does not yet add a user-facing panel or persist reports. Output-token rate remains end-to-end wall-clock rate, not pure decode throughput; sampled process memory may miss short-lived peaks.

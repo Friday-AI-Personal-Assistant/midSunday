@@ -1376,6 +1376,23 @@ fn get_runtime_process_memory(manager: State<'_, RuntimeManager>) -> Result<syst
 }
 
 #[tauri::command]
+async fn run_local_benchmark(
+    manager: State<'_, RuntimeManager>,
+    options: benchmark::BenchmarkRunOptions,
+    on_progress: Channel<benchmark::BenchmarkProgress>,
+) -> Result<benchmark::BenchmarkRunReport, String> {
+    let manager = manager.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.run_benchmark(options, |progress| { let _ = on_progress.send(progress); })
+    }).await.map_err(|_| background_worker_failure("Local performance benchmark"))?
+}
+
+#[tauri::command]
+fn cancel_local_benchmark(manager: State<'_, RuntimeManager>) -> Result<bool, String> {
+    manager.cancel_benchmark()
+}
+
+#[tauri::command]
 async fn start_local_runtime(
     manager: State<'_, RuntimeManager>,
     settings: State<'_, EngineSettingsStore>,
@@ -1680,6 +1697,8 @@ pub fn run() {
             execute_approved_pc_action,
             get_runtime_status,
             get_runtime_process_memory,
+            run_local_benchmark,
+            cancel_local_benchmark,
             start_local_runtime,
             generate_local_response,
             analyze_conversation_for_awareness,

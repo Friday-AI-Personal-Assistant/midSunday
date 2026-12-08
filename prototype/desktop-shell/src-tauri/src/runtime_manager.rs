@@ -145,12 +145,20 @@ fn memory_delta_bytes(before: Option<u64>, after: Option<u64>) -> Option<i64> {
     }
 }
 
+struct BenchmarkActivityGuard<'a>(&'a AtomicBool);
+
+impl Drop for BenchmarkActivityGuard<'_> {
+    fn drop(&mut self) { self.0.store(false, Ordering::Release); }
+}
+
 struct RuntimeManagerInner {
     operation: Mutex<()>,
     session: Mutex<Option<LlamaRuntimeSession>>,
     status: Mutex<RuntimeStatusSnapshot>,
     session_details: Mutex<Option<RuntimeSessionDetails>>,
     active_cancellation: Mutex<Option<GenerationCancellation>>,
+    benchmark_active: AtomicBool,
+    benchmark_cancelled: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -173,6 +181,8 @@ impl Default for RuntimeManager {
                 }),
                 session_details: Mutex::new(None),
                 active_cancellation: Mutex::new(None),
+                benchmark_active: AtomicBool::new(false),
+                benchmark_cancelled: AtomicBool::new(false),
             }),
         }
     }
@@ -281,6 +291,9 @@ impl RuntimeManager {
     ) -> Result<(), String> {
         let _operation = self.inner.operation.lock()
             .map_err(|_| "Runtime operation lock is unavailable.".to_owned())?;
+        if self.inner.benchmark_active.load(Ordering::Acquire) {
+            return Err("The local performance benchmark is running. Cancel or finish it before changing the runtime.".to_owned());
+        }
         let slot = self.inner.session.lock()
             .map_err(|_| "Runtime session is unavailable.".to_owned())?;
         if slot.is_some() {
@@ -334,13 +347,28 @@ impl RuntimeManager {
     pub fn generate_with_callback<F>(
         &self,
         request: GenerationRequest,
+        on_delta: F,
+    ) -> Result<RuntimeGenerationMemoryReport, String>
+    where
+        F: FnMut(&str),
+    {
+        self.generate_with_callback_internal(request, on_delta, false)
+    }
+
+    fn generate_with_callback_internal<F>(
+        &self,
+        request: GenerationRequest,
         mut on_delta: F,
+        benchmark_request: bool,
     ) -> Result<RuntimeGenerationMemoryReport, String>
     where
         F: FnMut(&str),
     {
         let _operation = self.inner.operation.lock()
             .map_err(|_| "Runtime operation lock is unavailable.".to_owned())?;
+        if self.inner.benchmark_active.load(Ordering::Acquire) && !benchmark_request {
+            return Err("A local performance benchmark is running. Finish or cancel it before starting a chat reply.".to_owned());
+        }
         let mut session = self.inner.session.lock()
             .map_err(|_| "Runtime session is unavailable.".to_owned())?;
         let session = session.as_mut()
@@ -479,6 +507,139 @@ impl RuntimeManager {
         }
     }
 
+    /// Execute the fixed synthetic suite exclusively against the active local model.
+    /// Generated text is discarded; only case IDs and numeric observations are retained.
+    pub fn run_benchmark<F>(
+        &self,
+        options: crate::benchmark::BenchmarkRunOptions,
+        mut on_progress: F,
+    ) -> Result<crate::benchmark::BenchmarkRunReport, String>
+    where
+        F: FnMut(crate::benchmark::BenchmarkProgress),
+    {
+        use crate::benchmark::{
+            summarize_suite, BenchmarkProgress, BenchmarkRunReport, BenchmarkSample,
+            LLM_PERFORMANCE_CASES, LLM_PERFORMANCE_SUITE_VERSION, LLM_PERFORMANCE_SYSTEM_PROMPT,
+        };
+        options.validate().map_err(str::to_owned)?;
+        let operation = self.inner.operation.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock =>
+                "The local AI engine is busy. Finish the current operation before benchmarking.".to_owned(),
+            std::sync::TryLockError::Poisoned(_) =>
+                "The local AI engine operation lock is unavailable. Restart midSunday before benchmarking.".to_owned(),
+        })?;
+        let initial = self.snapshot()?;
+        if initial.status != "ready" {
+            return Err("Start the local AI model and wait until it is ready before running a benchmark.".to_owned());
+        }
+        if self.inner.benchmark_active.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return Err("A local performance benchmark is already running.".to_owned());
+        }
+        self.inner.benchmark_cancelled.store(false, Ordering::Release);
+        let _activity = BenchmarkActivityGuard(&self.inner.benchmark_active);
+        drop(operation);
+
+        let started_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let total_runs = options.total_runs();
+        let mut completed_runs = 0usize;
+        let mut samples = Vec::<BenchmarkSample>::with_capacity(total_runs);
+        on_progress(BenchmarkProgress {
+            status: "started".to_owned(), case_id: None, category: None,
+            current_run: 0, total_runs, completed_runs, is_warmup: false,
+            message: format!("Starting suite {LLM_PERFORMANCE_SUITE_VERSION}: {total_runs} local generations planned."),
+        });
+
+        let mut cancelled = false;
+        'cases: for case in LLM_PERFORMANCE_CASES {
+            let repetitions = usize::from(options.warmup_runs_per_case)
+                + usize::from(options.measured_runs_per_case);
+            for repetition in 0..repetitions {
+                if self.inner.benchmark_cancelled.load(Ordering::Acquire) {
+                    cancelled = true;
+                    break 'cases;
+                }
+                let is_warmup = repetition < usize::from(options.warmup_runs_per_case);
+                let current_run = repetition + 1;
+                on_progress(BenchmarkProgress {
+                    status: "running".to_owned(), case_id: Some(case.id.to_owned()),
+                    category: Some(case.category.to_owned()), current_run, total_runs,
+                    completed_runs, is_warmup,
+                    message: format!("{} · run {current_run} of {repetitions}{}", case.category,
+                        if is_warmup { " (warm-up)" } else { "" }),
+                });
+                let request = GenerationRequest {
+                    system_prompt: LLM_PERFORMANCE_SYSTEM_PROMPT.to_owned(),
+                    prompt: case.prompt.to_owned(),
+                    history: Vec::new(),
+                    max_tokens: case.max_output_tokens,
+                    temperature: 0.2,
+                    top_p: 0.9,
+                };
+                let report = match self.generate_with_callback_internal(request, |_| {}, true) {
+                    Ok(report) => report,
+                    Err(error) if self.inner.benchmark_cancelled.load(Ordering::Acquire)
+                        || error == "Generation cancelled." => {
+                        cancelled = true;
+                        break 'cases;
+                    }
+                    Err(error) => return Err(format!("Benchmark stopped at {} run {current_run}: {error}", case.id)),
+                };
+                samples.push(BenchmarkSample {
+                    case_id: case.id.to_owned(),
+                    is_warmup,
+                    generation_duration_ms: report.generation_duration_ms,
+                    first_content_latency_ms: report.first_content_latency_ms,
+                    completion_tokens: report.completion_tokens,
+                    peak_resident_bytes: report.peak_resident_bytes,
+                    peak_virtual_bytes: report.peak_virtual_bytes,
+                });
+                completed_runs = completed_runs.saturating_add(1);
+                on_progress(BenchmarkProgress {
+                    status: "running".to_owned(), case_id: Some(case.id.to_owned()),
+                    category: Some(case.category.to_owned()), current_run, total_runs,
+                    completed_runs, is_warmup,
+                    message: format!("Completed {completed_runs} of {total_runs} generations."),
+                });
+            }
+        }
+
+        let completed_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let status = if cancelled { "cancelled" } else { "completed" };
+        let report = BenchmarkRunReport {
+            status: status.to_owned(),
+            suite_version: LLM_PERFORMANCE_SUITE_VERSION.to_owned(),
+            started_at_unix_seconds: started_at,
+            completed_at_unix_seconds: completed_at,
+            options,
+            total_runs,
+            completed_runs,
+            context_tokens: initial.session.as_ref().map(|session| session.context_tokens).unwrap_or_default(),
+            model_file_size_bytes: initial.session.as_ref().and_then(|session| session.model_file_size_bytes),
+            summaries: summarize_suite(&samples),
+            samples,
+        };
+        on_progress(BenchmarkProgress {
+            status: status.to_owned(), case_id: None, category: None,
+            current_run: 0, total_runs, completed_runs, is_warmup: false,
+            message: if cancelled {
+                format!("Benchmark cancelled after {completed_runs} completed generations. Partial results are available.")
+            } else {
+                format!("Benchmark completed: {completed_runs} generations, including warm-ups.")
+            },
+        });
+        Ok(report)
+    }
+
+    /// Cancel the active benchmark and its current streaming generation, if any.
+    pub fn cancel_benchmark(&self) -> Result<bool, String> {
+        if !self.inner.benchmark_active.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.inner.benchmark_cancelled.store(true, Ordering::Release);
+        let _ = self.cancel_generation()?;
+        Ok(true)
+    }
+
     /// Signal an in-flight generation without waiting for its operation lock.
     pub fn cancel_generation(&self) -> Result<bool, String> {
         let active = self.inner.active_cancellation.lock()
@@ -497,6 +658,9 @@ impl RuntimeManager {
         let _ = self.cancel_generation()?;
         let _operation = self.inner.operation.lock()
             .map_err(|_| "Runtime operation lock is unavailable.".to_owned())?;
+        if self.inner.benchmark_active.load(Ordering::Acquire) {
+            return Err("The local performance benchmark is running. Cancel or finish it before stopping the runtime.".to_owned());
+        }
         let mut slot = self.inner.session.lock()
             .map_err(|_| "Runtime session is unavailable.".to_owned())?;
 
@@ -534,6 +698,9 @@ impl RuntimeManager {
     ) -> Result<(), String> {
         let _operation = self.inner.operation.lock()
             .map_err(|_| "Runtime operation lock is unavailable.".to_owned())?;
+        if self.inner.benchmark_active.load(Ordering::Acquire) {
+            return Err("The local performance benchmark is running. Cancel or finish it before recovering the runtime.".to_owned());
+        }
         let mut slot = self.inner.session.lock()
             .map_err(|_| "Runtime session is unavailable.".to_owned())?;
         let session = slot.as_mut()
@@ -570,6 +737,44 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::thread;
+
+    #[test]
+    fn benchmark_refuses_to_start_without_a_ready_local_runtime() {
+        let manager = RuntimeManager::default();
+        let error = manager.run_benchmark(crate::benchmark::BenchmarkRunOptions::default(), |_| {}).unwrap_err();
+        assert!(error.contains("Start the local AI model"));
+        assert!(!manager.inner.benchmark_active.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn benchmark_fails_fast_when_another_runtime_operation_is_active() {
+        let manager = RuntimeManager::default();
+        let _operation = manager.inner.operation.lock().unwrap();
+        let error = manager.run_benchmark(crate::benchmark::BenchmarkRunOptions::default(), |_| {}).unwrap_err();
+        assert!(error.contains("engine is busy"));
+        assert!(!manager.inner.benchmark_active.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn cancelling_without_an_active_benchmark_is_a_no_op() {
+        let manager = RuntimeManager::default();
+        assert!(!manager.cancel_benchmark().unwrap());
+        assert!(!manager.inner.benchmark_cancelled.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn ordinary_generation_is_rejected_while_benchmark_gate_is_active() {
+        let manager = RuntimeManager::default();
+        manager.inner.benchmark_active.store(true, Ordering::Release);
+        let error = manager.generate_with_callback(
+            GenerationRequest {
+                system_prompt: String::new(), prompt: "ordinary chat".to_owned(),
+                history: Vec::new(), max_tokens: 16, temperature: 0.2, top_p: 0.9,
+            },
+            |_| {},
+        ).unwrap_err();
+        assert!(error.contains("performance benchmark is running"));
+    }
 
     #[test]
     fn restore_gate_allows_only_inactive_runtime_states() {

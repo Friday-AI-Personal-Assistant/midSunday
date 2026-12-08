@@ -4969,3 +4969,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Ensure the benchmark sample schema stores only case IDs and numeric observations, never prompt text, model replies, conversation history, or user memory.
 
 **Evidence boundary:** This creates the versioned test dataset and aggregation contract only. The suite is not yet executable from the UI, result records are not yet persisted, and no model, Urdu-quality, or hardware recommendation is approved.
+
+
+### 2026-12-08 — Batch #775: execute the local performance benchmark
+
+- [x] Add an exclusive benchmark lifecycle to the runtime coordinator; reject overlapping chat, startup, shutdown, and recovery operations.
+- [x] Execute the versioned six-case synthetic suite against the already-running local model with fixed generation settings and bounded run counts.
+- [x] Collect only case IDs and numeric timing/token/memory observations; discard generated text and never include conversation history or saved memory.
+- [x] Stream case/run progress through a local event channel and support cancellation during a generation or between cases.
+- [x] Return partial summaries when cancelled.
+
+**Evidence boundary:** This adds the execution engine and local progress/cancellation API. UI presentation and on-device result history are separate integration steps; no model quality or hardware compatibility is certified.

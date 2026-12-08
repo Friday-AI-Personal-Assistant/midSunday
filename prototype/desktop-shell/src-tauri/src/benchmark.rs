@@ -126,6 +126,35 @@ pub struct BenchmarkCaseSummary {
     pub samples_without_token_usage: usize,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkProgress {
+    pub status: String,
+    pub case_id: Option<String>,
+    pub category: Option<String>,
+    pub current_run: usize,
+    pub total_runs: usize,
+    pub completed_runs: usize,
+    pub is_warmup: bool,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BenchmarkRunReport {
+    pub status: String,
+    pub suite_version: String,
+    pub started_at_unix_seconds: u64,
+    pub completed_at_unix_seconds: u64,
+    pub options: BenchmarkRunOptions,
+    pub total_runs: usize,
+    pub completed_runs: usize,
+    pub context_tokens: u32,
+    pub model_file_size_bytes: Option<u64>,
+    pub samples: Vec<BenchmarkSample>,
+    pub summaries: Vec<BenchmarkCaseSummary>,
+}
+
 /// Summarise measured samples only; warm-ups are deliberately excluded.
 pub fn summarize_case(case_id: &str, samples: &[BenchmarkSample]) -> Option<BenchmarkCaseSummary> {
     let measured = samples.iter()
