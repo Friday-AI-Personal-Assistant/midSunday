@@ -647,6 +647,66 @@ mod tests {
         assert!(!marker_path.exists(), "failed recreation must not be mistaken for a persistent startup block");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn recovery_marker_recreation_error_keeps_written_marker_blocking_startup() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        state.mark_required().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+
+        let error = state.clear_after_verified_restore_with_operations(
+            || fs::remove_file(&marker_path).map_err(|error| error.to_string()),
+            || Err("injected original directory sync failure".to_owned()),
+            || {
+                // Model a recreation operation that writes a valid marker but
+                // cannot confirm its final durability before reporting failure.
+                state.mark_required()?;
+                Err("injected recreation durability failure".to_owned())
+            },
+        ).unwrap_err();
+
+        assert!(error.contains("CRITICAL"));
+        assert!(error.contains("injected original directory sync failure"));
+        assert!(error.contains("injected recreation durability failure"));
+        assert!(marker_path.is_file(), "a marker written before the reported failure must not be assumed absent");
+        state.validate_existing_marker().unwrap();
+        assert!(ensure_database_not_blocked(directory.path())
+            .unwrap_err().contains("recovery is required"));
+        assert_fresh_process_result(directory.path(), "recovery is required");
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn non_unix_marker_clear_does_not_run_unix_directory_recovery_callbacks() {
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        state.mark_required().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+        let sync_calls = Cell::new(0usize);
+        let restore_calls = Cell::new(0usize);
+
+        state.clear_after_verified_restore_with_operations(
+            || fs::remove_file(&marker_path).map_err(|error| error.to_string()),
+            || {
+                sync_calls.set(sync_calls.get() + 1);
+                Ok(())
+            },
+            || {
+                restore_calls.set(restore_calls.get() + 1);
+                Ok(())
+            },
+        ).unwrap();
+
+        assert_eq!(sync_calls.get(), 0, "non-Unix marker clearing must not invoke Unix directory synchronization");
+        assert_eq!(restore_calls.get(), 0, "non-Unix marker clearing must not invoke Unix marker recreation");
+        assert!(!marker_path.exists());
+        ensure_database_not_blocked(directory.path()).unwrap();
+        assert_fresh_process_result(directory.path(), "allow");
+    }
+
     #[test]
     fn recovery_marker_clear_refuses_to_remove_damaged_marker() {
         let directory = tempfile::tempdir().unwrap();

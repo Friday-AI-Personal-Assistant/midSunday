@@ -1337,3 +1337,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added coverage proving malformed marker validation occurs before any mutation operation.
 - Added Unix coverage for simultaneous directory-sync and marker-recreation failures, checking the critical error and explicit encrypted-archive preservation warning.
 - These tests document the best-effort boundary under simultaneous filesystem failures; Restore remains unavailable to users pending broader validation.
+
+
+## [Unreleased] — Batch #761: cover uncertain marker recreation and non-Unix clearing
+- Added a Unix failure-injection test where marker recreation writes a valid marker but reports a durability error; the test verifies the marker remains valid and blocks both current and fresh-process startup.
+- Added a non-Unix contract test proving marker clearing does not invoke Unix-only directory-sync or marker-recreation callbacks and that a fresh process is allowed after successful removal.
+- Restore remains unavailable to users pending broader validation; CI verification pending.

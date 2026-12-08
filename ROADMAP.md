@@ -4876,3 +4876,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These tests exercise deterministic operation ordering and the documented simultaneous-filesystem-failure boundary. They do not guarantee recovery if the filesystem cannot persist a replacement marker, establish physical power-loss durability, or enable Restore for users.
+
+
+### 2026-12-08 — Batch #761: test marker recreation uncertainty and non-Unix clearing
+
+- [x] Exercise the Unix case where marker recreation writes a valid marker but reports a durability failure; assert the marker is validated and continues blocking startup, including in a fresh process.
+- [x] Exercise the non-Unix clear contract; assert successful marker removal does not invoke Unix-only directory-sync or marker-recreation callbacks and a fresh process can start.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These tests distinguish a recreation error from proof that no marker exists, and lock down the existing non-Unix behavior. They do not establish physical power-loss durability or enable Restore for users.
