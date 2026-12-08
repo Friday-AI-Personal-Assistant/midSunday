@@ -354,3 +354,8 @@ The ACE-flag self-test now checks every possible one-byte flag value against bot
 The simple allow-ACE SID parser test likewise checks every possible ACE type byte. Only ACCESS_ALLOWED_ACE_TYPE is accepted, and the accepted path must return the expected validated SID; all other type values fail closed.
 
 These are exhaustive synthetic contract tests for the disposable Windows probe. They do not broaden the ACL allow-list, change access masks or principals, implement production Restore, or resolve the documented same-SID executable-authentication limitation.
+
+
+## Exhaustive ACE flag matrix assertion correction (Batch #748)
+
+Corrected the matrix assertion so both accepted ACE flag policies are compared against their expected boolean result. The earlier expression for the staging-inheritance policy used the inverse comparison and would have rejected the valid value. This is a test assertion correction only; the ACE verifier is unchanged.

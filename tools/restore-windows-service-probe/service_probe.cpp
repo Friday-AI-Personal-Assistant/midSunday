@@ -864,7 +864,7 @@ static void RunAceFlagContractSelfTest() {
         const BYTE flags = static_cast<BYTE>(candidate);
         header.AceFlags = flags;
         if (HasExactAceFlags(&header, 0) != (flags == 0) ||
-            HasExactAceFlags(&header, inherited_flags) == (flags == inherited_flags))
+            HasExactAceFlags(&header, inherited_flags) != (flags == inherited_flags))
             throw std::runtime_error("ACE flag validator violated the exhaustive byte-domain contract");
     }
     if (HasExactAceFlags(nullptr, 0))

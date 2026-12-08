@@ -1,3 +1,7 @@
+## [Unreleased] — Batch #748: correct exhaustive ACE-flag expectation comparison
+- Correct the exhaustive flag-matrix assertion to compare the inherited-policy predicate against its expected boolean using inequality, matching the non-inheriting-policy assertion.
+- No production logic or authorization policy changes; this is a regression-test assertion correction. CI verification pending.
+
 ## [Unreleased] — Batch #747: exhaustively test ACE flag and type byte domains
 - Exercise all 256 possible ACE flag bytes against both permitted exact flag policies; only the exact non-inheriting and required staging-inheritance values pass.
 - Exercise all 256 possible ACE type bytes through the bounded simple allow-ACE SID parser; only ACCESS_ALLOWED_ACE_TYPE is accepted and its SID is verified.
