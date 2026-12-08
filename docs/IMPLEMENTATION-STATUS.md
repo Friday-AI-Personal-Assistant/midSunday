@@ -399,3 +399,10 @@ These tests validate helper behaviour only. They do not prove prompt-injection r
 ## Model-memory evidence wording correction (2026-12-08)
 
 The combined known-component figure includes verified-size on-disk GGUF tensor payload plus an estimated FP16 KV cache, but it does not measure model-weight residency in RAM or establish a minimum host-RAM requirement. The report now states this distinction explicitly, and the existing cross-platform regression assertion verifies the warning. This is a wording/documentation correction; no model-fit recommendation or runtime sizing behavior is introduced.
+
+
+## Local generation performance telemetry foundation (2026-12-08)
+
+Successful local responses now report elapsed time to the first non-whitespace streamed content, total generation-stream duration, and the number of Unicode scalar values received. The existing process-memory report remains alongside these measurements. The UI labels these values explicitly and warns that first-content latency is not a tokenizer-level first-token measurement and character counts are not token counts; no tokens-per-second claim is made. Automated tests cover empty/whitespace deltas, first-content capture, single-capture behaviour, and Unicode counting.
+
+**Boundary:** This is preliminary per-generation telemetry, not the repeatable benchmark runner defined in docs/BENCHMARK-PROTOCOL.md. No benchmark-backed model recommendation, hardware tier certification, or physical-device result is claimed.

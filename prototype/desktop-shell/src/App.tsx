@@ -37,6 +37,9 @@ type RuntimeStatusSnapshot = { status: string; detail: string | null; startupMem
 type RuntimeProcessMemorySnapshot = { status: string; residentBytes: number | null; virtualBytes: number | null };
 type RuntimeGenerationMemoryReport = {
   status: string;
+  firstContentLatencyMs: number | null;
+  generationDurationMs: number;
+  responseCharacters: number;
   before: RuntimeProcessMemorySnapshot;
   after: RuntimeProcessMemorySnapshot;
   residentDeltaBytes: number | null;
@@ -3157,6 +3160,9 @@ export default function App() {
                   <p className="settings-footnote">Boundary samples taken immediately before and after the most recent successful response.</p>
                   <div className="model-kv-grid">
                     <span>Sample status<strong>{generationMemoryReport.status}</strong></span>
+                    <span>Time to first content<strong>{generationMemoryReport.firstContentLatencyMs === null ? "Unavailable" : generationMemoryReport.firstContentLatencyMs + " ms"}</strong></span>
+                    <span>Generation duration<strong>{generationMemoryReport.generationDurationMs + " ms"}</strong></span>
+                    <span>Response characters<strong>{generationMemoryReport.responseCharacters.toLocaleString()}</strong></span>
                     <span>Resident before<strong>{generationMemoryReport.before.residentBytes === null ? "Unavailable" : formatModelSize(generationMemoryReport.before.residentBytes)}</strong></span>
                     <span>Resident after<strong>{generationMemoryReport.after.residentBytes === null ? "Unavailable" : formatModelSize(generationMemoryReport.after.residentBytes)}</strong></span>
                     <span>Resident change<strong>{generationMemoryReport.residentDeltaBytes === null ? "Unavailable" : `${generationMemoryReport.residentDeltaBytes > 0 ? "+" : generationMemoryReport.residentDeltaBytes < 0 ? "−" : ""}${formatModelSize(Math.abs(generationMemoryReport.residentDeltaBytes))}`}</strong></span>
@@ -3170,7 +3176,7 @@ export default function App() {
                     <span>Peak status<strong>{generationMemoryReport.peakStatus}</strong></span>
                   </div>
                   <p className="settings-footnote">Captured: {new Date(generationMemoryReport.capturedAtUnixSeconds * 1000).toLocaleString()}</p>
-                  <p className="settings-footnote">A positive delta means memory was higher at completion. Peak values are the maximum observed in the before/after readings and periodic samples every {generationMemoryReport.samplingIntervalMs} ms; brief spikes between samples can still be missed. This is process-wide memory, not model-only memory, and does not prove the generation caused every change.</p>
+                  <p className="settings-footnote">First-content latency measures the time until the first non-whitespace streamed text; it is not a tokenizer-level first-token measurement. Response characters count Unicode scalar values, not model tokens, so they must not be presented as tokens/second. Generation duration covers the complete response stream. A positive memory delta means memory was higher at completion. Peak values are the maximum observed in the before/after readings and periodic samples every {generationMemoryReport.samplingIntervalMs} ms; brief spikes between samples can still be missed. This is process-wide memory, not model-only memory, and does not prove the generation caused every change.</p>
                 </div>}
                 <p className="settings-footnote">This is process-wide memory, not model-only memory. Virtual memory is not physical RAM use. GPU allocations are outside this snapshot; it does not prove accelerator use.</p>
               </div>

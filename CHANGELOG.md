@@ -1,3 +1,9 @@
+## [Unreleased] — Batch #770: add local generation performance telemetry
+- Extend successful generation reports with time to first non-whitespace streamed content, total stream duration, and Unicode scalar-value count.
+- Display the measurements beside existing process-memory observations in the local engine settings.
+- Add regression coverage for empty and whitespace-only chunks, first-content capture exactly once, and Unicode character counting.
+- Explicitly distinguish characters from model tokens and first-content latency from tokenizer-level first-token latency; no tokens/second or benchmark-backed model-fit claim is made.
+
 ## [Unreleased] — Batch #769: clarify model-memory residency limitation
 - Update the memory-evidence documentation and report limitations to distinguish the known on-disk tensor payload plus estimated KV-cache lower bound from actual model-weight residency in RAM.
 - Preserve the explicit warning that the combined figure is not a measured host-RAM requirement or model-fit guarantee; this also restores the exact limitation wording expected by the existing regression test.

@@ -1,6 +1,6 @@
 # midSunday — Repeatable AI Benchmark Protocol
 
-**Status:** Protocol design complete; execution pending real Windows hardware and approved model assets.  
+**Status:** Protocol design complete; preliminary per-generation telemetry is available, but repeatable benchmark execution remains pending real hardware and approved model assets.  
 **Created:** 2026-11-24  
 **Owner:** Product owner / engineering  
 **Purpose:** Make model, runtime, speech, and hardware decisions from repeatable evidence rather than model-card claims or guesswork.
@@ -243,3 +243,8 @@ The protocol itself is considered ready when:
 - No claim is made that tests have been run.
 
 **Current status:** This protocol is designed. The benchmark dataset still needs to be authored and reviewed; actual runs require Windows hardware and exact model/runtime assets. The protocol does not approve any model, voice, runtime, or minimum hardware specification.
+
+
+## 9. Current implementation boundary (2026-12-08)
+
+The desktop app now exposes preliminary measurements for individual successful local responses: time to first non-whitespace streamed content, total stream duration, Unicode response-character count, and sampled managed-runtime process memory. These are useful diagnostics, but they are not a controlled benchmark run. They do not provide tokenizer-derived token counts, cold-load comparisons, repeated-run medians, verified GPU inference/offload, thermal observations, or a benchmark result record. The protocol's requirements above remain in force; do not convert these preliminary readings into model recommendations or certified hardware tiers.

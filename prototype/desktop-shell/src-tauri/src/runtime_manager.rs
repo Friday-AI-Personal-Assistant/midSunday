@@ -55,6 +55,12 @@ struct RuntimeSessionDetails {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeGenerationMemoryReport {
     pub status: String,
+    /// Elapsed time until the first non-whitespace response content.
+    pub first_content_latency_ms: Option<u64>,
+    /// Elapsed time until the response stream completed.
+    pub generation_duration_ms: u64,
+    /// Unicode scalar values received; this is not a model-token count.
+    pub response_characters: u64,
     pub before: ProcessMemorySnapshot,
     pub after: ProcessMemorySnapshot,
     pub resident_delta_bytes: Option<i64>,
@@ -92,6 +98,25 @@ impl PeakMemoryAccumulator {
         self.sample_count = self.sample_count.saturating_add(1);
         if interval_sample {
             self.interval_sample_count = self.interval_sample_count.saturating_add(1);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct GenerationOutputMetrics {
+    first_content_latency_ms: Option<u64>,
+    response_characters: u64,
+}
+
+impl GenerationOutputMetrics {
+    fn observe_delta(&mut self, started_at: Instant, delta: &str) {
+        self.response_characters = self.response_characters.saturating_add(
+            u64::try_from(delta.chars().count()).unwrap_or(u64::MAX)
+        );
+        if self.first_content_latency_ms.is_none() && !delta.trim().is_empty() {
+            self.first_content_latency_ms = Some(
+                u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
+            );
         }
     }
 }
@@ -343,8 +368,10 @@ impl RuntimeManager {
 
         let generation_started_at = Instant::now();
         let mut response_bytes = 0_u64;
+        let mut output_metrics = GenerationOutputMetrics::default();
         let result = session.generate_streaming(&request, &cancellation, |delta| {
             response_bytes = response_bytes.saturating_add(u64::try_from(delta.len()).unwrap_or(u64::MAX));
+            output_metrics.observe_delta(generation_started_at, delta);
             on_delta(delta);
         });
         let generation_duration_ms = u64::try_from(generation_started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -364,6 +391,9 @@ impl RuntimeManager {
             } else {
                 "partial".to_owned()
             },
+            first_content_latency_ms: output_metrics.first_content_latency_ms,
+            generation_duration_ms,
+            response_characters: output_metrics.response_characters,
             resident_delta_bytes: memory_delta_bytes(before_memory.resident_bytes, after_memory.resident_bytes),
             virtual_delta_bytes: memory_delta_bytes(before_memory.virtual_bytes, after_memory.virtual_bytes),
             peak_status: if peak_values.resident_bytes.is_some() || peak_values.virtual_bytes.is_some() {
@@ -593,6 +623,37 @@ mod tests {
         assert_eq!(peak.resident_bytes, None);
         assert_eq!(peak.virtual_bytes, Some(42));
         assert_eq!(peak.sample_count, 1);
+    }
+
+    #[test]
+    fn generation_output_metrics_record_first_visible_content_once() {
+        let started = Instant::now() - Duration::from_millis(20);
+        let mut metrics = GenerationOutputMetrics::default();
+        metrics.observe_delta(started, "");
+        metrics.observe_delta(started, "  \n");
+        assert_eq!(metrics.first_content_latency_ms, None);
+        metrics.observe_delta(started, "Hi🙂");
+        let first_latency = metrics.first_content_latency_ms;
+        assert!(first_latency.is_some());
+        metrics.observe_delta(started, "!");
+        assert_eq!(metrics.first_content_latency_ms, first_latency);
+        assert_eq!(metrics.response_characters, 7);
+    }
+
+    #[test]
+    fn generation_output_metrics_count_unicode_characters_without_claiming_tokens() {
+        let mut metrics = GenerationOutputMetrics::default();
+        metrics.observe_delta(Instant::now(), "سلام🙂");
+        assert_eq!(metrics.response_characters, 5);
+        assert_eq!(metrics.first_content_latency_ms, Some(0));
+    }
+
+    #[test]
+    fn generation_output_metrics_keep_missing_first_content_when_stream_is_empty() {
+        let mut metrics = GenerationOutputMetrics::default();
+        metrics.observe_delta(Instant::now(), "");
+        assert_eq!(metrics.first_content_latency_ms, None);
+        assert_eq!(metrics.response_characters, 0);
     }
 
     #[test]

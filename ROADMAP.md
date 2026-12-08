@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #770 adds local generation telemetry for first visible content latency, complete stream duration, and Unicode response-character count alongside existing process-memory sampling. It explicitly does not infer tokenizer-level first-token latency or tokens/second; repeatable benchmark execution and physical-device validation remain outstanding.
+
 > **2026-12-08 engineering note:** Batch #769 clarifies that the combined known tensor-payload and KV-cache figure does not measure model-weight residency in RAM and is not a model-fit guarantee. The existing regression test now matches this explicit limitation; no recommendation or runtime sizing behavior changes.
 
 > **2026-12-08 engineering note:** Batch #755 adds a child-process interruption test after the verified restore candidate has been copied into the live SQLite connection but before candidate verification. The persistent recovery marker must block a fresh process, and the encrypted pre-restore archive remains available. Restore remains unavailable to users.
