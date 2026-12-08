@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #771: capture tokenizer usage metadata
+- Request llama.cpp streaming usage metadata and expose tokenizer-reported prompt, completion, and total token counts when supported by the local server.
+- Calculate an end-to-end completion-tokens-per-wall-clock-second rate; explicitly note that it includes prompt processing and first-content wait rather than representing pure decode throughput.
+- Preserve successful generation on older server builds that omit usage metadata, showing token values as unavailable rather than estimating them from characters.
+
 ## [Unreleased] — Batch #770: add local generation performance telemetry
 - Extend successful generation reports with time to first non-whitespace streamed content, total stream duration, and Unicode scalar-value count.
 - Display the measurements beside existing process-memory observations in the local engine settings.

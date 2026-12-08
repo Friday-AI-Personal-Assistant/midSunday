@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #771 adds llama.cpp tokenizer-reported prompt/completion/total token usage when the server supports streaming usage metadata, plus a completion-token rate divided by full wall-clock stream duration. This is an end-to-end rate, not pure decode throughput; repeatable benchmark execution and physical-device validation remain outstanding.
+
 > **2026-12-08 engineering note:** Batch #770 adds local generation telemetry for first visible content latency, complete stream duration, and Unicode response-character count alongside existing process-memory sampling. It explicitly does not infer tokenizer-level first-token latency or tokens/second; repeatable benchmark execution and physical-device validation remain outstanding.
 
 > **2026-12-08 engineering note:** Batch #769 clarifies that the combined known tensor-payload and KV-cache figure does not measure model-weight residency in RAM and is not a model-fit guarantee. The existing regression test now matches this explicit limitation; no recommendation or runtime sizing behavior changes.

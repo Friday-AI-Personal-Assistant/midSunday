@@ -9,7 +9,7 @@ use std::{path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread
 
 use serde::Serialize;
 
-use crate::llama_client::GenerationCancellation;
+use crate::llama_client::{GenerationCancellation, GenerationTokenUsage};
 use crate::llama_runtime::{LlamaRuntimeSession, RecoveryPolicy, RuntimeSessionError, RuntimeStartupMemoryReport};
 use crate::runtime::{GenerationRequest, RuntimeConfig, RuntimeStatus};
 use crate::system_info::{collect_known_process_memory, ProcessMemorySnapshot};
@@ -61,6 +61,12 @@ pub struct RuntimeGenerationMemoryReport {
     pub generation_duration_ms: u64,
     /// Unicode scalar values received; this is not a model-token count.
     pub response_characters: u64,
+    /// Token counts reported by the local llama.cpp tokenizer, when supported.
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+    /// Completion tokens per full wall-clock stream second, in thousandths.
+    pub observed_output_tokens_per_second_milli: Option<u64>,
     pub before: ProcessMemorySnapshot,
     pub after: ProcessMemorySnapshot,
     pub resident_delta_bytes: Option<i64>,
@@ -119,6 +125,13 @@ impl GenerationOutputMetrics {
             );
         }
     }
+}
+
+fn observed_output_tokens_per_second_milli(completion_tokens: Option<u64>, duration_ms: u64) -> Option<u64> {
+    let tokens = completion_tokens?;
+    if duration_ms == 0 { return None; }
+    let rate = (u128::from(tokens) * 1_000) / u128::from(duration_ms);
+    u64::try_from(rate).ok()
 }
 
 const GENERATION_MEMORY_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -385,6 +398,7 @@ impl RuntimeManager {
             values.observe(&after_memory, false);
         }
         let peak_values = peak.lock().map(|values| values.clone()).unwrap_or_default();
+        let token_usage = result.as_ref().ok().and_then(|usage| usage.as_ref()).copied();
         let report = RuntimeGenerationMemoryReport {
             status: if before_memory.status == "detected" && after_memory.status == "detected" {
                 "complete".to_owned()
@@ -394,6 +408,13 @@ impl RuntimeManager {
             first_content_latency_ms: output_metrics.first_content_latency_ms,
             generation_duration_ms,
             response_characters: output_metrics.response_characters,
+            prompt_tokens: token_usage.and_then(|usage| usage.prompt_tokens),
+            completion_tokens: token_usage.and_then(|usage| usage.completion_tokens),
+            total_tokens: token_usage.and_then(|usage| usage.total_tokens),
+            observed_output_tokens_per_second_milli: observed_output_tokens_per_second_milli(
+                token_usage.and_then(|usage| usage.completion_tokens),
+                generation_duration_ms,
+            ),
             resident_delta_bytes: memory_delta_bytes(before_memory.resident_bytes, after_memory.resident_bytes),
             virtual_delta_bytes: memory_delta_bytes(before_memory.virtual_bytes, after_memory.virtual_bytes),
             peak_status: if peak_values.resident_bytes.is_some() || peak_values.virtual_bytes.is_some() {
@@ -438,7 +459,7 @@ impl RuntimeManager {
         }
 
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 self.set_status(session.status(), None)?;
                 Ok(report)
             }
@@ -654,6 +675,15 @@ mod tests {
         metrics.observe_delta(Instant::now(), "");
         assert_eq!(metrics.first_content_latency_ms, None);
         assert_eq!(metrics.response_characters, 0);
+    }
+
+    #[test]
+    fn observed_output_token_rate_uses_full_wall_clock_duration_and_requires_metadata() {
+        assert_eq!(observed_output_tokens_per_second_milli(Some(10), 2_000), Some(5_000));
+        assert_eq!(observed_output_tokens_per_second_milli(Some(3), 2_000), Some(1_500));
+        assert_eq!(observed_output_tokens_per_second_milli(None, 2_000), None);
+        assert_eq!(observed_output_tokens_per_second_milli(Some(10), 0), None);
+        assert_eq!(observed_output_tokens_per_second_milli(Some(u64::MAX), 1), None);
     }
 
     #[test]

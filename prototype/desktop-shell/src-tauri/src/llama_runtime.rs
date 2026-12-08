@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use crate::system_info::collect_known_process_memory;
 
-use crate::llama_client::{wait_for_ready, GenerationCancellation, LlamaClientError, LlamaHttpClient, ReadinessError};
+use crate::llama_client::{wait_for_ready, GenerationCancellation, GenerationTokenUsage, LlamaClientError, LlamaHttpClient, ReadinessError};
 use crate::llama_process::{LlamaServerProcess, ProcessStartError};
 use crate::runtime::{GenerationRequest, RuntimeLifecycle, RuntimeStatus};
 
@@ -275,7 +275,7 @@ impl LlamaRuntimeSession {
         request: &GenerationRequest,
         cancellation: &GenerationCancellation,
         on_delta: F,
-    ) -> Result<(), RuntimeSessionError>
+    ) -> Result<Option<GenerationTokenUsage>, RuntimeSessionError>
     where
         F: FnMut(&str),
     {
@@ -286,10 +286,10 @@ impl LlamaRuntimeSession {
             .map_err(|_| RuntimeSessionError::InvalidState)?;
 
         match self.client.generate_streaming(request, cancellation, on_delta) {
-            Ok(()) => {
+            Ok(usage) => {
                 self.lifecycle.transition(RuntimeStatus::Ready)
                     .map_err(|_| RuntimeSessionError::InvalidState)?;
-                Ok(())
+                Ok(usage)
             }
             Err(LlamaClientError::Cancelled) => {
                 self.lifecycle.transition(RuntimeStatus::Ready)

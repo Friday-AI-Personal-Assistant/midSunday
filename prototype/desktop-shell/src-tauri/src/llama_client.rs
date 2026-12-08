@@ -71,7 +71,7 @@ impl LlamaHttpClient {
         let body = ChatCompletionRequest {
             messages: build_chat_messages(request),
             max_tokens: request.max_tokens, temperature: request.temperature,
-            top_p: request.top_p, stream: false,
+            top_p: request.top_p, stream: false, stream_options: None,
         };
         let mut response = self.agent.post(format!("{}/v1/chat/completions", self.base_url))
             .send_json(&body).map_err(map_http_error)?;
@@ -92,7 +92,7 @@ impl LlamaHttpClient {
         request: &GenerationRequest,
         cancellation: &GenerationCancellation,
         mut on_delta: F,
-    ) -> Result<(), LlamaClientError>
+    ) -> Result<Option<GenerationTokenUsage>, LlamaClientError>
     where
         F: FnMut(&str),
     {
@@ -107,6 +107,7 @@ impl LlamaHttpClient {
             temperature: request.temperature,
             top_p: request.top_p,
             stream: true,
+            stream_options: Some(ChatCompletionStreamOptions { include_usage: true }),
         };
         let mut response = self.agent
             .post(format!("{}/v1/chat/completions", self.base_url))
@@ -119,6 +120,7 @@ impl LlamaHttpClient {
         // Preserve incomplete UTF-8 sequences between socket reads. This matters
         // for Urdu and other multibyte scripts when a character crosses a chunk boundary.
         let mut pending = Vec::<u8>::new();
+        let mut token_usage = None;
 
         loop {
             if cancellation.is_cancelled() {
@@ -144,8 +146,9 @@ impl LlamaHttpClient {
                 }
 
                 match parse_stream_line(&line)? {
-                    StreamLine::Done => return Ok(()),
+                    StreamLine::Done => return Ok(token_usage),
                     StreamLine::Delta(content) => on_delta(&content),
+                    StreamLine::Usage(usage) => token_usage = Some(usage),
                     StreamLine::Ignored => {}
                 }
 
@@ -163,8 +166,9 @@ impl LlamaHttpClient {
 
         if !pending.is_empty() {
             match parse_stream_line(&pending)? {
-                StreamLine::Done => return Ok(()),
+                StreamLine::Done => return Ok(token_usage),
                 StreamLine::Delta(content) => on_delta(&content),
+                StreamLine::Usage(usage) => token_usage = Some(usage),
                 StreamLine::Ignored => {}
             }
         }
@@ -206,7 +210,11 @@ struct HealthResponse { status: String }
 struct ChatCompletionRequest<'a> {
     messages: Vec<ChatMessageRequest<'a>>, max_tokens: u32,
     temperature: f32, top_p: f32, stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<ChatCompletionStreamOptions>,
 }
+#[derive(Serialize)]
+struct ChatCompletionStreamOptions { include_usage: bool }
 #[derive(Serialize)]
 struct ChatMessageRequest<'a> { role: &'a str, content: &'a str }
 fn build_chat_messages(request: &GenerationRequest) -> Vec<ChatMessageRequest<'_>> {
@@ -226,10 +234,19 @@ struct ChatCompletionResponse { choices: Vec<ChatCompletionChoice> }
 struct ChatCompletionChoice { message: ChatCompletionMessage }
 #[derive(Deserialize)]
 struct ChatCompletionMessage { content: Option<String> }
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct GenerationTokenUsage {
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
 #[derive(Deserialize)]
-struct ChatCompletionStreamChunk { choices: Vec<ChatCompletionStreamChoice> }
+struct ChatCompletionStreamChunk {
+    choices: Vec<ChatCompletionStreamChoice>,
+    usage: Option<GenerationTokenUsage>,
+}
 #[derive(Deserialize)]
-struct ChatCompletionStreamChoice { delta: ChatCompletionStreamDelta }
+struct ChatCompletionStreamChoice { delta: Option<ChatCompletionStreamDelta> }
 #[derive(Deserialize)]
 struct ChatCompletionStreamDelta { content: Option<String> }
 
@@ -241,6 +258,7 @@ enum StreamLine {
     Ignored,
     Done,
     Delta(String),
+    Usage(GenerationTokenUsage),
 }
 
 fn parse_stream_line(line: &[u8]) -> Result<StreamLine, LlamaClientError> {
@@ -255,9 +273,15 @@ fn parse_stream_line(line: &[u8]) -> Result<StreamLine, LlamaClientError> {
 
     let chunk: ChatCompletionStreamChunk = serde_json::from_str(data)
         .map_err(|_| LlamaClientError::InvalidResponse)?;
-    match chunk.choices.into_iter().next().and_then(|choice| choice.delta.content) {
-        Some(content) if !content.is_empty() => Ok(StreamLine::Delta(content)),
-        _ => Ok(StreamLine::Ignored),
+    if let Some(content) = chunk.choices.into_iter().next()
+        .and_then(|choice| choice.delta)
+        .and_then(|delta| delta.content)
+        .filter(|content| !content.is_empty()) {
+        return Ok(StreamLine::Delta(content));
+    }
+    match chunk.usage {
+        Some(usage) => Ok(StreamLine::Usage(usage)),
+        None => Ok(StreamLine::Ignored),
     }
 }
 
@@ -455,6 +479,46 @@ mod tests {
         let mut output = String::new();
         client.generate_streaming(&request, &cancellation, |delta| output.push_str(delta)).unwrap();
         assert_eq!(output, "Hello world");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn streaming_captures_tokenizer_usage_from_final_empty_choices_chunk() {
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let (port, server) = mock_server(vec![(200, body)]);
+        let client = LlamaHttpClient::new(&config(port), Duration::from_secs(2)).unwrap();
+        let request = GenerationRequest {
+            system_prompt: String::new(), history: Vec::new(), prompt: "Token usage test.".to_owned(),
+            max_tokens: 64, temperature: 0.7, top_p: 0.9,
+        };
+        let cancellation = GenerationCancellation::default();
+        let mut output = String::new();
+        let usage = client.generate_streaming(&request, &cancellation, |delta| output.push_str(delta)).unwrap();
+        assert_eq!(output, "Hello");
+        assert_eq!(usage, Some(GenerationTokenUsage {
+            prompt_tokens: Some(12), completion_tokens: Some(3), total_tokens: Some(15),
+        }));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn streaming_without_usage_metadata_remains_successful_and_reports_none() {
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let (port, server) = mock_server(vec![(200, body)]);
+        let client = LlamaHttpClient::new(&config(port), Duration::from_secs(2)).unwrap();
+        let request = GenerationRequest {
+            system_prompt: String::new(), history: Vec::new(), prompt: "Legacy server test.".to_owned(),
+            max_tokens: 64, temperature: 0.7, top_p: 0.9,
+        };
+        let usage = client.generate_streaming(&request, &GenerationCancellation::default(), |_| {}).unwrap();
+        assert_eq!(usage, None);
         server.join().unwrap();
     }
 
