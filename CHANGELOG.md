@@ -1,3 +1,6 @@
+## [Unreleased] — Batch #773: correct token-rate unit scaling
+- Correct the fixed-point tokens-per-second conversion to scale tokens per millisecond into thousandths of tokens per second; retain bounded integer arithmetic and regression coverage.
+
 ## [Unreleased] — Batch #772: preserve usage-counter success matching
 - Update the generation-success counter match to accept the new optional tokenizer-usage result type without changing completed/cancelled/failed accounting.
 

@@ -130,7 +130,7 @@ impl GenerationOutputMetrics {
 fn observed_output_tokens_per_second_milli(completion_tokens: Option<u64>, duration_ms: u64) -> Option<u64> {
     let tokens = completion_tokens?;
     if duration_ms == 0 { return None; }
-    let rate = (u128::from(tokens) * 1_000) / u128::from(duration_ms);
+    let rate = (u128::from(tokens) * 1_000_000) / u128::from(duration_ms);
     u64::try_from(rate).ok()
 }
 
@@ -681,6 +681,7 @@ mod tests {
     fn observed_output_token_rate_uses_full_wall_clock_duration_and_requires_metadata() {
         assert_eq!(observed_output_tokens_per_second_milli(Some(10), 2_000), Some(5_000));
         assert_eq!(observed_output_tokens_per_second_milli(Some(3), 2_000), Some(1_500));
+        assert_eq!(observed_output_tokens_per_second_milli(Some(1), 1_000), Some(1_000));
         assert_eq!(observed_output_tokens_per_second_milli(None, 2_000), None);
         assert_eq!(observed_output_tokens_per_second_milli(Some(10), 0), None);
         assert_eq!(observed_output_tokens_per_second_milli(Some(u64::MAX), 1), None);
