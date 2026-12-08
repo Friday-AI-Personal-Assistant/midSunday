@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #749 exhausts all 256 ACL revision byte values in the native structural parser contract test; only ACL_REVISION and ACL_REVISION_DS are accepted. Production Restore remains unavailable.
+
 > **2026-12-08 engineering note:** Batch #747 exhausts the complete one-byte ACE flag and ACE type domains in native contract tests. Only the two exact inheritance policies and the simple allow-ACE type are accepted; production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #745 extracts and exhaustively tests the required security-descriptor control predicate: all eight combinations of DACL-present, DACL-protected, and self-relative bits, optional DACL metadata flags, and supported/unsupported revisions. Existing API-backed descriptor fixtures remain in place; production Restore remains unavailable.

@@ -359,3 +359,10 @@ These are exhaustive synthetic contract tests for the disposable Windows probe. 
 ## Exhaustive ACE flag matrix assertion correction (Batch #748)
 
 Corrected the matrix assertion so both accepted ACE flag policies are compared against their expected boolean result. The earlier expression for the staging-inheritance policy used the inverse comparison and would have rejected the valid value. This is a test assertion correction only; the ACE verifier is unchanged.
+
+
+## Exhaustive ACL revision byte-domain contract (Batch #749)
+
+The ACL sequence snapshot self-test now exercises every possible value of the one-byte ACL revision field using a structurally valid empty ACL. Exactly ACL_REVISION and ACL_REVISION_DS are accepted; all other values are rejected, including zero and unknown future values.
+
+This is structural parser regression coverage for the disposable Windows probe. It does not alter ACL authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.

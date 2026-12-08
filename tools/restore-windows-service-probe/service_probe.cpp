@@ -1054,6 +1054,35 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     acl->AceCount = 3;
     acl->Sbz2 = 0;
 
+    // Exhaust the complete ACL revision byte domain. The structural parser
+    // supports exactly the two Windows ACL revisions documented for these
+    // layouts; every other byte value must be rejected.
+    std::vector<BYTE> revision_storage(sizeof(ACL));
+    auto* revision_acl = reinterpret_cast<PACL>(revision_storage.data());
+    revision_acl->AclRevision = ACL_REVISION;
+    revision_acl->Sbz1 = 0;
+    revision_acl->AclSize = static_cast<WORD>(sizeof(ACL));
+    revision_acl->AceCount = 0;
+    revision_acl->Sbz2 = 0;
+    for (unsigned int candidate = 0; candidate <= 0xFF; ++candidate) {
+        const BYTE revision = static_cast<BYTE>(candidate);
+        revision_acl->AclRevision = revision;
+        bool accepted = false;
+        try {
+            accepted = ValidateAclAceSequence(
+                revision_acl, "exhaustive ACL revision byte self-test").empty();
+        } catch (const std::exception&) {
+            accepted = false;
+        }
+        const bool expected = revision == ACL_REVISION ||
+            revision == ACL_REVISION_DS;
+        if (accepted != expected) {
+            throw std::runtime_error(
+                "ACL sequence validator violated the exhaustive revision byte-domain contract");
+        }
+    }
+    acl->AclRevision = ACL_REVISION;
+
     // Reject a misaligned ACL base before reading any typed ACL fields.
     std::vector<BYTE> misaligned_acl_storage(sizeof(ACL) + 1);
     std::copy(storage.begin(), storage.begin() + sizeof(ACL),

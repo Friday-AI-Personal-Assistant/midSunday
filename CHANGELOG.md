@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #749: exhaustively test ACL revision byte domain
+- Exercise all 256 possible ACL revision byte values against the structural ACL sequence validator.
+- Accept only ACL_REVISION and ACL_REVISION_DS; reject every other value, including zero and high/unknown revisions.
+- This is synthetic regression coverage for the disposable Windows probe; no authorization policy or production Restore behavior changes. CI verification pending.
+
 ## [Unreleased] — Batch #748: correct exhaustive ACE-flag expectation comparison
 - Correct the exhaustive flag-matrix assertion to compare the inherited-policy predicate against its expected boolean using inequality, matching the non-inheriting-policy assertion.
 - No production logic or authorization policy changes; this is a regression-test assertion correction. CI verification pending.
