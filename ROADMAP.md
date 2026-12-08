@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #787 hardens same-model benchmark comparisons against duplicate case IDs, non-finite or negative metrics, inconsistent min/median/max ranges, invalid sample counts, and malformed optional evidence. Invalid reports are not compared; partial optional metrics remain explicitly unavailable. This is evidence validation, not model-quality scoring or hardware certification.
+
 > **2026-12-08 engineering note:** Batch #777 adds private on-device benchmark history in a separate versioned SQLite database, with durable transactions, a 30-report cap, and refresh/delete/clear controls. Only aggregate summaries and safe metadata are stored; prompts, generated answers, raw samples, conversations, and local paths are excluded. Model-identity-aware comparison and physical-device validation remain outstanding.
 
 > **2026-12-08 engineering note:** Batch #776 adds the Settings → Local AI engine benchmark panel with progress, cancellation, and per-case metrics.

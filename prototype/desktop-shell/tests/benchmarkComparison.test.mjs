@@ -83,3 +83,34 @@ test("a zero baseline remains comparable but has no fabricated percentage", () =
   assert.equal(result.comparable, true);
   assert.equal(result.cases[0].generationDuration.changePercent, null);
 });
+
+test("rejects duplicate case identifiers instead of comparing ambiguous evidence", () => {
+  const duplicate = summary({ caseId: "en-short-v1" });
+  const result = compareBenchmarkReports(report({ summaries: [summary(), duplicate] }), report());
+  assert.equal(result.comparable, false);
+  assert.match(result.reason, /invalid, duplicate, or inconsistent/);
+});
+
+test("rejects non-finite, negative, or internally inconsistent metric summaries", () => {
+  const cases = [
+    summary({ generationDurationMs: { sampleCount: 3, minimum: 10, median: Number.NaN, maximum: 30 } }),
+    summary({ generationDurationMs: { sampleCount: 3, minimum: 30, median: 20, maximum: 10 } }),
+    summary({ firstContentLatencyMs: { sampleCount: 3, minimum: -1, median: 2, maximum: 3 } }),
+    summary({ peakResidentBytes: -1 }),
+    summary({ endToEndOutputTokensPerSecondMilli: { sampleCount: 4, minimum: 1, median: 2, maximum: 3 } }),
+  ];
+  for (const invalid of cases) {
+    const result = compareBenchmarkReports(report({ summaries: [invalid] }), report());
+    assert.equal(result.comparable, false);
+    assert.match(result.reason, /invalid, duplicate, or inconsistent/);
+  }
+});
+
+test("allows genuinely partial optional metric samples but never compares them", () => {
+  const partial = summary({
+    firstContentLatencyMs: { sampleCount: 2, minimum: 15, median: 20, maximum: 25 },
+  });
+  const result = compareBenchmarkReports(report({ summaries: [partial] }), report());
+  assert.equal(result.comparable, true);
+  assert.equal(result.cases[0].firstContentLatency, null);
+});

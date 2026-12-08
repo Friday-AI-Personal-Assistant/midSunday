@@ -60,6 +60,44 @@ function notComparable(reason: string): BenchmarkComparison {
   return { comparable: false, reason, cases: [] };
 }
 
+function validMetricSummary(value: MetricSummary | null, expectedSamples: number, allowPartial: boolean): boolean {
+  if (value === null) return true;
+  if (!Number.isSafeInteger(value.sampleCount) || value.sampleCount < 1 ||
+      value.sampleCount > expectedSamples || (!allowPartial && value.sampleCount !== expectedSamples)) {
+    return false;
+  }
+  return Number.isFinite(value.median) && Number.isFinite(value.minimum) &&
+    Number.isFinite(value.maximum) && value.minimum >= 0 &&
+    value.minimum <= value.median && value.median <= value.maximum;
+}
+
+function validReportEvidence(report: BenchmarkComparisonReport): boolean {
+  const expected = report.options?.measuredRunsPerCase;
+  if (!Number.isInteger(expected) || expected < 3 || expected > 10 ||
+      !Number.isInteger(report.options?.warmupRunsPerCase) ||
+      report.options.warmupRunsPerCase < 0 || report.options.warmupRunsPerCase > 2 ||
+      !Array.isArray(report.summaries) || report.summaries.length > 6) {
+    return false;
+  }
+
+  const seen = new Set<string>();
+  for (const item of report.summaries) {
+    if (!item || typeof item.caseId !== "string" || item.caseId.trim().length === 0 ||
+        item.caseId.length > 64 || seen.has(item.caseId) ||
+        item.measuredRuns !== expected ||
+        !item.generationDurationMs ||
+        !validMetricSummary(item.generationDurationMs, expected, false) ||
+        !validMetricSummary(item.firstContentLatencyMs, expected, true) ||
+        !validMetricSummary(item.endToEndOutputTokensPerSecondMilli, expected, true) ||
+        (item.peakResidentBytes !== null &&
+          (!Number.isSafeInteger(item.peakResidentBytes) || item.peakResidentBytes < 0))) {
+      return false;
+    }
+    seen.add(item.caseId);
+  }
+  return true;
+}
+
 export function compareBenchmarkReports(
   current: BenchmarkComparisonReport,
   baseline: BenchmarkComparisonReport,
@@ -77,6 +115,9 @@ export function compareBenchmarkReports(
       current.completedRuns !== current.totalRuns ||
       baseline.completedRuns !== baseline.totalRuns) {
     return notComparable("Both reports must be fully completed runs.");
+  }
+  if (!validReportEvidence(current) || !validReportEvidence(baseline)) {
+    return notComparable("A report contains invalid, duplicate, or inconsistent metric evidence.");
   }
   if (current.suiteVersion !== baseline.suiteVersion) {
     return notComparable("The benchmark suite versions differ.");
