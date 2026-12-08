@@ -1,6 +1,6 @@
 # midSunday — Repeatable AI Benchmark Protocol
 
-**Status:** Protocol design complete; preliminary per-generation telemetry is available, but repeatable benchmark execution remains pending real hardware and approved model assets.  
+**Status:** The versioned synthetic performance suite, local execution, privacy-safe history, export, and evidence-safe same-configuration comparisons are implemented in code; repeatable physical-hardware evaluation and quality scoring remain pending.  
 **Created:** 2026-11-24  
 **Owner:** Product owner / engineering  
 **Purpose:** Make model, runtime, speech, and hardware decisions from repeatable evidence rather than model-card claims or guesswork.
@@ -292,3 +292,10 @@ New benchmark reports include a streamed SHA-256 fingerprint of the exact model 
 ## 17. Exporting local benchmark history
 
 Settings → Local AI engine → Saved benchmark history provides an explicit JSON export action. The user chooses the destination through the native save dialog; midSunday does not upload the report. The versioned document contains the export timestamp and up to 30 persisted aggregate reports. It excludes prompts, generated answers, raw per-run samples, conversation and memory data, executable/model paths, and process identifiers. Export rejects an empty history, a document larger than 1 MiB, and a destination that resolves to the private benchmark-history database. Export does not import reports or change local retention.
+
+
+## 14. Implemented benchmark comparison boundary (2026-12-08)
+
+The Local AI settings history view compares reports only when both runs completed fully and match on the verified model-file SHA-256, suite version, context length, warm-up count, and measured repetition count. Each displayed case must contain the full configured number of measured samples in both reports. The UI compares median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory when the relevant observations exist.
+
+Cancelled/partial reports, legacy reports without fingerprints, different settings, incomplete case summaries, and unavailable optional metrics are not treated as equivalent evidence. A zero baseline is shown without a fabricated percentage. The comparison is descriptive only: it does not evaluate answer quality, prove model compatibility, or guarantee performance on another machine.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
+import { compareBenchmarkReports } from "./benchmarkComparison";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
@@ -2812,6 +2813,12 @@ export default function App() {
     }
   }
 
+  function formatBenchmarkChange(change: number | null, higherIsBetter: boolean) {
+    if (change === null || !Number.isFinite(change)) return "percentage unavailable (zero baseline)";
+    const direction = Math.abs(change) < 0.05 ? "unchanged" : ((change > 0) === higherIsBetter ? "improved" : "regressed");
+    return `${change > 0 ? "+" : ""}${change.toFixed(1)}% (${direction})`;
+  }
+
   function formatBenchmarkMetric(metric: BenchmarkMetricSummary | null, unit: string, divisor = 1) {
     if (!metric) return "Unavailable";
     const digits = divisor === 1000 ? 2 : divisor === 1 ? 0 : 1;
@@ -3288,9 +3295,9 @@ export default function App() {
                 {benchmarkHistoryStatus&&<p className="settings-footnote" role="status">{benchmarkHistoryStatus}</p>}
                 {!benchmarkHistory.length?<p className="settings-footnote">{benchmarkHistoryBusy?"Loading saved reports…":"No saved benchmark reports yet."}</p>:benchmarkHistory.map(entry=><details className="setup-check-results" key={entry.id}>
                   <summary>{new Date(entry.startedAtUnixSeconds*1000).toLocaleString()} · {entry.status} · suite {entry.suiteVersion}</summary>
-                  <div className="model-kv-grid"><span>Completed runs<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Model fingerprint<strong>{entry.modelSha256?entry.modelSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Comparable reports<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256===entry.modelSha256&&other.suiteVersion===entry.suiteVersion&&other.contextTokens===entry.contextTokens&&other.options.warmupRunsPerCase===entry.options.warmupRunsPerCase&&other.options.measuredRunsPerCase===entry.options.measuredRunsPerCase).length:"0 — identity unavailable"}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
+                  <div className="model-kv-grid"><span>Completed runs<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Model fingerprint<strong>{entry.modelSha256?entry.modelSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Comparable reports<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&compareBenchmarkReports(entry,other).comparable).length:"0 — identity unavailable"}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
 
-                  {benchmarkHistory.filter(other=>other.id!==entry.id&&!!entry.modelSha256&&other.modelSha256===entry.modelSha256&&other.suiteVersion===entry.suiteVersion&&other.contextTokens===entry.contextTokens&&other.options.warmupRunsPerCase===entry.options.warmupRunsPerCase&&other.options.measuredRunsPerCase===entry.options.measuredRunsPerCase).map(other=><div key={other.id} className="settings-footnote"><strong>Compared with {new Date(other.startedAtUnixSeconds*1000).toLocaleString()}</strong>{entry.summaries.map(summary=>{const baseline=other.summaries.find(item=>item.caseId===summary.caseId);if(!baseline||baseline.generationDurationMs.median===0)return null;const change=((summary.generationDurationMs.median-baseline.generationDurationMs.median)/baseline.generationDurationMs.median)*100;return <p key={summary.caseId}>{summary.caseId.replace(/-/g," ")}: {change>0?"+":""}{change.toFixed(1)}% generation time {change>0?"slower":change<0?"faster":"unchanged"}</p>;})}</div>)}
+                  {benchmarkHistory.filter(other=>other.id!==entry.id&&!!entry.modelSha256&&other.modelSha256===entry.modelSha256).map(other=>{const comparison=compareBenchmarkReports(entry,other);return <div key={other.id} className="settings-footnote"><strong>Comparison with {new Date(other.startedAtUnixSeconds*1000).toLocaleString()}</strong>{comparison.comparable?comparison.cases.map(item=><div key={item.caseId}><strong>{item.caseId.replace(/-/g," ")}</strong><p>Generation median: {formatBenchmarkChange(comparisonChange(item.generationDuration.changePercent),false)}</p><p>First-content median: {item.firstContentLatency?formatBenchmarkChange(item.firstContentLatency.changePercent,false):"Unavailable in one or both reports"}</p><p>End-to-end output rate: {item.outputRate?formatBenchmarkChange(item.outputRate.changePercent,true):"Unavailable in one or both reports"}</p><p>Peak sampled resident memory: {item.peakResidentBytes?formatBenchmarkChange(item.peakResidentBytes.changePercent,false):"Unavailable in one or both reports"}</p></div>):<p>{comparison.reason}</p>}</div>;})}
                   {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p></div>)}
                   <button type="button" className="danger-action" onClick={()=>void deleteLocalBenchmarkHistory(entry.id)} disabled={benchmarkHistoryBusy}>Delete this report</button>
                 </details>)}

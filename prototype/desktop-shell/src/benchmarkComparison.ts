@@ -1,0 +1,130 @@
+/**
+ * Compare benchmark summaries only when both runs represent the same complete,
+ * fingerprinted model/configuration and every compared case has full repetitions.
+ * This is a performance comparison, not a model-quality or compatibility verdict.
+ */
+export type BenchmarkComparisonMetric = {
+  baseline: number;
+  current: number;
+  changePercent: number | null;
+};
+
+export type BenchmarkComparisonCase = {
+  caseId: string;
+  generationDuration: BenchmarkComparisonMetric;
+  firstContentLatency: BenchmarkComparisonMetric | null;
+  outputRate: BenchmarkComparisonMetric | null;
+  peakResidentBytes: BenchmarkComparisonMetric | null;
+};
+
+export type BenchmarkComparison = {
+  comparable: boolean;
+  reason: string | null;
+  cases: BenchmarkComparisonCase[];
+};
+
+type MetricSummary = { sampleCount: number; median: number };
+type CaseSummary = {
+  caseId: string;
+  measuredRuns: number;
+  generationDurationMs: MetricSummary;
+  firstContentLatencyMs: MetricSummary | null;
+  endToEndOutputTokensPerSecondMilli: MetricSummary | null;
+  peakResidentBytes: number | null;
+};
+export type BenchmarkComparisonReport = {
+  id: number;
+  status: string;
+  suiteVersion: string;
+  options: { warmupRunsPerCase: number; measuredRunsPerCase: number };
+  totalRuns: number;
+  completedRuns: number;
+  contextTokens: number;
+  modelSha256: string | null;
+  summaries: CaseSummary[];
+};
+
+function metric(baseline: number, current: number): BenchmarkComparisonMetric {
+  return {
+    baseline,
+    current,
+    changePercent: baseline > 0 ? ((current - baseline) / baseline) * 100 : null,
+  };
+}
+
+function fullMetric(value: MetricSummary | null, expectedSamples: number): value is MetricSummary {
+  return value !== null && value.sampleCount === expectedSamples;
+}
+
+function notComparable(reason: string): BenchmarkComparison {
+  return { comparable: false, reason, cases: [] };
+}
+
+export function compareBenchmarkReports(
+  current: BenchmarkComparisonReport,
+  baseline: BenchmarkComparisonReport,
+): BenchmarkComparison {
+  if (!current.modelSha256 || !baseline.modelSha256 ||
+      !/^[0-9a-f]{64}$/.test(current.modelSha256) ||
+      !/^[0-9a-f]{64}$/.test(baseline.modelSha256)) {
+    return notComparable("A verified model fingerprint is unavailable.");
+  }
+  if (current.modelSha256 !== baseline.modelSha256) {
+    return notComparable("The model fingerprints differ.");
+  }
+  if (current.status !== "completed" || baseline.status !== "completed" ||
+      current.totalRuns <= 0 || baseline.totalRuns <= 0 ||
+      current.completedRuns !== current.totalRuns ||
+      baseline.completedRuns !== baseline.totalRuns) {
+    return notComparable("Both reports must be fully completed runs.");
+  }
+  if (current.suiteVersion !== baseline.suiteVersion) {
+    return notComparable("The benchmark suite versions differ.");
+  }
+  if (current.contextTokens !== baseline.contextTokens) {
+    return notComparable("The context lengths differ.");
+  }
+  if (current.options.warmupRunsPerCase !== baseline.options.warmupRunsPerCase ||
+      current.options.measuredRunsPerCase !== baseline.options.measuredRunsPerCase) {
+    return notComparable("The warm-up or measured repetition settings differ.");
+  }
+
+  const expected = current.options.measuredRunsPerCase;
+  if (!Number.isInteger(expected) || expected < 3 || expected > 10) {
+    return notComparable("The measured repetition setting is invalid.");
+  }
+
+  const cases: BenchmarkComparisonCase[] = [];
+  for (const item of current.summaries) {
+    const previous = baseline.summaries.find(candidate => candidate.caseId === item.caseId);
+    if (!previous || item.measuredRuns !== expected || previous.measuredRuns !== expected ||
+        !fullMetric(item.generationDurationMs, expected) ||
+        !fullMetric(previous.generationDurationMs, expected)) {
+      continue;
+    }
+    const firstContent = fullMetric(item.firstContentLatencyMs, expected) &&
+      fullMetric(previous.firstContentLatencyMs, expected)
+      ? metric(previous.firstContentLatencyMs.median, item.firstContentLatencyMs.median)
+      : null;
+    const outputRate = fullMetric(item.endToEndOutputTokensPerSecondMilli, expected) &&
+      fullMetric(previous.endToEndOutputTokensPerSecondMilli, expected)
+      ? metric(previous.endToEndOutputTokensPerSecondMilli.median, item.endToEndOutputTokensPerSecondMilli.median)
+      : null;
+    const peakResident = item.peakResidentBytes !== null && previous.peakResidentBytes !== null
+      ? metric(previous.peakResidentBytes, item.peakResidentBytes)
+      : null;
+
+    cases.push({
+      caseId: item.caseId,
+      generationDuration: metric(previous.generationDurationMs.median, item.generationDurationMs.median),
+      firstContentLatency: firstContent,
+      outputRate,
+      peakResidentBytes: peakResident,
+    });
+  }
+
+  if (cases.length === 0) {
+    return notComparable("No benchmark case has complete matching measured samples in both reports.");
+  }
+  return { comparable: true, reason: null, cases };
+}

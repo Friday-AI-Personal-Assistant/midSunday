@@ -1461,3 +1461,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Kept prompts, generated answers, raw samples, conversations, memories, local paths, and process identifiers out of exported records.
 - Rejected empty exports, exports larger than 1 MiB, and destinations resolving to the benchmark-history database itself.
 - CI verification pending.
+
+
+## 2026-12-08 — Benchmark comparison integrity
+
+- Benchmark history comparisons now require fully completed reports with the same verified model fingerprint, suite version, context length, and repetition settings.
+- Partial/cancelled runs and cases without the full measured sample count are excluded from comparison.
+- Matching cases show median generation time, first-content latency, end-to-end output rate, and peak sampled resident-memory changes when observations are available.
+- Unavailable values and zero-baseline percentage changes are labelled honestly; same-model reports that fail comparison requirements explain why.
+- Added regression coverage for comparison eligibility and missing-data boundaries.

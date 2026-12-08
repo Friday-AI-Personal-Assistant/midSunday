@@ -5023,3 +5023,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The advisory is a point-in-time explanation, not a compatibility verdict or model-fit guarantee. Tensor payload is not measured resident RAM; runtime overhead, compute buffers, concurrent workloads, and actual backend placement remain unmeasured. Physical-device benchmarks are still required.
+
+
+### 2026-12-08 — Batch #785: make local benchmark comparisons evidence-safe
+
+- [x] Compare only fully completed reports with the same verified model SHA-256, suite version, context length, and warm-up/measured repetition settings.
+- [x] Require the full configured measured sample count for each compared case; do not compare partial or cancelled runs as if they were complete.
+- [x] Compare median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory when both reports contain the required observations.
+- [x] Preserve unavailable metrics and zero-baseline percentage changes as unavailable rather than inventing a percentage.
+- [x] Explain why same-model reports are not comparable instead of silently omitting the reason.
+- [x] Add dependency-free regression tests for model/configuration mismatches, cancelled/incomplete reports, partial case samples, missing optional metrics, and zero baselines.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These comparisons describe observed performance differences for the exact matching model fingerprint and benchmark settings. They do not measure model answer quality, certify hardware compatibility, establish a model-fit guarantee, or prove that a performance change is caused by a particular system change.

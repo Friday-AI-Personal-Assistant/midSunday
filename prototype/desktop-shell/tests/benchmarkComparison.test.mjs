@@ -1,0 +1,85 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { compareBenchmarkReports } from "../src/benchmarkComparison.ts";
+
+const fingerprint = "a".repeat(64);
+function summary(overrides = {}) {
+  return {
+    caseId: "en-short-v1",
+    measuredRuns: 3,
+    generationDurationMs: { sampleCount: 3, minimum: 90, median: 100, maximum: 110 },
+    firstContentLatencyMs: { sampleCount: 3, minimum: 15, median: 20, maximum: 25 },
+    endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 9000, median: 10000, maximum: 11000 },
+    peakResidentBytes: 500,
+    ...overrides,
+  };
+}
+function report(overrides = {}) {
+  return {
+    id: 1, status: "completed", suiteVersion: "1.0.0",
+    options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 },
+    totalRuns: 24, completedRuns: 24, contextTokens: 2048,
+    modelSha256: fingerprint, summaries: [summary()], ...overrides,
+  };
+}
+
+test("compares complete reports for the same model and exact benchmark configuration", () => {
+  const current = report({ summaries: [summary({
+    generationDurationMs: { sampleCount: 3, minimum: 110, median: 120, maximum: 130 },
+    firstContentLatencyMs: { sampleCount: 3, minimum: 20, median: 25, maximum: 30 },
+    endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 10000, median: 12000, maximum: 13000 },
+    peakResidentBytes: 600,
+  })] });
+  const result = compareBenchmarkReports(current, report());
+  assert.equal(result.comparable, true);
+  assert.equal(result.cases.length, 1);
+  assert.equal(result.cases[0].generationDuration.changePercent, 20);
+  assert.equal(result.cases[0].firstContentLatency.changePercent, 25);
+  assert.equal(result.cases[0].outputRate.changePercent, 20);
+  assert.equal(result.cases[0].peakResidentBytes.changePercent, 20);
+});
+
+test("refuses comparisons without verified model fingerprints or across models", () => {
+  assert.match(compareBenchmarkReports(report({ modelSha256: null }), report()).reason, /fingerprint/);
+  assert.match(compareBenchmarkReports(report({ modelSha256: "b".repeat(64) }), report()).reason, /fingerprints differ/);
+  assert.match(compareBenchmarkReports(report({ modelSha256: "invalid" }), report()).reason, /fingerprint/);
+});
+
+test("refuses cancelled, incomplete, or partial reports", () => {
+  assert.match(compareBenchmarkReports(report({ status: "cancelled" }), report()).reason, /fully completed/);
+  assert.match(compareBenchmarkReports(report({ completedRuns: 23 }), report()).reason, /fully completed/);
+  assert.match(compareBenchmarkReports(report(), report({ totalRuns: 24, completedRuns: 23 })).reason, /fully completed/);
+});
+
+test("refuses different suite, context, or repetition settings", () => {
+  assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /suite versions/);
+  assert.match(compareBenchmarkReports(report({ contextTokens: 4096 }), report()).reason, /context lengths/);
+  assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 } }), report()).reason, /repetition settings/);
+});
+
+test("compares only cases with the full configured measured sample count", () => {
+  const partial = summary({ measuredRuns: 2, generationDurationMs: { sampleCount: 2, minimum: 90, median: 100, maximum: 110 } });
+  const result = compareBenchmarkReports(report({ summaries: [partial] }), report());
+  assert.equal(result.comparable, false);
+  assert.match(result.reason, /complete matching measured samples/);
+});
+
+test("does not compare optional metrics when either run lacks complete observations", () => {
+  const current = report({ summaries: [summary({
+    firstContentLatencyMs: { sampleCount: 2, minimum: 15, median: 20, maximum: 25 },
+    endToEndOutputTokensPerSecondMilli: null,
+    peakResidentBytes: null,
+  })] });
+  const result = compareBenchmarkReports(current, report());
+  assert.equal(result.comparable, true);
+  assert.equal(result.cases[0].firstContentLatency, null);
+  assert.equal(result.cases[0].outputRate, null);
+  assert.equal(result.cases[0].peakResidentBytes, null);
+});
+
+test("a zero baseline remains comparable but has no fabricated percentage", () => {
+  const baseline = report({ summaries: [summary({ generationDurationMs: { sampleCount: 3, minimum: 0, median: 0, maximum: 0 } })] });
+  const result = compareBenchmarkReports(report(), baseline);
+  assert.equal(result.comparable, true);
+  assert.equal(result.cases[0].generationDuration.changePercent, null);
+});

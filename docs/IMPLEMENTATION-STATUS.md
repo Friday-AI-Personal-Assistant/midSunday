@@ -412,3 +412,8 @@ Successful local responses now report elapsed time to the first non-whitespace s
 The Local Model Library now derives a non-binding advisory from the existing GGUF tensor analysis and current host-memory snapshot. It distinguishes unavailable readings, incomplete tensor evidence, a KV-cache estimate larger than available RAM, a known-component lower-bound warning, limited headroom, and a provisional snapshot. The UI presents an explanation and practical next step without selecting a model or changing settings.
 
 This is not a benchmark-backed model recommendation or fit guarantee. Tensor payload is not measured resident RAM, GPU inventory does not prove runtime offload support, and runtime overhead, compute buffers, competing workloads, and physical-device performance remain unmeasured.
+
+
+## Benchmark comparison integrity update (2026-12-08)
+
+The local benchmark history view now compares only fully completed reports matching on verified model SHA-256, suite version, context length, and warm-up/measured repetition settings. Each compared case must contain the full configured measured sample count in both reports. Available metrics include median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory. Cancelled/partial reports and incomplete cases are excluded; missing optional metrics and zero-baseline percentage changes remain explicitly unavailable. This remains descriptive performance evidence, not a quality score, model-fit guarantee, or cross-device certification.
