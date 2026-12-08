@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #747 exhausts the complete one-byte ACE flag and ACE type domains in native contract tests. Only the two exact inheritance policies and the simple allow-ACE type are accepted; production Restore remains unavailable.
+
 > **2026-12-08 engineering note:** Batch #745 extracts and exhaustively tests the required security-descriptor control predicate: all eight combinations of DACL-present, DACL-protected, and self-relative bits, optional DACL metadata flags, and supported/unsupported revisions. Existing API-backed descriptor fixtures remain in place; production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #744 corrects the self-relative descriptor regression fixture: clear the DACL protection flag before MakeSelfRelativeSD copies the control bits, so the negative test actually represents an unprotected descriptor. The validator itself was already rejecting that state; production Restore remains unavailable.

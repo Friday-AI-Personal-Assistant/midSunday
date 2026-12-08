@@ -858,23 +858,14 @@ static void RunAceFlagContractSelfTest() {
         HasExactAceFlags(&header, 0))
         throw std::runtime_error("staging-directory ACE inheritance flag contract failed");
 
-    // Every individual or combined flag outside the exact policy is rejected.
-    const BYTE forbidden_flags[] = {
-        OBJECT_INHERIT_ACE,
-        CONTAINER_INHERIT_ACE,
-        NO_PROPAGATE_INHERIT_ACE,
-        INHERIT_ONLY_ACE,
-        INHERITED_ACE,
-        SUCCESSFUL_ACCESS_ACE_FLAG,
-        FAILED_ACCESS_ACE_FLAG,
-        static_cast<BYTE>(OBJECT_INHERIT_ACE|INHERIT_ONLY_ACE),
-        static_cast<BYTE>(CONTAINER_INHERIT_ACE|NO_PROPAGATE_INHERIT_ACE)
-    };
-    for (BYTE flags : forbidden_flags) {
+    // Exhaust the complete BYTE domain: only the two exact policy values
+    // are accepted, and every other flag combination must fail closed.
+    for (unsigned int candidate = 0; candidate <= 0xFF; ++candidate) {
+        const BYTE flags = static_cast<BYTE>(candidate);
         header.AceFlags = flags;
-        if (HasExactAceFlags(&header, 0) ||
-            HasExactAceFlags(&header, inherited_flags))
-            throw std::runtime_error("ACE flag validator accepted an unapproved flag combination");
+        if (HasExactAceFlags(&header, 0) != (flags == 0) ||
+            HasExactAceFlags(&header, inherited_flags) == (flags == inherited_flags))
+            throw std::runtime_error("ACE flag validator violated the exhaustive byte-domain contract");
     }
     if (HasExactAceFlags(nullptr, 0))
         throw std::runtime_error("ACE flag validator accepted a null header");
@@ -924,19 +915,19 @@ static void RunAllowedAceSidContractSelfTest() {
 
     header->AceType = ACCESS_DENIED_ACE_TYPE;
     expect_current_rejected("deny ACE self-test");
-    // The verifier accepts only simple ACCESS_ALLOWED_ACE entries. Object,
-    // callback, audit, and mandatory-label forms must fail closed as well.
-    const BYTE unsupported_types[] = {
-        ACCESS_ALLOWED_OBJECT_ACE_TYPE,
-        ACCESS_DENIED_OBJECT_ACE_TYPE,
-        ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
-        ACCESS_DENIED_CALLBACK_ACE_TYPE,
-        SYSTEM_AUDIT_ACE_TYPE,
-        SYSTEM_MANDATORY_LABEL_ACE_TYPE
-    };
-    for (BYTE type : unsupported_types) {
+    // Exhaust the complete ACE-type BYTE domain. The parser deliberately
+    // supports only the simple ACCESS_ALLOWED_ACE representation.
+    for (unsigned int candidate = 0; candidate <= 0xFF; ++candidate) {
+        const BYTE type = static_cast<BYTE>(candidate);
         header->AceType = type;
-        expect_current_rejected("unsupported ACE type self-test");
+        if (type == ACCESS_ALLOWED_ACE_TYPE) {
+            PSID accepted = ValidateAllowedAceSid(
+                acl, header, "supported simple allow ACE type");
+            if (!EqualSid(accepted, &ace->SidStart))
+                throw std::runtime_error("supported ACE type returned an unexpected SID");
+        } else {
+            expect_current_rejected("unsupported ACE type exhaustive self-test");
+        }
     }
     header->AceType = ACCESS_ALLOWED_ACE_TYPE;
 

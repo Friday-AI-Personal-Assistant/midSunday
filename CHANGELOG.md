@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #747: exhaustively test ACE flag and type byte domains
+- Exercise all 256 possible ACE flag bytes against both permitted exact flag policies; only the exact non-inheriting and required staging-inheritance values pass.
+- Exercise all 256 possible ACE type bytes through the bounded simple allow-ACE SID parser; only ACCESS_ALLOWED_ACE_TYPE is accepted and its SID is verified.
+- Keep authorization principals, masks, and production behavior unchanged. This expands disposable Windows probe regression coverage only. CI verification pending.
+
 ## [Unreleased] — Batch #745: exhaustively test required DACL descriptor control flags
 - Extract the required security-descriptor control predicate from the Windows descriptor-query wrapper so its policy can be tested directly.
 - Exercise all eight combinations of DACL-present, DACL-protected, and self-relative flags; only the combination containing all three is accepted.

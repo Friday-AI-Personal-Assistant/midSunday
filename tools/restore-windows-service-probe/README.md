@@ -345,3 +345,12 @@ The shared descriptor check now delegates to a small predicate that requires all
 A native contract matrix exercises all eight combinations of those three bits and accepts only the complete combination. It also confirms that optional DACL metadata flags do not cause false rejection and that zero or unsupported descriptor revisions fail. The existing Windows API-backed fixtures continue to verify the actual self-relative descriptor representation and its protected/unprotected cases.
 
 This is test coverage and refactoring for the disposable Windows probe only. It does not implement production Restore or change the documented same-SID executable-authentication limitation.
+
+
+## Exhaustive ACE flag and type byte-domain contracts (Batch #747)
+
+The ACE-flag self-test now checks every possible one-byte flag value against both accepted policies: exactly no inheritance flags for the named-pipe and service-object ACEs, and exactly object-plus-container inheritance for staging ACEs. All other values must be rejected.
+
+The simple allow-ACE SID parser test likewise checks every possible ACE type byte. Only ACCESS_ALLOWED_ACE_TYPE is accepted, and the accepted path must return the expected validated SID; all other type values fail closed.
+
+These are exhaustive synthetic contract tests for the disposable Windows probe. They do not broaden the ACL allow-list, change access masks or principals, implement production Restore, or resolve the documented same-SID executable-authentication limitation.
