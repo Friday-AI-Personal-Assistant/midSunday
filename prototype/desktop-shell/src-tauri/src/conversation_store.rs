@@ -4063,6 +4063,65 @@ mod tests {
     }
 
     #[test]
+    fn recovery_marker_persistence_failure_prevents_all_restore_operations() {
+        use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source_store = ConversationStore::open(&directory.path().join("source-live.sqlite3")).unwrap();
+        let requested = source_store.create("Requested restore must not be applied").unwrap();
+        source_store.append(requested.id, "user", "This content must remain unapplied.").unwrap();
+        let source_backup = directory.path().join("source.sqlite3");
+        source_store.backup_to(&source_backup).unwrap();
+        let source_candidate = ConversationStore::prepare_verified_restore_candidate(&source_backup).unwrap();
+
+        let target_store = ConversationStore::open(&directory.path().join("target-live.sqlite3")).unwrap();
+        let original = target_store.create("Original database remains unchanged").unwrap();
+        target_store.append(original.id, "user", "Original content must remain intact.").unwrap();
+        let rollback_backup = directory.path().join("rollback.sqlite3");
+        target_store.backup_to(&rollback_backup).unwrap();
+        let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&rollback_backup).unwrap();
+
+        let app_data_dir = directory.path().join("app-data");
+        let _state = RecoveryState::in_data_dir(&app_data_dir);
+        let mut guard = target_store.try_acquire_restore_lock().unwrap();
+        let copy_calls = Cell::new(0usize);
+        let verify_calls = Cell::new(0usize);
+        let clear_calls = Cell::new(0usize);
+
+        let error = guard.copy_from_candidate_with_recovery_lifecycle(
+            &source_candidate,
+            &rollback_candidate,
+            |_current, _candidate| {
+                copy_calls.set(copy_calls.get() + 1);
+                panic!("no candidate copy may begin unless the recovery marker is persisted");
+            },
+            |_current, _expected| {
+                verify_calls.set(verify_calls.get() + 1);
+                panic!("verification may not run when marker persistence fails");
+            },
+            || Err("injected recovery-marker persistence failure".to_owned()),
+            || {
+                clear_calls.set(clear_calls.get() + 1);
+                Err("marker clear must not run after marker persistence failed".to_owned())
+            },
+        ).unwrap_err();
+        drop(guard);
+
+        assert!(error.contains("Restore was not started"));
+        assert!(error.contains("injected recovery-marker persistence failure"));
+        assert_eq!(copy_calls.get(), 0, "the live database must not be modified");
+        assert_eq!(verify_calls.get(), 0, "no candidate may be verified");
+        assert_eq!(clear_calls.get(), 0, "there is no persisted marker to clear");
+        assert!(ensure_database_not_blocked(&app_data_dir).is_ok());
+
+        let conversations = target_store.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Original database remains unchanged");
+        assert_eq!(target_store.messages(conversations[0].id).unwrap()[0].content, "Original content must remain intact.");
+    }
+
+    #[test]
     fn verified_requested_restore_keeps_recovery_block_when_marker_clear_fails() {
         use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
 

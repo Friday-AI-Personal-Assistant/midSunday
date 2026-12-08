@@ -1316,3 +1316,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added equivalent coverage after a verified rollback to the pre-restore database.
 - Both tests assert the operation reports the clear failure, leaves startup blocked, and retains the verified database contents.
 - Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #757: stop before writes if recovery marker cannot be saved
+- Added deterministic failure-injection coverage for failure to persist the recovery-required marker.
+- Asserted that neither requested nor rollback copy, candidate verification, nor marker clearing runs after the marker write fails.
+- Verified the original live database remains unchanged and normal startup is not blocked by a marker that was never created.
+- Restore remains unavailable to users; CI verification pending.

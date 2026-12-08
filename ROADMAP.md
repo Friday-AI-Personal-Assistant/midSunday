@@ -4846,3 +4846,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These deterministic tests cover marker-clear failures in both successful replacement and successful rollback paths. They do not establish physical power-loss durability or enable Restore for users.
+
+
+### 2026-12-08 — Batch #757: fail closed when recovery-marker persistence fails
+
+- [x] Inject failure while saving the persistent recovery marker before any restore copy begins.
+- [x] Assert requested and rollback candidate copies, verification, and marker clearing are never attempted after marker persistence fails.
+- [x] Confirm startup is not left blocked by a marker that was never persisted and the original live database remains unchanged.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This verifies the restore lifecycle's pre-write fail-closed boundary using deterministic failure injection. It does not establish physical power-loss durability or enable Restore for users.
