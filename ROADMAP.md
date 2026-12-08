@@ -4895,3 +4895,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This expands parser/schema regression coverage for the recovery marker. It does not establish resistance to every filesystem race or physical power-loss durability, and does not enable Restore for users.
+
+
+### 2026-12-08 — Batch #763: expand recovery-marker numeric and key-encoding boundaries
+
+- [x] Reject floating-point, boolean, null, negative, and overflowing formatVersion values.
+- [x] Reject non-string and empty reason codes, plus floating-point, boolean, null, negative, and overflowing createdAt values.
+- [x] Reject duplicate field names even when one occurrence uses an escaped JSON key spelling.
+- [x] Verify a valid marker padded to exactly the 256-byte limit is parsed and continues blocking startup without mutation.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This adds parser boundary regression tests only. It does not change accepted marker formats or recovery behavior, establish resistance to every filesystem race or physical power-loss durability, or enable Restore for users.

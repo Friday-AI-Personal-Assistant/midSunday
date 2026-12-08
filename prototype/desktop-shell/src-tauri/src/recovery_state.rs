@@ -396,6 +396,24 @@ mod tests {
     }
 
     #[test]
+    fn marker_at_exact_supported_size_is_parsed_and_blocks_startup() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(MARKER_FILE);
+        let mut encoded = serde_json::to_vec(&RecoveryMarker {
+            format_version: MARKER_VERSION,
+            reason_code: RECOVERY_REASON.to_owned(),
+            created_at: 1,
+        }).unwrap();
+        assert!(encoded.len() < MAX_MARKER_BYTES as usize);
+        encoded.resize(MAX_MARKER_BYTES as usize, b' ');
+        fs::write(&path, &encoded).unwrap();
+
+        let error = ensure_database_not_blocked(directory.path()).unwrap_err();
+        assert!(error.contains("recovery is required"));
+        assert_eq!(fs::read(path).unwrap(), encoded);
+    }
+
+    #[test]
     fn oversized_marker_fails_closed_before_unbounded_read() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(MARKER_FILE);
@@ -480,7 +498,22 @@ mod tests {
             ("duplicate reason", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","reasonCode":"restore_interrupted_or_rollback_unverified","createdAt":1}"#),
             ("duplicate timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1,"createdAt":2}"#),
             ("string version", br#"{"formatVersion":"1","reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("floating-point version", br#"{"formatVersion":1.0,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("boolean version", br#"{"formatVersion":true,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("null version", br#"{"formatVersion":null,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("negative version", br#"{"formatVersion":-1,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("version overflow", br#"{"formatVersion":4294967296,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("escaped duplicate version key", br#"{"formatVersion":1,"format\u0056ersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1}"#),
+            ("null reason", br#"{"formatVersion":1,"reasonCode":null,"createdAt":1}"#),
+            ("numeric reason", br#"{"formatVersion":1,"reasonCode":7,"createdAt":1}"#),
+            ("array reason", br#"{"formatVersion":1,"reasonCode":[],"createdAt":1}"#),
+            ("object reason", br#"{"formatVersion":1,"reasonCode":{},"createdAt":1}"#),
+            ("empty reason", br#"{"formatVersion":1,"reasonCode":"","createdAt":1}"#),
             ("negative timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":-1}"#),
+            ("floating-point timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1.0}"#),
+            ("boolean timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":true}"#),
+            ("null timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":null}"#),
+            ("timestamp overflow", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":18446744073709551616}"#),
             ("zero timestamp", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":0}"#),
             ("unknown reason", br#"{"formatVersion":1,"reasonCode":"unknown","createdAt":1}"#),
             ("unknown field", br#"{"formatVersion":1,"reasonCode":"restore_rollback_unverified","createdAt":1,"extra":true}"#),

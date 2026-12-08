@@ -1350,3 +1350,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Verified malformed marker bytes remain unchanged and cannot be cleared while startup stays fail-closed.
 - Verified current and explicitly supported legacy reason codes are accepted as valid recovery markers.
 - Restore remains unavailable to users pending broader validation; CI verification pending.
+
+
+## [Unreleased] — Batch #763: cover recovery-marker numeric and key-encoding boundaries
+- Expanded malformed-marker coverage for numeric type mismatches, negative and overflowing integers, invalid reason-code types, and duplicate keys whose JSON escape sequences decode to the same field name.
+- Added an exact 256-byte valid-marker boundary test; the marker remains byte-for-byte intact and continues blocking startup.
+- No accepted marker format or runtime recovery behavior changed. Restore remains unavailable to users pending broader validation; CI verification pending.
