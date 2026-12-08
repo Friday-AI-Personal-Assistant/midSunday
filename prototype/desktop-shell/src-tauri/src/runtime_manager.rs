@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use serde::Serialize;
 
-use crate::llama_client::{GenerationCancellation, GenerationTokenUsage};
+use crate::llama_client::GenerationCancellation;
 use crate::llama_runtime::{LlamaRuntimeSession, RecoveryPolicy, RuntimeSessionError, RuntimeStartupMemoryReport};
 use crate::runtime::{GenerationRequest, RuntimeConfig, RuntimeStatus};
 use crate::system_info::{collect_known_process_memory, ProcessMemorySnapshot};
@@ -157,7 +157,7 @@ fn hash_model_file(path: &Path) -> Option<String> {
         if count == 0 { break; }
         hasher.update(&buffer[..count]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 struct BenchmarkActivityGuard<'a>(&'a AtomicBool);
 
@@ -936,6 +936,7 @@ mod tests {
         let manager = RuntimeManager::default();
         *manager.inner.session_details.lock().unwrap() = Some(RuntimeSessionDetails {
             model_file_size_bytes: Some(4 * 1024 * 1024 * 1024),
+            model_path: PathBuf::from("test-model.gguf"),
             context_tokens: 4096,
             cpu_threads: Some(6),
             started_at: Instant::now() - Duration::from_secs(12),
@@ -965,6 +966,7 @@ mod tests {
         let manager = RuntimeManager::default();
         *manager.inner.session_details.lock().unwrap() = Some(RuntimeSessionDetails {
             model_file_size_bytes: None,
+            model_path: PathBuf::from("test-model.gguf"),
             context_tokens: 2048,
             cpu_threads: None,
             started_at: Instant::now(),
