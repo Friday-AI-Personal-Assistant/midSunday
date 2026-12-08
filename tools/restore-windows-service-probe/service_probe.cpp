@@ -1081,7 +1081,8 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
                 "ACL sequence validator violated the exhaustive revision byte-domain contract");
         }
     }
-    acl->AclRevision = ACL_REVISION;
+    // Restore the fixture used by both exhaustive reserved-field matrices.
+    revision_acl->AclRevision = ACL_REVISION;
 
     // Exhaust both reserved ACL metadata fields. Only zero is valid for
     // every value in the byte-sized Sbz1 and word-sized Sbz2 domains.

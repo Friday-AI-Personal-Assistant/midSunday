@@ -373,3 +373,8 @@ This is structural parser regression coverage for the disposable Windows probe. 
 The ACL sequence snapshot self-test now exercises every possible value of both reserved ACL metadata fields using an otherwise structurally valid empty ACL. It checks all 256 values of the byte-sized Sbz1 field and all 65,536 values of the word-sized Sbz2 field. Exactly zero is accepted for each field; every nonzero value is rejected.
 
 These are synthetic structural-parser regression tests for the disposable Windows probe. They do not change ACL authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.
+
+
+## Reserved ACL metadata test fixture correction (Batch #751)
+
+Corrected the exhaustive reserved-field self-test setup to restore ACL_REVISION on the dedicated empty-ACL fixture after the revision-byte matrix. The earlier reset targeted a different ACL fixture, so the subsequent Sbz1 and Sbz2 checks were unintentionally running with an unsupported revision. The validator and authorization policy are unchanged.

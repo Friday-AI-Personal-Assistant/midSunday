@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #751: correct reserved-field test fixture reset
+- Reset the ACL revision on the dedicated empty-ACL fixture used by the exhaustive Sbz1 and Sbz2 matrices. The previous reset targeted a separate fixture, leaving the reserved-field test fixture at the final unsupported revision from the preceding matrix.
+- No ACL validator or authorization policy change; this is a regression-test setup correction. CI verification pending.
+
+
 ## [Unreleased] — Batch #750: exhaustively test reserved ACL metadata
 - Exercise every possible byte value of ACL.Sbz1 and every possible 16-bit value of ACL.Sbz2 against an otherwise valid empty ACL.
 - Accept only zero for both reserved fields; reject every nonzero value.

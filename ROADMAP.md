@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #751 fixes the #750 test fixture reset so the exhaustive reserved-field matrices run with a supported ACL revision. Production Restore remains unavailable.
+
 > **2026-12-08 engineering note:** Batch #750 exhausts all values of both reserved ACL metadata fields (256 Sbz1 byte values and 65,536 Sbz2 word values); only zero is accepted. Production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #749 exhausts all 256 ACL revision byte values in the native structural parser contract test; only ACL_REVISION and ACL_REVISION_DS are accepted. Production Restore remains unavailable.
@@ -4788,3 +4790,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These are synthetic structural-parser tests for the disposable Windows probe. They do not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-08 — Batch #751: correct reserved-field test fixture reset
+
+- [x] Reset the revision on the dedicated empty-ACL fixture after the exhaustive revision-byte loop, rather than resetting a separate ACL fixture.
+- [x] Keep the Sbz1 and Sbz2 exhaustive matrices isolated to their intended reserved-field values.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This corrects the #750 synthetic test setup only. The ACL validator and authorization policy are unchanged; production Restore remains unavailable.
