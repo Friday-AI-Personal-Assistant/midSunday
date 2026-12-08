@@ -40,6 +40,7 @@ export type BenchmarkComparisonReport = {
   totalRuns: number;
   completedRuns: number;
   contextTokens: number;
+  cpuThreads: number | null;
   modelSha256: string | null;
   summaries: CaseSummary[];
 };
@@ -125,6 +126,12 @@ export function compareBenchmarkReports(
   }
   if (current.contextTokens !== baseline.contextTokens) {
     return notComparable("The context lengths differ.");
+  }
+  if (current.cpuThreads === null || baseline.cpuThreads === null) {
+    return notComparable("Configured CPU-thread settings are unavailable in one or both reports.");
+  }
+  if (current.cpuThreads !== baseline.cpuThreads) {
+    return notComparable("The configured CPU-thread settings differ.");
   }
   if (current.options.warmupRunsPerCase !== baseline.options.warmupRunsPerCase ||
       current.options.measuredRunsPerCase !== baseline.options.measuredRunsPerCase) {

@@ -649,6 +649,7 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
             total_runs,
             completed_runs,
             context_tokens: initial.session.as_ref().map(|session| session.context_tokens).unwrap_or_default(),
+            cpu_threads: Some(initial.session.as_ref().and_then(|session| session.cpu_threads).unwrap_or(0)),
             model_file_size_bytes: initial.session.as_ref().and_then(|session| session.model_file_size_bytes),
             model_sha256,
             summaries: summarize_suite(&samples),

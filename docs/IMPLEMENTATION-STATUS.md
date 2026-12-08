@@ -422,3 +422,8 @@ The local benchmark history view now compares only fully completed reports match
 ## Benchmark environment context foundation (2026-12-08)
 
 New benchmark reports capture coarse local hardware context (OS name/version, CPU architecture/brand, logical and physical processor counts when available, and installed RAM). The context is persisted with local aggregate history and shown in Settings so users can see which machine produced each run. Hostnames, usernames, serial/device identifiers, filesystem paths, prompts, generated answers, raw samples, and process identifiers are excluded. The history database migrates safely to schema version 3; legacy entries remain readable with environment context unavailable. This is a descriptive foundation for later same-machine evaluation, not a model recommendation or hardware compatibility guarantee.
+
+
+## Benchmark configuration comparability — configured CPU threads (2026-12-08)
+
+New benchmark reports retain the configured llama.cpp CPU-thread setting alongside model identity, context length, repetition plan, and coarse hardware context. History schema v4 adds a nullable field with transactional migration from v1, v2, and v3; legacy reports remain readable with the setting unavailable. The history UI displays the setting, and comparisons refuse reports whose thread settings differ or where either setting is unavailable. `0` represents the runtime automatic/default setting; positive values are explicit configured thread counts. This does not measure actual OS thread scheduling. The metadata improves controlled comparisons but does not capture runtime binary version, GPU offload configuration, batch settings, or prove identical execution conditions.

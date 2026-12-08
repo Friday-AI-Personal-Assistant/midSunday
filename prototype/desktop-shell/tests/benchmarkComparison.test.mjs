@@ -18,7 +18,7 @@ function report(overrides = {}) {
   return {
     id: 1, status: "completed", suiteVersion: "1.0.0",
     options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 },
-    totalRuns: 24, completedRuns: 24, contextTokens: 2048,
+    totalRuns: 24, completedRuns: 24, contextTokens: 2048, cpuThreads: 4,
     modelSha256: fingerprint, summaries: [summary()], ...overrides,
   };
 }
@@ -55,6 +55,12 @@ test("refuses different suite, context, or repetition settings", () => {
   assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /suite versions/);
   assert.match(compareBenchmarkReports(report({ contextTokens: 4096 }), report()).reason, /context lengths/);
   assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 } }), report()).reason, /repetition settings/);
+});
+
+test("refuses comparisons when configured CPU-thread settings differ or are unavailable", () => {
+  assert.match(compareBenchmarkReports(report({ cpuThreads: 8 }), report()).reason, /CPU-thread settings differ/);
+  assert.match(compareBenchmarkReports(report({ cpuThreads: null }), report()).reason, /unavailable/);
+  assert.equal(compareBenchmarkReports(report({ cpuThreads: 0 }), report({ cpuThreads: 0 })).comparable, true);
 });
 
 test("compares only cases with the full configured measured sample count", () => {

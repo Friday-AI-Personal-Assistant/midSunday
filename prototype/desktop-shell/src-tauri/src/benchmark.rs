@@ -163,6 +163,8 @@ pub struct BenchmarkRunReport {
     pub total_runs: usize,
     pub completed_runs: usize,
     pub context_tokens: u32,
+    /// Explicit thread count, Some(0) for automatic/default, None for legacy unknown.
+    pub cpu_threads: Option<u16>,
     pub model_file_size_bytes: Option<u64>,
     pub model_sha256: Option<String>,
     pub samples: Vec<BenchmarkSample>,

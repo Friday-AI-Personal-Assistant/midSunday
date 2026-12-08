@@ -1,3 +1,10 @@
+## 2026-12-08 — Benchmark configuration integrity: record CPU-thread settings
+
+- Record the configured llama.cpp CPU-thread setting in each new benchmark report and private history entry (`0` means automatic/default; legacy `null` remains unknown).
+- Migrate benchmark history transactionally to schema v4; preserve legacy rows with unavailable thread metadata.
+- Display configured thread settings and refuse direct comparisons when they differ or are unavailable.
+- Add comparison and schema-migration regression coverage.
+
 ## 2026-12-08 — Batch #790: record privacy-safe benchmark environment context
 
 - Attach OS, architecture, CPU, processor-count, and installed-memory context to local benchmark reports.

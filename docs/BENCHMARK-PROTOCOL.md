@@ -313,3 +313,8 @@ This validation protects the comparison display from malformed persisted or impo
 New local benchmark reports capture a coarse environment snapshot: operating-system name/version, CPU architecture and reported brand, logical processor count, physical-core count when available, and installed system memory. Missing operating-system, CPU, processor-count, or memory values remain unavailable; they are never replaced with fabricated zeroes. The snapshot deliberately excludes hostnames, usernames, device/serial identifiers, filesystem paths, prompts, generated answers, raw samples, and process identifiers.
 
 Environment context is stored only in the private local benchmark-history database and is included only when the user explicitly exports benchmark history. It is descriptive context, not a unique device identity, hardware certification, or proof that two runs used identical GPU/runtime conditions. Historical reports created before this schema change remain readable and show environment details as unavailable.
+
+
+## 20. Configured CPU-thread comparability (2026-12-08)
+
+Each new benchmark report records the configured llama.cpp CPU-thread setting. Positive values identify an explicit configured thread count; `0` identifies the runtime automatic/default setting; `null` is reserved for legacy reports where the setting was not captured. This is configuration metadata, not proof of the number of threads actually scheduled by the operating system. Reports are not directly comparable when configured settings differ or either report has a legacy `null` value. The setting is stored locally and included only in the user's explicit aggregate-history export. Existing history is migrated transactionally without inferring settings for old reports.
