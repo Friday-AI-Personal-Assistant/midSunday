@@ -476,6 +476,7 @@ export default function App() {
   const [benchmarkHistory, setBenchmarkHistory] = useState<BenchmarkHistoryEntry[]>([]);
   const [benchmarkHistoryBusy, setBenchmarkHistoryBusy] = useState(false);
   const [benchmarkHistoryError, setBenchmarkHistoryError] = useState("");
+  const [benchmarkHistoryStatus, setBenchmarkHistoryStatus] = useState("");
   const [hardwareSnapshot, setHardwareSnapshot] = useState<HardwareSnapshot | null>(null);
   const [hardwareBusy, setHardwareBusy] = useState(false);
   const [hardwareError, setHardwareError] = useState("");
@@ -2736,6 +2737,24 @@ export default function App() {
     try { await invoke<boolean>("delete_local_benchmark_report",{id}); await refreshLocalBenchmarkHistory(); }
     catch(error) { setBenchmarkHistoryError(String(error)); }
   }
+  async function exportLocalBenchmarkHistory() {
+    if (!benchmarkHistory.length || benchmarkHistoryBusy) return;
+    setBenchmarkHistoryBusy(true); setBenchmarkHistoryError(""); setBenchmarkHistoryStatus("");
+    try {
+      const selected = await save({
+        title: "Export local benchmark history",
+        defaultPath: "midSunday-benchmark-history.json",
+        filters: [{ name: "JSON benchmark history", extensions: ["json"] }],
+      });
+      if (!selected) return;
+      const count = await invoke<number>("export_local_benchmark_history", { filePath: selected });
+      setBenchmarkHistoryStatus(`Exported ${count} aggregate benchmark report(s) to the selected file. The export contains no prompts, answers, raw samples, conversations, memories, or model paths.`);
+    } catch (error) {
+      setBenchmarkHistoryError(typeof error === "string" ? error : "Benchmark history could not be exported to the selected location.");
+    } finally {
+      setBenchmarkHistoryBusy(false);
+    }
+  }
   async function clearLocalBenchmarkHistory() {
     if(!benchmarkHistory.length || !window.confirm("Delete all saved benchmark reports from this device?")) return;
     try { await invoke<number>("clear_local_benchmark_history"); setBenchmarkHistory([]); setBenchmarkHistoryError(""); }
@@ -3261,10 +3280,12 @@ export default function App() {
                 {benchmarkError && <p className="runtime-error" role="alert">{benchmarkError}</p>}
                 <div className="memory-list-heading"><strong>Saved benchmark history</strong><div className="runtime-actions">
                   <button type="button" className="secondary-action" onClick={() => void refreshLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy}>{benchmarkHistoryBusy?"Refreshing…":"Refresh"}</button>
+                  <button type="button" className="secondary-action" onClick={() => void exportLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy||!benchmarkHistory.length}>{benchmarkHistoryBusy?"Working…":"Export JSON"}</button>
                   <button type="button" className="danger-action" onClick={() => void clearLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy||!benchmarkHistory.length}>Clear all</button>
                 </div></div>
                 <p className="settings-footnote">Up to 30 reports are kept in a private database on this device. Only run metadata and aggregate measurements are saved; prompts, generated answers, raw samples, conversations, memories, and local paths are excluded. History is not uploaded or included in conversation exports.</p>
                 {benchmarkHistoryError&&<p className="runtime-error" role="alert">{benchmarkHistoryError}</p>}
+                {benchmarkHistoryStatus&&<p className="settings-footnote" role="status">{benchmarkHistoryStatus}</p>}
                 {!benchmarkHistory.length?<p className="settings-footnote">{benchmarkHistoryBusy?"Loading saved reports…":"No saved benchmark reports yet."}</p>:benchmarkHistory.map(entry=><details className="setup-check-results" key={entry.id}>
                   <summary>{new Date(entry.startedAtUnixSeconds*1000).toLocaleString()} · {entry.status} · suite {entry.suiteVersion}</summary>
                   <div className="model-kv-grid"><span>Completed runs<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Model fingerprint<strong>{entry.modelSha256?entry.modelSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Comparable reports<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256===entry.modelSha256&&other.suiteVersion===entry.suiteVersion&&other.contextTokens===entry.contextTokens&&other.options.warmupRunsPerCase===entry.options.warmupRunsPerCase&&other.options.measuredRunsPerCase===entry.options.measuredRunsPerCase).length:"0 — identity unavailable"}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>

@@ -1440,3 +1440,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added separate statuses for insufficient metadata, unavailable RAM, partial tensor analysis, and known components above/below currently available RAM.
 - Displayed the known-component total, its percentage of available RAM, and its explanation in the model library.
 - Explicitly documented that GGUF tensor payload is storage evidence rather than resident-memory proof; this does not create benchmark-backed recommendations or a model-fit guarantee.
+
+
+## [Unreleased] — Batch #782: privacy-safe benchmark history export
+- Added a versioned JSON export for saved aggregate benchmark reports, including a creation timestamp.
+- Added a native save dialog and an explicit local export action in Local AI settings.
+- Kept prompts, generated answers, raw samples, conversations, memories, local paths, and process identifiers out of exported records.
+- Rejected empty exports, exports larger than 1 MiB, and destinations resolving to the benchmark-history database itself.
+- CI verification pending.

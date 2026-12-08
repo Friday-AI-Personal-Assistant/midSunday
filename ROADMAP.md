@@ -5000,3 +5000,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 
 - [x] Add private SHA-256 model identity to benchmark history and compare only reports with matching model, suite, context, and repetition settings; retain legacy reports as explicitly non-comparable.
+
+
+### 2026-12-08 — Batch #782: export privacy-safe benchmark history
+
+- [x] Add a versioned JSON export containing the retained aggregate benchmark reports and export timestamp.
+- [x] Add a native save-file flow in Local AI settings; exporting is explicit and remains on the user's chosen local destination.
+- [x] Keep prompts, generated answers, raw samples, conversation/memory data, executable/model paths, and process identifiers out of the export.
+- [x] Reject empty exports, oversized export documents, and attempts to overwrite the private benchmark-history database.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** Export copies only the already-persisted aggregate history. It does not upload reports, import external reports, change retention, or certify model quality or hardware compatibility.

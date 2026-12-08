@@ -287,3 +287,8 @@ If the history database is damaged, unreadable, or uses a newer schema, history 
 ## Model-aware history comparison
 
 New benchmark reports include a streamed SHA-256 fingerprint of the exact model file when readable. This content fingerprint does not reveal the filesystem path. Historical reports are comparable only when model fingerprint, benchmark suite version, context length, and warm-up/measured repetition settings all match. Legacy reports remain readable but have no fingerprint and are not eligible for model-matched comparisons.
+
+
+## 17. Exporting local benchmark history
+
+Settings → Local AI engine → Saved benchmark history provides an explicit JSON export action. The user chooses the destination through the native save dialog; midSunday does not upload the report. The versioned document contains the export timestamp and up to 30 persisted aggregate reports. It excludes prompts, generated answers, raw per-run samples, conversation and memory data, executable/model paths, and process identifiers. Export rejects an empty history, a document larger than 1 MiB, and a destination that resolves to the private benchmark-history database. Export does not import reports or change local retention.
