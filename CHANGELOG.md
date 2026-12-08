@@ -1376,3 +1376,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Startup acquires it before recovery checks and SQLite opening; Tauri-managed state retains the handle for the application's lifetime.
 - A second process is rejected while the first instance is active, with an independent-process regression test.
 - Added lock-domain independence and Unix/Windows reparse-point rejection tests. This is not a general defense against arbitrary same-user processes or external SQLite clients.
+
+
+## [Unreleased] — Batch #767: harden application and restore lock lifecycle
+- Added nonblocking Unix lock-file opens while preserving no-follow checks, preventing an unexpected FIFO from stalling startup.
+- Added regression coverage rejecting FIFO paths for both lock types without modifying them.
+- Extended Unix permission checks to cover the application-instance lock as well as the restore-workspace lock; both must be owner-only.
+- Added an independent-process termination test proving the active instance lock blocks a second process and is released for a fresh instance after owner death.
+- Existing Windows reparse-point handling and lock-domain separation remain unchanged. This does not protect against arbitrary same-user processes or external SQLite clients.

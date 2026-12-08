@@ -4935,3 +4935,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Add Unix and Windows reparse/symlink rejection tests for the instance lock path.
 
 **Evidence boundary:** This prevents a second midSunday process from starting while the first process retains its instance lock. It does not claim protection against a malicious same-user process that deliberately bypasses application startup, nor does it establish cross-process coordination with external SQLite clients.
+
+
+### 2026-12-08 — Batch #767: harden application and restore lock lifecycle
+- Open both lock-file types with nonblocking semantics on Unix while retaining no-follow protection; reject FIFO paths without waiting for a peer.
+- Verify owner-only permissions for both the restore-workspace lock and lifetime application-instance lock.
+- Add an independent-process lifecycle test proving a second instance is rejected while the owner is alive and a fresh instance can acquire the lock after the owner process terminates.
+- Preserve separate lock domains and existing Windows reparse-point protections.
+
+**Evidence boundary:** These checks validate lock-path handling and OS lock release under process termination. They do not defend against arbitrary same-user programs that bypass application startup or establish coordination with external SQLite clients.

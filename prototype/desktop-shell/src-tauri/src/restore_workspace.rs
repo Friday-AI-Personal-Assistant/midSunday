@@ -186,6 +186,10 @@ fn open_named_lock_file(data_dir: &Path, file_name: &str) -> io::Result<File> {
         const O_NOFOLLOW: i32 = 0x20000;
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
         const O_NOFOLLOW: i32 = 0x100;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const O_NONBLOCK: i32 = 0x800;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+        const O_NONBLOCK: i32 = 0x4;
         #[cfg(not(any(
             target_os = "linux",
             target_os = "android",
@@ -194,7 +198,9 @@ fn open_named_lock_file(data_dir: &Path, file_name: &str) -> io::Result<File> {
             target_os = "freebsd"
         )))]
         compile_error!("restore workspace lock opening needs an audited O_NOFOLLOW value for this Unix target");
-        options.mode(0o600).custom_flags(O_NOFOLLOW);
+        // Avoid blocking if an unexpected FIFO/device occupies either lock path.
+        // The opened object is still required to be a regular file below.
+        options.mode(0o600).custom_flags(O_NOFOLLOW | O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -383,6 +389,29 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn lock_file_open_rejects_fifo_paths_without_waiting_for_a_peer() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, os::unix::fs::FileTypeExt};
+
+        let data = TempDir::new().unwrap();
+        for lock_name in [LOCK_FILE, INSTANCE_LOCK_FILE] {
+            let path = data.path().join(lock_name);
+            let encoded_path = CString::new(path.as_os_str().as_bytes())
+                .expect("temporary lock path must not contain NUL bytes");
+            let result = unsafe { libc::mkfifo(encoded_path.as_ptr(), 0o600) };
+            assert_eq!(result, 0, "the FIFO fixture must be created successfully");
+
+            let error = open_named_lock_file(data.path(), lock_name)
+                .expect_err("a FIFO must never be accepted as a process lock");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(
+                fs::symlink_metadata(&path).unwrap().file_type().is_fifo(),
+                "the rejected FIFO must remain untouched"
+            );
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn lock_file_open_rejects_a_reparse_point_without_touching_its_target() {
@@ -489,12 +518,14 @@ mod tests {
     fn new_plaintext_workspace_has_owner_only_permissions_on_unix() {
         let data = TempDir::new().unwrap();
         let manager = RestoreWorkspaceManager::acquire(data.path()).unwrap();
+        let _instance = ApplicationInstanceGuard::acquire(data.path()).unwrap();
         let workspace = manager.create_workspace().unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(workspace.path()).unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(fs::metadata(data.path().join(LOCK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(data.path().join(INSTANCE_LOCK_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
         }
     }
 
@@ -537,6 +568,25 @@ mod tests {
         assert!(result.is_err(), "a second process must not acquire the active application instance lock");
         fs::write(signal, b"second instance correctly rejected")
             .expect("the parent should receive the rejection signal");
+    }
+
+    // Child-process probe: retain the application-instance lock until the
+    // parent terminates this process, proving the OS releases it on process exit.
+    #[test]
+    fn application_instance_lock_holder_child_process_probe() {
+        let (Ok(data_dir), Ok(signal)) = (
+            std::env::var("MIDSUNDAY_INSTANCE_LOCK_HOLDER_DATA_DIR"),
+            std::env::var("MIDSUNDAY_INSTANCE_LOCK_HOLDER_SIGNAL"),
+        ) else {
+            return;
+        };
+        let _guard = ApplicationInstanceGuard::acquire(Path::new(&data_dir))
+            .expect("the child should acquire the application-instance lock");
+        fs::write(signal, b"application instance lock held")
+            .expect("the parent should receive the lock-held signal");
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     }
 
     // Child-process probe: hold the real workspace lock until the parent kills
@@ -603,6 +653,61 @@ mod tests {
         }
         let status = child.wait().unwrap();
         assert!(status.success(), "the child should exit successfully after confirming the lock is busy");
+    }
+
+    #[test]
+    fn application_instance_lock_is_released_after_owner_process_terminates() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let data = TempDir::new().unwrap();
+        let signal = data.path().join("instance-lock-held.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_workspace::tests::application_instance_lock_holder_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_INSTANCE_LOCK_HOLDER_DATA_DIR", data.path())
+            .env("MIDSUNDAY_INSTANCE_LOCK_HOLDER_SIGNAL", &signal)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the independent lock-holder process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                let output = child.wait_with_output().unwrap();
+                panic!(
+                    "instance-lock child exited before acquiring the lock: {status}; stdout: {} stderr: {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "instance-lock child did not signal acquisition. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        assert!(
+            ApplicationInstanceGuard::acquire(data.path()).is_err(),
+            "a second process must be rejected while the owner retains the instance lock"
+        );
+        child.kill().expect("the parent must terminate the lock-holder process");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the lock-holder should have been forcibly terminated");
+
+        let _restarted = ApplicationInstanceGuard::acquire(data.path())
+            .expect("a fresh process should acquire the lock after the previous owner exits");
     }
 
     #[test]
