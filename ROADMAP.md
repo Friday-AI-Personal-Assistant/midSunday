@@ -1,4 +1,6 @@
-> **2026-12-08 engineering note:** Batch #752 exhausts every WORD value for ACL declared size and ACE declared size; only complete DWORD-aligned extents within the available storage are accepted. Production Restore remains unavailable.\n\n> **2026-12-08 engineering note:** Batch #751 fixes the #750 test fixture reset so the exhaustive reserved-field matrices run with a supported ACL revision. Production Restore remains unavailable.
+> **2026-12-08 engineering note:** Batch #752 exhausts every WORD value for ACL declared size and ACE declared size; only complete DWORD-aligned extents within the available storage are accepted. Production Restore remains unavailable.
+
+> **2026-12-08 engineering note:** Batch #751 fixes the #750 test fixture reset so the exhaustive reserved-field matrices run with a supported ACL revision. Production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #750 exhausts all values of both reserved ACL metadata fields (256 Sbz1 byte values and 65,536 Sbz2 word values); only zero is accepted. Production Restore remains unavailable.
 
