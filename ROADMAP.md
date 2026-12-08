@@ -4944,3 +4944,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Preserve separate lock domains and existing Windows reparse-point protections.
 
 **Evidence boundary:** These checks validate lock-path handling and OS lock release under process termination. They do not defend against arbitrary same-user programs that bypass application startup or establish coordination with external SQLite clients.
+
+
+### 2026-12-08 — Batch #768: combine known GGUF and KV-cache memory evidence
+- Extend per-model memory evidence with a checked lower-bound sum of known GGUF tensor payload bytes and the estimated FP16 KV cache for the configured context.
+- Compare that known-component total with currently available system RAM, reporting incomplete metadata, unavailable hardware, partial tensor analysis, and above/below-available-RAM cases distinctly.
+- Surface the component total, percentage, and explicit limitations in the model library UI.
+- Keep GPU inventory separate; do not claim GPU offload support, model compatibility, or a fit guarantee.

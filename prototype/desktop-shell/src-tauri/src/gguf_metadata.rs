@@ -617,6 +617,12 @@ pub struct ModelMemoryEvidence {
     pub context_limit_status: String,
     pub context_limit_note: String,
     pub kv_cache_estimate_bytes: Option<u64>,
+    /// Lower-bound sum of known on-disk tensor payload and estimated FP16 KV cache.
+    /// This is a planning signal, not a measured host-RAM requirement.
+    pub known_model_memory_components_bytes: Option<u64>,
+    pub known_model_memory_components_percent_of_available_ram: Option<f64>,
+    pub known_model_memory_components_status: String,
+    pub known_model_memory_components_explanation: String,
     pub total_system_memory_bytes: u64,
     pub available_system_memory_bytes: u64,
     pub kv_cache_percent_of_available_memory: Option<f64>,
@@ -636,6 +642,43 @@ pub fn assess_memory_evidence(
     let estimate = estimate_kv_cache(metadata, context_tokens)?;
     let available = available_memory_bytes.min(total_memory_bytes);
     let kv_bytes = estimate.total_bytes;
+    // Tensor payload is an on-disk lower-bound measure, not a direct RAM
+    // measurement. Combine it with the FP16 KV estimate only as transparent
+    // planning evidence; never call the result a fit guarantee.
+    let known_model_memory_components_bytes = match kv_bytes {
+        Some(kv_bytes) => Some(tensor_analysis.known_payload_bytes.checked_add(kv_bytes)
+            .ok_or_else(|| "Known model-memory component total exceeded the safe numeric range.".to_owned())?),
+        None => None,
+    };
+    let (known_model_memory_components_status, known_model_memory_components_explanation,
+        known_model_memory_components_percent_of_available_ram) =
+        match (known_model_memory_components_bytes, total_memory_bytes, tensor_analysis.unknown_size_tensor_count) {
+            (None, _, _) => (
+                "insufficient_model_metadata",
+                "A complete combined lower-bound cannot be calculated because the GGUF metadata is insufficient for a KV-cache estimate. No missing dimensions were guessed.",
+                None,
+            ),
+            (Some(_), 0, _) => (
+                "hardware_memory_unavailable",
+                "The known model-component total is available, but the operating system did not provide a usable total-RAM reading.",
+                None,
+            ),
+            (Some(bytes), _, _) if bytes > available => (
+                "known_components_exceed_available_ram",
+                "Known tensor payload plus the estimated FP16 KV cache exceed currently available system RAM. This is a strong warning when weights are host-resident; GPU offload and runtime-specific allocation can change host-RAM use.",
+                if available > 0 { Some(bytes as f64 * 100.0 / available as f64) } else { None },
+            ),
+            (Some(bytes), _, unknown) if unknown > 0 => (
+                "partial_components_below_available_ram",
+                "The known tensor payload plus estimated FP16 KV cache are below currently available system RAM, but some tensor sizes are unknown. The omitted payload and runtime overhead mean this cannot establish model fit.",
+                if available > 0 { Some(bytes as f64 * 100.0 / available as f64) } else { None },
+            ),
+            (Some(bytes), _, _) => (
+                "known_components_below_available_ram",
+                "The known tensor payload plus estimated FP16 KV cache are below currently available system RAM. This is only a lower-bound comparison: runtime overhead, compute buffers, other applications, and GPU/CPU offload behaviour are not measured.",
+                if available > 0 { Some(bytes as f64 * 100.0 / available as f64) } else { None },
+            ),
+        };
     let (status, explanation, percentage) = match (kv_bytes, estimate.status.as_str(), total_memory_bytes) {
         (None, _, _) => (
             "insufficient_model_metadata",
@@ -668,12 +711,16 @@ pub fn assess_memory_evidence(
         context_limit_status: estimate.context_limit_status,
         context_limit_note: estimate.context_limit_note,
         kv_cache_estimate_bytes: kv_bytes,
+        known_model_memory_components_bytes,
+        known_model_memory_components_percent_of_available_ram,
+        known_model_memory_components_status: known_model_memory_components_status.to_owned(),
+        known_model_memory_components_explanation: known_model_memory_components_explanation.to_owned(),
         total_system_memory_bytes: total_memory_bytes,
         available_system_memory_bytes: available,
         kv_cache_percent_of_available_memory: percentage,
         gpu_memory_context,
         explanation: explanation.to_owned(),
-        limitations: "The KV estimate assumes FP16 cache values and one sequence. It excludes model-weight residency, runtime/allocator overhead, compute buffers, batching, parallel sequences, cache quantisation, GPU allocation, CPU/GPU offload, and concurrent workload changes. GGUF tensor payload totals are file-storage measurements, not RAM requirements. GPU inventory/headroom is shown as separate context only: it is not free VRAM, does not establish inference-backend support, and is not used to change the host-RAM assessment. Hardware and GGUF metadata are snapshots and may be incomplete or inaccurate.".to_owned(),
+        limitations: "The combined known-component figure adds verified-size on-disk GGUF tensor payload to an FP16 KV-cache estimate for one sequence. Tensor payload bytes are not a direct measurement of resident RAM, and the figure is not a minimum host-RAM guarantee. It excludes unknown tensor payloads, runtime/allocator overhead, compute buffers, batching, parallel sequences, cache quantisation, GPU allocation, CPU/GPU offload, and concurrent workload changes. GPU inventory/headroom is separate context only: it is not free VRAM, does not establish inference-backend support, and does not change the host-RAM comparison. Hardware and GGUF metadata are snapshots and may be incomplete or inaccurate.".to_owned(),
     })
 }
 
@@ -1111,6 +1158,90 @@ mod tests{
         assert_eq!(report.gpu_memory_context,gpu);
         assert!(report.limitations.contains("not free VRAM"));
         let _=std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn known_model_memory_components_include_tensor_payload_and_kv_cache() {
+        let p = temp(&fixture(), "gguf");
+        let metadata = inspect(p.to_str().unwrap()).unwrap();
+        let tensor = TensorStorageAnalysis {
+            status: "complete".to_owned(), tensor_count: 2, analysed_tensor_count: 2,
+            unknown_size_tensor_count: 0, known_payload_bytes: 123,
+            tensor_element_count: 0, reported_parameter_count: None,
+            parameter_count_status: "not_provided".to_owned(), data_start_offset: 0,
+            alignment: 32, types: Vec::new(), note: String::new(),
+        };
+        let kv_bytes = 1024_u64 * 1024 * 1024;
+        let report = assess_memory_evidence(
+            &metadata, &tensor, 8 * kv_bytes, kv_bytes + 123, 8192,
+            GpuMemoryContext::unavailable(),
+        ).unwrap();
+        assert_eq!(report.known_model_memory_components_bytes, Some(kv_bytes + 123));
+        assert_eq!(report.known_model_memory_components_percent_of_available_ram, Some(100.0));
+        assert_eq!(report.known_model_memory_components_status, "known_components_below_available_ram");
+        assert!(report.known_model_memory_components_explanation.contains("lower-bound"));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn known_model_memory_components_warn_when_known_total_exceeds_available_ram() {
+        let p = temp(&fixture(), "gguf");
+        let metadata = inspect(p.to_str().unwrap()).unwrap();
+        let tensor = TensorStorageAnalysis {
+            status: "complete".to_owned(), tensor_count: 2, analysed_tensor_count: 2,
+            unknown_size_tensor_count: 0, known_payload_bytes: 123,
+            tensor_element_count: 0, reported_parameter_count: None,
+            parameter_count_status: "not_provided".to_owned(), data_start_offset: 0,
+            alignment: 32, types: Vec::new(), note: String::new(),
+        };
+        let kv_bytes = 1024_u64 * 1024 * 1024;
+        let report = assess_memory_evidence(
+            &metadata, &tensor, 8 * kv_bytes, kv_bytes + 122, 8192,
+            GpuMemoryContext::unavailable(),
+        ).unwrap();
+        assert_eq!(report.known_model_memory_components_bytes, Some(kv_bytes + 123));
+        assert_eq!(report.known_model_memory_components_status, "known_components_exceed_available_ram");
+        assert!(report.known_model_memory_components_percent_of_available_ram.unwrap() > 100.0);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn known_model_memory_components_remain_partial_when_tensor_sizes_are_unknown() {
+        let p = temp(&fixture(), "gguf");
+        let metadata = inspect(p.to_str().unwrap()).unwrap();
+        let tensor = TensorStorageAnalysis {
+            status: "partial".to_owned(), tensor_count: 2, analysed_tensor_count: 1,
+            unknown_size_tensor_count: 1, known_payload_bytes: 123,
+            tensor_element_count: 0, reported_parameter_count: None,
+            parameter_count_status: "not_provided".to_owned(), data_start_offset: 0,
+            alignment: 32, types: Vec::new(), note: String::new(),
+        };
+        let report = assess_memory_evidence(
+            &metadata, &tensor, 16 * 1024 * 1024 * 1024,
+            8 * 1024 * 1024 * 1024, 8192, GpuMemoryContext::unavailable(),
+        ).unwrap();
+        assert_eq!(report.known_model_memory_components_status, "partial_components_below_available_ram");
+        assert!(report.known_model_memory_components_explanation.contains("some tensor sizes are unknown"));
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn known_model_memory_component_sum_rejects_integer_overflow() {
+        let p = temp(&fixture(), "gguf");
+        let metadata = inspect(p.to_str().unwrap()).unwrap();
+        let tensor = TensorStorageAnalysis {
+            status: "complete".to_owned(), tensor_count: 2, analysed_tensor_count: 2,
+            unknown_size_tensor_count: 0, known_payload_bytes: u64::MAX,
+            tensor_element_count: 0, reported_parameter_count: None,
+            parameter_count_status: "not_provided".to_owned(), data_start_offset: 0,
+            alignment: 32, types: Vec::new(), note: String::new(),
+        };
+        let error = assess_memory_evidence(
+            &metadata, &tensor, 16 * 1024 * 1024 * 1024,
+            8 * 1024 * 1024 * 1024, 8192, GpuMemoryContext::unavailable(),
+        ).unwrap_err();
+        assert!(error.contains("exceeded the safe numeric range"));
+        let _ = std::fs::remove_file(p);
     }
 
     #[test]fn memory_evidence_reports_missing_metadata_and_unavailable_hardware(){

@@ -1384,3 +1384,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Extended Unix permission checks to cover the application-instance lock as well as the restore-workspace lock; both must be owner-only.
 - Added an independent-process termination test proving the active instance lock blocks a second process and is released for a fresh instance after owner death.
 - Existing Windows reparse-point handling and lock-domain separation remain unchanged. This does not protect against arbitrary same-user processes or external SQLite clients.
+
+
+## [Unreleased] — Batch #768: combine known model-memory evidence
+- Added a checked lower-bound sum of known GGUF tensor payload and estimated FP16 KV-cache bytes to per-model memory evidence.
+- Added separate statuses for insufficient metadata, unavailable RAM, partial tensor analysis, and known components above/below currently available RAM.
+- Displayed the known-component total, its percentage of available RAM, and its explanation in the model library.
+- Explicitly documented that GGUF tensor payload is storage evidence rather than resident-memory proof; this does not create benchmark-backed recommendations or a model-fit guarantee.
