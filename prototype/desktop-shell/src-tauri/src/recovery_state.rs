@@ -562,6 +562,92 @@ mod tests {
     }
 
     #[test]
+    fn recovery_marker_clear_stops_when_unlink_fails() {
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        state.mark_required().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+        let sync_calls = Cell::new(0usize);
+        let restore_calls = Cell::new(0usize);
+
+        let error = state.clear_after_verified_restore_with_operations(
+            || Err("injected marker unlink failure".to_owned()),
+            || {
+                sync_calls.set(sync_calls.get() + 1);
+                Ok(())
+            },
+            || {
+                restore_calls.set(restore_calls.get() + 1);
+                Ok(())
+            },
+        ).unwrap_err();
+
+        assert!(error.contains("injected marker unlink failure"));
+        assert_eq!(sync_calls.get(), 0, "directory sync must not run when unlink fails");
+        assert_eq!(restore_calls.get(), 0, "marker recreation must not run when unlink fails");
+        assert!(marker_path.is_file(), "failed unlink must leave the original marker intact");
+        state.validate_existing_marker().unwrap();
+    }
+
+    #[test]
+    fn recovery_marker_clear_validates_before_any_filesystem_mutation() {
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+        let damaged = br#"{ "formatVersion": 1"#;
+        fs::write(&marker_path, damaged).unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        let unlink_calls = Cell::new(0usize);
+        let sync_calls = Cell::new(0usize);
+        let restore_calls = Cell::new(0usize);
+
+        let error = state.clear_after_verified_restore_with_operations(
+            || {
+                unlink_calls.set(unlink_calls.get() + 1);
+                Ok(())
+            },
+            || {
+                sync_calls.set(sync_calls.get() + 1);
+                Ok(())
+            },
+            || {
+                restore_calls.set(restore_calls.get() + 1);
+                Ok(())
+            },
+        ).unwrap_err();
+
+        assert!(error.contains("damaged, incomplete, or contains unsupported fields"));
+        assert_eq!(unlink_calls.get(), 0, "invalid marker must not be unlinked");
+        assert_eq!(sync_calls.get(), 0, "invalid marker must not trigger directory sync");
+        assert_eq!(restore_calls.get(), 0, "invalid marker must not trigger marker recreation");
+        assert_eq!(fs::read(marker_path).unwrap(), damaged);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_marker_reports_critical_error_if_recreation_fails_after_sync_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = RecoveryState::in_data_dir(directory.path());
+        state.mark_required().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+
+        let error = state.clear_after_verified_restore_with_operations(
+            || fs::remove_file(&marker_path).map_err(|error| error.to_string()),
+            || Err("injected directory sync failure".to_owned()),
+            || Err("injected marker recreation failure".to_owned()),
+        ).unwrap_err();
+
+        assert!(error.contains("CRITICAL"));
+        assert!(error.contains("injected directory sync failure"));
+        assert!(error.contains("injected marker recreation failure"));
+        assert!(error.contains("Keep the encrypted safety archive"));
+        assert!(!marker_path.exists(), "failed recreation must not be mistaken for a persistent startup block");
+    }
+
+    #[test]
     fn recovery_marker_clear_refuses_to_remove_damaged_marker() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(MARKER_FILE);

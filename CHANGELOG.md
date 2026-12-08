@@ -1330,3 +1330,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added deterministic coverage for the unlink-success/directory-sync-failure boundary and verified the recreated marker continues blocking startup.
 - If marker recreation also fails, the operation returns a critical error and instructs preserving the encrypted safety archive.
 - Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #760: test recovery-marker clear failure ordering
+- Added coverage proving marker unlink failure prevents later directory-sync and recreation operations, leaving the original valid marker intact.
+- Added coverage proving malformed marker validation occurs before any mutation operation.
+- Added Unix coverage for simultaneous directory-sync and marker-recreation failures, checking the critical error and explicit encrypted-archive preservation warning.
+- These tests document the best-effort boundary under simultaneous filesystem failures; Restore remains unavailable to users pending broader validation.

@@ -4866,3 +4866,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a best-effort fail-closed recovery path when directory synchronization reports failure. If marker recreation also fails, the operation returns a critical error and explicitly warns that the encrypted safety archive must be preserved; it cannot guarantee recovery under simultaneous filesystem failures.
+
+
+### 2026-12-08 — Batch #760: exercise recovery-marker clear failure ordering
+
+- [x] Verify a failed marker unlink prevents directory synchronization and marker recreation, while retaining the original valid marker.
+- [x] Verify a malformed marker is rejected before any injected unlink, sync, or recreation operation can run.
+- [x] On Unix, inject both directory-sync and marker-recreation failures and assert a critical error explicitly directs preservation of the encrypted safety archive.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These tests exercise deterministic operation ordering and the documented simultaneous-filesystem-failure boundary. They do not guarantee recovery if the filesystem cannot persist a replacement marker, establish physical power-loss durability, or enable Restore for users.
