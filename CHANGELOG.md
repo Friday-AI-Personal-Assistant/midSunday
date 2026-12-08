@@ -1,3 +1,6 @@
+## [Unreleased] — Batch #772: preserve usage-counter success matching
+- Update the generation-success counter match to accept the new optional tokenizer-usage result type without changing completed/cancelled/failed accounting.
+
 ## [Unreleased] — Batch #771: capture tokenizer usage metadata
 - Request llama.cpp streaming usage metadata and expose tokenizer-reported prompt, completion, and total token counts when supported by the local server.
 - Calculate an end-to-end completion-tokens-per-wall-clock-second rate; explicitly note that it includes prompt processing and first-content wait rather than representing pure decode throughput.

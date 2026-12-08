@@ -452,7 +452,7 @@ impl RuntimeManager {
                 SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
             );
             match &result {
-                Ok(()) => snapshot.usage.completed_generations = snapshot.usage.completed_generations.saturating_add(1),
+                Ok(_) => snapshot.usage.completed_generations = snapshot.usage.completed_generations.saturating_add(1),
                 Err(RuntimeSessionError::Cancelled) => snapshot.usage.cancelled_generations = snapshot.usage.cancelled_generations.saturating_add(1),
                 Err(_) => snapshot.usage.failed_generations = snapshot.usage.failed_generations.saturating_add(1),
             }
