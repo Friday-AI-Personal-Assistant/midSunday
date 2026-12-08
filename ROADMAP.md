@@ -1,4 +1,4 @@
-> **2026-12-08 engineering note:** Batch #751 fixes the #750 test fixture reset so the exhaustive reserved-field matrices run with a supported ACL revision. Production Restore remains unavailable.
+> **2026-12-08 engineering note:** Batch #752 exhausts every WORD value for ACL declared size and ACE declared size; only complete DWORD-aligned extents within the available storage are accepted. Production Restore remains unavailable.\n\n> **2026-12-08 engineering note:** Batch #751 fixes the #750 test fixture reset so the exhaustive reserved-field matrices run with a supported ACL revision. Production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #750 exhausts all values of both reserved ACL metadata fields (256 Sbz1 byte values and 65,536 Sbz2 word values); only zero is accepted. Production Restore remains unavailable.
 
@@ -4799,3 +4799,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This corrects the #750 synthetic test setup only. The ACL validator and authorization policy are unchanged; production Restore remains unavailable.
+\n\n### 2026-12-08 — Batch #752: exhaust ACL and ACE size word domains
+
+- [x] Exercise all 65,536 possible ACL declared-size values against a bounded zero-entry ACL fixture.
+- [x] Accept only sizes large enough for the fixed ACL header and aligned to DWORD boundaries.
+- [x] Exercise all 65,536 possible ACE declared-size values against a maximum-sized bounded ACL fixture.
+- [x] Accept only complete ACE extents that meet the minimum header size, DWORD alignment, and remaining ACL-storage boundary.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These exhaustive synthetic tests exercise structural size checks in the disposable Windows probe. They do not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

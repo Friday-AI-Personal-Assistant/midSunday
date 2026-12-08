@@ -1115,6 +1115,64 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     }
     revision_acl->Sbz2 = 0;
 
+    // Exhaust the complete WORD domain for AclSize using a buffer large
+    // enough to keep every candidate extent inside accessible storage.
+    // A zero-entry ACL is valid only when its fixed header fits and its
+    // declared size is DWORD-aligned.
+    std::vector<BYTE> acl_size_storage(0xFFFF);
+    auto* acl_size_acl = reinterpret_cast<PACL>(acl_size_storage.data());
+    acl_size_acl->AclRevision = ACL_REVISION;
+    acl_size_acl->Sbz1 = 0;
+    acl_size_acl->AceCount = 0;
+    acl_size_acl->Sbz2 = 0;
+    for (unsigned int candidate = 0; candidate <= 0xFFFF; ++candidate) {
+        acl_size_acl->AclSize = static_cast<WORD>(candidate);
+        bool accepted = false;
+        try {
+            accepted = ValidateAclAceSequence(
+                acl_size_acl, "exhaustive ACL size word self-test").empty();
+        } catch (const std::exception&) {
+            accepted = false;
+        }
+        const bool expected = candidate >= sizeof(ACL) &&
+            candidate % alignof(DWORD) == 0;
+        if (accepted != expected)
+            throw std::runtime_error(
+                "ACL sequence validator violated the exhaustive ACL-size word-domain contract");
+    }
+
+    // Exhaust every possible ACE size WORD value against a maximum-sized,
+    // DWORD-aligned ACL. Only a complete, aligned ACE extent that fits the
+    // remaining ACL storage is structurally valid.
+    std::vector<BYTE> ace_size_storage(0xFFFF);
+    auto* ace_size_acl = reinterpret_cast<PACL>(ace_size_storage.data());
+    ace_size_acl->AclRevision = ACL_REVISION;
+    ace_size_acl->Sbz1 = 0;
+    ace_size_acl->AclSize = static_cast<WORD>(0xFFFC);
+    ace_size_acl->AceCount = 1;
+    ace_size_acl->Sbz2 = 0;
+    auto* size_domain_header = reinterpret_cast<PACE_HEADER>(
+        ace_size_storage.data() + sizeof(ACL));
+    size_domain_header->AceType = 0x7F;
+    size_domain_header->AceFlags = 0;
+    constexpr size_t maximum_ace_extent = 0xFFFC - sizeof(ACL);
+    for (unsigned int candidate = 0; candidate <= 0xFFFF; ++candidate) {
+        size_domain_header->AceSize = static_cast<WORD>(candidate);
+        bool accepted = false;
+        try {
+            accepted = ValidateAclAceSequence(
+                ace_size_acl, "exhaustive ACE size word self-test").size() == 1;
+        } catch (const std::exception&) {
+            accepted = false;
+        }
+        const bool expected = candidate >= sizeof(ACE_HEADER) &&
+            candidate % alignof(DWORD) == 0 &&
+            candidate <= maximum_ace_extent;
+        if (accepted != expected)
+            throw std::runtime_error(
+                "ACL sequence validator violated the exhaustive ACE-size word-domain contract");
+    }
+
     // Reject a misaligned ACL base before reading any typed ACL fields.
     std::vector<BYTE> misaligned_acl_storage(sizeof(ACL) + 1);
     std::copy(storage.begin(), storage.begin() + sizeof(ACL),

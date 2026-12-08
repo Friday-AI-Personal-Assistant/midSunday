@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #752: exhaust ACL and ACE size word domains
+- Exercise all 65,536 possible WORD values for ACL declared size and ACE declared size using bounded synthetic storage.
+- Accept ACL sizes only when the fixed ACL header fits and the extent is DWORD-aligned; accept ACE sizes only when the complete aligned extent fits the remaining ACL storage.
+- This is exhaustive structural-parser regression coverage for the disposable Windows probe; authorization policy and production Restore behavior are unchanged.
+
 ## [Unreleased] — Batch #751: correct reserved-field test fixture reset
 - Reset the ACL revision on the dedicated empty-ACL fixture used by the exhaustive Sbz1 and Sbz2 matrices. The previous reset targeted a separate fixture, leaving the reserved-field test fixture at the final unsupported revision from the preceding matrix.
 - No ACL validator or authorization policy change; this is a regression-test setup correction. CI verification pending.
