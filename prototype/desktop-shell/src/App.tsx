@@ -66,11 +66,12 @@ type BenchmarkRunReport = {
   completedRuns: number;
   contextTokens: number;
   modelFileSizeBytes: number | null;
+  modelSha256: string | null;
   samples: { caseId: string; isWarmup: boolean; generationDurationMs: number; firstContentLatencyMs: number | null; completionTokens: number | null; peakResidentBytes: number | null; peakVirtualBytes: number | null }[];
   summaries: BenchmarkCaseSummary[];
 };
 
-type BenchmarkHistoryEntry = { id:number; status:string; suiteVersion:string; startedAtUnixSeconds:number; completedAtUnixSeconds:number; options:{warmupRunsPerCase:number;measuredRunsPerCase:number}; totalRuns:number; completedRuns:number; contextTokens:number; modelFileSizeBytes:number|null; summaries:BenchmarkCaseSummary[] };
+type BenchmarkHistoryEntry = { id:number; status:string; suiteVersion:string; startedAtUnixSeconds:number; completedAtUnixSeconds:number; options:{warmupRunsPerCase:number;measuredRunsPerCase:number}; totalRuns:number; completedRuns:number; contextTokens:number; modelFileSizeBytes:number|null; modelSha256:string|null; summaries:BenchmarkCaseSummary[] };
 type RuntimeGenerationMemoryReport = {
   status: string;
   firstContentLatencyMs: number | null;
@@ -3266,7 +3267,9 @@ export default function App() {
                 {benchmarkHistoryError&&<p className="runtime-error" role="alert">{benchmarkHistoryError}</p>}
                 {!benchmarkHistory.length?<p className="settings-footnote">{benchmarkHistoryBusy?"Loading saved reports…":"No saved benchmark reports yet."}</p>:benchmarkHistory.map(entry=><details className="setup-check-results" key={entry.id}>
                   <summary>{new Date(entry.startedAtUnixSeconds*1000).toLocaleString()} · {entry.status} · suite {entry.suiteVersion}</summary>
-                  <div className="model-kv-grid"><span>Completed runs<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
+                  <div className="model-kv-grid"><span>Completed runs<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Model fingerprint<strong>{entry.modelSha256?entry.modelSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Comparable reports<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256===entry.modelSha256&&other.suiteVersion===entry.suiteVersion&&other.contextTokens===entry.contextTokens&&other.options.warmupRunsPerCase===entry.options.warmupRunsPerCase&&other.options.measuredRunsPerCase===entry.options.measuredRunsPerCase).length:"0 — identity unavailable"}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
+
+                  {benchmarkHistory.filter(other=>other.id!==entry.id&&!!entry.modelSha256&&other.modelSha256===entry.modelSha256&&other.suiteVersion===entry.suiteVersion&&other.contextTokens===entry.contextTokens&&other.options.warmupRunsPerCase===entry.options.warmupRunsPerCase&&other.options.measuredRunsPerCase===entry.options.measuredRunsPerCase).map(other=><div key={other.id} className="settings-footnote"><strong>Compared with {new Date(other.startedAtUnixSeconds*1000).toLocaleString()}</strong>{entry.summaries.map(summary=>{const baseline=other.summaries.find(item=>item.caseId===summary.caseId);if(!baseline||baseline.generationDurationMs.median===0)return null;const change=((summary.generationDurationMs.median-baseline.generationDurationMs.median)/baseline.generationDurationMs.median)*100;return <p key={summary.caseId}>{summary.caseId.replace(/-/g," ")}: {change>0?"+":""}{change.toFixed(1)}% generation time {change>0?"slower":change<0?"faster":"unchanged"}</p>;})}</div>)}
                   {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p></div>)}
                   <button type="button" className="danger-action" onClick={()=>void deleteLocalBenchmarkHistory(entry.id)} disabled={benchmarkHistoryBusy}>Delete this report</button>
                 </details>)}
@@ -3278,6 +3281,7 @@ export default function App() {
                     <span>Suite version<strong>{benchmarkReport.suiteVersion}</strong></span>
                     <span>Context length<strong>{benchmarkReport.contextTokens.toLocaleString()} tokens</strong></span>
                     <span>Model file size<strong>{benchmarkReport.modelFileSizeBytes === null ? "Unavailable" : formatModelSize(benchmarkReport.modelFileSizeBytes)}</strong></span>
+                    <span>Model fingerprint<strong>{benchmarkReport.modelSha256 || "Unavailable — comparison disabled for this report"}</strong></span>
                     <span>Measured repetitions<strong>{benchmarkReport.options.measuredRunsPerCase} per case</strong></span>
                   </div>
                   {benchmarkReport.summaries.length === 0

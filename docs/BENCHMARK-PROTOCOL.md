@@ -282,3 +282,8 @@ At most **30** reports are retained. Insertion and pruning happen in one transac
 Only status, suite version, timestamps, repetition settings, context length, model-file size, and aggregate per-case summaries are persisted. Raw samples, prompts, generated answers, conversations, memories, model/executable paths, and process identifiers are excluded. History is local-only, is not uploaded, and is not included in conversation export or backup.
 
 If the history database is damaged, unreadable, or uses a newer schema, history commands report an error and leave the file untouched. Matching model-file sizes do not prove model identity; controlled model comparisons remain future work.
+
+
+## Model-aware history comparison
+
+New benchmark reports include a streamed SHA-256 fingerprint of the exact model file when readable. This content fingerprint does not reveal the filesystem path. Historical reports are comparable only when model fingerprint, benchmark suite version, context length, and warm-up/measured repetition settings all match. Legacy reports remain readable but have no fingerprint and are not eligible for model-matched comparisons.

@@ -151,6 +151,7 @@ pub struct BenchmarkRunReport {
     pub completed_runs: usize,
     pub context_tokens: u32,
     pub model_file_size_bytes: Option<u64>,
+    pub model_sha256: Option<String>,
     pub samples: Vec<BenchmarkSample>,
     pub summaries: Vec<BenchmarkCaseSummary>,
 }

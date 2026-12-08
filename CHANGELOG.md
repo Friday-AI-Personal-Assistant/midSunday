@@ -1,3 +1,7 @@
+## Unreleased
+
+- Add private SHA-256 model identity to local benchmark reports, safely migrate benchmark history, and display only strictly compatible historical comparisons.
+
 ## [Unreleased] — Batch #777: persist private local benchmark history
 - Add a separate, versioned SQLite database opened lazily so damaged history cannot block application startup or conversation storage.
 - Persist only run metadata and aggregate summaries; exclude raw samples, prompts, generated answers, conversation content, local paths, and process identifiers.

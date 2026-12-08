@@ -4997,3 +4997,6 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Clearly label measurement limitations and that reports are not persisted yet.
 
 **Evidence boundary:** Benchmark reports remain in memory for the current app session. Persistent local history and export are a separate milestone.
+
+
+- [x] Add private SHA-256 model identity to benchmark history and compare only reports with matching model, suite, context, and repetition settings; retain legacy reports as explicitly non-comparable.

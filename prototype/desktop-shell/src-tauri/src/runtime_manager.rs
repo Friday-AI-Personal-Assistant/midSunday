@@ -5,7 +5,8 @@
 //! signalling cancellation. This module never downloads assets or uses a
 //! network endpoint other than the validated loopback runtime.
 
-use std::{path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use sha2::{Digest, Sha256};
 
 use serde::Serialize;
 
@@ -46,6 +47,7 @@ pub struct RuntimeSessionSnapshot {
 
 struct RuntimeSessionDetails {
     model_file_size_bytes: Option<u64>,
+    model_path: PathBuf,
     context_tokens: u32,
     cpu_threads: Option<u16>,
     started_at: Instant,
@@ -145,6 +147,18 @@ fn memory_delta_bytes(before: Option<u64>, after: Option<u64>) -> Option<i64> {
     }
 }
 
+fn hash_model_file(path: &Path) -> Option<String> {
+    if !std::fs::metadata(path).ok()?.is_file() { return None; }
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let count = file.read(&mut buffer).ok()?;
+        if count == 0 { break; }
+        hasher.update(&buffer[..count]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
 struct BenchmarkActivityGuard<'a>(&'a AtomicBool);
 
 impl Drop for BenchmarkActivityGuard<'_> {
@@ -315,6 +329,7 @@ impl RuntimeManager {
                 *self.inner.session_details.lock()
                     .map_err(|_| "Runtime session details are unavailable.".to_owned())? = Some(RuntimeSessionDetails {
                         model_file_size_bytes,
+                        model_path: PathBuf::from(model),
                         context_tokens: config.context_tokens,
                         cpu_threads: config.cpu_threads,
                         started_at: Instant::now(),
@@ -539,6 +554,8 @@ impl RuntimeManager {
         let _activity = BenchmarkActivityGuard(&self.inner.benchmark_active);
         drop(operation);
 
+        let model_path = self.inner.session_details.lock().ok().and_then(|details| details.as_ref().map(|details| details.model_path.clone()));
+        let model_sha256 = model_path.as_deref().and_then(hash_model_file);
         let started_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let total_runs = options.total_runs();
         let mut completed_runs = 0usize;
@@ -615,6 +632,7 @@ impl RuntimeManager {
             completed_runs,
             context_tokens: initial.session.as_ref().map(|session| session.context_tokens).unwrap_or_default(),
             model_file_size_bytes: initial.session.as_ref().and_then(|session| session.model_file_size_bytes),
+            model_sha256,
             summaries: summarize_suite(&samples),
             samples,
         };
