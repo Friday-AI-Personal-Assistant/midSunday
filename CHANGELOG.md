@@ -1,3 +1,10 @@
+## 2026-12-08 — Batch #783: explain model resource readiness
+
+- Added a conservative model resource advisory beside existing GGUF memory evidence.
+- Distinguished KV-cache critical warnings, known-component lower-bound cautions, incomplete evidence, unavailable readings, and provisional snapshots.
+- Added boundary tests for the 75% headroom threshold and each advisory state.
+- No automatic model selection, settings changes, downloads, GPU-offload assumptions, or workload scheduling were introduced.
+
 ## Unreleased
 
 - Add private SHA-256 model identity to local benchmark reports, safely migrate benchmark history, and display only strictly compatible historical comparisons.

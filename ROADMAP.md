@@ -5011,3 +5011,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** Export copies only the already-persisted aggregate history. It does not upload reports, import external reports, change retention, or certify model quality or hardware compatibility.
+
+
+### 2026-12-08 — Batch #783: explain model resource readiness without claiming fit
+
+- [x] Add deterministic, evidence-only model resource guidance with unavailable, incomplete, critical, caution, and provisional states.
+- [x] Prioritise an FP16 KV-cache estimate that alone exceeds current available RAM as a critical warning; distinguish it from the weaker known tensor-payload-plus-KV lower-bound comparison.
+- [x] Flag incomplete tensor analysis and limited available-memory headroom; explain practical next steps such as reducing context and benchmarking.
+- [x] Surface the guidance beside each model's existing host-memory evidence in Local Model Library.
+- [x] Keep GPU inventory separate and do not infer runtime offload support, select/switch models, or change settings automatically.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The advisory is a point-in-time explanation, not a compatibility verdict or model-fit guarantee. Tensor payload is not measured resident RAM; runtime overhead, compute buffers, concurrent workloads, and actual backend placement remain unmeasured. Physical-device benchmarks are still required.

@@ -1,6 +1,6 @@
 # midSunday — Hardware Intelligence & Adaptive Resource Manager
 
-**Status:** First cross-platform CPU/RAM/storage inventory prototype implemented; GPU/DXGI detection and adaptive recommendations remain unimplemented and unbenchmarked.  
+**Status:** Cross-platform inventory, GPU inventory/headroom evidence, model-memory analysis, and a non-binding model resource advisory are implemented; benchmark-backed recommendations and automatic workload scheduling remain unimplemented and unbenchmarked.  
 **Priority:** Phase 1 research and architecture design.  
 **Reference project:** OpenJarvis (studied 2026-11-23).
 
@@ -979,3 +979,10 @@ The Live System Monitor now has separate **Pause sampling**, **Resume sampling**
 The monitor's existing behaviour when navigating away from Settings is unchanged: polling pauses automatically while the view is closed and resumes when the user returns if monitoring remains enabled. The UI indicates whether monitoring is stopped, actively sampling, manually paused, or paused because Settings is closed. Pause/resume does not write data to disk, change the sampling cadence, add hardware queries, or affect the existing explicit local CSV export. All measurements remain local, read-only and opt-in.
 
 Hosted CI can verify cross-platform compilation, but interaction and sampling lifecycle should still be checked on physical Windows, Linux and macOS devices.
+
+
+## 13. Evidence-only model resource advisory (Batch #783)
+
+The Local Model Library now presents a deterministic advisory alongside the existing model-memory evidence. It distinguishes five states: unavailable hardware readings, incomplete tensor/model evidence, a KV-cache estimate that alone exceeds available RAM, a known tensor-payload-plus-KV lower-bound above available RAM or limited headroom, and a provisional snapshot with no immediate red flag. The advisory explains whether reducing context, completing inspection, or running a controlled benchmark is the sensible next step.
+
+The advisory never chooses or changes a model, changes context settings, downloads files, enables cloud inference, or schedules/stops workloads. GPU inventory remains separate: the advisory does not assume that an installed runtime can offload to a detected adapter. Even the provisional state is explicitly not a fit guarantee. Real model residency, runtime overhead, compute buffers, competing applications, and performance must be measured on physical devices before model recommendations can be certified.

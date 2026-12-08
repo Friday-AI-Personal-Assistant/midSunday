@@ -601,6 +601,42 @@ impl GpuMemoryContext {
     }
 }
 
+/// Conservative, explainable guidance derived from the current model-memory snapshot.
+/// This is an advisory only: it never certifies fit or changes runtime settings.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelResourceAdvisory {
+    pub level: String,
+    pub title: String,
+    pub guidance: String,
+}
+
+fn assess_model_resource_advisory(
+    available_ram_bytes: u64,
+    kv_cache_bytes: Option<u64>,
+    known_components_bytes: Option<u64>,
+    unknown_tensor_count: u64,
+    tensor_analysis_status: &str,
+) -> ModelResourceAdvisory {
+    const MIB: u64 = 1024 * 1024;
+    if available_ram_bytes == 0 {
+        return ModelResourceAdvisory { level: "unavailable".to_owned(), title: "Resource guidance unavailable".to_owned(), guidance: "The operating system did not provide a usable available-RAM reading. Refresh hardware information and use manual judgement; no model-fit conclusion is available.".to_owned() };
+    }
+    if kv_cache_bytes.is_some_and(|bytes| bytes > available_ram_bytes) {
+        return ModelResourceAdvisory { level: "critical".to_owned(), title: "KV-cache estimate exceeds available RAM".to_owned(), guidance: "The estimated FP16 KV cache alone is larger than the current available system RAM. Consider a shorter context or a different configuration, then re-check and benchmark it. GPU offload may change host-RAM use only when the selected runtime actually supports and uses it; inventory alone does not prove that.".to_owned() };
+    }
+    if known_components_bytes.is_some_and(|bytes| bytes > available_ram_bytes) {
+        return ModelResourceAdvisory { level: "caution".to_owned(), title: "Known component lower-bound exceeds available RAM".to_owned(), guidance: "The sum of known on-disk tensor payload and estimated FP16 KV cache exceeds current available RAM. Tensor payload is not measured resident RAM, so this is a conservative warning rather than a fit verdict. Verify runtime placement and run a controlled benchmark before relying on this configuration.".to_owned() };
+    }
+    if unknown_tensor_count > 0 || tensor_analysis_status != "complete" || known_components_bytes.is_none() {
+        return ModelResourceAdvisory { level: "incomplete".to_owned(), title: "More model evidence is needed".to_owned(), guidance: "Some tensor sizes or required model-memory details are unavailable. The known figures are incomplete; inspect the GGUF again where possible and benchmark the selected model on this device. No compatibility conclusion can be drawn.".to_owned() };
+    }
+    if known_components_bytes.is_some_and(|bytes| (bytes as u128) * 4 >= (available_ram_bytes as u128) * 3) {
+        return ModelResourceAdvisory { level: "caution".to_owned(), title: "Limited available-memory headroom".to_owned(), guidance: "Known tensor payload plus the estimated FP16 KV cache use at least 75% of the current available-RAM snapshot. Runtime overhead, compute buffers, other applications, and memory changes are not included. Consider a shorter context and validate with a benchmark.".to_owned() };
+    }
+    ModelResourceAdvisory { level: "provisional".to_owned(), title: "No immediate memory red flag in this snapshot".to_owned(), guidance: format!("Known tensor payload plus the estimated FP16 KV cache are below 75% of the current available-RAM snapshot ({} MiB). This is not a model-fit guarantee: tensor payload is not resident-RAM measurement, and runtime overhead, compute buffers, other applications, GPU placement, and future memory pressure are not included. Benchmark on this device before treating the configuration as suitable.", available_ram_bytes / MIB) }
+}
+
 /// Evidence-only comparison of known on-disk tensor payload and estimated KV cache
 /// with a fresh host-RAM snapshot. It does not measure model-weight residency and
 /// does not claim that the model will fit.
@@ -628,6 +664,7 @@ pub struct ModelMemoryEvidence {
     pub available_system_memory_bytes: u64,
     pub kv_cache_percent_of_available_memory: Option<f64>,
     pub gpu_memory_context: GpuMemoryContext,
+    pub resource_advisory: ModelResourceAdvisory,
     pub explanation: String,
     pub limitations: String,
 }
@@ -720,6 +757,7 @@ pub fn assess_memory_evidence(
         available_system_memory_bytes: available,
         kv_cache_percent_of_available_memory: percentage,
         gpu_memory_context,
+        resource_advisory: assess_model_resource_advisory(available, kv_bytes, known_model_memory_components_bytes, tensor_analysis.unknown_size_tensor_count, &tensor_analysis.status),
         explanation: explanation.to_owned(),
         limitations: "The combined known-component figure adds verified-size on-disk GGUF tensor payload to an FP16 KV-cache estimate for one sequence. It does not measure model-weight residency in RAM: tensor payload bytes are not a direct measurement of resident RAM, and the figure is not a minimum host-RAM guarantee. It excludes unknown tensor payloads, runtime/allocator overhead, compute buffers, batching, parallel sequences, cache quantisation, GPU allocation, CPU/GPU offload, and concurrent workload changes. GPU inventory/headroom is separate context only: it is not free VRAM, does not establish inference-backend support, and does not change the host-RAM comparison. Hardware and GGUF metadata are snapshots and may be incomplete or inaccurate.".to_owned(),
     })
@@ -1159,6 +1197,32 @@ mod tests{
         assert_eq!(report.gpu_memory_context,gpu);
         assert!(report.limitations.contains("not free VRAM"));
         let _=std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn resource_advisory_distinguishes_critical_caution_incomplete_and_provisional_evidence() {
+        let mib = 1024_u64 * 1024;
+        let critical = assess_model_resource_advisory(512 * mib, Some(513 * mib), Some(600 * mib), 0, "complete");
+        assert_eq!(critical.level, "critical");
+        assert!(critical.guidance.contains("shorter context"));
+        let caution = assess_model_resource_advisory(2 * 1024 * mib, Some(512 * mib), Some(2_100 * mib), 0, "complete");
+        assert_eq!(caution.level, "caution");
+        assert!(caution.guidance.contains("not a fit verdict"));
+        let incomplete = assess_model_resource_advisory(8 * 1024 * mib, Some(512 * mib), Some(1024 * mib), 2, "partial");
+        assert_eq!(incomplete.level, "incomplete");
+        assert!(incomplete.guidance.contains("incomplete"));
+        let provisional = assess_model_resource_advisory(8 * 1024 * mib, Some(512 * mib), Some(1024 * mib), 0, "complete");
+        assert_eq!(provisional.level, "provisional");
+        assert!(provisional.guidance.contains("not a model-fit guarantee"));
+        let unavailable = assess_model_resource_advisory(0, None, None, 0, "unknown");
+        assert_eq!(unavailable.level, "unavailable");
+    }
+
+    #[test]
+    fn resource_advisory_uses_exact_three_quarter_headroom_boundary() {
+        let mib = 1024_u64 * 1024;
+        assert_eq!(assess_model_resource_advisory(4 * mib, Some(1), Some(3 * mib), 0, "complete").level, "caution");
+        assert_eq!(assess_model_resource_advisory(4 * mib, Some(1), Some(3 * mib - 1), 0, "complete").level, "provisional");
     }
 
     #[test]

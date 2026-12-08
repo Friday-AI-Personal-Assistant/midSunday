@@ -1152,3 +1152,11 @@ button:disabled { cursor: not-allowed; }
 .pc-application-selected strong { color: var(--text-strong); font-size: 12px; }
 .pc-application-selected span, .pc-application-selected small { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .pc-application-selected button { justify-self: start; }
+
+
+/* Evidence-only model resource guidance; colours follow the active theme. */
+.model-resource-advisory{margin:12px 0;padding:12px 14px;border:1px solid var(--border-color);border-radius:12px;background:var(--surface-subtle);}
+.model-resource-advisory strong{display:block;margin-bottom:6px;}
+.model-resource-advisory p{margin:0;line-height:1.5;}
+.model-resource-advisory-critical{border-color:var(--danger-border,var(--border-color));}
+.model-resource-advisory-caution{border-color:var(--warning-border,var(--border-color));}

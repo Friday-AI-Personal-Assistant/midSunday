@@ -406,3 +406,9 @@ The combined known-component figure includes verified-size on-disk GGUF tensor p
 Successful local responses now report elapsed time to the first non-whitespace streamed content, total generation-stream duration, and the number of Unicode scalar values received. The existing process-memory report remains alongside these measurements. The UI labels these values explicitly and warns that first-content latency is not a tokenizer-level first-token measurement and character counts are not token counts; no tokens-per-second claim is made. Automated tests cover empty/whitespace deltas, first-content capture, single-capture behaviour, and Unicode counting.
 
 **Boundary:** This is preliminary per-generation telemetry, not the repeatable benchmark runner defined in docs/BENCHMARK-PROTOCOL.md. No benchmark-backed model recommendation, hardware tier certification, or physical-device result is claimed.
+
+## Evidence-only model resource advisory (2026-12-08)
+
+The Local Model Library now derives a non-binding advisory from the existing GGUF tensor analysis and current host-memory snapshot. It distinguishes unavailable readings, incomplete tensor evidence, a KV-cache estimate larger than available RAM, a known-component lower-bound warning, limited headroom, and a provisional snapshot. The UI presents an explanation and practical next step without selecting a model or changing settings.
+
+This is not a benchmark-backed model recommendation or fit guarantee. Tensor payload is not measured resident RAM, GPU inventory does not prove runtime offload support, and runtime overhead, compute buffers, competing workloads, and physical-device performance remain unmeasured.
