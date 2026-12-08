@@ -4063,6 +4063,97 @@ mod tests {
     }
 
     #[test]
+    fn verified_requested_restore_keeps_recovery_block_when_marker_clear_fails() {
+        use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
+
+        let directory = tempfile::tempdir().unwrap();
+        let source_store = ConversationStore::open(&directory.path().join("source-live.sqlite3")).unwrap();
+        let requested = source_store.create("Verified requested restore").unwrap();
+        source_store.append(requested.id, "user", "Requested content is verified").unwrap();
+        let source_backup = directory.path().join("source.sqlite3");
+        source_store.backup_to(&source_backup).unwrap();
+        let source_candidate = ConversationStore::prepare_verified_restore_candidate(&source_backup).unwrap();
+
+        let target_store = ConversationStore::open(&directory.path().join("target-live.sqlite3")).unwrap();
+        target_store.create("Original database").unwrap();
+        let rollback_backup = directory.path().join("rollback.sqlite3");
+        target_store.backup_to(&rollback_backup).unwrap();
+        let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&rollback_backup).unwrap();
+
+        let app_data_dir = directory.path().join("app-data");
+        let state = RecoveryState::in_data_dir(&app_data_dir);
+        let mut guard = target_store.try_acquire_restore_lock().unwrap();
+        let error = guard.copy_from_candidate_with_recovery_lifecycle(
+            &source_candidate,
+            &rollback_candidate,
+            |current, candidate| current.copy_from_candidate(candidate),
+            |current, expected| current.verify_current_matches(expected),
+            || state.mark_required(),
+            || Err("injected marker-clear failure".to_owned()),
+        ).unwrap_err();
+        drop(guard);
+
+        assert!(error.contains("candidate was verified"));
+        assert!(error.contains("injected marker-clear failure"));
+        assert!(ensure_database_not_blocked(&app_data_dir).unwrap_err().contains("recovery is required"));
+        let conversations = target_store.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Verified requested restore");
+        assert_eq!(target_store.messages(conversations[0].id).unwrap()[0].content, "Requested content is verified");
+    }
+
+    #[test]
+    fn verified_rollback_keeps_recovery_block_when_marker_clear_fails() {
+        use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
+        use std::cell::Cell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source_store = ConversationStore::open(&directory.path().join("source-live.sqlite3")).unwrap();
+        let requested = source_store.create("Requested restore that fails").unwrap();
+        source_store.append(requested.id, "user", "This content must be rolled back").unwrap();
+        let source_backup = directory.path().join("source.sqlite3");
+        source_store.backup_to(&source_backup).unwrap();
+        let source_candidate = ConversationStore::prepare_verified_restore_candidate(&source_backup).unwrap();
+
+        let target_store = ConversationStore::open(&directory.path().join("target-live.sqlite3")).unwrap();
+        let original = target_store.create("Original database after rollback").unwrap();
+        target_store.append(original.id, "user", "Original content must be retained").unwrap();
+        let rollback_backup = directory.path().join("rollback.sqlite3");
+        target_store.backup_to(&rollback_backup).unwrap();
+        let rollback_candidate = ConversationStore::prepare_verified_restore_candidate(&rollback_backup).unwrap();
+
+        let app_data_dir = directory.path().join("app-data");
+        let state = RecoveryState::in_data_dir(&app_data_dir);
+        let mut guard = target_store.try_acquire_restore_lock().unwrap();
+        let copy_calls = Cell::new(0usize);
+        let error = guard.copy_from_candidate_with_recovery_lifecycle(
+            &source_candidate,
+            &rollback_candidate,
+            |current, candidate| {
+                let call = copy_calls.get();
+                copy_calls.set(call + 1);
+                if call == 0 {
+                    Err("injected requested-candidate copy failure".to_owned())
+                } else {
+                    current.copy_from_candidate(candidate)
+                }
+            },
+            |current, expected| current.verify_current_matches(expected),
+            || state.mark_required(),
+            || Err("injected marker-clear failure after verified rollback".to_owned()),
+        ).unwrap_err();
+        drop(guard);
+
+        assert!(error.contains("original database was restored and verified"));
+        assert!(error.contains("injected marker-clear failure"));
+        assert!(ensure_database_not_blocked(&app_data_dir).unwrap_err().contains("recovery is required"));
+        let conversations = target_store.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Original database after rollback");
+        assert_eq!(target_store.messages(conversations[0].id).unwrap()[0].content, "Original content must be retained");
+    }
+
+    #[test]
     fn failed_restore_with_verified_rollback_clears_recovery_block() {
         use crate::recovery_state::{ensure_database_not_blocked, RecoveryState};
         use std::cell::Cell;

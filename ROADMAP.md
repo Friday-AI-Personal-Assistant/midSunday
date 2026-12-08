@@ -4836,3 +4836,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a deterministic hosted test of the restore transaction's post-copy/pre-verification crash boundary. It does not establish physical power-loss durability or enable Restore in the UI; production Restore remains unavailable.
+
+
+### 2026-12-08 — Batch #756: retain startup block when recovery-marker clearing fails
+
+- [x] Inject recovery-marker clear failure after the requested restore candidate has been copied and verified.
+- [x] Inject recovery-marker clear failure after the original database has been restored and verified through rollback.
+- [x] Confirm both paths return an explicit error, retain the persistent startup block, and preserve the expected database contents.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These deterministic tests cover marker-clear failures in both successful replacement and successful rollback paths. They do not establish physical power-loss durability or enable Restore for users.

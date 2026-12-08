@@ -1309,3 +1309,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added a child-process termination test proving a fresh process remains blocked by the persistent recovery marker, even though the replacement copy completed.
 - Verified the encrypted pre-restore archive remains available and abandoned private plaintext workspace cleanup does not remove the recovery marker.
 - This strengthens the backend crash-boundary test only. Physical power-loss validation remains outstanding and Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #756: retain startup block when recovery-marker clearing fails
+- Added failure-injection coverage for recovery-marker clearing after a verified requested restore.
+- Added equivalent coverage after a verified rollback to the pre-restore database.
+- Both tests assert the operation reports the clear failure, leaves startup blocked, and retains the verified database contents.
+- Restore remains unavailable to users; CI verification pending.
