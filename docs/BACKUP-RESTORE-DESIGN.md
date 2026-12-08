@@ -1774,3 +1774,12 @@ This is a hosted CI harness lifecycle check, not production Restore cleanup, rec
 The probe now preserves the first pipe-client progress file as a separate resource instead of overwriting its path when the later peer progress file is created. Its explicit finalizer attempts each cleanup operation independently and aggregates failures, allowing later resources to be cleaned even when an earlier removal fails. The RunTest wrapper invokes this finalizer after setup or test exceptions as well as on the successful path. The destructor remains a best-effort fallback.
 
 This is limited to the disposable hosted-Windows test harness. It does not prove cleanup after CI runner termination, production Restore rollback, or production crash recovery. Production Restore remains unavailable.
+
+
+## 88. Refuse startup while a restore transaction owns the workspace lock (Batch #765, 2026-12-08)
+
+Application setup previously called `cleanup_abandoned` but ignored its `false` result when another process already held the restore-workspace lock. That result means cleanup was skipped because a restore transaction may still be active; continuing setup could then open SQLite while the other process is modifying the live database.
+
+A new `prepare_startup` gate converts this busy-lock result into a stable startup error. Application setup invokes it after the persistent recovery-marker check and before opening the conversation database. The independent-process regression now verifies that a child holding the real OS lock causes startup preparation to fail without deleting its workspace. After the child is forcibly terminated and the OS releases the lock, startup preparation succeeds and removes the abandoned workspace.
+
+**Evidence boundary:** This prevents a newly starting instance from proceeding while the restore lock is already held. It does not hold a lifetime lock after startup completes, prevent a restore from starting after another instance has finished startup, or establish general cross-process SQLite coordination. Restore remains unavailable to users pending the separate platform and physical-device gates.

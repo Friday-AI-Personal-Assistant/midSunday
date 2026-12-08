@@ -1362,3 +1362,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added nonblocking semantics to Unix recovery-marker opens, preserving no-follow and close-on-exec flags.
 - Added a named-pipe regression test to ensure a non-regular marker is rejected without waiting for a writer and remains untouched.
 - No accepted marker format changed. CI verification pending.
+
+
+## [Unreleased] — Batch #765: refuse startup during an active restore
+- Added a startup preparation gate that treats an already-held cross-process restore-workspace lock as a fatal startup condition.
+- Application setup now stops before opening SQLite when another process owns the restore transaction lock.
+- Extended the independent-process regression to prove startup rejects while the lock-holder child is alive, leaves its workspace untouched, and performs cleanup after the child exits.
+- This closes the ignored-busy-lock startup path only; it does not establish a lifetime single-instance lock or general cross-process SQLite safety. Restore remains unavailable to users.

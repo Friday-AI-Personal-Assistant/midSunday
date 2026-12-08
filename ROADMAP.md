@@ -4915,3 +4915,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The nonblocking flag affects the Unix marker open path; regular marker files retain their existing validation. This test does not establish resistance to every filesystem race or physical power-loss durability, and Restore remains unavailable to users.
+
+
+### 2026-12-08 — Batch #765: block startup during an active restore
+
+- [x] Treat a busy cross-process restore-workspace lock as a startup-blocking condition instead of ignoring it.
+- [x] Prevent a new application instance from opening SQLite while another process owns the restore transaction lock.
+- [x] Extend the independent-process lock regression: startup must reject while the child owns the lock, preserve its workspace, and proceed with cleanup after the child exits.
+
+**Evidence boundary:** This prevents a new instance from proceeding through startup while an existing restore transaction holds the workspace lock. It does not provide a lifetime single-instance lock for already-running applications or prove cross-process SQLite coordination for every concurrent access pattern. Restore remains unavailable to users.

@@ -1526,9 +1526,9 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             recovery_state::ensure_database_not_blocked(&data_dir)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
-            // Remove only abandoned app-owned plaintext restore workspaces.
-            // If another process holds the transaction lock, cleanup is skipped.
-            restore_workspace::cleanup_abandoned(&data_dir)
+            // Startup must stop if another process owns the restore lock;
+            // continuing would open SQLite during an active restore transaction.
+            restore_workspace::prepare_startup(&data_dir)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let database_path = data_dir.join("midsunday.sqlite3");
             let store = ConversationStore::open(&database_path)

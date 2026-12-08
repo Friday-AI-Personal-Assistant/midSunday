@@ -131,6 +131,17 @@ pub(crate) fn cleanup_abandoned(data_dir: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Prepares application startup only when no other process owns the restore
+/// workspace lock. A busy lock means a restore may be modifying the live
+/// database, so the caller must stop before opening SQLite.
+pub(crate) fn prepare_startup(data_dir: &Path) -> Result<(), String> {
+    if cleanup_abandoned(data_dir)? {
+        Ok(())
+    } else {
+        Err("Another midSunday process is already using restore workspaces. Close the other instance and try again.".to_owned())
+    }
+}
+
 fn open_lock_file(data_dir: &Path) -> io::Result<File> {
     fs::create_dir_all(data_dir)?;
     let path = data_dir.join(LOCK_FILE);
@@ -519,13 +530,15 @@ mod tests {
         fs::create_dir(&stale).unwrap();
         fs::write(stale.join("marker"), b"must survive while child owns lock").unwrap();
 
+        let startup_error = prepare_startup(data.path())
+            .expect_err("startup must stop while a separate process owns the restore lock");
         assert!(
-            !cleanup_abandoned(data.path()).unwrap(),
-            "a separate process holding the lock must prevent startup cleanup"
+            startup_error.contains("Another midSunday process is already using restore workspaces"),
+            "startup should explain the active restore lock without exposing internal paths: {startup_error}"
         );
         assert!(
             stale.is_dir(),
-            "cleanup must leave the workspace untouched while the child is alive"
+            "startup must leave the active restore workspace untouched while the child is alive"
         );
 
         child.kill().expect("the parent must terminate the lock-holder process");
@@ -536,8 +549,8 @@ mod tests {
         );
 
         assert!(
-            cleanup_abandoned(data.path()).unwrap(),
-            "the OS lock must become available after the owning process exits"
+            prepare_startup(data.path()).is_ok(),
+            "startup should proceed after the owning process exits and the lock is released"
         );
         assert!(
             !stale.exists(),
