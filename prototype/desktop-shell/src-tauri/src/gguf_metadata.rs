@@ -601,8 +601,9 @@ impl GpuMemoryContext {
     }
 }
 
-/// Evidence-only comparison of the estimated KV cache with a fresh host-RAM snapshot.
-/// This deliberately excludes model weights and does not claim that the model will fit.
+/// Evidence-only comparison of known on-disk tensor payload and estimated KV cache
+/// with a fresh host-RAM snapshot. It does not measure model-weight residency and
+/// does not claim that the model will fit.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelMemoryEvidence {
@@ -720,7 +721,7 @@ pub fn assess_memory_evidence(
         kv_cache_percent_of_available_memory: percentage,
         gpu_memory_context,
         explanation: explanation.to_owned(),
-        limitations: "The combined known-component figure adds verified-size on-disk GGUF tensor payload to an FP16 KV-cache estimate for one sequence. Tensor payload bytes are not a direct measurement of resident RAM, and the figure is not a minimum host-RAM guarantee. It excludes unknown tensor payloads, runtime/allocator overhead, compute buffers, batching, parallel sequences, cache quantisation, GPU allocation, CPU/GPU offload, and concurrent workload changes. GPU inventory/headroom is separate context only: it is not free VRAM, does not establish inference-backend support, and does not change the host-RAM comparison. Hardware and GGUF metadata are snapshots and may be incomplete or inaccurate.".to_owned(),
+        limitations: "The combined known-component figure adds verified-size on-disk GGUF tensor payload to an FP16 KV-cache estimate for one sequence. It does not measure model-weight residency in RAM: tensor payload bytes are not a direct measurement of resident RAM, and the figure is not a minimum host-RAM guarantee. It excludes unknown tensor payloads, runtime/allocator overhead, compute buffers, batching, parallel sequences, cache quantisation, GPU allocation, CPU/GPU offload, and concurrent workload changes. GPU inventory/headroom is separate context only: it is not free VRAM, does not establish inference-backend support, and does not change the host-RAM comparison. Hardware and GGUF metadata are snapshots and may be incomplete or inaccurate.".to_owned(),
     })
 }
 

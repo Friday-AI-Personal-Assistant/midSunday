@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #769 clarifies that the combined known tensor-payload and KV-cache figure does not measure model-weight residency in RAM and is not a model-fit guarantee. The existing regression test now matches this explicit limitation; no recommendation or runtime sizing behavior changes.
+
 > **2026-12-08 engineering note:** Batch #755 adds a child-process interruption test after the verified restore candidate has been copied into the live SQLite connection but before candidate verification. The persistent recovery marker must block a fresh process, and the encrypted pre-restore archive remains available. Restore remains unavailable to users.
 
 > **2026-12-08 engineering note:** Batch #754 exhausts all 65,536 possible ACL AceCount values against a fixture with exactly eight physically fitting ACE headers; only counts from zero through eight are accepted. Production Restore remains unavailable.

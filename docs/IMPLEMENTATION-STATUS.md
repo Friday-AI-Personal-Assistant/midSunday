@@ -394,3 +394,8 @@ This is an explicit two-step transfer, not automatic context access. Preview con
 Added a dependency-free test suite using Node 22's built-in test runner and TypeScript type stripping. Tests cover hostile marker/quote/backslash/newline content round-tripping through JSON, Unicode code-point truncation, UTF-8 prompt-byte limits with non-ASCII drafts, exact-cap acceptance, oversized framing rejection, and invalid arguments. The `npm test` script is now included in the Windows, Linux, and macOS workflow immediately after the frontend build and before Rust tests and packaging.
 
 These tests validate helper behaviour only. They do not prove prompt-injection resistance or replace physical UI, permission-revocation, and end-to-end consent testing.
+
+
+## Model-memory evidence wording correction (2026-12-08)
+
+The combined known-component figure includes verified-size on-disk GGUF tensor payload plus an estimated FP16 KV cache, but it does not measure model-weight residency in RAM or establish a minimum host-RAM requirement. The report now states this distinction explicitly, and the existing cross-platform regression assertion verifies the warning. This is a wording/documentation correction; no model-fit recommendation or runtime sizing behavior is introduced.

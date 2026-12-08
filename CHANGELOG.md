@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #769: clarify model-memory residency limitation
+- Update the memory-evidence documentation and report limitations to distinguish the known on-disk tensor payload plus estimated KV-cache lower bound from actual model-weight residency in RAM.
+- Preserve the explicit warning that the combined figure is not a measured host-RAM requirement or model-fit guarantee; this also restores the exact limitation wording expected by the existing regression test.
+- No runtime sizing or recommendation behavior changes.
+
 ## [Unreleased] — Batch #754: exhaust ACL AceCount word domain
 - Exercise all 65,536 possible WORD values for ACL AceCount against a bounded fixture containing exactly eight complete minimum-sized ACE headers.
 - Accept only counts from zero through the physical capacity of eight entries; reject every larger count.
