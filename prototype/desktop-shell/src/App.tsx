@@ -35,6 +35,41 @@ type RuntimeStartupMemoryReport = { status: string; startupDurationMs: number; i
 type RuntimeSessionSnapshot = { modelFileSizeBytes: number | null; contextTokens: number; cpuThreads: number | null; uptimeSeconds: number };
 type RuntimeStatusSnapshot = { status: string; detail: string | null; startupMemory: RuntimeStartupMemoryReport | null; session: RuntimeSessionSnapshot | null; usage: { completedGenerations: number; cancelledGenerations: number; failedGenerations: number; totalGenerationDurationMs: number; totalResponseBytes: number; lastGenerationAtUnixSeconds: number | null } };
 type RuntimeProcessMemorySnapshot = { status: string; residentBytes: number | null; virtualBytes: number | null };
+type BenchmarkProgress = {
+  status: string;
+  caseId: string | null;
+  category: string | null;
+  currentRun: number;
+  totalRuns: number;
+  completedRuns: number;
+  isWarmup: boolean;
+  message: string;
+};
+type BenchmarkMetricSummary = { sampleCount: number; minimum: number; median: number; maximum: number };
+type BenchmarkCaseSummary = {
+  caseId: string;
+  measuredRuns: number;
+  generationDurationMs: BenchmarkMetricSummary;
+  firstContentLatencyMs: BenchmarkMetricSummary | null;
+  endToEndOutputTokensPerSecondMilli: BenchmarkMetricSummary | null;
+  peakResidentBytes: number | null;
+  peakVirtualBytes: number | null;
+  samplesWithoutTokenUsage: number;
+};
+type BenchmarkRunReport = {
+  status: string;
+  suiteVersion: string;
+  startedAtUnixSeconds: number;
+  completedAtUnixSeconds: number;
+  options: { warmupRunsPerCase: number; measuredRunsPerCase: number };
+  totalRuns: number;
+  completedRuns: number;
+  contextTokens: number;
+  modelFileSizeBytes: number | null;
+  samples: { caseId: string; isWarmup: boolean; generationDurationMs: number; firstContentLatencyMs: number | null; completionTokens: number | null; peakResidentBytes: number | null; peakVirtualBytes: number | null }[];
+  summaries: BenchmarkCaseSummary[];
+};
+
 type RuntimeGenerationMemoryReport = {
   status: string;
   firstContentLatencyMs: number | null;
@@ -432,6 +467,10 @@ export default function App() {
   const [runtimeMemoryBusy, setRuntimeMemoryBusy] = useState(false);
   const [runtimeMemoryCheckedAt, setRuntimeMemoryCheckedAt] = useState<number | null>(null);
   const [generationMemoryReport, setGenerationMemoryReport] = useState<RuntimeGenerationMemoryReport | null>(null);
+  const [benchmarkBusy, setBenchmarkBusy] = useState(false);
+  const [benchmarkProgress, setBenchmarkProgress] = useState<BenchmarkProgress | null>(null);
+  const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkRunReport | null>(null);
+  const [benchmarkError, setBenchmarkError] = useState("");
   const [hardwareSnapshot, setHardwareSnapshot] = useState<HardwareSnapshot | null>(null);
   const [hardwareBusy, setHardwareBusy] = useState(false);
   const [hardwareError, setHardwareError] = useState("");
@@ -1581,6 +1620,7 @@ export default function App() {
       }
     };
     const text = (pendingVoiceTranscript ?? draft).trim();
+    if (benchmarkBusy) { rejectAutoVoiceTurn(); setRuntimeError("A local performance benchmark is running. Finish or cancel it before sending a chat message."); return; }
     if (!text || isGenerating) { rejectAutoVoiceTurn(); return; }
     if (runtimeStatus.status !== "ready") {
       rejectAutoVoiceTurn();
@@ -2613,6 +2653,7 @@ export default function App() {
   }
 
   async function startLocalRuntime() {
+    if (benchmarkBusy) return;
     if (!executablePath.trim() || !modelPath.trim()) {
       setRuntimeError("Enter both the llama-server executable path and the GGUF model path.");
       return;
@@ -2665,6 +2706,7 @@ export default function App() {
   }
 
   async function stopLocalRuntime() {
+    if (benchmarkBusy) return;
     setRuntimeBusy(true);
     setRuntimeError("");
     try {
@@ -2677,6 +2719,64 @@ export default function App() {
     } finally {
       setRuntimeBusy(false);
     }
+  }
+
+  async function runLocalBenchmark() {
+    if (benchmarkBusy || isGenerating || runtimeBusy || runtimeStatus.status !== "ready") return;
+    setBenchmarkBusy(true);
+    setBenchmarkError("");
+    setBenchmarkReport(null);
+    setBenchmarkProgress({
+      status: "starting", caseId: null, category: null, currentRun: 0,
+      totalRuns: 24, completedRuns: 0, isWarmup: false,
+      message: "Preparing the fixed local benchmark suite…",
+    });
+    const channel = new Channel<BenchmarkProgress>();
+    channel.onmessage = (progress) => setBenchmarkProgress(progress);
+    try {
+      const report = await invoke<BenchmarkRunReport>("run_local_benchmark", {
+        options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 },
+        onProgress: channel,
+      });
+      setBenchmarkReport(report);
+      setBenchmarkProgress({
+        status: report.status,
+        caseId: null,
+        category: null,
+        currentRun: 0,
+        totalRuns: report.totalRuns,
+        completedRuns: report.completedRuns,
+        isWarmup: false,
+        message: report.status === "cancelled"
+          ? "Cancelled after " + report.completedRuns + " completed generations. Partial measured results are shown below."
+          : "Completed " + report.completedRuns + " generations across the fixed suite.",
+      });
+    } catch (error) {
+      setBenchmarkError(String(error));
+      setBenchmarkProgress((current) => current ? {
+        ...current, status: "failed", message: "The benchmark stopped before a report could be returned.",
+      } : current);
+    } finally {
+      setBenchmarkBusy(false);
+      const snapshot = await invoke<RuntimeStatusSnapshot>("get_runtime_status").catch(() => null);
+      if (snapshot) setRuntimeStatus(snapshot);
+    }
+  }
+
+  async function cancelLocalBenchmark() {
+    try {
+      const cancelled = await invoke<boolean>("cancel_local_benchmark");
+      if (!cancelled) setBenchmarkError("There is no active benchmark to cancel.");
+    } catch (error) {
+      setBenchmarkError("Could not cancel the benchmark: " + String(error));
+    }
+  }
+
+  function formatBenchmarkMetric(metric: BenchmarkMetricSummary | null, unit: string, divisor = 1) {
+    if (!metric) return "Unavailable";
+    const digits = divisor === 1000 ? 2 : divisor === 1 ? 0 : 1;
+    const value = (amount: number) => (amount / divisor).toFixed(digits) + " " + unit;
+    return value(metric.median) + " median · " + value(metric.minimum) + "–" + value(metric.maximum) + " · " + metric.sampleCount + " samples";
   }
 
   async function cancelGeneration() {
@@ -3120,6 +3220,46 @@ export default function App() {
                   <span>Last generation<strong>{runtimeStatus.usage.lastGenerationAtUnixSeconds === null ? "Not yet used" : new Date(runtimeStatus.usage.lastGenerationAtUnixSeconds * 1000).toLocaleTimeString()}</strong></span>
                 </div>
               </div>
+              <div className="model-kv-estimate benchmark-panel">
+                <strong>Local performance benchmark · suite 1.0.0</strong>
+                <p className="settings-footnote">Runs six fixed synthetic cases against the active local model. Each case has one warm-up and three measured generations (24 generations total). English, Urdu script, Roman Urdu and Urdu-English prompts are included. The generated answers are discarded; only numeric measurements and case IDs are retained.</p>
+                <div className="runtime-actions">
+                  <button type="button" className="primary-action" onClick={() => void runLocalBenchmark()} disabled={benchmarkBusy || runtimeBusy || isGenerating || runtimeStatus.status !== "ready"}>
+                    {benchmarkBusy ? "Benchmark running…" : "Run local benchmark"}
+                  </button>
+                  {benchmarkBusy && <button type="button" className="secondary-action" onClick={() => void cancelLocalBenchmark()}>Cancel benchmark</button>}
+                </div>
+                {benchmarkProgress && <div className="setup-check-results" role="status" aria-live="polite">
+                  <strong>{benchmarkBusy ? "Benchmark progress · " + benchmarkProgress.completedRuns + "/" + benchmarkProgress.totalRuns : "Benchmark " + benchmarkProgress.status}</strong>
+                  <p>{benchmarkProgress.message}</p>
+                  {benchmarkBusy && <div className="system-monitor-track" role="meter" aria-label="Benchmark progress" aria-valuemin={0} aria-valuemax={benchmarkProgress.totalRuns} aria-valuenow={benchmarkProgress.completedRuns}>
+                    <i style={{ width: (benchmarkProgress.totalRuns > 0 ? Math.min(100, benchmarkProgress.completedRuns / benchmarkProgress.totalRuns * 100) : 0) + "%" }} />
+                  </div>}
+                  {benchmarkProgress.caseId && <p className="settings-footnote">Current case: {benchmarkProgress.caseId.replace(/-/g, " ")} · {benchmarkProgress.isWarmup ? "warm-up" : "measured run"} {benchmarkProgress.currentRun}</p>}
+                </div>}
+                {benchmarkError && <p className="runtime-error" role="alert">{benchmarkError}</p>}
+                {benchmarkReport && <>
+                  <div className="model-kv-grid">
+                    <span>Run status<strong>{benchmarkReport.status}</strong></span>
+                    <span>Completed runs<strong>{benchmarkReport.completedRuns.toLocaleString()} / {benchmarkReport.totalRuns.toLocaleString()}</strong></span>
+                    <span>Suite version<strong>{benchmarkReport.suiteVersion}</strong></span>
+                    <span>Context length<strong>{benchmarkReport.contextTokens.toLocaleString()} tokens</strong></span>
+                    <span>Model file size<strong>{benchmarkReport.modelFileSizeBytes === null ? "Unavailable" : formatModelSize(benchmarkReport.modelFileSizeBytes)}</strong></span>
+                    <span>Measured repetitions<strong>{benchmarkReport.options.measuredRunsPerCase} per case</strong></span>
+                  </div>
+                  {benchmarkReport.summaries.length === 0
+                    ? <p className="settings-footnote">No measured samples were completed, so there are no case summaries yet.</p>
+                    : benchmarkReport.summaries.map((summary) => <div key={summary.caseId} className="setup-check-results">
+                      <strong>{summary.caseId.replace(/-/g, " ")}</strong>
+                      <p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs, "ms")}</p>
+                      <p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs, "ms")}</p>
+                      <p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli, "tokens/s", 1000)}</p>
+                      <p>Peak sampled resident memory: {summary.peakResidentBytes === null ? "Unavailable" : formatModelSize(summary.peakResidentBytes)}</p>
+                      <p className="settings-footnote">{summary.measuredRuns} measured runs · {summary.samplesWithoutTokenUsage} run(s) without tokenizer usage</p>
+                    </div>)}
+                  <p className="settings-footnote">Warm-ups are excluded from summaries. Output-token rate uses full wall-clock generation time, including prompt processing and first-content wait; it is not pure decode speed. Process memory is sampled and may miss short-lived peaks. Results are shown only for this app session and are not saved to disk yet.</p>
+                </>}
+              </div>
               {runtimeStatus.session && <div className="model-kv-estimate">
                 <strong>Active local session</strong>
                 <p className="settings-footnote">Details describe the model session currently managed by midSunday. The local executable path, model path, and process ID are not exposed here.</p>
@@ -3207,7 +3347,7 @@ export default function App() {
                 <div className="runtime-actions"><button className="primary-action" type="button" onClick={() => void saveEngineSettings()}>Save response settings</button></div>
                 {engineSettingsNotice && <p className="memory-notice" role="status">{engineSettingsNotice}</p>}
               </div>
-              <div className="runtime-actions"><button className="secondary-action" type="button" onClick={() => void checkLocalSetup()} disabled={localSetupBusy}>{localSetupBusy ? "Checking files…" : "Check setup files"}</button><button className="primary-action" onClick={startLocalRuntime} disabled={runtimeBusy || runtimeStatus.status === "ready"}>{runtimeBusy ? "Please wait…" : "Start local engine"}</button><button className="secondary-action" onClick={stopLocalRuntime} disabled={runtimeBusy || runtimeStatus.status === "notInstalled" || runtimeStatus.status === "stopped"}>Stop engine</button></div>
+              <div className="runtime-actions"><button className="secondary-action" type="button" onClick={() => void checkLocalSetup()} disabled={localSetupBusy}>{localSetupBusy ? "Checking files…" : "Check setup files"}</button><button className="primary-action" onClick={startLocalRuntime} disabled={runtimeBusy || benchmarkBusy || runtimeStatus.status === "ready"}>{runtimeBusy ? "Please wait…" : "Start local engine"}</button><button className="secondary-action" onClick={stopLocalRuntime} disabled={runtimeBusy || benchmarkBusy || runtimeStatus.status === "notInstalled" || runtimeStatus.status === "stopped"}>Stop engine</button></div>
               {localSetupReadiness && <div className="setup-check-results" role="status"><strong>Local file check</strong><p><span>Server: {localSetupReadiness.executable.status.replace(/_/g, " ")}</span> · {localSetupReadiness.executable.detail}</p><p><span>Model: {localSetupReadiness.model.status.replace(/_/g, " ")}</span> · {localSetupReadiness.model.detail}</p><small>These checks inspect local file metadata and the GGUF header only. They do not launch the server, test model compatibility, or replace the SHA-256 integrity check performed before engine startup.</small></div>}
               {runtimeError && <p className="runtime-error" role="alert">{runtimeError}</p>}
               <p className="settings-footnote">Before starting, midSunday checks the GGUF file header. If the file is registered, its saved size and SHA-256 fingerprint are also rechecked. The engine listens only on this device (127.0.0.1).</p>

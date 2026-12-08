@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #776: benchmark runner UI
+- Add a local benchmark screen with live progress, cancellation, per-case summary metrics, and explicit limitations.
+- Prevent chat submission and runtime start/stop actions from overlapping the active benchmark.
+- Keep generated answers discarded and benchmark reports session-only pending local history support.
+
 ## [Unreleased] — Batch #775: execute the local performance benchmark
 - Add exclusive local benchmark execution with bounded fixed repetitions, streamed progress events, cancellation, and partial result reports.
 - Keep benchmark observations privacy-safe: generated responses are discarded and samples retain case IDs plus numeric timing/token/memory values only.

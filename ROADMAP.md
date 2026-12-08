@@ -4980,3 +4980,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Return partial summaries when cancelled.
 
 **Evidence boundary:** This adds the execution engine and local progress/cancellation API. UI presentation and on-device result history are separate integration steps; no model quality or hardware compatibility is certified.
+
+
+### 2026-12-08 — Batch #776: benchmark runner UI
+
+- [x] Add the Local AI settings benchmark panel and run/cancel controls.
+- [x] Stream live suite progress and identify the current case and warm-up/measured phase.
+- [x] Display completion status, run counts, suite/model context and per-case latency/token-rate/memory summaries.
+- [x] Guard chat submission and runtime start/stop actions while the benchmark is active.
+- [x] Clearly label measurement limitations and that reports are not persisted yet.
+
+**Evidence boundary:** Benchmark reports remain in memory for the current app session. Persistent local history and export are a separate milestone.
