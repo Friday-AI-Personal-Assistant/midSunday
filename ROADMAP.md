@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #754 exhausts all 65,536 possible ACL AceCount values against a fixture with exactly eight physically fitting ACE headers; only counts from zero through eight are accepted. Production Restore remains unavailable.
+
 > **2026-12-08 engineering note:** Batch #752 exhausts every WORD value for ACL declared size and ACE declared size; only complete DWORD-aligned extents within the available storage are accepted. Production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #751 fixes the #750 test fixture reset so the exhaustive reserved-field matrices run with a supported ACL revision. Production Restore remains unavailable.
@@ -4801,7 +4803,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This corrects the #750 synthetic test setup only. The ACL validator and authorization policy are unchanged; production Restore remains unavailable.
-\n\n### 2026-12-08 — Batch #752: exhaust ACL and ACE size word domains
+
+
+### 2026-12-08 — Batch #752: exhaust ACL and ACE size word domains
 
 - [x] Exercise all 65,536 possible ACL declared-size values against a bounded zero-entry ACL fixture.
 - [x] Accept only sizes large enough for the fixed ACL header and aligned to DWORD boundaries.
@@ -4810,3 +4814,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These exhaustive synthetic tests exercise structural size checks in the disposable Windows probe. They do not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-08 — Batch #754: exhaust ACL AceCount word domain
+
+- [x] Exercise all 65,536 possible WORD values for ACL AceCount against a fixture containing exactly eight complete, minimum-sized ACE headers.
+- [x] Accept counts from zero through the eight-entry physical capacity.
+- [x] Reject every count exceeding the fixture's physically available ACE capacity.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This adds exhaustive synthetic coverage for the disposable probe's ACL structural parser. It does not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

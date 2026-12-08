@@ -1307,6 +1307,25 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
             maximum_fit_storage.data() + sizeof(ACL) +
             (maximum_fit_count - 1) * sizeof(ACE_HEADER)))
         throw std::runtime_error("maximum physically fitting ACE count changed snapshot identity or order");
+
+    // Exhaust every possible WORD value for AceCount. With exactly eight
+    // minimum-sized entries in the declared ACL extent, counts zero through
+    // eight are structurally valid; every larger count must fail closed.
+    for (unsigned int candidate = 0; candidate <= 0xFFFF; ++candidate) {
+        maximum_fit_acl->AceCount = static_cast<WORD>(candidate);
+        bool accepted = false;
+        try {
+            accepted = ValidateAclAceSequence(
+                maximum_fit_acl, "exhaustive ACL AceCount word self-test").size() == candidate;
+        } catch (const std::exception&) {
+            accepted = false;
+        }
+        const bool expected = candidate <= maximum_fit_count;
+        if (accepted != expected)
+            throw std::runtime_error(
+                "ACL sequence validator violated the exhaustive AceCount word-domain contract");
+    }
+    maximum_fit_acl->AceCount = maximum_fit_count;
     maximum_fit_acl->AceCount = static_cast<WORD>(maximum_fit_count + 1);
     bool excessive_count_rejected = false;
     try { (void)ValidateAclAceSequence(maximum_fit_acl, "one beyond maximum fitting ACE count"); }

@@ -378,8 +378,17 @@ These are synthetic structural-parser regression tests for the disposable Window
 ## Reserved ACL metadata test fixture correction (Batch #751)
 
 Corrected the exhaustive reserved-field self-test setup to restore ACL_REVISION on the dedicated empty-ACL fixture after the revision-byte matrix. The earlier reset targeted a different ACL fixture, so the subsequent Sbz1 and Sbz2 checks were unintentionally running with an unsupported revision. The validator and authorization policy are unchanged.
-\n\n## Exhaustive ACL and ACE size word-domain contracts (Batch #752)
+
+
+## Exhaustive ACL and ACE size word-domain contracts (Batch #752)
 
 The ACL sequence self-test now exercises every possible WORD value for both the declared ACL size and the declared ACE size. The ACL-size matrix uses a bounded zero-entry fixture and accepts only extents large enough for the fixed ACL header and aligned to DWORD boundaries. The ACE-size matrix uses a maximum-sized ACL fixture and accepts only extents that meet the minimum ACE-header size, are DWORD-aligned, and fit entirely within the remaining ACL storage.
 
 These are synthetic structural-parser regression tests for the disposable Windows probe. They do not change authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.
+
+
+## Exhaustive ACL AceCount word-domain contract (Batch #754)
+
+The ACL sequence self-test now exercises every possible WORD value for AceCount against a bounded fixture containing exactly eight complete, minimum-sized ACE headers. Counts from zero through eight are accepted; every larger count is rejected before the parser attempts to walk entries beyond the declared storage.
+
+This is synthetic structural-parser regression coverage for the disposable Windows probe. It does not change authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.

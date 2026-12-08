@@ -1,3 +1,8 @@
+## [Unreleased] — Batch #754: exhaust ACL AceCount word domain
+- Exercise all 65,536 possible WORD values for ACL AceCount against a bounded fixture containing exactly eight complete minimum-sized ACE headers.
+- Accept only counts from zero through the physical capacity of eight entries; reject every larger count.
+- This is exhaustive synthetic structural-parser regression coverage for the disposable Windows probe; authorization policy and production Restore behavior are unchanged.
+
 ## [Unreleased] — Batch #752: exhaust ACL and ACE size word domains
 - Exercise all 65,536 possible WORD values for ACL declared size and ACE declared size using bounded synthetic storage.
 - Accept ACL sizes only when the fixed ACL header fits and the extent is DWORD-aligned; accept ACE sizes only when the complete aligned extent fits the remaining ACL storage.
