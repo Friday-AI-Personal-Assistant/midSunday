@@ -66,6 +66,14 @@ fn sync_marker_parent_directory(marker_path: &Path) -> Result<(), String> {
         .map_err(|_| "The recovery marker's directory update could not be confirmed durable.".to_owned())
 }
 
+/// Windows does not expose a portable directory-handle sync equivalent here.
+/// The clear operation invokes this seam only on Unix; this stub keeps the
+/// shared closure type-checking on non-Unix targets without changing behavior.
+#[cfg(not(unix))]
+fn sync_marker_parent_directory(_marker_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// A durable fail-closed marker kept outside SQLite so it remains readable even
 /// when the database itself cannot be trusted.
 pub(crate) struct RecoveryState {
