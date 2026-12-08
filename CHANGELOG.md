@@ -1,3 +1,9 @@
+## [Unreleased] — Batch #750: exhaustively test reserved ACL metadata
+- Exercise every possible byte value of ACL.Sbz1 and every possible 16-bit value of ACL.Sbz2 against an otherwise valid empty ACL.
+- Accept only zero for both reserved fields; reject every nonzero value.
+- This is synthetic regression coverage for the disposable Windows probe; authorization policy and production Restore behavior are unchanged. CI verification pending.
+
+
 ## [Unreleased] — Batch #749: exhaustively test ACL revision byte domain
 - Exercise all 256 possible ACL revision byte values against the structural ACL sequence validator.
 - Accept only ACL_REVISION and ACL_REVISION_DS; reject every other value, including zero and high/unknown revisions.

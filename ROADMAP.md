@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #750 exhausts all values of both reserved ACL metadata fields (256 Sbz1 byte values and 65,536 Sbz2 word values); only zero is accepted. Production Restore remains unavailable.
+
 > **2026-12-08 engineering note:** Batch #749 exhausts all 256 ACL revision byte values in the native structural parser contract test; only ACL_REVISION and ACL_REVISION_DS are accepted. Production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #747 exhausts the complete one-byte ACE flag and ACE type domains in native contract tests. Only the two exact inheritance policies and the simple allow-ACE type are accepted; production Restore remains unavailable.
@@ -4776,3 +4778,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This corrects the Windows-native test fixture compile error from #741. The descriptor validator and authorization policy are unchanged; production Restore remains unavailable.
+
+
+### 2026-12-08 — Batch #750: exhaustively test reserved ACL metadata
+
+- [x] Exercise all 256 possible values of the byte-sized ACL Sbz1 field; accept only zero.
+- [x] Exercise all 65,536 possible values of the word-sized ACL Sbz2 field; accept only zero.
+- [x] Keep the fixture otherwise structurally valid so each case isolates the reserved-field contract.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These are synthetic structural-parser tests for the disposable Windows probe. They do not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.

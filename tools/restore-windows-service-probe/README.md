@@ -366,3 +366,10 @@ Corrected the matrix assertion so both accepted ACE flag policies are compared a
 The ACL sequence snapshot self-test now exercises every possible value of the one-byte ACL revision field using a structurally valid empty ACL. Exactly ACL_REVISION and ACL_REVISION_DS are accepted; all other values are rejected, including zero and unknown future values.
 
 This is structural parser regression coverage for the disposable Windows probe. It does not alter ACL authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.
+
+
+## Exhaustive reserved ACL metadata contracts (Batch #750)
+
+The ACL sequence snapshot self-test now exercises every possible value of both reserved ACL metadata fields using an otherwise structurally valid empty ACL. It checks all 256 values of the byte-sized Sbz1 field and all 65,536 values of the word-sized Sbz2 field. Exactly zero is accepted for each field; every nonzero value is rejected.
+
+These are synthetic structural-parser regression tests for the disposable Windows probe. They do not change ACL authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.

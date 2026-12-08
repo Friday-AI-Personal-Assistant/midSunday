@@ -1083,6 +1083,37 @@ static void RunAclAceSequenceSnapshotContractSelfTest() {
     }
     acl->AclRevision = ACL_REVISION;
 
+    // Exhaust both reserved ACL metadata fields. Only zero is valid for
+    // every value in the byte-sized Sbz1 and word-sized Sbz2 domains.
+    for (unsigned int candidate = 0; candidate <= 0xFF; ++candidate) {
+        revision_acl->Sbz1 = static_cast<BYTE>(candidate);
+        bool accepted = false;
+        try {
+            accepted = ValidateAclAceSequence(
+                revision_acl, "exhaustive ACL Sbz1 byte self-test").empty();
+        } catch (const std::exception&) {
+            accepted = false;
+        }
+        if (accepted != (candidate == 0))
+            throw std::runtime_error(
+                "ACL sequence validator violated the exhaustive Sbz1 byte-domain contract");
+    }
+    revision_acl->Sbz1 = 0;
+    for (unsigned int candidate = 0; candidate <= 0xFFFF; ++candidate) {
+        revision_acl->Sbz2 = static_cast<WORD>(candidate);
+        bool accepted = false;
+        try {
+            accepted = ValidateAclAceSequence(
+                revision_acl, "exhaustive ACL Sbz2 word self-test").empty();
+        } catch (const std::exception&) {
+            accepted = false;
+        }
+        if (accepted != (candidate == 0))
+            throw std::runtime_error(
+                "ACL sequence validator violated the exhaustive Sbz2 word-domain contract");
+    }
+    revision_acl->Sbz2 = 0;
+
     // Reject a misaligned ACL base before reading any typed ACL fields.
     std::vector<BYTE> misaligned_acl_storage(sizeof(ACL) + 1);
     std::copy(storage.begin(), storage.begin() + sizeof(ACL),
