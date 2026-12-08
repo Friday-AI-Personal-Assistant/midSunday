@@ -84,9 +84,10 @@ function validReportEvidence(report: BenchmarkComparisonReport): boolean {
   for (const item of report.summaries) {
     if (!item || typeof item.caseId !== "string" || item.caseId.trim().length === 0 ||
         item.caseId.length > 64 || seen.has(item.caseId) ||
-        item.measuredRuns !== expected ||
+        !Number.isSafeInteger(item.measuredRuns) || item.measuredRuns < 1 || item.measuredRuns > expected ||
         !item.generationDurationMs ||
-        !validMetricSummary(item.generationDurationMs, expected, false) ||
+        !validMetricSummary(item.generationDurationMs, expected, true) ||
+        item.generationDurationMs.sampleCount !== item.measuredRuns ||
         !validMetricSummary(item.firstContentLatencyMs, expected, true) ||
         !validMetricSummary(item.endToEndOutputTokensPerSecondMilli, expected, true) ||
         (item.peakResidentBytes !== null &&

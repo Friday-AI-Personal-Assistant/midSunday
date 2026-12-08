@@ -64,6 +64,20 @@ test("compares only cases with the full configured measured sample count", () =>
   assert.match(result.reason, /complete matching measured samples/);
 });
 
+test("skips incomplete cases while retaining cases with full measured samples", () => {
+  const partial = summary({
+    measuredRuns: 2,
+    generationDurationMs: { sampleCount: 2, minimum: 90, median: 100, maximum: 110 },
+  });
+  const complete = summary({ caseId: "en-long-v1" });
+  const baselineComplete = summary({ caseId: "en-long-v1" });
+  const current = report({ summaries: [partial, complete] });
+  const baseline = report({ summaries: [summary(), baselineComplete] });
+  const result = compareBenchmarkReports(current, baseline);
+  assert.equal(result.comparable, true);
+  assert.deepEqual(result.cases.map(item => item.caseId), ["en-long-v1"]);
+});
+
 test("does not compare optional metrics when either run lacks complete observations", () => {
   const current = report({ summaries: [summary({
     firstContentLatencyMs: { sampleCount: 2, minimum: 15, median: 20, maximum: 25 },
