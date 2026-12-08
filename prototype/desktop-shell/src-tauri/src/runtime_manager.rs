@@ -572,7 +572,7 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
 
         let model_path = self.inner.session_details.lock().ok().and_then(|details| details.as_ref().map(|details| details.model_path.clone()));
         let model_sha256 = model_path.as_deref().and_then(hash_model_file);
-        let environment = capture_benchmark_environment();
+        let environment = Self::capture_benchmark_environment();
         let started_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let total_runs = options.total_runs();
         let mut completed_runs = 0usize;
