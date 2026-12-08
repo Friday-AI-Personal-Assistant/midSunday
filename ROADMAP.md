@@ -4924,3 +4924,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Extend the independent-process lock regression: startup must reject while the child owns the lock, preserve its workspace, and proceed with cleanup after the child exits.
 
 **Evidence boundary:** This prevents a new instance from proceeding through startup while an existing restore transaction holds the workspace lock. It does not provide a lifetime single-instance lock for already-running applications or prove cross-process SQLite coordination for every concurrent access pattern. Restore remains unavailable to users.
+
+
+### 2026-12-08 — Batch #766: lifetime single-instance exclusion
+
+- [x] Add a dedicated application-instance lock, separate from the restore-workspace transaction lock.
+- [x] Acquire the instance lock before recovery checks and database opening, then retain its file handle in Tauri-managed application state for the full app lifetime.
+- [x] Add independent-process proof that a second instance is rejected while the first retains the lock.
+- [x] Verify the two lock domains remain independent so the active app can still acquire the restore transaction lock.
+- [x] Add Unix and Windows reparse/symlink rejection tests for the instance lock path.
+
+**Evidence boundary:** This prevents a second midSunday process from starting while the first process retains its instance lock. It does not claim protection against a malicious same-user process that deliberately bypasses application startup, nor does it establish cross-process coordination with external SQLite clients.

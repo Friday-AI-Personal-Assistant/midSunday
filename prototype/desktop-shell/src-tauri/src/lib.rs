@@ -1524,6 +1524,11 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            // Hold a separate OS lock for this application's entire lifetime.
+            // This closes the gap between the startup restore-lock check and
+            // SQLite opening, and prevents a second instance from racing later.
+            let instance_guard = restore_workspace::ApplicationInstanceGuard::acquire(&data_dir)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             recovery_state::ensure_database_not_blocked(&data_dir)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             // Startup must stop if another process owns the restore lock;
@@ -1543,6 +1548,7 @@ pub fn run() {
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let pc_control_settings = PcControlSettingsStore::open(&data_dir.join("pc-control-settings.json"))
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            app.manage(instance_guard);
             app.manage(store);
             app.manage(settings);
             app.manage(models);

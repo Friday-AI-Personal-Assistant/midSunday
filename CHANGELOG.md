@@ -1369,3 +1369,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Application setup now stops before opening SQLite when another process owns the restore transaction lock.
 - Extended the independent-process regression to prove startup rejects while the lock-holder child is alive, leaves its workspace untouched, and performs cleanup after the child exits.
 - This closes the ignored-busy-lock startup path only; it does not establish a lifetime single-instance lock or general cross-process SQLite safety. Restore remains unavailable to users.
+
+
+## [Unreleased] — Batch #766: lifetime single-instance lock
+- Added a dedicated application-instance lock, separate from the restore transaction lock.
+- Startup acquires it before recovery checks and SQLite opening; Tauri-managed state retains the handle for the application's lifetime.
+- A second process is rejected while the first instance is active, with an independent-process regression test.
+- Added lock-domain independence and Unix/Windows reparse-point rejection tests. This is not a general defense against arbitrary same-user processes or external SQLite clients.

@@ -1783,3 +1783,14 @@ Application setup previously called `cleanup_abandoned` but ignored its `false` 
 A new `prepare_startup` gate converts this busy-lock result into a stable startup error. Application setup invokes it after the persistent recovery-marker check and before opening the conversation database. The independent-process regression now verifies that a child holding the real OS lock causes startup preparation to fail without deleting its workspace. After the child is forcibly terminated and the OS releases the lock, startup preparation succeeds and removes the abandoned workspace.
 
 **Evidence boundary:** This prevents a newly starting instance from proceeding while the restore lock is already held. It does not hold a lifetime lock after startup completes, prevent a restore from starting after another instance has finished startup, or establish general cross-process SQLite coordination. Restore remains unavailable to users pending the separate platform and physical-device gates.
+
+
+## 89. Lifetime application-instance exclusion (Batch #766, 2026-12-08)
+
+Batch #765 made startup fail when it observed an already-held restore-workspace transaction lock. That check released the lock immediately, however, so it could not prevent another instance from starting after the check completed.
+
+A separate `.midsunday-instance.lock` now provides lifetime single-instance exclusion. Tauri setup acquires this OS-level exclusive lock before checking the persistent recovery marker, running abandoned-workspace cleanup, or opening SQLite. The file handle is retained in Tauri-managed state, so it remains held until the application state is dropped. A second process that attempts the same startup lock receives a stable refusal message. The restore-workspace transaction lock remains a distinct file and remains available to restore operations in the already-running application.
+
+Tests prove the second independent process cannot acquire the instance lock while the first holds it, that the instance and restore lock domains can be held together, and that Unix symlink and Windows reparse-point instance-lock paths are rejected without modifying their targets.
+
+**Evidence boundary:** This establishes cooperative single-instance exclusion for midSunday processes using this lock protocol. It does not defend against arbitrary same-user programs that bypass application startup or provide general external SQLite-client coordination.

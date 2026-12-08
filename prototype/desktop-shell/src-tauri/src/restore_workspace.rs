@@ -14,6 +14,7 @@ use std::{
 };
 
 const LOCK_FILE: &str = ".restore-workspaces.lock";
+const INSTANCE_LOCK_FILE: &str = ".midsunday-instance.lock";
 const WORKSPACE_ROOT: &str = "restore-workspaces";
 const WORKSPACE_PREFIX: &str = "midsunday-restore-transaction-";
 const WORKSPACE_CREATE_ATTEMPTS: usize = 32;
@@ -41,6 +42,23 @@ impl Drop for RestoreWorkspace {
         if !self.cleaned {
             let _ = self.root.remove_dir_all(&self.name);
         }
+    }
+}
+
+/// Held by the running desktop application for its entire lifetime. This is
+/// deliberately separate from the restore-transaction lock so restore work
+/// inside the owning application can still acquire its own lock.
+pub(crate) struct ApplicationInstanceGuard {
+    _lock: File,
+}
+
+impl ApplicationInstanceGuard {
+    pub(crate) fn acquire(data_dir: &Path) -> Result<Self, String> {
+        let lock = open_named_lock_file(data_dir, INSTANCE_LOCK_FILE)
+            .map_err(|_| "The application instance lock could not be opened safely.".to_owned())?;
+        lock.try_lock()
+            .map_err(|_| "Another midSunday instance is already running. Close it before starting another instance.".to_owned())?;
+        Ok(Self { _lock: lock })
     }
 }
 
@@ -143,8 +161,12 @@ pub(crate) fn prepare_startup(data_dir: &Path) -> Result<(), String> {
 }
 
 fn open_lock_file(data_dir: &Path) -> io::Result<File> {
+    open_named_lock_file(data_dir, LOCK_FILE)
+}
+
+fn open_named_lock_file(data_dir: &Path, file_name: &str) -> io::Result<File> {
     fs::create_dir_all(data_dir)?;
-    let path = data_dir.join(LOCK_FILE);
+    let path = data_dir.join(file_name);
 
     if let Ok(metadata) = fs::symlink_metadata(&path) {
         if !metadata.file_type().is_file() {
@@ -250,6 +272,15 @@ fn cleanup_workspace_root(root: &Dir) -> io::Result<()> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn application_instance_and_restore_transaction_locks_are_independent() {
+        let data = TempDir::new().unwrap();
+        let _instance = ApplicationInstanceGuard::acquire(data.path()).unwrap();
+        let _restore = RestoreWorkspaceManager::acquire(data.path()).unwrap();
+        assert!(data.path().join(INSTANCE_LOCK_FILE).is_file());
+        assert!(data.path().join(LOCK_FILE).is_file());
+    }
 
     #[test]
     fn startup_cleanup_removes_only_matching_real_workspace_directories() {
@@ -467,6 +498,47 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn application_instance_lock_rejects_a_symlink_without_touching_its_target() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let target = outside.path().join("important.txt");
+        fs::write(&target, b"must remain unchanged").unwrap();
+        std::os::unix::fs::symlink(&target, data.path().join(INSTANCE_LOCK_FILE)).unwrap();
+        assert!(ApplicationInstanceGuard::acquire(data.path()).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn application_instance_lock_rejects_a_reparse_point_without_touching_its_target() {
+        let data = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let target = outside.path().join("important.txt");
+        fs::write(&target, b"must remain unchanged").unwrap();
+        std::os::windows::fs::symlink_file(&target, data.path().join(INSTANCE_LOCK_FILE))
+            .expect("the Windows CI account must be able to create a file symlink");
+        assert!(ApplicationInstanceGuard::acquire(data.path()).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"must remain unchanged");
+    }
+
+    // Child-process probe: an independent second instance must be rejected
+    // while the parent retains the lifetime application lock.
+    #[test]
+    fn application_instance_lock_child_process_probe() {
+        let (Ok(data_dir), Ok(signal)) = (
+            std::env::var("MIDSUNDAY_INSTANCE_LOCK_CHILD_DATA_DIR"),
+            std::env::var("MIDSUNDAY_INSTANCE_LOCK_CHILD_SIGNAL"),
+        ) else {
+            return;
+        };
+        let result = ApplicationInstanceGuard::acquire(Path::new(&data_dir));
+        assert!(result.is_err(), "a second process must not acquire the active application instance lock");
+        fs::write(signal, b"second instance correctly rejected")
+            .expect("the parent should receive the rejection signal");
+    }
+
     // Child-process probe: hold the real workspace lock until the parent kills
     // this process. The environment gate keeps this test inert in normal runs.
     #[test]
@@ -484,6 +556,53 @@ mod tests {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
+    }
+
+    #[test]
+    fn independent_process_cannot_acquire_second_application_instance_lock() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let data = TempDir::new().unwrap();
+        let _guard = ApplicationInstanceGuard::acquire(data.path()).unwrap();
+        let signal = data.path().join("second-instance-rejected.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_workspace::tests::application_instance_lock_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_INSTANCE_LOCK_CHILD_DATA_DIR", data.path())
+            .env("MIDSUNDAY_INSTANCE_LOCK_CHILD_SIGNAL", &signal)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the independent second-instance process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                let output = child.wait_with_output().unwrap();
+                panic!(
+                    "second-instance child exited before proving rejection: {status}; stdout: {} stderr: {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "second-instance child did not signal rejection. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+        let status = child.wait().unwrap();
+        assert!(status.success(), "the child should exit successfully after confirming the lock is busy");
     }
 
     #[test]
