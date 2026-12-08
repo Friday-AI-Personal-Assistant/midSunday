@@ -29,7 +29,7 @@ fn open_marker_for_read(path: &Path) -> std::io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
             .open(path)
     };
 
@@ -440,6 +440,26 @@ mod tests {
             error.contains("not a regular file") || error.contains("could not be read safely"),
             "a directory marker must be rejected on every platform: {error}",
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_marker_read_rejects_fifo_without_waiting_for_a_writer() {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let marker_path = directory.path().join(MARKER_FILE);
+        let encoded_path = CString::new(marker_path.as_os_str().as_bytes())
+            .expect("temporary marker path must not contain NUL bytes");
+        let result = unsafe { libc::mkfifo(encoded_path.as_ptr(), 0o600) };
+        assert_eq!(result, 0, "the FIFO fixture must be created successfully");
+
+        let error = ensure_database_not_blocked(directory.path()).unwrap_err();
+        assert!(
+            error.contains("not a regular file") || error.contains("could not be read safely"),
+            "a FIFO marker must be rejected without blocking: {error}",
+        );
+        assert!(marker_path.exists(), "the rejected FIFO must remain untouched");
     }
 
     #[cfg(unix)]

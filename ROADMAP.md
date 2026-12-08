@@ -4906,3 +4906,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This adds parser boundary regression tests only. It does not change accepted marker formats or recovery behavior, establish resistance to every filesystem race or physical power-loss durability, or enable Restore for users.
+
+
+### 2026-12-08 — Batch #764: prevent blocking on non-regular Unix recovery markers
+
+- [x] Open Unix recovery markers with nonblocking semantics while retaining no-follow and close-on-exec protections.
+- [x] Add a FIFO regression test proving startup rejects a named-pipe marker without waiting for a writer or modifying the FIFO.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The nonblocking flag affects the Unix marker open path; regular marker files retain their existing validation. This test does not establish resistance to every filesystem race or physical power-loss durability, and Restore remains unavailable to users.

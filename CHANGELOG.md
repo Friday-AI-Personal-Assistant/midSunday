@@ -1356,3 +1356,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Expanded malformed-marker coverage for numeric type mismatches, negative and overflowing integers, invalid reason-code types, and duplicate keys whose JSON escape sequences decode to the same field name.
 - Added an exact 256-byte valid-marker boundary test; the marker remains byte-for-byte intact and continues blocking startup.
 - No accepted marker format or runtime recovery behavior changed. Restore remains unavailable to users pending broader validation; CI verification pending.
+
+
+## [Unreleased] — Batch #764: reject blocking Unix FIFO marker paths
+- Added nonblocking semantics to Unix recovery-marker opens, preserving no-follow and close-on-exec flags.
+- Added a named-pipe regression test to ensure a non-regular marker is rejected without waiting for a writer and remains untouched.
+- No accepted marker format changed. CI verification pending.
