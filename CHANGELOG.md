@@ -1,3 +1,11 @@
+## 2026-12-08 — Batch #790: record privacy-safe benchmark environment context
+
+- Attach OS, architecture, CPU, processor-count, and installed-memory context to local benchmark reports.
+- Persist the snapshot in benchmark history schema v3 with transactional v1/v2 migration; legacy reports remain readable without environment metadata.
+- Show the environment beside each saved report and warn when reported environments differ or cannot be confirmed.
+- Exclude hostnames, usernames, serial/device identifiers, paths, prompts, generated answers, raw samples, and process identifiers.
+- Treat environment data as descriptive context only; no hardware certification or automatic model recommendation is introduced.
+
 ## 2026-12-08 — Batch #784: correct resource-advisory test expectation
 
 - Corrected the caution-state test to assert the wording actually returned by the known-component lower-bound advisory.

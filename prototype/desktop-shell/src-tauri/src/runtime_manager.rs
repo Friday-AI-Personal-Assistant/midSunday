@@ -7,6 +7,7 @@
 
 use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use sha2::{Digest, Sha256};
+use sysinfo::System;
 
 use serde::Serialize;
 
@@ -522,6 +523,21 @@ impl RuntimeManager {
         }
     }
 
+
+fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
+    let system = System::new_all();
+    let cpu_brand = system.cpus().first().map(|cpu| cpu.brand().trim().to_owned()).filter(|brand| !brand.is_empty());
+    crate::benchmark::BenchmarkEnvironment {
+        os_name: System::name().filter(|value| !value.trim().is_empty()),
+        os_version: System::os_version().filter(|value| !value.trim().is_empty()),
+        architecture: std::env::consts::ARCH.to_owned(),
+        cpu_brand,
+        logical_processors: Some(system.cpus().len()).filter(|count| *count > 0),
+        physical_cores: System::physical_core_count().filter(|count| *count > 0),
+        total_memory_bytes: Some(system.total_memory()).filter(|bytes| *bytes > 0),
+    }
+}
+
     /// Execute the fixed synthetic suite exclusively against the active local model.
     /// Generated text is discarded; only case IDs and numeric observations are retained.
     pub fn run_benchmark<F>(
@@ -556,6 +572,7 @@ impl RuntimeManager {
 
         let model_path = self.inner.session_details.lock().ok().and_then(|details| details.as_ref().map(|details| details.model_path.clone()));
         let model_sha256 = model_path.as_deref().and_then(hash_model_file);
+        let environment = capture_benchmark_environment();
         let started_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let total_runs = options.total_runs();
         let mut completed_runs = 0usize;
@@ -623,6 +640,7 @@ impl RuntimeManager {
         let completed_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let status = if cancelled { "cancelled" } else { "completed" };
         let report = BenchmarkRunReport {
+            environment,
             status: status.to_owned(),
             suite_version: LLM_PERFORMANCE_SUITE_VERSION.to_owned(),
             started_at_unix_seconds: started_at,

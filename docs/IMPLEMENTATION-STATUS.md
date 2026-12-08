@@ -417,3 +417,8 @@ This is not a benchmark-backed model recommendation or fit guarantee. Tensor pay
 ## Benchmark comparison integrity update (2026-12-08)
 
 The local benchmark history view now compares only fully completed reports matching on verified model SHA-256, suite version, context length, and warm-up/measured repetition settings. Each compared case must contain the full configured measured sample count in both reports. Available metrics include median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory. Cancelled/partial reports and incomplete cases are excluded; missing optional metrics and zero-baseline percentage changes remain explicitly unavailable. This remains descriptive performance evidence, not a quality score, model-fit guarantee, or cross-device certification.
+
+
+## Benchmark environment context foundation (2026-12-08)
+
+New benchmark reports capture coarse local hardware context (OS name/version, CPU architecture/brand, logical and physical processor counts when available, and installed RAM). The context is persisted with local aggregate history and shown in Settings so users can see which machine produced each run. Hostnames, usernames, serial/device identifiers, filesystem paths, prompts, generated answers, raw samples, and process identifiers are excluded. The history database migrates safely to schema version 3; legacy entries remain readable with environment context unavailable. This is a descriptive foundation for later same-machine evaluation, not a model recommendation or hardware compatibility guarantee.

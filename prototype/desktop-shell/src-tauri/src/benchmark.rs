@@ -141,7 +141,20 @@ pub struct BenchmarkProgress {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct BenchmarkEnvironment {
+    pub os_name: Option<String>,
+    pub os_version: Option<String>,
+    pub architecture: String,
+    pub cpu_brand: Option<String>,
+    pub logical_processors: Option<usize>,
+    pub physical_cores: Option<usize>,
+    pub total_memory_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct BenchmarkRunReport {
+    pub environment: BenchmarkEnvironment,
     pub status: String,
     pub suite_version: String,
     pub started_at_unix_seconds: u64,
@@ -311,6 +324,25 @@ mod tests {
         let summaries = summarize_suite(&samples);
         assert_eq!(summaries.iter().map(|item| item.case_id.as_str()).collect::<Vec<_>>(),
             vec!["en-short-v1", "code-switch-v1"]);
+    }
+
+    #[test]
+    fn benchmark_environment_serializes_only_coarse_hardware_context() {
+        let environment = BenchmarkEnvironment {
+            os_name: Some("Windows".to_owned()),
+            os_version: Some("11".to_owned()),
+            architecture: "x86_64".to_owned(),
+            cpu_brand: Some("Example CPU".to_owned()),
+            logical_processors: Some(8),
+            physical_cores: Some(4),
+            total_memory_bytes: Some(16 * 1024 * 1024 * 1024),
+        };
+        let encoded = serde_json::to_value(environment).unwrap();
+        let object = encoded.as_object().unwrap();
+        assert_eq!(object.len(), 7);
+        for private_field in ["hostname", "username", "serialNumber", "machineId", "modelPath"] {
+            assert!(!object.contains_key(private_field));
+        }
     }
 
     #[test]
