@@ -24,6 +24,7 @@ mod restore_transaction;
 mod restore_workspace;
 mod speech;
 mod audio_devices;
+mod benchmark;
 mod audio_capture;
 mod voice_activity;
 mod voice_audio_framer;

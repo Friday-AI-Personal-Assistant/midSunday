@@ -248,3 +248,14 @@ The protocol itself is considered ready when:
 ## 9. Current implementation boundary (2026-12-08)
 
 The desktop app now exposes preliminary measurements for individual successful local responses: time to first non-whitespace streamed content, total stream duration, Unicode response-character count, llama.cpp tokenizer-reported prompt/completion/total token usage when supported, an end-to-end completion-tokens-per-wall-clock-second rate, and sampled managed-runtime process memory. The token rate includes prompt processing and first-content wait; it is not pure decode throughput. These are useful diagnostics, but they are not a controlled benchmark run. They do not provide cold-load comparisons, repeated-run medians, verified GPU inference/offload, thermal observations, or a benchmark result record. The protocol's requirements above remain in force; do not convert these preliminary readings into model recommendations or certified hardware tiers.
+
+
+## 13. Versioned local performance prompt suite
+
+The first fixed synthetic LLM performance suite is authored as llm-performance version **1.0.0** in the desktop Rust core. It contains six stable case IDs: short, medium, and long English; Pakistani Urdu script; Roman Urdu; and Urdu-English code-switching. Each case fixes its prompt text and maximum output-token setting. Any prompt or token-limit change requires a suite version bump so results from different test content are not silently compared.
+
+The default plan is one warm-up and three measured runs per case (24 generations total). Warm-ups are excluded from summaries. Run options are bounded to zero through two warm-ups and three through ten measured repetitions per case.
+
+The aggregation contract reports minimum, median, and maximum generation duration; first-content latency where available; median end-to-end completion-token rate where tokenizer usage is available; and peak sampled process memory. Missing tokenizer or memory observations remain unavailable rather than being estimated as zero. Token rate retains the same end-to-end limitation described above and is not pure decode throughput.
+
+The suite uses synthetic prompts only. The measurement schema stores case IDs and numeric observations, not prompt text, model replies, conversation history, or user memory. This commit establishes the versioned dataset and deterministic aggregation contract; it does **not** yet execute the suite, persist result records, or certify any model or hardware tier.

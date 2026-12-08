@@ -1,3 +1,9 @@
+## [Unreleased] — Batch #774: author the versioned local LLM performance suite
+- Add a six-case synthetic LLM performance suite with stable versioned IDs for short/medium/long English, Pakistani Urdu script, Roman Urdu, and Urdu-English code-switching.
+- Define bounded warm-up and measured repetitions plus deterministic min/median/max aggregation for generation latency, first-content latency, tokenizer-backed end-to-end output rate, and peak sampled process memory.
+- Exclude warm-ups from summaries and retain missing tokenizer/memory observations as unavailable.
+- Keep sample records privacy-safe: case IDs and numeric measurements only; no prompt text, model output, conversations, or user memory.
+
 ## [Unreleased] — Batch #773: correct token-rate unit scaling
 - Correct the fixed-point tokens-per-second conversion to scale tokens per millisecond into thousandths of tokens per second; retain bounded integer arithmetic and regression coverage.
 

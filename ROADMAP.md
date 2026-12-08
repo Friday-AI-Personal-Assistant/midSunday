@@ -4957,3 +4957,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Compare that known-component total with currently available system RAM, reporting incomplete metadata, unavailable hardware, partial tensor analysis, and above/below-available-RAM cases distinctly.
 - Surface the component total, percentage, and explicit limitations in the model library UI.
 - Keep GPU inventory separate; do not claim GPU offload support, model compatibility, or a fit guarantee.
+
+
+### 2026-12-08 — Batch #774: author the versioned local LLM performance suite
+
+- [x] Add a fixed synthetic benchmark suite covering short, medium, and long English prompts, Pakistani Urdu script, Roman Urdu, and Urdu-English code-switching.
+- [x] Assign stable case IDs and a version; require a suite-version change when prompts or output-token limits change.
+- [x] Define bounded warm-up and measured-run options, defaulting to one warm-up and three measured repetitions per case.
+- [x] Add deterministic aggregation for minimum/median/maximum latency, first-content latency, tokenizer-backed end-to-end output rate, and peak sampled process memory.
+- [x] Keep warm-up samples out of measured summaries and preserve unavailable token/memory observations without inventing values.
+- [x] Ensure the benchmark sample schema stores only case IDs and numeric observations, never prompt text, model replies, conversation history, or user memory.
+
+**Evidence boundary:** This creates the versioned test dataset and aggregation contract only. The suite is not yet executable from the UI, result records are not yet persisted, and no model, Urdu-quality, or hardware recommendation is approved.
