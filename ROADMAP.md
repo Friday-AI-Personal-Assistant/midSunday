@@ -1,3 +1,5 @@
+> **2026-12-08 engineering note:** Batch #755 adds a child-process interruption test after the verified restore candidate has been copied into the live SQLite connection but before candidate verification. The persistent recovery marker must block a fresh process, and the encrypted pre-restore archive remains available. Restore remains unavailable to users.
+
 > **2026-12-08 engineering note:** Batch #754 exhausts all 65,536 possible ACL AceCount values against a fixture with exactly eight physically fitting ACE headers; only counts from zero through eight are accepted. Production Restore remains unavailable.
 
 > **2026-12-08 engineering note:** Batch #752 exhausts every WORD value for ACL declared size and ACE declared size; only complete DWORD-aligned extents within the available storage are accepted. Production Restore remains unavailable.
@@ -4821,6 +4823,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [x] Exercise all 65,536 possible WORD values for ACL AceCount against a fixture containing exactly eight complete, minimum-sized ACE headers.
 - [x] Accept counts from zero through the eight-entry physical capacity.
 - [x] Reject every count exceeding the fixture's physically available ACE capacity.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This adds exhaustive synthetic coverage for the disposable probe's ACL structural parser. It does not change authorization policy, implement production Restore, authenticate a particular client executable, or resolve the documented same-SID limitation.
+
+
+### 2026-12-08 — Batch #755: test interruption after live candidate copy
+
+- [x] Add a test-only process pause after the requested restore candidate is copied into the live SQLite connection and before verification begins.
+- [x] Forcefully terminate the child process at that boundary and verify a fresh process remains blocked by the persistent recovery marker.
+- [x] Verify the copied database is not treated as safe merely because the copy completed; retain the encrypted pre-restore archive and clean only the abandoned private workspace.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a deterministic hosted test of the restore transaction's post-copy/pre-verification crash boundary. It does not establish physical power-loss durability or enable Restore in the UI; production Restore remains unavailable.

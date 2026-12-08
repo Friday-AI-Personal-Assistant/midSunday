@@ -736,6 +736,109 @@ mod tests {
     }
 
     #[test]
+    fn abrupt_termination_after_candidate_copy_keeps_fresh_startup_blocked_and_safety_archive() {
+        use std::{
+            process::{Command, Stdio},
+            thread,
+            time::{Duration, Instant},
+        };
+        let root = TempDir::new().unwrap();
+        let database = root.path().join("live.sqlite3");
+        let data_dir = root.path().join("app-data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let live = make_store(&database);
+        let original = live.create("Original data before post-copy interruption").unwrap();
+        live.append(original.id, "user", "Original content before restore").unwrap();
+        drop(live);
+
+        let source = make_encrypted_source(root.path());
+        let safety = root.path().join("pre-restore.msbackup");
+        let signal = root.path().join("candidate-copied.signal");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("restore_transaction::tests::restore_encryption_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_DATABASE", &database)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_SOURCE", &source)
+            .env("MIDSUNDAY_RESTORE_ENCRYPTION_SAFETY", &safety)
+            .env("MIDSUNDAY_RESTORE_COPY_PAUSE_SIGNAL", &signal)
+            .env("TMPDIR", root.path())
+            .env("TEMP", root.path())
+            .env("TMP", root.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the post-copy restore child process should start");
+
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !signal.exists() && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("restore child exited before the post-copy boundary: {status}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !signal.exists() {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "restore child did not reach the post-copy boundary. stdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+
+        assert!(safety.is_file(), "the encrypted pre-restore archive must be published before replacement");
+        assert!(crate::verify_encrypted_database_backup(safety.to_str().unwrap(), TEST_PASSWORD).unwrap().valid);
+        let marker = data_dir.join("midsunday-database-recovery-required.json");
+        assert!(marker.is_file(), "the recovery marker must remain present before candidate verification");
+        assert!(crate::recovery_state::ensure_database_not_blocked(&data_dir).unwrap_err().contains("recovery is required"));
+
+        let startup = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("recovery_state::tests::recovery_marker_child_process_probe")
+            .arg("--nocapture")
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_DATA_DIR", &data_dir)
+            .env("MIDSUNDAY_RECOVERY_MARKER_CHILD_EXPECTED", "recovery is required")
+            .output()
+            .expect("the fresh startup-check process should start");
+        assert!(
+            startup.status.success(),
+            "fresh startup was not blocked after candidate copy. stdout: {} stderr: {}",
+            String::from_utf8_lossy(&startup.stdout),
+            String::from_utf8_lossy(&startup.stderr),
+        );
+
+        child.kill().expect("parent must terminate the child after candidate copy");
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "the child must be forcibly terminated");
+
+        // The copy completed before the pause, but no fresh process may use
+        // this unverified state while the persistent recovery marker exists.
+        let reopened = make_store(&database);
+        let conversations = reopened.list().unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_eq!(conversations[0].title, "Restored conversation");
+        let messages = reopened.messages(conversations[0].id).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Restored message content");
+        assert!(crate::recovery_state::ensure_database_not_blocked(&data_dir).is_err());
+
+        let workspace_root = data_dir.join("restore-workspaces");
+        let abandoned = fs::read_dir(&workspace_root).unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.file_name().and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("midsunday-restore-transaction-")))
+            .expect("the terminated restore should leave its private plaintext workspace");
+        assert!(abandoned.join("pre-restore.sqlite3").is_file());
+        assert!(crate::restore_workspace::cleanup_abandoned(&data_dir).unwrap());
+        assert!(!abandoned.exists(), "startup cleanup should remove the abandoned plaintext workspace");
+        assert!(marker.is_file(), "workspace cleanup must not clear the recovery marker");
+        assert!(safety.is_file(), "the verified encrypted pre-restore archive must be retained");
+    }
+
+    #[test]
     fn wrong_password_fails_before_safety_archive_creation_or_live_mutation() {
         let root = TempDir::new().unwrap();
         let live = make_store(&root.path().join("live.sqlite3"));

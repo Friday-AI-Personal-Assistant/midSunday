@@ -1302,3 +1302,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Require a supported descriptor revision and both DACL-present and DACL-protected control bits, in addition to the existing non-null ACL and exact ACE checks.
 - Add synthetic native contract tests for null/absent/unprotected/protected DACL states, cleared protection, and unsupported descriptor revisions.
 - No authorization principals or access masks changed. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.
+
+
+## [Unreleased] — Batch #755: test interruption after live candidate copy
+- Added a test-only pause after the requested restore candidate is copied into the live SQLite connection but before its contents are verified.
+- Added a child-process termination test proving a fresh process remains blocked by the persistent recovery marker, even though the replacement copy completed.
+- Verified the encrypted pre-restore archive remains available and abandoned private plaintext workspace cleanup does not remove the recovery marker.
+- This strengthens the backend crash-boundary test only. Physical power-loss validation remains outstanding and Restore remains unavailable to users; CI verification pending.

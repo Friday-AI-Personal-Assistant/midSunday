@@ -418,8 +418,36 @@ impl RestoreDatabaseGuard<'_> {
             loop { thread::sleep(Duration::from_secs(1)); }
         }
 
-        let restore_result = copy(self, candidate)
-            .and_then(|_| verify(self, candidate));
+        let restore_result = match copy(self, candidate) {
+            Ok(()) => {
+                // Test-only interruption after the candidate has been copied
+                // into the live SQLite connection, but before verification.
+                // The persistent recovery marker must keep fresh startup blocked.
+                #[cfg(test)]
+                let post_copy_pause = (|| -> Result<(), String> {
+                    if let Ok(signal_path) = std::env::var("MIDSUNDAY_RESTORE_COPY_PAUSE_SIGNAL") {
+                        use std::{fs::OpenOptions, io::Write, thread, time::Duration};
+                        let mut signal = OpenOptions::new().write(true).create_new(true)
+                            .open(signal_path).map_err(|error| error.to_string())?;
+                        signal.write_all(b"restore candidate copied; verification not started")
+                            .and_then(|_| signal.sync_all()).map_err(|error| error.to_string())?;
+                        loop { thread::sleep(Duration::from_secs(1)); }
+                    }
+                    Ok(())
+                })();
+                #[cfg(test)]
+                if let Err(error) = post_copy_pause {
+                    Err(error)
+                } else {
+                    verify(self, candidate)
+                }
+                #[cfg(not(test))]
+                {
+                    verify(self, candidate)
+                }
+            }
+            Err(error) => Err(error),
+        };
         match restore_result {
             Ok(()) => {
                 clear_recovery_required().map_err(|error| format!(
