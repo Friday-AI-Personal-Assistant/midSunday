@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { compareBenchmarkReports } from "../src/benchmarkComparison.ts";
 
 const fingerprint = "a".repeat(64);
+const environment = { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Example CPU", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 16 * 1024 * 1024 * 1024 };
 function summary(overrides = {}) {
   return {
     caseId: "en-short-v1",
@@ -18,7 +19,7 @@ function report(overrides = {}) {
   return {
     id: 1, status: "completed", suiteVersion: "1.0.0",
     options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 },
-    totalRuns: 24, completedRuns: 24, contextTokens: 2048, cpuThreads: 4,
+    totalRuns: 24, completedRuns: 24, contextTokens: 2048, environment, cpuThreads: 4,
     modelSha256: fingerprint, summaries: [summary()], ...overrides,
   };
 }
@@ -55,6 +56,26 @@ test("refuses different suite, context, or repetition settings", () => {
   assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /suite versions/);
   assert.match(compareBenchmarkReports(report({ contextTokens: 4096 }), report()).reason, /context lengths/);
   assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 } }), report()).reason, /repetition settings/);
+});
+
+test("refuses direct comparisons when the operating-system or hardware context differs", () => {
+  const changed = [
+    { ...environment, osName: "Linux" }, { ...environment, osVersion: "10" },
+    { ...environment, architecture: "aarch64" }, { ...environment, cpuBrand: "Different CPU" },
+    { ...environment, logicalProcessors: 16 }, { ...environment, physicalCores: 8 },
+    { ...environment, totalMemoryBytes: 32 * 1024 * 1024 * 1024 },
+  ];
+  for (const candidate of changed) {
+    const result = compareBenchmarkReports(report({ environment: candidate }), report());
+    assert.equal(result.comparable, false);
+    assert.match(result.reason, /hardware context differs/);
+  }
+});
+
+test("refuses comparisons when machine context is missing or incomplete", () => {
+  assert.match(compareBenchmarkReports(report({ environment: null }), report()).reason, /context is unavailable/);
+  assert.match(compareBenchmarkReports(report({ environment: { ...environment, cpuBrand: null } }), report()).reason, /context is unavailable/);
+  assert.equal(compareBenchmarkReports(report(), report()).comparable, true);
 });
 
 test("refuses comparisons when configured CPU-thread settings differ or are unavailable", () => {

@@ -427,3 +427,8 @@ New benchmark reports capture coarse local hardware context (OS name/version, CP
 ## Benchmark configuration comparability — configured CPU threads (2026-12-08)
 
 New benchmark reports retain the configured llama.cpp CPU-thread setting alongside model identity, context length, repetition plan, and coarse hardware context. History schema v4 adds a nullable field with transactional migration from v1, v2, and v3; legacy reports remain readable with the setting unavailable. The history UI displays the setting, and comparisons refuse reports whose thread settings differ or where either setting is unavailable. `0` represents the runtime automatic/default setting; positive values are explicit configured thread counts. This does not measure actual OS thread scheduling. The metadata improves controlled comparisons but does not capture runtime binary version, GPU offload configuration, batch settings, or prove identical execution conditions.
+
+
+## Benchmark same-machine comparison gate (2026-12-08)
+
+Direct benchmark comparisons now require complete, matching reported environment context in addition to matching model fingerprint, suite, context length, configured CPU threads, and repetition settings. The comparison is blocked when OS name/version, CPU architecture/brand, logical processor count, physical-core count, or installed RAM differ; missing required OS/CPU/logical-processor/memory fields also block it. The history UI explains the specific comparison exclusion rather than displaying a performance delta alongside a machine-mismatch warning. This is a conservative evidence gate, not hardware identity verification or proof that GPU, driver, power, thermal, background-load, or runtime-binary conditions match.

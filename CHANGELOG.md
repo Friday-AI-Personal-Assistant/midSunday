@@ -1,3 +1,10 @@
+## 2026-12-08 — Benchmark same-machine comparison gate
+
+- Require complete matching OS, CPU, processor-count, and installed-memory context before showing direct benchmark deltas.
+- Disable comparisons when reported machine context differs or required context is unavailable.
+- Replace the previous warning-only behavior with an explicit comparison exclusion reason in history.
+- Add regression coverage for OS, architecture, CPU brand, logical/physical processor counts, RAM, and missing context.
+
 ## 2026-12-08 — Benchmark configuration integrity: record CPU-thread settings
 
 - Record the configured llama.cpp CPU-thread setting in each new benchmark report and private history entry (`0` means automatic/default; legacy `null` remains unknown).

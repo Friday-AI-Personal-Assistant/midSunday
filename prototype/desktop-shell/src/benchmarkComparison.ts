@@ -24,6 +24,7 @@ export type BenchmarkComparison = {
 };
 
 type MetricSummary = { sampleCount: number; minimum: number; median: number; maximum: number };
+type BenchmarkEnvironment = { osName: string | null; osVersion: string | null; architecture: string; cpuBrand: string | null; logicalProcessors: number | null; physicalCores: number | null; totalMemoryBytes: number | null };
 type CaseSummary = {
   caseId: string;
   measuredRuns: number;
@@ -40,6 +41,7 @@ export type BenchmarkComparisonReport = {
   totalRuns: number;
   completedRuns: number;
   contextTokens: number;
+  environment: BenchmarkEnvironment | null;
   cpuThreads: number | null;
   modelSha256: string | null;
   summaries: CaseSummary[];
@@ -55,6 +57,24 @@ function metric(baseline: number, current: number): BenchmarkComparisonMetric {
 
 function fullMetric(value: MetricSummary | null, expectedSamples: number): value is MetricSummary {
   return value !== null && value.sampleCount === expectedSamples;
+}
+
+function validEnvironment(value: BenchmarkEnvironment | null): value is BenchmarkEnvironment {
+  return value !== null &&
+    typeof value.osName === "string" && value.osName.trim().length > 0 &&
+    typeof value.osVersion === "string" && value.osVersion.trim().length > 0 &&
+    typeof value.architecture === "string" && value.architecture.trim().length > 0 &&
+    typeof value.cpuBrand === "string" && value.cpuBrand.trim().length > 0 &&
+    value.logicalProcessors !== null && Number.isSafeInteger(value.logicalProcessors) && value.logicalProcessors > 0 &&
+    (value.physicalCores === null || (Number.isSafeInteger(value.physicalCores) && value.physicalCores > 0)) &&
+    value.totalMemoryBytes !== null && Number.isSafeInteger(value.totalMemoryBytes) && value.totalMemoryBytes > 0;
+}
+
+function sameEnvironment(current: BenchmarkEnvironment, baseline: BenchmarkEnvironment): boolean {
+  return current.osName === baseline.osName && current.osVersion === baseline.osVersion &&
+    current.architecture === baseline.architecture && current.cpuBrand === baseline.cpuBrand &&
+    current.logicalProcessors === baseline.logicalProcessors && current.physicalCores === baseline.physicalCores &&
+    current.totalMemoryBytes === baseline.totalMemoryBytes;
 }
 
 function notComparable(reason: string): BenchmarkComparison {
@@ -123,6 +143,12 @@ export function compareBenchmarkReports(
   }
   if (current.suiteVersion !== baseline.suiteVersion) {
     return notComparable("The benchmark suite versions differ.");
+  }
+  if (!validEnvironment(current.environment) || !validEnvironment(baseline.environment)) {
+    return notComparable("Complete OS, CPU, processor-count, and installed-memory context is unavailable in one or both reports.");
+  }
+  if (!sameEnvironment(current.environment, baseline.environment)) {
+    return notComparable("The reported operating-system or hardware context differs; direct same-machine comparison is disabled.");
   }
   if (current.contextTokens !== baseline.contextTokens) {
     return notComparable("The context lengths differ.");
