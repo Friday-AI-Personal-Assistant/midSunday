@@ -159,3 +159,32 @@ export function buildCustomThemeTokens(theme: CustomTheme, mode: "light" | "dark
     "--on-accent": onAccent,
   };
 }
+
+export type CustomThemeImportResult = { themes: CustomTheme[]; error: string | null };
+export function exportCustomThemes(themes: CustomTheme[]): string {
+  return JSON.stringify({ format: "midsunday-custom-themes", version: 1, themes }, null, 2);
+}
+export function parseCustomThemeImport(raw: string): CustomThemeImportResult {
+  if (raw.length > 65536) return { themes: [], error: "Theme file is too large (maximum 64 KB)." };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { themes: [], error: "This is not a midSunday theme file." };
+    const value = parsed as Record<string, unknown>;
+    if (value.format !== "midsunday-custom-themes" || value.version !== 1 || !Array.isArray(value.themes)) return { themes: [], error: "Unsupported theme file format or version." };
+    if (value.themes.length < 1 || value.themes.length > MAX_CUSTOM_THEMES) return { themes: [], error: `A theme file must contain between 1 and ${MAX_CUSTOM_THEMES} themes.` };
+    const imported = parseCustomThemes(JSON.stringify(value.themes));
+    if (imported.length !== value.themes.length) return { themes: [], error: "The file contains invalid or duplicate theme entries." };
+    return { themes: imported, error: null };
+  } catch { return { themes: [], error: "The theme file could not be read as valid JSON." }; }
+}
+export function mergeImportedCustomThemes(existing: CustomTheme[], incoming: CustomTheme[]): { themes: CustomTheme[]; imported: number; skipped: number } {
+  const themes = [...existing], names = new Set(existing.map((theme) => theme.name.toLocaleLowerCase())), ids = new Set(existing.map((theme) => theme.id));
+  let imported = 0, skipped = 0;
+  for (const theme of incoming) {
+    if (themes.length >= MAX_CUSTOM_THEMES || names.has(theme.name.toLocaleLowerCase())) { skipped++; continue; }
+    let id = theme.id;
+    if (ids.has(id)) { let suffix = 1; do { id = `custom-import-${suffix++}`; } while (ids.has(id)); }
+    themes.push({ ...theme, id }); ids.add(id); names.add(theme.name.toLocaleLowerCase()); imported++;
+  }
+  return { themes, imported, skipped };
+}

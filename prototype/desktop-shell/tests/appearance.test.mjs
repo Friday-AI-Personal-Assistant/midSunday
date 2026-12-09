@@ -187,3 +187,31 @@ test("custom theme contrast audit checks representative text and surface combina
   const lowContrast = auditCustomThemeContrast({ "--text-main": "#ffffff", "--app-bg": "#ffffff", "--sidebar-bg": "#ffffff", "--panel": "#ffffff", "--surface": "#ffffff", "--text-strong": "#ffffff", "--muted": "#ffffff", "--soft": "#ffffff" });
   assert.equal(lowContrast.filter((check) => !check.passes).length, 8);
 });
+
+
+test("custom theme export uses a versioned portable palette-only format", () => {
+  const sample = [{ id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#176b45", neutral: "#53645a" }];
+  const exported = JSON.parse(exportCustomThemes(sample));
+  assert.equal(exported.format, "midsunday-custom-themes");
+  assert.equal(exported.version, 1);
+  assert.deepEqual(exported.themes, sample);
+});
+test("custom theme import rejects malformed, unsupported, oversized and excessive files", () => {
+  assert.ok(parseCustomThemeImport("{").error);
+  assert.ok(parseCustomThemeImport(JSON.stringify({ format: "other", version: 1, themes: [] })).error);
+  assert.ok(parseCustomThemeImport(" ".repeat(65537)).error);
+  assert.ok(parseCustomThemeImport(JSON.stringify({ format: "midsunday-custom-themes", version: 1, themes: Array(13).fill({}) })).error);
+  assert.ok(parseCustomThemeImport(JSON.stringify({ format: "midsunday-custom-themes", version: 1, themes: [{ id: "bad", name: "x" }] })).error);
+});
+test("custom theme import merges safely without duplicate names or exceeding the local limit", () => {
+  const existing = [{ id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#176b45", neutral: "#53645a" }];
+  const incoming = [
+    { id: "custom-ruby", name: "Ocean", base: "#123456", accent: "#176b45", neutral: "#53645a" },
+    { id: "custom-copy", name: "ruby", base: "#123456", accent: "#176b45", neutral: "#53645a" },
+  ];
+  const merged = mergeImportedCustomThemes(existing, incoming);
+  assert.equal(merged.imported, 1); assert.equal(merged.skipped, 1); assert.equal(merged.themes.length, 2);
+  assert.notEqual(merged.themes[1].id, "custom-ruby");
+  const full = Array.from({ length: 12 }, (_, index) => ({ id: "custom-" + index, name: "Theme " + index, base: "#123456", accent: "#176b45", neutral: "#53645a" }));
+  assert.equal(mergeImportedCustomThemes(full, incoming).themes.length, 12);
+});

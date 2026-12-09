@@ -1249,3 +1249,9 @@ button:disabled { cursor: not-allowed; }
 .custom-theme-contrast-report ul { display:grid; gap:3px; margin:2px 0 0; padding-left:17px; }
 .custom-theme-contrast-report.has-contrast-issues { border-color:var(--warning-border,var(--line)); }
 .custom-theme-contrast-report.contrast-ok { border-color:var(--accent-border,var(--line)); }
+
+.custom-theme-transfer-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0; }
+.custom-theme-transfer-actions small { flex:1 1 100%; color:var(--muted); font-size:10px; line-height:1.45; }
+.custom-theme-import-label { position:relative; display:inline-flex; align-items:center; cursor:pointer; }
+.custom-theme-import-label input { position:absolute; width:1px; height:1px; overflow:hidden; opacity:0; }
+.custom-theme-import-label:focus-within { outline:2px solid var(--green); outline-offset:3px; }

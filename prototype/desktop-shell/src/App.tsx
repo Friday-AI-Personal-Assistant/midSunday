@@ -4,7 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports } from "./benchmarkComparison";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
+import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, exportCustomThemes, mergeImportedCustomThemes, parseCustomThemeImport, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 
@@ -1535,6 +1535,30 @@ export default function App() {
     setPendingThemeId(theme.id);
     setCustomThemeEditingId(theme.id);
     setCustomThemeNotice(theme.name + " saved. Review the preview, then apply it when you are ready.");
+  }
+
+  function exportSavedCustomThemes() {
+    if (customThemes.length === 0) { setCustomThemeNotice("Save a custom theme before exporting."); return; }
+    const blob = new Blob([exportCustomThemes(customThemes)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url; anchor.download = "midsunday-themes.json"; anchor.click();
+    URL.revokeObjectURL(url);
+    setCustomThemeNotice(customThemes.length + " custom theme" + (customThemes.length === 1 ? "" : "s") + " exported. The file contains palette values only.");
+  }
+  async function importCustomThemeFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (file.size > 65536) { setCustomThemeNotice("Theme file is too large (maximum 64 KB)."); return; }
+    try {
+      const parsed = parseCustomThemeImport(await file.text());
+      if (parsed.error) { setCustomThemeNotice(parsed.error); return; }
+      const merged = mergeImportedCustomThemes(customThemes, parsed.themes);
+      if (merged.imported === 0) { setCustomThemeNotice("No themes imported. Names may already exist or the 12-theme limit may be reached."); return; }
+      setCustomThemes(merged.themes);
+      setCustomThemeNotice(merged.imported + " theme" + (merged.imported === 1 ? "" : "s") + " imported" + (merged.skipped ? "; " + merged.skipped + " skipped because of duplicate names or the 12-theme limit." : "."));
+    } catch { setCustomThemeNotice("The selected theme file could not be read."); }
   }
 
   function duplicateCustomTheme(theme: CustomTheme) {
@@ -3465,6 +3489,11 @@ export default function App() {
                     <button type="button" className="secondary-action" onClick={resetCustomThemeDraft}>New theme</button>
                   </div>
                   {!hasAccessibleAccentText(customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent) && <p className="custom-theme-warning" role="status">This accent needs a contrast adjustment before it can be saved. Choose a noticeably darker or lighter colour.</p>}
+                </div>
+                <div className="custom-theme-transfer-actions">
+                  <button type="button" className="secondary-action" onClick={exportSavedCustomThemes} disabled={customThemes.length === 0}>Export themes</button>
+                  <label className="secondary-action custom-theme-import-label">Import themes<input type="file" accept="application/json,.json" onChange={importCustomThemeFile} /></label>
+                  <small>Portable JSON · palette colours and names only · sharing the file is your choice.</small>
                 </div>
                 {customThemes.length > 0 && <div className="custom-theme-saved-list">
                   <h4>Your saved themes</h4>

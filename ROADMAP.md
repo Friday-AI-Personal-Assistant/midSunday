@@ -5160,3 +5160,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The report checks eight representative text/background combinations in the generated preview palette. It is not a complete WCAG audit of every control, icon, focus state, disabled state, image, or application screen, and does not certify overall accessibility.
+
+
+### 2026-12-09 — Batch #815: portable custom-theme import and export
+- [x] Export saved custom palettes to a versioned JSON file containing only theme names and colour values.
+- [x] Import the documented format with strict schema, version, entry-count, colour, and 64 KB size validation.
+- [x] Merge imports without overwriting existing themes; skip duplicate names and respect the 12-theme local limit.
+- [x] Resolve colliding imported IDs safely while preserving existing theme identity.
+- [x] Provide clear success, skipped-item, and validation feedback in the theme editor.
+- [x] Add regression tests for export format, malformed/unsupported/oversized files, duplicate handling, ID collisions, and capacity limits.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Privacy boundary:** Export files contain only custom theme names and palette colours. No conversations, memories, account data, model paths, or other application settings are included. Exporting is explicit; imports merge and never silently replace existing themes.
