@@ -165,3 +165,14 @@ test("theme preview labels the effective palette mode", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /previewAppearanceMode === "light" \? "Light preview" : "Dark preview"/);
 });
+
+test("unsaved custom theme editor renders a live full-interface preview in the effective mode", () => {
+  assert.match(app, /const customThemeDraft: CustomTheme =/);
+  assert.match(app, /const customThemeDraftTokens = buildCustomThemeTokens\(customThemeDraft, previewAppearanceMode\)/);
+  assert.match(app, /Live preview · updates as you change colours/);
+  assert.match(app, /aria-label="Live custom theme interface preview"/);
+  assert.match(app, /customThemeDraftTokens\["--app-bg"\]/);
+  assert.match(app, /customThemeDraftTokens\["--sidebar-bg"\]/);
+  assert.match(app, /customThemeDraftTokens\["--panel"\]/);
+  assert.match(app, /customThemeDraftTokens\["--green"\]/);
+});

@@ -472,6 +472,14 @@ export default function App() {
     const custom = customThemes.find((theme) => theme.id === previewThemeId);
     return custom ? buildCustomThemeTokens(custom, previewAppearanceMode) : APPEARANCE_THEMES[0].preview;
   })();
+  const customThemeDraft: CustomTheme = {
+    id: "custom-preview",
+    name: customThemeName.trim() || "Your custom theme",
+    base: normalizeHex(customThemeBase) ?? "#b42335",
+    accent: normalizeHex(customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent) ?? "#b42335",
+    neutral: normalizeHex(customThemeEditorMode === "simple" ? "#53645a" : customThemeNeutral) ?? "#53645a",
+  };
+  const customThemeDraftTokens = buildCustomThemeTokens(customThemeDraft, previewAppearanceMode);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [launchAtLoginBusy, setLaunchAtLoginBusy] = useState(false);
   const [launchAtLoginError, setLaunchAtLoginError] = useState("");
@@ -3432,13 +3440,17 @@ export default function App() {
                       <label className="custom-theme-colour-field"><span>Neutral surfaces</span><span className="custom-theme-colour-input"><input type="color" aria-label="Neutral surface colour" value={normalizeHex(customThemeNeutral) ?? "#53645a"} onChange={(event) => setCustomThemeNeutral(event.target.value)} /><input aria-label="Neutral surface colour hex" value={customThemeNeutral} onChange={(event) => setCustomThemeNeutral(event.target.value)} maxLength={7} /></span></label>
                     </>}
                   </div>
-                  <div className="custom-theme-live-preview" aria-label="Custom theme preview">
-                    <div className="custom-theme-preview-top"><span className="custom-theme-preview-dot" style={{ backgroundColor: customThemeBase }} /><strong>{customThemeName.trim() || "Your theme preview"}</strong><span className="custom-theme-preview-label">Preview</span></div>
-                    <div className="custom-theme-preview-body">
-                      <span className="custom-theme-preview-surface" style={{ backgroundColor: customThemeEditorMode === "advanced" ? customThemeNeutral : "#53645a" }} />
-                      <span className="custom-theme-preview-accent" style={{ backgroundColor: customThemeEditorMode === "advanced" ? customThemeAccent : customThemeBase }} />
-                      <span className="custom-theme-preview-sample">Aa</span>
-                      <span className="custom-theme-preview-note">Calm surfaces · clear accents</span>
+                  <div className="custom-theme-live-preview" aria-label="Live custom theme interface preview">
+                    <div className="theme-preview-stage-heading"><div><strong>{customThemeDraft.name}</strong><small>Live preview · updates as you change colours</small></div><span className="theme-preview-stage-chip">{previewAppearanceMode === "light" ? "Light" : "Dark"}</span></div>
+                    <div className="theme-preview-window" style={{ backgroundColor: customThemeDraftTokens["--app-bg"], color: customThemeDraftTokens["--text-main"], borderColor: customThemeDraftTokens["--line"] }}>
+                      <div className="theme-preview-window-sidebar" style={{ backgroundColor: customThemeDraftTokens["--sidebar-bg"], borderColor: customThemeDraftTokens["--line"] }}>
+                        <strong style={{ color: customThemeDraftTokens["--text-main"] }}>midSunday</strong><span style={{ backgroundColor: customThemeDraftTokens["--green"], color: customThemeDraftTokens["--on-accent"] }}>◉ Chat</span><i /><i /><i />
+                      </div>
+                      <div className="theme-preview-window-main">
+                        <div className="theme-preview-window-top"><strong style={{ color: customThemeDraftTokens["--text-main"] }}>Your workspace</strong><small style={{ color: customThemeDraftTokens["--muted"] }}>A calmer space to think</small></div>
+                        <div className="theme-preview-window-message" style={{ backgroundColor: customThemeDraftTokens["--panel"], borderColor: customThemeDraftTokens["--line"] }}><strong style={{ color: customThemeDraftTokens["--text-main"] }}>Hello there!</strong><span style={{ color: customThemeDraftTokens["--muted"] }}>Your conversations and tools live here.</span></div>
+                        <div className="theme-preview-window-reply" style={{ backgroundColor: customThemeDraftTokens["--green"], color: customThemeDraftTokens["--on-accent"] }}>Ready when you are</div>
+                      </div>
                     </div>
                   </div>
                   <div className="custom-theme-actions">

@@ -5136,3 +5136,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **CI findings:** #806 failed TypeScript compilation because template-style conditional blocks were inserted into TSX. #807 fixed the JSX syntax; its three-platform frontend test then exposed an outdated assertion in the pre-existing appearance test. The new batch updates that assertion to the intended staged-selection behavior.
+
+
+### 2026-12-09 — Batch #813: live full-interface custom-theme drafting preview
+
+- [x] Replace the creator's colour-swatch-only preview with a representative interface preview showing sidebar, workspace, conversation surface, and accent action.
+- [x] Rebuild the draft palette from the current Simple or Advanced editor values on every change, without saving or applying the draft.
+- [x] Render the draft in the effective Light, Dark, or Follow System mode using the same palette generator as saved custom themes.
+- [x] Keep invalid/incomplete hex input safe by previewing a clearly deterministic fallback until valid values are entered; saving validation remains unchanged.
+- [x] Add regression coverage for live draft tokens, interface surfaces, and active appearance mode.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The creator preview is a representative static interface mock-up, not a live rendering of every application component or a substitute for physical-display contrast and accessibility review.
