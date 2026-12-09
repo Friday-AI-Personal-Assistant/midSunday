@@ -5114,3 +5114,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These are compact theme-selection previews, not a full-size interactive application preview. Theme selection still applies immediately; a separate preview-before-apply and cancel/revert flow remains future work. The 60:30:10 balance remains a flexible visual guideline, not a fixed ratio.
+
+
+### 2026-12-09 — Batch #806: preview themes before applying
+
+- [x] Stage built-in and saved custom theme selections without changing the active appearance.
+- [x] Show a larger interface preview with sidebar, workspace, conversation surface, and accent action.
+- [x] Add explicit Apply and Cancel preview actions; applying records the prior theme for a one-step Revert.
+- [x] Change custom-theme creation to save and preview rather than silently applying the new theme.
+- [x] Add regression coverage for staged selection and Apply/Cancel/Revert controls.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The preview is a representative static interface mock-up using the selected theme's dark semantic palette. It is not a live clone of every application screen or a guarantee that every component/state has been visually reviewed. Appearance mode, text size, spacing, and motion controls remain immediate preferences.

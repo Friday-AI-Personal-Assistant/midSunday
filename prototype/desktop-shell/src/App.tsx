@@ -436,6 +436,8 @@ export default function App() {
   const [userProfileBusy, setUserProfileBusy] = useState(false);
   const [userProfileNotice, setUserProfileNotice] = useState("");
   const [appearanceTheme, setAppearanceTheme] = useState<ThemeId>("sunday-green");
+  const [pendingThemeId, setPendingThemeId] = useState<ThemeId | null>(null);
+  const [previousAppearanceTheme, setPreviousAppearanceTheme] = useState<ThemeId | null>(null);
   const [customThemes, setCustomThemes] = useState<CustomTheme[]>([]);
   const [customThemeName, setCustomThemeName] = useState("My custom theme");
   const [customThemeBase, setCustomThemeBase] = useState("#b42335");
@@ -450,6 +452,14 @@ export default function App() {
   const [interfaceDensity, setInterfaceDensity] = useState<InterfaceDensity>("comfortable");
   const [reduceMotion, setReduceMotion] = useState(false);
   const [appearancePreferencesLoaded, setAppearancePreferencesLoaded] = useState(false);
+  const previewThemeId = pendingThemeId ?? appearanceTheme;
+  const previewThemeName = APPEARANCE_THEMES.find((theme) => theme.id === previewThemeId)?.name ?? customThemes.find((theme) => theme.id === previewThemeId)?.name ?? "Sunday Green";
+  const previewThemeTokens = (() => {
+    const builtIn = APPEARANCE_THEMES.find((theme) => theme.id === previewThemeId);
+    if (builtIn) return builtIn.preview;
+    const custom = customThemes.find((theme) => theme.id === previewThemeId);
+    return custom ? buildCustomThemeTokens(custom, "dark") : APPEARANCE_THEMES[0].preview;
+  })();
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [launchAtLoginBusy, setLaunchAtLoginBusy] = useState(false);
   const [launchAtLoginError, setLaunchAtLoginError] = useState("");
@@ -1446,6 +1456,30 @@ export default function App() {
     setCustomThemeNotice("");
   }
 
+  function applyPendingTheme() {
+    if (!pendingThemeId) return;
+    if (pendingThemeId !== appearanceTheme) setPreviousAppearanceTheme(appearanceTheme);
+    setAppearanceTheme(pendingThemeId);
+    setPendingThemeId(null);
+    const name = APPEARANCE_THEMES.find((theme) => theme.id === pendingThemeId)?.name ?? customThemes.find((theme) => theme.id === pendingThemeId)?.name ?? "Theme";
+    setCustomThemeNotice(name + " applied on this device.");
+  }
+
+  function cancelThemePreview() {
+    setPendingThemeId(null);
+    setCustomThemeNotice("Theme preview cancelled. Your current appearance is unchanged.");
+  }
+
+  function revertLastTheme() {
+    if (!previousAppearanceTheme) return;
+    const previous = previousAppearanceTheme;
+    setAppearanceTheme(previous);
+    setPendingThemeId(null);
+    setPreviousAppearanceTheme(null);
+    const name = APPEARANCE_THEMES.find((theme) => theme.id === previous)?.name ?? customThemes.find((theme) => theme.id === previous)?.name ?? "previous theme";
+    setCustomThemeNotice("Reverted to " + name + ".");
+  }
+
   function saveCustomTheme() {
     const accent = customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent;
     const neutral = customThemeEditorMode === "simple" ? "#53645a" : customThemeNeutral;
@@ -1468,11 +1502,9 @@ export default function App() {
     setCustomThemes((current) => current.some((item) => item.id === theme.id)
       ? current.map((item) => item.id === theme.id ? theme : item)
       : [...current, theme]);
-    setAppearanceTheme(theme.id);
+    setPendingThemeId(theme.id);
     setCustomThemeEditingId(theme.id);
-    setCustomThemeNotice(hasAccessibleAccentText(theme.accent)
-      ? theme.name + " saved and applied on this device."
-      : theme.name + " saved and applied. Its accent may need a contrast adjustment for text on accent-filled controls.");
+    setCustomThemeNotice(theme.name + " saved. Review the preview, then apply it when you are ready.");
   }
 
   function duplicateCustomTheme(theme: CustomTheme) {
@@ -1487,7 +1519,8 @@ export default function App() {
 
   function deleteCustomTheme(theme: CustomTheme) {
     setCustomThemes((current) => current.filter((item) => item.id !== theme.id));
-    if (appearanceTheme === theme.id) setAppearanceTheme("sunday-green");
+    if (appearanceTheme === theme.id) { setAppearanceTheme("sunday-green"); setPreviousAppearanceTheme(null); }
+    if (pendingThemeId === theme.id) setPendingThemeId(null);
     if (customThemeEditingId === theme.id) resetCustomThemeDraft();
     setCustomThemeNotice(theme.name + " was deleted from this device.");
   }
@@ -3331,15 +3364,37 @@ export default function App() {
               <p className="settings-footnote">You may enable any combination, or leave all three off. Turning the master privacy gate off blocks all modes immediately while preserving your individual preferences. Changes persist across app restarts.</p>
             </section>
             <section className="settings-section appearance-section">
-              <div className="settings-section-title"><div><h2>Appearance & themes</h2><p>Make midSunday feel like your space. Changes apply immediately and stay on this device.</p></div><span className="settings-symbol">◐</span></div>
+              <div className="settings-section-title"><div><h2>Appearance & themes</h2><p>Preview a theme first, then apply it when you are happy. Your choice stays on this device.</p></div><span className="settings-symbol">◐</span></div>
               <div className="appearance-theme-grid" role="group" aria-label="Choose a colour theme">
-                {APPEARANCE_THEMES.map((theme) => <button key={theme.id} type="button" className={appearanceTheme === theme.id ? "appearance-theme-option selected" : "appearance-theme-option"} aria-pressed={appearanceTheme === theme.id} onClick={() => setAppearanceTheme(theme.id)}>
+                {APPEARANCE_THEMES.map((theme) => <button key={theme.id} type="button" className={previewThemeId === theme.id ? "appearance-theme-option selected" : "appearance-theme-option"} aria-pressed={previewThemeId === theme.id} onClick={() => { setPendingThemeId(theme.id); setCustomThemeNotice(""); }}>
                   <span className="appearance-theme-card-heading"><span className="appearance-theme-swatch" style={{ backgroundColor: theme.swatch }} /><span className="appearance-theme-copy"><strong>{theme.name}</strong><small>{theme.description}</small></span><span className="appearance-theme-check" aria-hidden="true">{appearanceTheme === theme.id ? "✓" : ""}</span></span>
                   <span className="appearance-theme-preview" aria-hidden="true" style={{ backgroundColor: theme.preview["--app-bg"], borderColor: theme.preview["--line"] }}>
                     <span className="appearance-theme-preview-sidebar" style={{ backgroundColor: theme.preview["--sidebar-bg"] }}><span style={{ backgroundColor: theme.preview["--green"] }} /><i /><i /><i /></span>
                     <span className="appearance-theme-preview-content"><span className="appearance-theme-preview-title" style={{ backgroundColor: theme.preview["--text-main"] }} /><span className="appearance-theme-preview-message" style={{ backgroundColor: theme.preview["--panel"], borderColor: theme.preview["--line"] }}><i style={{ backgroundColor: theme.preview["--muted"] }} /><i style={{ backgroundColor: theme.preview["--muted"] }} /></span><span className="appearance-theme-preview-reply" style={{ backgroundColor: theme.preview["--green"], color: theme.preview["--on-accent"] }}>Aa</span></span>
                   </span>
                 </button>)}
+              </div>
+              <div className="theme-preview-stage" aria-label={previewThemeName + " full interface preview"}>
+                <div className="theme-preview-stage-heading"><div><strong>{pendingThemeId ? "Previewing " : "Current theme: "}{previewThemeName}</strong><small>{pendingThemeId ? "Your current appearance has not changed yet." : "This is the theme currently applied to midSunday."}</small></div><span className="theme-preview-stage-chip">{pendingThemeId ? "Not applied" : "Active"}</span></div>
+                <div className="theme-preview-window" style={{ backgroundColor: previewThemeTokens["--app-bg"], color: previewThemeTokens["--text-main"], borderColor: previewThemeTokens["--line"] }}>
+                  <div className="theme-preview-window-sidebar" style={{ backgroundColor: previewThemeTokens["--sidebar-bg"], borderColor: previewThemeTokens["--line"] }}>
+                    <strong style={{ color: previewThemeTokens["--text-main"] }}>midSunday</strong><span style={{ backgroundColor: previewThemeTokens["--green"], color: previewThemeTokens["--on-accent"] }}>◉ Chat</span><i /><i /><i />
+                  </div>
+                  <div className="theme-preview-window-main">
+                    <div className="theme-preview-window-top"><strong style={{ color: previewThemeTokens["--text-main"] }}>Your workspace</strong><small style={{ color: previewThemeTokens["--muted"] }}>A calmer space to think</small></div>
+                    <div className="theme-preview-window-message" style={{ backgroundColor: previewThemeTokens["--panel"], borderColor: previewThemeTokens["--line"] }}><strong style={{ color: previewThemeTokens["--text-main"] }}>Hello there!</strong><span style={{ color: previewThemeTokens["--muted"] }}>Your conversations and tools live here.</span></div>
+                    <div className="theme-preview-window-reply" style={{ backgroundColor: previewThemeTokens["--green"], color: previewThemeTokens["--on-accent"] }}>Ready when you are</div>
+                  </div>
+                </div>
+                <div className="theme-preview-stage-actions">
+                  {#if pendingThemeId}
+                    <button type="button" className="primary-action" onClick={applyPendingTheme}>Apply theme</button>
+                    <button type="button" className="secondary-action" onClick={cancelThemePreview}>Cancel preview</button>
+                  {/if}
+                  {#if previousAppearanceTheme && !pendingThemeId}
+                    <button type="button" className="secondary-action" onClick={revertLastTheme}>Revert to previous theme</button>
+                  {/if}
+                </div>
               </div>
               <section className="custom-theme-creator" aria-labelledby="custom-theme-heading">
                 <div className="custom-theme-heading">
@@ -3369,7 +3424,7 @@ export default function App() {
                     </div>
                   </div>
                   <div className="custom-theme-actions">
-                    <button type="button" className="primary-action" onClick={saveCustomTheme} disabled={!customThemeName.trim()}>Save & apply theme</button>
+                    <button type="button" className="primary-action" onClick={saveCustomTheme} disabled={!customThemeName.trim()}>Save & preview theme</button>
                     <button type="button" className="secondary-action" onClick={resetCustomThemeDraft}>New theme</button>
                   </div>
                   {!hasAccessibleAccentText(customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent) && <p className="custom-theme-warning" role="status">This accent needs a contrast adjustment before it can be saved. Choose a noticeably darker or lighter colour.</p>}
@@ -3382,7 +3437,7 @@ export default function App() {
                     <span className="custom-theme-saved-preview" aria-label={theme.name + " palette preview"} style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--app-bg"], borderColor: buildCustomThemeTokens(theme, "dark")["--line"] }}>
                       <i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--sidebar-bg"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--green"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--panel"] }} />
                     </span>
-                    <button type="button" className="secondary-action" onClick={() => { setAppearanceTheme(theme.id); setCustomThemeNotice(theme.name + " applied."); }}>Apply</button>
+                    <button type="button" className="secondary-action" onClick={() => { setPendingThemeId(theme.id); setCustomThemeNotice(""); }}>Apply</button>
                     <button type="button" className="secondary-action" onClick={() => beginCustomThemeEdit(theme)}>Edit</button>
                     <button type="button" className="secondary-action" onClick={() => duplicateCustomTheme(theme)} disabled={customThemes.length >= 12}>Duplicate</button>
                     <button type="button" className="secondary-action danger-action" onClick={() => deleteCustomTheme(theme)}>Delete</button>

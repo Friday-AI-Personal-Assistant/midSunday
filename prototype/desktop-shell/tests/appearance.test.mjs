@@ -125,3 +125,17 @@ test("saved custom themes show a generated miniature palette preview", () => {
   assert.match(app, /custom-theme-saved-preview/);
   assert.match(app, /buildCustomThemeTokens\(theme, "dark"\)/);
 });
+
+
+test("theme selection is staged and offers apply, cancel, and one-step revert", () => {
+  assert.match(app, /const \[pendingThemeId, setPendingThemeId\] = useState<ThemeId \| null>\(null\)/);
+  assert.match(app, /onClick=\{\(\) => \{ setPendingThemeId\(theme\.id\); setCustomThemeNotice\(""\); \}\}/);
+  assert.match(app, /function applyPendingTheme\(\)/);
+  assert.match(app, /function cancelThemePreview\(\)/);
+  assert.match(app, /function revertLastTheme\(\)/);
+  assert.match(app, /onClick=\{applyPendingTheme\}>Apply theme/);
+  assert.match(app, /onClick=\{cancelThemePreview\}>Cancel preview/);
+  assert.match(app, /onClick=\{revertLastTheme\}>Revert to previous theme/);
+  assert.match(app, /theme-preview-window/);
+  assert.match(app, /Save & preview theme/);
+});

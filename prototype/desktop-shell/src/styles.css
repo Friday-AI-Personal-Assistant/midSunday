@@ -1216,3 +1216,27 @@ button:disabled { cursor: not-allowed; }
 .custom-theme-saved-name small { color:var(--muted); font-size:10px; }
 .custom-theme-saved-row .secondary-action { padding:6px 8px; font-size:10px; }
 @media (max-width:720px) { .custom-theme-colour-fields { grid-template-columns:1fr; } .custom-theme-colour-input input:not([type="color"]) { width:100px; } }
+
+
+/* Theme selection is staged: inspect a realistic preview before changing the live app. */
+.theme-preview-stage { display:grid; gap:12px; margin:16px 0 8px; padding:14px; border:1px solid var(--line); border-radius:13px; background:var(--panel); }
+.theme-preview-stage-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.theme-preview-stage-heading > div { display:grid; gap:4px; }
+.theme-preview-stage-heading strong { color:var(--text-strong); font-size:12px; }
+.theme-preview-stage-heading small { color:var(--muted); font-size:10px; line-height:1.45; }
+.theme-preview-stage-chip { flex:0 0 auto; padding:4px 8px; border-radius:999px; background:var(--surface); color:var(--muted); font-size:10px; }
+.theme-preview-window { display:flex; min-height:166px; overflow:hidden; border:1px solid; border-radius:10px; }
+.theme-preview-window-sidebar { display:flex; flex:0 0 25%; flex-direction:column; gap:11px; padding:12px 9px; border-right:1px solid; }
+.theme-preview-window-sidebar strong { font-size:10px; }
+.theme-preview-window-sidebar span { padding:6px 7px; border-radius:6px; font-size:9px; font-weight:700; }
+.theme-preview-window-sidebar i { width:75%; height:4px; border-radius:4px; background:currentColor; opacity:.22; }
+.theme-preview-window-main { display:flex; flex:1; min-width:0; flex-direction:column; align-items:flex-start; gap:12px; padding:13px; }
+.theme-preview-window-top { display:grid; gap:4px; }
+.theme-preview-window-top strong { font-size:11px; }
+.theme-preview-window-top small { font-size:9px; }
+.theme-preview-window-message { display:grid; gap:6px; width:min(100%,260px); padding:10px; border:1px solid; border-radius:8px; }
+.theme-preview-window-message strong { font-size:10px; }
+.theme-preview-window-message span { font-size:9px; line-height:1.4; }
+.theme-preview-window-reply { align-self:flex-end; max-width:85%; padding:7px 10px; border-radius:8px; font-size:9px; font-weight:700; }
+.theme-preview-stage-actions { display:flex; flex-wrap:wrap; gap:8px; }
+@media (max-width:480px) { .theme-preview-stage { padding:10px; } .theme-preview-window-sidebar { flex-basis:27%; padding:10px 7px; } .theme-preview-window-main { padding:10px; } }
