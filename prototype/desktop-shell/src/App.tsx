@@ -3387,13 +3387,11 @@ export default function App() {
                   </div>
                 </div>
                 <div className="theme-preview-stage-actions">
-                  {#if pendingThemeId}
+                  {pendingThemeId && <>
                     <button type="button" className="primary-action" onClick={applyPendingTheme}>Apply theme</button>
                     <button type="button" className="secondary-action" onClick={cancelThemePreview}>Cancel preview</button>
-                  {/if}
-                  {#if previousAppearanceTheme && !pendingThemeId}
-                    <button type="button" className="secondary-action" onClick={revertLastTheme}>Revert to previous theme</button>
-                  {/if}
+                  </>}
+                  {previousAppearanceTheme && !pendingThemeId && <button type="button" className="secondary-action" onClick={revertLastTheme}>Revert to previous theme</button>}
                 </div>
               </div>
               <section className="custom-theme-creator" aria-labelledby="custom-theme-heading">
