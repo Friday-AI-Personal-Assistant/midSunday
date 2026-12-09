@@ -3002,18 +3002,8 @@ export default function App() {
       });
       setBenchmarkReport(report);
       if(report.summaries.length){try{await invoke<BenchmarkHistoryEntry>("save_local_benchmark_report",{report});await refreshLocalBenchmarkHistory();}catch(error){setBenchmarkHistoryError("Benchmark finished, but history could not be saved: "+String(error));}}
-      setBenchmarkProgress({
-        status: report.status,
-        caseId: null,
-        category: null,
-        currentRun: 0,
-        totalRuns: report.totalRuns,
-        completedRuns: report.completedRuns,
-        isWarmup: false,
-        message: report.status === "cancelled"
-          ? "Cancelled after " + report.completedRuns + " completed generations. Partial measured results are shown below."
-          : "Completed " + report.completedRuns + " generations across the fixed suite.",
-      });
+      // The native progress channel already delivered the authoritative final
+      // status/message, including a failed run's partial-result explanation.
     } catch (error) {
       setBenchmarkError(String(error));
       setBenchmarkProgress((current) => current ? {

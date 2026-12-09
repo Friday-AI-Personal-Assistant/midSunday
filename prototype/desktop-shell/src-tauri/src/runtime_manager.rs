@@ -588,6 +588,7 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
         });
 
         let mut cancelled = false;
+        let mut failure: Option<String> = None;
         'cases: for case in LLM_PERFORMANCE_CASES {
             let repetitions = usize::from(options.warmup_runs_per_case)
                 + usize::from(options.measured_runs_per_case);
@@ -620,7 +621,10 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
                         cancelled = true;
                         break 'cases;
                     }
-                    Err(error) => return Err(format!("Benchmark stopped at {} run {current_run}: {error}", case.id)),
+                    Err(error) => {
+                        failure = Some(format!("Benchmark stopped at {} run {current_run}: {error}", case.id));
+                        break 'cases;
+                    },
                 };
                 samples.push(BenchmarkSample {
                     case_id: case.id.to_owned(),
@@ -642,7 +646,7 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
         }
 
         let completed_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        let status = if cancelled { "cancelled" } else { "completed" };
+        let status = if cancelled { "cancelled" } else if failure.is_some() { "failed" } else { "completed" };
         let report = BenchmarkRunReport {
             environment,
             status: status.to_owned(),
@@ -665,6 +669,8 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
             current_run: 0, total_runs, completed_runs, is_warmup: false,
             message: if cancelled {
                 format!("Benchmark cancelled after {completed_runs} completed generations. Partial results are available.")
+            } else if let Some(error) = failure {
+                format!("{error}. {} measured case(s) have partial results.", report.summaries.len())
             } else {
                 format!("Benchmark completed: {completed_runs} generations, including warm-ups.")
             },
