@@ -67,8 +67,8 @@ test("refuses cancelled, incomplete, or partial reports", () => {
   assert.match(compareBenchmarkReports(report(), report({ totalRuns: 24, completedRuns: 23 })).reason, /fully completed/);
 });
 
-test("refuses different suite, context, or repetition settings", () => {
-  assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /suite versions/);
+test("rejects unsupported suite versions and refuses different context or repetition settings", () => {
+  assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /invalid, duplicate, or inconsistent/);
   assert.match(compareBenchmarkReports(report({ contextTokens: 4096 }), report()).reason, /context lengths/);
   assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 }, totalRuns: 18, completedRuns: 18 }), report()).reason, /repetition settings/);
 });
@@ -246,7 +246,7 @@ test("cross-model comparisons retain all same-machine, runtime, and benchmark ga
     [report({ environment: { ...environment, totalMemoryBytes: 32 * 1024 ** 3 }, modelSha256: "c".repeat(64) }), /hardware context differs/],
     [report({ cpuThreads: 8, modelSha256: "c".repeat(64) }), /CPU-thread settings differ/],
     [report({ contextTokens: 4096, modelSha256: "c".repeat(64) }), /context lengths differ/],
-    [report({ suiteVersion: "2.0.0", modelSha256: "c".repeat(64) }), /suite versions differ/],
+    [report({ suiteVersion: "2.0.0", modelSha256: "c".repeat(64) }), /invalid, duplicate, or inconsistent/],
     [report({ status: "cancelled", modelSha256: "c".repeat(64) }), /fully completed/],
     [report({ summaries: [summary({ measuredRuns: 2, generationDurationMs: { sampleCount: 2, minimum: 1, median: 2, maximum: 3 } })], modelSha256: "c".repeat(64) }), /complete matching measured samples/],
   ];
