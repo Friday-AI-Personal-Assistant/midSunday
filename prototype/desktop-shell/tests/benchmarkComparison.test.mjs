@@ -69,7 +69,7 @@ test("refuses cancelled, incomplete, or partial reports", () => {
 test("refuses different suite, context, or repetition settings", () => {
   assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /suite versions/);
   assert.match(compareBenchmarkReports(report({ contextTokens: 4096 }), report()).reason, /context lengths/);
-  assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 }, totalRuns: 18 }), report()).reason, /repetition settings/);
+  assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 }, totalRuns: 18, completedRuns: 18 }), report()).reason, /repetition settings/);
 });
 
 test("refuses direct comparisons when the operating-system or hardware context differs", () => {
@@ -93,7 +93,6 @@ test("rejects completed reports with inconsistent run counts or invalid comparis
     { totalRuns: 25 },
     { totalRuns: 24.5 },
     { totalRuns: Number.MAX_SAFE_INTEGER + 1 },
-    { completedRuns: 23 },
     { completedRuns: 24.5 },
     { contextTokens: 0 },
     { contextTokens: 1_048_577 },

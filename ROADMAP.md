@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #840 corrects benchmark comparison regression fixtures exposed by #839. Repetition-setting tests now keep run totals internally consistent, and incomplete-run rejection remains covered by its dedicated test rather than being duplicated as malformed metadata.
+
 > **2026-12-09 engineering note:** Batch #839 strengthens same-model and cross-model comparison evidence checks. Completed reports must now have safe, internally consistent run counts matching the six-case suite and configured repetitions, bounded context length, valid CPU-thread settings, and a non-empty bounded suite version. Added regression coverage for malformed and out-of-range metadata.
 
 > **2026-12-09 engineering note:** Batch #838 improves benchmark range-strip interpretation with an explicit min–max/median legend and visible shared-axis endpoints, formatted in the metric's own units. The comparison remains descriptive and does not imply statistical significance.
