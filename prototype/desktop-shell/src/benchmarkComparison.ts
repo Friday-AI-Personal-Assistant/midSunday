@@ -123,8 +123,8 @@ function validMetricSummary(value: MetricSummary | null, expectedSamples: number
       value.sampleCount > expectedSamples || (!allowPartial && value.sampleCount !== expectedSamples)) {
     return false;
   }
-  return Number.isFinite(value.median) && Number.isFinite(value.minimum) &&
-    Number.isFinite(value.maximum) && value.minimum >= 0 &&
+  return Number.isSafeInteger(value.median) && Number.isSafeInteger(value.minimum) &&
+    Number.isSafeInteger(value.maximum) && value.minimum >= 0 &&
     value.minimum <= value.median && value.median <= value.maximum;
 }
 
@@ -158,7 +158,9 @@ function validReportEvidence(report: BenchmarkComparisonReport): boolean {
         !validMetricSummary(item.firstContentLatencyMs, expected, true) ||
         !validMetricSummary(item.endToEndOutputTokensPerSecondMilli, expected, true) ||
         (item.peakResidentBytes !== null &&
-          (!Number.isSafeInteger(item.peakResidentBytes) || item.peakResidentBytes < 0))) {
+          (!Number.isSafeInteger(item.peakResidentBytes) || item.peakResidentBytes < 0)) ||
+        (item.peakVirtualBytes !== null &&
+          (!Number.isSafeInteger(item.peakVirtualBytes) || item.peakVirtualBytes < 0))) {
       return false;
     }
     seen.add(item.caseId);

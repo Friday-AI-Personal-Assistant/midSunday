@@ -208,7 +208,13 @@ test("rejects non-finite, negative, or internally inconsistent metric summaries"
     summary({ generationDurationMs: { sampleCount: 3, minimum: 10, median: Number.NaN, maximum: 30 } }),
     summary({ generationDurationMs: { sampleCount: 3, minimum: 30, median: 20, maximum: 10 } }),
     summary({ firstContentLatencyMs: { sampleCount: 3, minimum: -1, median: 2, maximum: 3 } }),
+    summary({ generationDurationMs: { sampleCount: 3, minimum: 10.5, median: 20, maximum: 30 } }),
+    summary({ generationDurationMs: { sampleCount: 3, minimum: 10, median: 20.5, maximum: 30 } }),
+    summary({ generationDurationMs: { sampleCount: 3, minimum: 10, median: 20, maximum: Number.MAX_SAFE_INTEGER + 1 } }),
     summary({ peakResidentBytes: -1 }),
+    summary({ peakVirtualBytes: -1 }),
+    summary({ peakVirtualBytes: 1000.5 }),
+    summary({ peakVirtualBytes: Number.MAX_SAFE_INTEGER + 1 }),
     summary({ endToEndOutputTokensPerSecondMilli: { sampleCount: 4, minimum: 1, median: 2, maximum: 3 } }),
   ];
   for (const invalid of cases) {
