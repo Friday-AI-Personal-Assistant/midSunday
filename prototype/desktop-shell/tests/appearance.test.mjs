@@ -45,7 +45,7 @@ test("appearance controls expose all five themes and three appearance modes", ()
     assert.ok(app.includes(`id: "${theme}"`), `missing theme option ${theme}`);
   }
   assert.match(app, /\["system", "light", "dark"\]/);
-  assert.match(app, /aria-pressed=\{previewThemeId === theme\.id\}/);\n  assert.match(app, /aria-pressed=\{appearanceMode === mode\}/);
+  assert.match(app, /aria-pressed=\{previewThemeId === theme\.id\}/);
   assert.match(app, /aria-pressed=\{appearanceMode === mode\}/);
 });
 
