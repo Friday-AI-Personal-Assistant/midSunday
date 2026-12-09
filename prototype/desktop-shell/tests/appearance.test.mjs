@@ -45,7 +45,7 @@ test("appearance controls expose all five themes and three appearance modes", ()
     assert.ok(app.includes(`id: "${theme}"`), `missing theme option ${theme}`);
   }
   assert.match(app, /\["system", "light", "dark"\]/);
-  assert.match(app, /aria-pressed=\{appearanceTheme === theme\.id\}/);
+  assert.match(app, /aria-pressed=\{previewThemeId === theme\.id\}/);\n  assert.match(app, /aria-pressed=\{appearanceMode === mode\}/);
   assert.match(app, /aria-pressed=\{appearanceMode === mode\}/);
 });
 
@@ -138,4 +138,12 @@ test("theme selection is staged and offers apply, cancel, and one-step revert", 
   assert.match(app, /onClick=\{revertLastTheme\}>Revert to previous theme/);
   assert.match(app, /theme-preview-window/);
   assert.match(app, /Save & preview theme/);
+});
+
+
+test("theme preview controls use valid React conditional rendering in TSX", () => {
+  assert.match(app, /pendingThemeId && <>/);
+  assert.match(app, /previousAppearanceTheme && !pendingThemeId && <button/);
+  assert.doesNotMatch(app, /\{#if\s+pendingThemeId/);
+  assert.doesNotMatch(app, /\{:else\}/);
 });

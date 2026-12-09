@@ -5126,3 +5126,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The preview is a representative static interface mock-up using the selected theme's dark semantic palette. It is not a live clone of every application screen or a guarantee that every component/state has been visually reviewed. Appearance mode, text size, spacing, and motion controls remain immediate preferences.
+
+
+### 2026-12-09 — Batch #808: repair theme preview CI regressions
+
+- [x] Replace template-only conditional syntax with valid React TSX conditional rendering (introduced in #807 after the #806 compiler failure).
+- [x] Update the existing theme accessibility test to assert the staged preview selection state rather than the former immediate-apply state.
+- [x] Add a regression check that the theme preview controls use React conditional rendering and contain no template directives.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**CI findings:** #806 failed TypeScript compilation because template-style conditional blocks were inserted into TSX. #807 fixed the JSX syntax; its three-platform frontend test then exposed an outdated assertion in the pre-existing appearance test. The new batch updates that assertion to the intended staged-selection behavior.
