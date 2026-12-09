@@ -36,10 +36,33 @@ test("keeps overlapping distributions on the same scale", () => {
   assert.equal(result.current.endPercent, 100);
 });
 
-test("does not draw a strip when either range or its median is invalid", () => {
-  assert.equal(getBenchmarkComparisonRange(input({ baselineRange: null })), null);
-  assert.equal(getBenchmarkComparisonRange(input({ currentRange: { minimum: 10, maximum: 20, sampleCount: 0 } })), null);
+test("supports a zero minimum and a single-point range beside a wider range", () => {
+  const result = getBenchmarkComparisonRange(input({ baseline: 0, current: 5, baselineRange: { minimum: 0, maximum: 0, sampleCount: 3 }, currentRange: { minimum: 0, maximum: 10, sampleCount: 3 } }));
+  assert.equal(result.scaleMinimum, 0);
+  assert.equal(result.scaleMaximum, 10);
+  assert.equal(result.baseline.startPercent, 0);
+  assert.equal(result.baseline.endPercent, 0);
+  assert.equal(result.current.medianPercent, 50);
+});
+
+test("does not draw strips when either range or its median is invalid", () => {
+  const invalidRanges = [
+    null,
+    undefined,
+    { minimum: 10, maximum: 5, sampleCount: 3 },
+    { minimum: 10, maximum: 20, sampleCount: 0 },
+    { minimum: 10, maximum: 20, sampleCount: 1.5 },
+    { minimum: 10, maximum: 20, sampleCount: Number.MAX_SAFE_INTEGER + 1 },
+    { minimum: -1, maximum: 20, sampleCount: 3 },
+    { minimum: 10, maximum: Number.POSITIVE_INFINITY, sampleCount: 3 },
+    { minimum: 10, maximum: 20, sampleCount: 3.0, extra: true },
+  ];
+  for (const invalid of invalidRanges) {
+    assert.equal(getBenchmarkComparisonRange(input({ baselineRange: invalid })), null);
+    assert.equal(getBenchmarkComparisonRange(input({ currentRange: invalid })), null);
+  }
   assert.equal(getBenchmarkComparisonRange(input({ baseline: Number.NaN })), null);
   assert.equal(getBenchmarkComparisonRange(input({ current: 5 })), null);
-  assert.equal(getBenchmarkComparisonRange(input({ baselineRange: { minimum: -1, maximum: 110, sampleCount: 3 } })), null);
+  assert.equal(getBenchmarkComparisonRange(input({ baseline: 89 })), null);
+  assert.equal(getBenchmarkComparisonRange(input({ current: 91 })), null);
 });

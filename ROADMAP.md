@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #837 connects the new benchmark comparison range-geometry tests to the desktop-shell test command, so CI executes them on Windows, Linux and macOS. It also hardens range input validation and covers missing/malformed ranges, invalid sample counts, out-of-range medians, zero-width observations and overlapping distributions.
+
 > **2026-12-09 engineering note:** Batch #836 adds shared-scale visual range strips for baseline/current benchmark observations, retaining the textual medians, min/max values and sample counts. The median marker and observed min–max band are descriptive only; the display does not imply confidence intervals, statistical significance, or a performance guarantee.
 
 > **2026-12-09 engineering note:** Batch #835 expands benchmark comparison output to retain and display each report's observed minimum/maximum and sample count alongside its median and percentage change for generation time, first-content latency, and end-to-end output rate. Peak sampled resident memory shows both raw values. Ranges are descriptive observations, not confidence intervals or statistical significance claims.

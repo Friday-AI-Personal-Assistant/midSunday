@@ -27,8 +27,9 @@ export type BenchmarkComparisonRange = {
 };
 
 function validRange(value: BenchmarkComparisonRangeInput["baselineRange"], median: number): value is NonNullable<BenchmarkComparisonRangeInput["baselineRange"]> {
-  return value !== null && Number.isFinite(value.minimum) && Number.isFinite(value.maximum) &&
-    Number.isFinite(median) && Number.isSafeInteger(value.sampleCount) && value.sampleCount > 0 &&
+  return value !== null && typeof value === "object" &&
+    Number.isFinite(value.minimum) && Number.isFinite(value.maximum) && Number.isFinite(median) &&
+    Number.isSafeInteger(value.sampleCount) && value.sampleCount > 0 &&
     value.minimum >= 0 && value.minimum <= median && median <= value.maximum;
 }
 
