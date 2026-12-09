@@ -57,19 +57,28 @@ test("status sorting groups statuses and then keeps newest reports first", () =>
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { sort: "status" }).map(row => row.id), [2, 3, 1, 4]);
 });
 
-test("comparison baseline candidates require completed reports and model fingerprints", () => {
+test("comparison candidates require completed reports and matching verified model/runtime fingerprints", () => {
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 1), []);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 3), []);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 2), []);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 4), []);
 
+  const runtime = "9".repeat(64);
+  const current = { ...rows[0], runtimeSha256: runtime };
   const eligibleRows = [
-    rows[0],
-    { ...rows[1], id: 5, status: "completed", modelSha256: "e".repeat(64), startedAtUnixSeconds: 500 },
-    { ...rows[2], id: 6, status: "completed", modelSha256: "f".repeat(64), startedAtUnixSeconds: 400 },
+    current,
+    { ...rows[1], id: 5, status: "completed", modelSha256: "e".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 500 },
+    { ...rows[2], id: 6, status: "completed", modelSha256: "f".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 400 },
+    { ...rows[0], id: 7, status: "completed", modelSha256: "7".repeat(64), runtimeSha256: "8".repeat(64), startedAtUnixSeconds: 600 },
+    { ...rows[0], id: 8, status: "completed", modelSha256: "not-a-fingerprint", runtimeSha256: runtime },
+    { ...rows[0], id: 9, status: "completed", modelSha256: "a".repeat(64), runtimeSha256: null },
+    { ...rows[0], id: 10, status: "failed", modelSha256: "a".repeat(64), runtimeSha256: runtime },
   ];
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6]);
+  assert.equal(hasBenchmarkHistoryComparisonIdentity(current), true);
+  assert.equal(hasBenchmarkHistoryComparisonIdentity({ ...current, runtimeSha256: null }), false);
+  assert.equal(hasBenchmarkHistoryComparisonIdentity({ ...current, modelSha256: "A".repeat(64) }), false);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(
-    [{ ...eligibleRows[0], status: "failed" }, ...eligibleRows.slice(1)], 1,
+    [{ ...current, status: "failed" }, ...eligibleRows.slice(1)], 1,
   ), []);
 });

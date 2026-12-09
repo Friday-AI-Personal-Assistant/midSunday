@@ -30,16 +30,23 @@ export type SearchableBenchmarkHistoryEntry = {
   } | null;
 };
 
-/** Return fingerprinted comparison baselines newest-first for one saved report. */
+/** A report needs both exact SHA-256 identities before it can participate in comparison. */
+export function hasBenchmarkHistoryComparisonIdentity(entry: SearchableBenchmarkHistoryEntry): boolean {
+  return typeof entry.modelSha256 === "string" && /^[0-9a-f]{64}$/.test(entry.modelSha256) &&
+    typeof entry.runtimeSha256 === "string" && /^[0-9a-f]{64}$/.test(entry.runtimeSha256);
+}
+
+/** Return completed reports using the same verified runtime, newest-first. */
 export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenchmarkHistoryEntry>(
   entries: readonly T[],
   currentId: number,
 ): T[] {
   const current = entries.find(entry => entry.id === currentId);
-  // Partial, cancelled, and failed reports are observations, not valid comparison baselines.
-  if (!current || current.status !== "completed" || !current.modelSha256) return [];
+  // Partial reports and legacy/incomplete identities cannot yield a valid comparison.
+  if (!current || current.status !== "completed" || !hasBenchmarkHistoryComparisonIdentity(current)) return [];
   return entries
-    .filter(entry => entry.id !== currentId && entry.status === "completed" && !!entry.modelSha256)
+    .filter(entry => entry.id !== currentId && entry.status === "completed" &&
+      hasBenchmarkHistoryComparisonIdentity(entry) && entry.runtimeSha256 === current.runtimeSha256)
     .slice()
     .sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);
 }

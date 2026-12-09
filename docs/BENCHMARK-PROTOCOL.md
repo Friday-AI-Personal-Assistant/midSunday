@@ -354,3 +354,8 @@ Benchmark reports retain the OS-reported display-adapter inventory alongside CPU
 
 The per-report comparison selector is available only for a fully completed report with a verified model-file fingerprint. Its baseline list includes only other fully completed reports with verified model fingerprints. Cancelled and failed reports remain in local history for transparency and troubleshooting, but their partial measurements are not offered as comparison baselines. All existing runtime, machine, GPU, configuration, and metric-evidence gates still apply after a baseline is selected.
 
+
+
+## 24. Verified runtime identity in comparison choices (2026-12-09)
+
+A report is offered in the comparison selector only when it is completed and has valid lowercase 64-character SHA-256 fingerprints for both the model file and the llama-server executable. Baseline choices must share the current report's runtime executable fingerprint. Legacy reports missing runtime identity remain visible and exportable but are not presented as selectable baselines. This selector filter is an early usability check only; the full comparison validator still checks machine, GPU inventory, context, CPU threads, suite/repetition settings, and metric evidence before displaying any comparison.
