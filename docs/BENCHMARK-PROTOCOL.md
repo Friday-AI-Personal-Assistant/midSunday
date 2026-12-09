@@ -1,6 +1,6 @@
 # midSunday — Repeatable AI Benchmark Protocol
 
-**Status:** The versioned synthetic performance suite, local execution, privacy-safe history/export, and evidence-gated same-configuration comparisons are implemented in code; repeatable physical-hardware evaluation and quality scoring remain pending.  
+**Status:** The versioned synthetic performance suite, local execution, privacy-safe history/export, and evidence-gated same-configuration comparisons with Windows GPU inventory are implemented in code; repeatable physical-hardware evaluation and quality scoring remain pending.  
 **Created:** 2026-11-24  
 **Owner:** Product owner / engineering  
 **Purpose:** Make model, runtime, speech, and hardware decisions from repeatable evidence rather than model-card claims or guesswork.
@@ -339,3 +339,8 @@ The Saved benchmark history view can compare two different model files when both
 The view displays model fingerprint prefixes and file sizes, then compares median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory where both reports have valid observations. It does not rank all installed models, infer a best model, score answer quality, test whether either model fits in memory, or change the active model. A faster model may produce worse answers; these measurements do not evaluate quality. Reports remain local and are exported only through the user's explicit history export action.
 
 Reported machine metadata is not a unique device identity and cannot prove identical physical hardware or conditions. GPU placement, drivers, thermal/power state, background load, and runtime-linked libraries are not fully captured. Treat results as local evidence for the reported setup, not a universal recommendation.
+
+
+## GPU evidence captured by local benchmark runs
+
+Benchmark reports retain the OS-reported display-adapter inventory alongside CPU and memory context. On Windows this includes adapter name, vendor/device IDs, dedicated-memory figures, software-adapter status, and available local/non-local memory-budget observations exposed by DXGI. These are inventory and point-in-time OS budget observations only; they do not prove that llama.cpp uses the adapter, that reported budget is free VRAM, or that a model fits. Platforms without supported adapter enumeration record the unsupported/unavailable state rather than synthesising an adapter. Direct comparisons require a complete detected GPU inventory with matching adapter identities; volatile memory-budget values are displayed but are not identity keys. Older reports without GPU evidence remain readable but are not eligible for direct comparison.

@@ -537,6 +537,7 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
         logical_processors: Some(system.cpus().len()).filter(|count| *count > 0),
         physical_cores: System::physical_core_count().filter(|count| *count > 0),
         total_memory_bytes: Some(system.total_memory()).filter(|bytes| *bytes > 0),
+        gpu: Some(crate::system_info::detect_gpu_adapters()),
     }
 }
 

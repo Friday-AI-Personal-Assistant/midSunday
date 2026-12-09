@@ -1,13 +1,13 @@
 //! Read-only, local hardware inventory for the first HIARM baseline.
 //! This intentionally does not enumerate processes, host names, network interfaces,
 //! device serial numbers, or private user files.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use starship_battery::{Manager as BatteryManager, State as BatteryState};
 use sysinfo::{get_current_pid, CpuRefreshKind, DiskRefreshKind, Disks, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuMemorySegment {
     pub budget_bytes: u64,
@@ -16,7 +16,7 @@ pub struct GpuMemorySegment {
     pub current_reservation_bytes: u64,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuMemoryBudget {
     pub status: String,
@@ -28,7 +28,7 @@ pub struct GpuMemoryBudget {
     pub non_local_error_code: Option<i32>,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuAdapter {
     pub name: String,
@@ -41,7 +41,7 @@ pub struct GpuAdapter {
     pub memory_budget: GpuMemoryBudget,
 }
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuDetection {
     pub status: String,

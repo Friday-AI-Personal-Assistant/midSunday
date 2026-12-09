@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { compareBenchmarkModelReports, compareBenchmarkReports } from "../src/benchmarkComparison.ts";
 
 const fingerprint = "a".repeat(64);
-const environment = { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Example CPU", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 16 * 1024 * 1024 * 1024 };
+const environment = { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Example CPU", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 16 * 1024 * 1024 * 1024, gpu: { status: "detected", adapters: [{ name: "Example GPU", vendorId: 4318, deviceId: 1234, dedicatedVideoMemoryBytes: 8 * 1024 ** 3, isSoftware: false }] } };
 function summary(overrides = {}) {
   return {
     caseId: "en-short-v1",
@@ -70,18 +70,26 @@ test("refuses direct comparisons when the operating-system or hardware context d
     { ...environment, architecture: "aarch64" }, { ...environment, cpuBrand: "Different CPU" },
     { ...environment, logicalProcessors: 16 }, { ...environment, physicalCores: 8 },
     { ...environment, totalMemoryBytes: 32 * 1024 * 1024 * 1024 },
+    { ...environment, gpu: { ...environment.gpu, adapters: [{ ...environment.gpu.adapters[0], deviceId: 9999 }] } },
   ];
   for (const candidate of changed) {
     const result = compareBenchmarkReports(report({ environment: candidate }), report());
     assert.equal(result.comparable, false);
-    assert.match(result.reason, /hardware context differs/);
+    assert.match(result.reason, /hardware context differs|GPU adapter inventory differs/);
   }
 });
 
 test("refuses comparisons when machine context is missing or incomplete", () => {
   assert.match(compareBenchmarkReports(report({ environment: null }), report()).reason, /context is unavailable/);
   assert.match(compareBenchmarkReports(report({ environment: { ...environment, cpuBrand: null } }), report()).reason, /context is unavailable/);
+  assert.match(compareBenchmarkReports(report({ environment: { ...environment, gpu: null } }), report()).reason, /context is unavailable/);
   assert.equal(compareBenchmarkReports(report(), report()).comparable, true);
+});
+
+test("refuses comparisons when GPU inventory is unavailable or adapter identity differs", () => {
+  assert.match(compareBenchmarkReports(report({ environment: { ...environment, gpu: null } }), report()).reason, /context is unavailable/);
+  const changed = { ...environment, gpu: { ...environment.gpu, adapters: [{ ...environment.gpu.adapters[0], vendorId: 9999 }] } };
+  assert.match(compareBenchmarkReports(report({ environment: changed }), report()).reason, /GPU adapter inventory differs/);
 });
 
 test("refuses comparisons when configured CPU-thread settings differ or are unavailable", () => {

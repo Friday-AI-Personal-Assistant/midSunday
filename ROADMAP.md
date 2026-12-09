@@ -5054,3 +5054,16 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This is a pairwise comparison of observed performance under matching reported conditions. It does not rank every installed model, measure response quality, prove that either model fits available memory, certify GPU acceleration, establish universal performance, or automatically select/change a model. Physical-device validation remains outstanding.
+
+
+### 2026-12-09 — Batch #797: GPU-aware benchmark evidence
+
+- [x] Capture Windows display-adapter inventory and OS-reported local/non-local memory-budget observations in each local benchmark report.
+- [x] Preserve adapter names, vendor/device IDs, dedicated-memory figures, software-adapter status, and explicit unsupported/unavailable states; never infer GPU acceleration support.
+- [x] Persist GPU evidence inside the existing environment JSON, preserving legacy reports without fabricating missing GPU data or requiring a database schema migration.
+- [x] Require complete detected GPU inventory and matching adapter identity before same-model or cross-model comparisons; ignore volatile budget values for identity matching while retaining them as observations.
+- [x] Display captured GPU inventory and local memory-budget observations in benchmark history and current reports.
+- [x] Add regression coverage for missing GPU evidence and changed adapter identity.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** GPU inventory and OS memory budgets do not prove inference-backend support, active GPU offload, free VRAM, model fit, or performance. Non-Windows platforms currently report adapter enumeration as unsupported; their reports remain readable but are excluded from direct benchmark comparisons until equivalent reliable inventory is implemented.

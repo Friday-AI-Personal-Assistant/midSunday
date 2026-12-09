@@ -142,6 +142,10 @@ pub struct BenchmarkProgress {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BenchmarkEnvironment {
+    /// Display-adapter inventory and OS-reported memory budgets captured with this run.
+    /// Missing on legacy reports; never inferred during migration.
+    #[serde(default)]
+    pub gpu: Option<crate::system_info::GpuDetection>,
     pub os_name: Option<String>,
     pub os_version: Option<String>,
     pub architecture: String,
@@ -333,6 +337,7 @@ mod tests {
     #[test]
     fn benchmark_environment_serializes_only_coarse_hardware_context() {
         let environment = BenchmarkEnvironment {
+            gpu: None,
             os_name: Some("Windows".to_owned()),
             os_version: Some("11".to_owned()),
             architecture: "x86_64".to_owned(),
@@ -343,7 +348,8 @@ mod tests {
         };
         let encoded = serde_json::to_value(environment).unwrap();
         let object = encoded.as_object().unwrap();
-        assert_eq!(object.len(), 7);
+        assert_eq!(object.len(), 8);
+        assert_eq!(object.get("gpu"), Some(&serde_json::Value::Null));
         for private_field in ["hostname", "username", "serialNumber", "machineId", "modelPath"] {
             assert!(!object.contains_key(private_field));
         }

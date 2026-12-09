@@ -24,7 +24,8 @@ export type BenchmarkComparison = {
 };
 
 type MetricSummary = { sampleCount: number; minimum: number; median: number; maximum: number };
-type BenchmarkEnvironment = { osName: string | null; osVersion: string | null; architecture: string; cpuBrand: string | null; logicalProcessors: number | null; physicalCores: number | null; totalMemoryBytes: number | null };
+type BenchmarkGpuAdapter = { name: string; vendorId: number; deviceId: number; dedicatedVideoMemoryBytes: number; isSoftware: boolean };
+type BenchmarkEnvironment = { osName: string | null; osVersion: string | null; architecture: string; cpuBrand: string | null; logicalProcessors: number | null; physicalCores: number | null; totalMemoryBytes: number | null; gpu: { status: string; adapters: BenchmarkGpuAdapter[] } | null };
 type CaseSummary = {
   caseId: string;
   measuredRuns: number;
@@ -68,7 +69,12 @@ function validEnvironment(value: BenchmarkEnvironment | null): value is Benchmar
     typeof value.cpuBrand === "string" && value.cpuBrand.trim().length > 0 &&
     value.logicalProcessors !== null && Number.isSafeInteger(value.logicalProcessors) && value.logicalProcessors > 0 &&
     (value.physicalCores === null || (Number.isSafeInteger(value.physicalCores) && value.physicalCores > 0)) &&
-    value.totalMemoryBytes !== null && Number.isSafeInteger(value.totalMemoryBytes) && value.totalMemoryBytes > 0;
+    value.totalMemoryBytes !== null && Number.isSafeInteger(value.totalMemoryBytes) && value.totalMemoryBytes > 0 &&
+    value.gpu !== null && value.gpu.status === "detected" && Array.isArray(value.gpu.adapters) && value.gpu.adapters.length > 0 &&
+    value.gpu.adapters.every(adapter => typeof adapter.name === "string" && adapter.name.trim().length > 0 &&
+      Number.isSafeInteger(adapter.vendorId) && Number.isSafeInteger(adapter.deviceId) &&
+      Number.isSafeInteger(adapter.dedicatedVideoMemoryBytes) && adapter.dedicatedVideoMemoryBytes >= 0 &&
+      typeof adapter.isSoftware === "boolean");
 }
 
 function sameEnvironment(current: BenchmarkEnvironment, baseline: BenchmarkEnvironment): boolean {
@@ -76,6 +82,16 @@ function sameEnvironment(current: BenchmarkEnvironment, baseline: BenchmarkEnvir
     current.architecture === baseline.architecture && current.cpuBrand === baseline.cpuBrand &&
     current.logicalProcessors === baseline.logicalProcessors && current.physicalCores === baseline.physicalCores &&
     current.totalMemoryBytes === baseline.totalMemoryBytes;
+}
+
+function sameGpuInventory(current: BenchmarkEnvironment, baseline: BenchmarkEnvironment): boolean {
+  if (!current.gpu || !baseline.gpu || current.gpu.adapters.length !== baseline.gpu.adapters.length) return false;
+  return current.gpu.adapters.every((adapter, index) => {
+    const previous = baseline.gpu!.adapters[index];
+    return adapter.name === previous.name && adapter.vendorId === previous.vendorId &&
+      adapter.deviceId === previous.deviceId && adapter.dedicatedVideoMemoryBytes === previous.dedicatedVideoMemoryBytes &&
+      adapter.isSoftware === previous.isSoftware;
+  });
 }
 
 function notComparable(reason: string): BenchmarkComparison {
@@ -163,6 +179,9 @@ function compareBenchmarkReportsInternal(
   }
   if (!sameEnvironment(current.environment, baseline.environment)) {
     return notComparable("The reported operating-system or hardware context differs; direct same-machine comparison is disabled.");
+  }
+  if (!sameGpuInventory(current.environment, baseline.environment)) {
+    return notComparable("GPU adapter inventory differs; direct comparison is disabled.");
   }
   if (current.contextTokens !== baseline.contextTokens) {
     return notComparable("The context lengths differ.");
