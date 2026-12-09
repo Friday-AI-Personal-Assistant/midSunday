@@ -307,13 +307,28 @@ These HEX values are initial design tokens, not final locked colours. Refine the
 - [ ] Maintain readable text, accessible contrast, visible keyboard focus, usable control states, and clear status/error meanings in every theme and mode. Colour must not be the only way to communicate status.
 - [ ] Theme switching must not change application functionality, user data, model behaviour, privacy settings, or performance in a material way.
 - [ ] Keep theme selection entirely local; do not transmit the user's appearance preference.
-- [ ] Consider future custom accent colours and user-created themes after the five built-in themes are stable.
+- [ ] Add a **Custom Theme Creator** after the five built-in theme experience is established, allowing users to create and save their own themes beyond the five presets (for example, a red-based theme).
+- [ ] Provide a simple creation path (choose a theme name, base/theme colour, and accent) and an advanced path for editing the generated palette and semantic colour roles.
+- [ ] Generate a coordinated family of lighter and darker shades from the user's chosen base colour, while allowing users to adjust neutral surfaces and the accent independently.
+- [ ] Allow users to preview, apply, rename, edit, duplicate, and delete their saved custom themes; keep custom theme data on-device by default and do not require an account or network connection.
+- [ ] Give every custom theme both light and dark palettes and support Follow System, with accessible contrast and readable controls validated before saving or applying.
+
+#### Colour-balance principle — 60:30:10 (guideline, not a constraint)
+
+Use the 60:30:10 principle as a starting point for visual balance:
+- **About 60% neutral foundation:** application backgrounds, large surfaces, panels, and calm visual space.
+- **About 30% theme identity:** coordinated shades from the selected theme's colour family, used for supporting surfaces, selected navigation, and other identity-bearing elements.
+- **About 10% accent:** restrained emphasis for primary actions, selected highlights, and small attention cues.
+
+The proportions are an aesthetic guide, not a pixel-count requirement, a fixed quota, or a rule that every screen must satisfy exactly. **Visual quality, hierarchy, consistency, usability, and accessibility take priority.** Adjust the balance when a screen looks better with a different distribution; never force a colour simply to meet a percentage. Status colours (success, warning, danger) remain semantically clear and are not forced into the theme accent.
+
+Apply this principle to all five built-in themes and to user-created themes. A user must be able to choose any preferred colour family—including red—and receive a balanced palette rather than being limited to the preset themes.
 
 #### Implementation guidance
 
-Use semantic tokens (for example, primary, primary-strong, accent, surface, elevated-surface, text, muted-text, border, focus, success, warning, and danger) rather than tying components directly to a theme's raw HEX values. A theme should supply token values for light and dark modes. The proposed HEX palette above is a starting reference for design work; contrast testing and refinement take precedence over preserving a particular value.
+Use semantic tokens (for example, primary, primary-strong, accent, surface, elevated-surface, text, muted-text, border, focus, success, warning, and danger) rather than tying components directly to a theme's raw HEX values. A theme should supply token values for light and dark modes. The proposed HEX palette above is a starting reference for design work, not a locked specification; visual previews, contrast testing, and refinement take precedence over preserving particular values. Provide representative in-app previews of all five built-in themes and custom themes so design choices are judged in the real interface rather than from HEX values alone.
 
-**Status:** Theme names, overall visual directions, default theme, and equal availability are approved product decisions. Palette HEX values are proposals. Layout, final colour contrast, previews, persistence, system-following behaviour, and implementation remain planned work; recording this specification does not mean the theme feature has been implemented.
+**Status:** Theme names, overall visual directions, default theme, and equal availability are approved product decisions. Palette HEX values and the 60:30:10 proportions are flexible design guidance, not final locked colours or mandatory measurements. The Custom Theme Creator and visual preview/refinement remain planned work; recording this specification does not mean these features have been implemented.
 
 ## Phase 3 — Engineering foundation and desktop shell
 
