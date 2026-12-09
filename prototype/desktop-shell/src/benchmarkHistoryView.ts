@@ -14,7 +14,10 @@ export type SearchableBenchmarkHistoryEntry = {
   modelFileSizeBytes?: number | null;
   cpuThreads?: number | null;
   contextTokens?: number;
-  summaries?: { caseId: string; measuredRuns: number; generationDurationMs?: { sampleCount: number; median: number }; firstContentLatencyMs?: { sampleCount: number; median: number } | null; endToEndOutputTokensPerSecondMilli?: { sampleCount: number; median: number } | null; peakResidentBytes?: number | null }[];
+  totalRuns?: number;
+  completedRuns?: number;
+  options?: { warmupRunsPerCase: number; measuredRunsPerCase: number };
+  summaries?: { caseId: string; measuredRuns: number; generationDurationMs?: { sampleCount: number; minimum: number; median: number; maximum: number }; firstContentLatencyMs?: { sampleCount: number; minimum: number; median: number; maximum: number } | null; endToEndOutputTokensPerSecondMilli?: { sampleCount: number; minimum: number; median: number; maximum: number } | null; peakResidentBytes?: number | null; peakVirtualBytes?: number | null; samplesWithoutTokenUsage?: number }[];
   environment: {
     osName: string | null;
     osVersion: string | null;
@@ -23,7 +26,7 @@ export type SearchableBenchmarkHistoryEntry = {
     logicalProcessors?: number | null;
     physicalCores?: number | null;
     totalMemoryBytes?: number | null;
-    gpu: { adapters: { name: string; vendorId?: number; deviceId?: number; dedicatedVideoMemoryBytes?: number; dedicatedSystemMemoryBytes?: number; sharedSystemMemoryBytes?: number; memoryBudget?: { local?: { budgetBytes: number } | null; nonLocal?: { budgetBytes: number } | null } }[] } | null;
+    gpu: { status?: string; adapters: { name: string; vendorId?: number; deviceId?: number; isSoftware?: boolean; dedicatedVideoMemoryBytes?: number; dedicatedSystemMemoryBytes?: number; sharedSystemMemoryBytes?: number; memoryBudget?: { status?: string; nodeIndex?: number; local?: { budgetBytes: number; currentUsageBytes?: number; availableForReservationBytes?: number; currentReservationBytes?: number } | null; nonLocal?: { budgetBytes: number; currentUsageBytes?: number; availableForReservationBytes?: number; currentReservationBytes?: number } | null; localErrorCode?: number | null; nonLocalErrorCode?: number | null } }[] } | null;
   } | null;
 };
 
@@ -46,13 +49,20 @@ export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHisto
       entry.environment?.physicalCores?.toString() ?? "",
       entry.environment?.totalMemoryBytes?.toString() ?? "",
       entry.modelFileSizeBytes?.toString() ?? "", entry.cpuThreads?.toString() ?? "",
-      entry.contextTokens?.toString() ?? "",
+      entry.contextTokens?.toString() ?? "", entry.totalRuns?.toString() ?? "", entry.completedRuns?.toString() ?? "",
+      entry.options?.warmupRunsPerCase.toString() ?? "", entry.options?.measuredRunsPerCase.toString() ?? "",
       ...(entry.summaries ?? []).flatMap(summary => [summary.caseId, summary.measuredRuns.toString(),
-        summary.generationDurationMs ? `generation ${summary.generationDurationMs.median}` : "",
-        summary.firstContentLatencyMs ? `first content ${summary.firstContentLatencyMs.median}` : "",
-        summary.endToEndOutputTokensPerSecondMilli ? `output rate ${summary.endToEndOutputTokensPerSecondMilli.median}` : "",
-        summary.peakResidentBytes?.toString() ?? ""]),
-      ...(entry.environment?.gpu?.adapters ?? []).flatMap(adapter => [adapter.name,
+        summary.generationDurationMs ? `generation ${summary.generationDurationMs.sampleCount} ${summary.generationDurationMs.minimum} ${summary.generationDurationMs.median} ${summary.generationDurationMs.maximum}` : "",
+        summary.firstContentLatencyMs ? `first content ${summary.firstContentLatencyMs.sampleCount} ${summary.firstContentLatencyMs.minimum} ${summary.firstContentLatencyMs.median} ${summary.firstContentLatencyMs.maximum}` : "",
+        summary.endToEndOutputTokensPerSecondMilli ? `output rate ${summary.endToEndOutputTokensPerSecondMilli.sampleCount} ${summary.endToEndOutputTokensPerSecondMilli.minimum} ${summary.endToEndOutputTokensPerSecondMilli.median} ${summary.endToEndOutputTokensPerSecondMilli.maximum}` : "",
+        summary.peakResidentBytes?.toString() ?? "", summary.peakVirtualBytes?.toString() ?? "", summary.samplesWithoutTokenUsage?.toString() ?? ""]),
+      entry.environment?.gpu?.status ?? "",
+      ...(entry.environment?.gpu?.adapters ?? []).flatMap(adapter => [adapter.name, adapter.isSoftware === undefined ? "" : adapter.isSoftware ? "software" : "hardware",
+        adapter.memoryBudget?.status ?? "", adapter.memoryBudget?.nodeIndex?.toString() ?? "",
+        adapter.memoryBudget?.local?.currentUsageBytes?.toString() ?? "", adapter.memoryBudget?.local?.availableForReservationBytes?.toString() ?? "",
+        adapter.memoryBudget?.local?.currentReservationBytes?.toString() ?? "", adapter.memoryBudget?.localErrorCode?.toString() ?? "",
+        adapter.memoryBudget?.nonLocal?.currentUsageBytes?.toString() ?? "", adapter.memoryBudget?.nonLocal?.availableForReservationBytes?.toString() ?? "",
+        adapter.memoryBudget?.nonLocal?.currentReservationBytes?.toString() ?? "", adapter.memoryBudget?.nonLocalErrorCode?.toString() ?? "",
         adapter.vendorId?.toString() ?? "", adapter.deviceId?.toString() ?? "",
         adapter.dedicatedVideoMemoryBytes?.toString() ?? "", adapter.dedicatedSystemMemoryBytes?.toString() ?? "",
         adapter.sharedSystemMemoryBytes?.toString() ?? "", adapter.memoryBudget?.local?.budgetBytes?.toString() ?? "",
