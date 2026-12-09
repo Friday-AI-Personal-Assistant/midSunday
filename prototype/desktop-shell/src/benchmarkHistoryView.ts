@@ -11,6 +11,10 @@ export type SearchableBenchmarkHistoryEntry = {
   startedAtUnixSeconds: number;
   modelSha256: string | null;
   runtimeSha256?: string | null;
+  modelFileSizeBytes?: number | null;
+  cpuThreads?: number | null;
+  contextTokens?: number;
+  summaries?: { caseId: string; measuredRuns: number; generationDurationMs?: { sampleCount: number; median: number }; firstContentLatencyMs?: { sampleCount: number; median: number } | null; endToEndOutputTokensPerSecondMilli?: { sampleCount: number; median: number } | null; peakResidentBytes?: number | null }[];
   environment: {
     osName: string | null;
     osVersion: string | null;
@@ -19,7 +23,7 @@ export type SearchableBenchmarkHistoryEntry = {
     logicalProcessors?: number | null;
     physicalCores?: number | null;
     totalMemoryBytes?: number | null;
-    gpu: { adapters: { name: string }[] } | null;
+    gpu: { adapters: { name: string; vendorId?: number; deviceId?: number; dedicatedVideoMemoryBytes?: number; dedicatedSystemMemoryBytes?: number; sharedSystemMemoryBytes?: number; memoryBudget?: { local?: { budgetBytes: number } | null; nonLocal?: { budgetBytes: number } | null } }[] } | null;
   } | null;
 };
 
@@ -28,7 +32,7 @@ export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHisto
   entries: readonly T[],
   filter: BenchmarkHistoryFilter = {},
 ): T[] {
-  const query = (filter.query ?? "").trim().toLocaleLowerCase();
+  const query = (filter.query ?? "").trim().toLowerCase();
   const status = filter.status ?? "all";
   const sort = filter.sort ?? "newest";
   const matches = entries.filter(entry => {
@@ -41,8 +45,19 @@ export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHisto
       entry.environment?.logicalProcessors?.toString() ?? "",
       entry.environment?.physicalCores?.toString() ?? "",
       entry.environment?.totalMemoryBytes?.toString() ?? "",
-      ...(entry.environment?.gpu?.adapters ?? []).map(adapter => adapter.name),
-    ].join(" ").toLocaleLowerCase();
+      entry.modelFileSizeBytes?.toString() ?? "", entry.cpuThreads?.toString() ?? "",
+      entry.contextTokens?.toString() ?? "",
+      ...(entry.summaries ?? []).flatMap(summary => [summary.caseId, summary.measuredRuns.toString(),
+        summary.generationDurationMs ? `generation ${summary.generationDurationMs.median}` : "",
+        summary.firstContentLatencyMs ? `first content ${summary.firstContentLatencyMs.median}` : "",
+        summary.endToEndOutputTokensPerSecondMilli ? `output rate ${summary.endToEndOutputTokensPerSecondMilli.median}` : "",
+        summary.peakResidentBytes?.toString() ?? ""]),
+      ...(entry.environment?.gpu?.adapters ?? []).flatMap(adapter => [adapter.name,
+        adapter.vendorId?.toString() ?? "", adapter.deviceId?.toString() ?? "",
+        adapter.dedicatedVideoMemoryBytes?.toString() ?? "", adapter.dedicatedSystemMemoryBytes?.toString() ?? "",
+        adapter.sharedSystemMemoryBytes?.toString() ?? "", adapter.memoryBudget?.local?.budgetBytes?.toString() ?? "",
+        adapter.memoryBudget?.nonLocal?.budgetBytes?.toString() ?? ""]),
+    ].join(" ").toLowerCase();
     return searchable.includes(query);
   });
   return matches.sort((a, b) => {

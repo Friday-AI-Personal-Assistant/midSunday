@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { filterAndSortBenchmarkHistory } from "../src/benchmarkHistoryView.ts";
 
 const rows = [
-  { id: 1, status: "completed", suiteVersion: "1.0.0", startedAtUnixSeconds: 100, modelSha256: "a".repeat(64), environment: { osName: "Windows", osVersion: "11", cpuBrand: "Ryzen 5", gpu: { adapters: [{ name: "Radeon RX 6600" }] } } },
+  { id: 1, status: "completed", suiteVersion: "1.0.0", startedAtUnixSeconds: 100, modelSha256: "a".repeat(64), modelFileSizeBytes: 8589934592, cpuThreads: 13, contextTokens: 4096, summaries: [{ caseId: "en-long-v1", measuredRuns: 3, generationDurationMs: { sampleCount: 3, median: 1200 }, firstContentLatencyMs: { sampleCount: 3, median: 250 }, endToEndOutputTokensPerSecondMilli: { sampleCount: 3, median: 14500 }, peakResidentBytes: 2147483648 }], environment: { osName: "Windows", osVersion: "11", cpuBrand: "Ryzen 5", gpu: { adapters: [{ name: "Radeon RX 6600", vendorId: 4098, deviceId: 29631, dedicatedVideoMemoryBytes: 8589934592, memoryBudget: { local: { budgetBytes: 7516192768 }, nonLocal: null } }] } } },
   { id: 2, status: "cancelled", suiteVersion: "1.0.0", startedAtUnixSeconds: 300, modelSha256: "b".repeat(64), environment: { osName: "Linux", osVersion: "6.8", cpuBrand: "Intel Core i5", gpu: null } },
   { id: 3, status: "completed", suiteVersion: "2.0.0", startedAtUnixSeconds: 200, modelSha256: null, runtimeSha256: "c".repeat(64), environment: null },
   { id: 4, status: "failed", suiteVersion: "1.0.0", startedAtUnixSeconds: 400, modelSha256: "d".repeat(64), runtimeSha256: null, environment: { osName: "Windows", osVersion: "10", architecture: "x86_64", cpuBrand: "Intel Core i7", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 17179869184, gpu: null } },
@@ -31,6 +31,16 @@ test("search is case-insensitive across CPU, GPU, OS, suite, architecture, memor
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "17179869184" }).map(row => row.id), [4]);
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "cccc" }).map(row => row.id), [3]);
 });
+test("search includes model size, CPU threads, context, case IDs, metrics and detailed GPU inventory", () => {
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "8589934592" }).map(row => row.id), [1]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "13" }).map(row => row.id), [1]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "4096" }).map(row => row.id), [1]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "en-long-v1" }).map(row => row.id), [1]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "generation 1200" }).map(row => row.id), [1]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "4098" }).map(row => row.id), [1]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "7516192768" }).map(row => row.id), [1]);
+});
+
 test("search and status filters compose and empty results stay empty", () => {
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: "windows", status: "cancelled" }), []);
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: " ", status: "all" }).map(row => row.id), [4, 2, 3, 1]);
