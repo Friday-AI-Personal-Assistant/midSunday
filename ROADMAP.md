@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #839 strengthens same-model and cross-model comparison evidence checks. Completed reports must now have safe, internally consistent run counts matching the six-case suite and configured repetitions, bounded context length, valid CPU-thread settings, and a non-empty bounded suite version. Added regression coverage for malformed and out-of-range metadata.
+
 > **2026-12-09 engineering note:** Batch #838 improves benchmark range-strip interpretation with an explicit min–max/median legend and visible shared-axis endpoints, formatted in the metric's own units. The comparison remains descriptive and does not imply statistical significance.
 
 > **2026-12-09 engineering note:** Batch #837 connects the new benchmark comparison range-geometry tests to the desktop-shell test command, so CI executes them on Windows, Linux and macOS. It also hardens range input validation and covers missing/malformed ranges, invalid sample counts, out-of-range medians, zero-width observations and overlapping distributions.

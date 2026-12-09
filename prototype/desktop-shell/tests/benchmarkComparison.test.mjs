@@ -69,7 +69,7 @@ test("refuses cancelled, incomplete, or partial reports", () => {
 test("refuses different suite, context, or repetition settings", () => {
   assert.match(compareBenchmarkReports(report({ suiteVersion: "2.0.0" }), report()).reason, /suite versions/);
   assert.match(compareBenchmarkReports(report({ contextTokens: 4096 }), report()).reason, /context lengths/);
-  assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 } }), report()).reason, /repetition settings/);
+  assert.match(compareBenchmarkReports(report({ options: { warmupRunsPerCase: 0, measuredRunsPerCase: 3 }, totalRuns: 18 }), report()).reason, /repetition settings/);
 });
 
 test("refuses direct comparisons when the operating-system or hardware context differs", () => {
@@ -85,6 +85,31 @@ test("refuses direct comparisons when the operating-system or hardware context d
     assert.equal(result.comparable, false);
     assert.match(result.reason, /hardware context differs|GPU adapter inventory differs/);
   }
+});
+
+test("rejects completed reports with inconsistent run counts or invalid comparison metadata", () => {
+  const invalidReports = [
+    { totalRuns: 23 },
+    { totalRuns: 25 },
+    { totalRuns: 24.5 },
+    { totalRuns: Number.MAX_SAFE_INTEGER + 1 },
+    { completedRuns: 23 },
+    { completedRuns: 24.5 },
+    { contextTokens: 0 },
+    { contextTokens: 1_048_577 },
+    { contextTokens: Number.MAX_SAFE_INTEGER + 1 },
+    { cpuThreads: -1 },
+    { cpuThreads: 257 },
+    { cpuThreads: 1.5 },
+    { suiteVersion: "" },
+    { suiteVersion: "x".repeat(33) },
+  ];
+  for (const overrides of invalidReports) {
+    const result = compareBenchmarkReports(report(overrides), report());
+    assert.equal(result.comparable, false);
+    assert.match(result.reason, /invalid, duplicate, or inconsistent/);
+  }
+  assert.equal(compareBenchmarkReports(report({ cpuThreads: 0 }), report({ cpuThreads: 0 })).comparable, true);
 });
 
 test("refuses comparisons when machine context is missing or incomplete", () => {

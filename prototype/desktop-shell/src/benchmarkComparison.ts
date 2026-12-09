@@ -128,9 +128,17 @@ function validMetricSummary(value: MetricSummary | null, expectedSamples: number
 
 function validReportEvidence(report: BenchmarkComparisonReport): boolean {
   const expected = report.options?.measuredRunsPerCase;
+  const warmups = report.options?.warmupRunsPerCase;
+  const expectedTotalRuns = Number.isInteger(expected) && Number.isInteger(warmups)
+    ? 6 * (warmups + expected)
+    : -1;
   if (!Number.isInteger(expected) || expected < 3 || expected > 10 ||
-      !Number.isInteger(report.options?.warmupRunsPerCase) ||
-      report.options.warmupRunsPerCase < 0 || report.options.warmupRunsPerCase > 2 ||
+      !Number.isInteger(warmups) || warmups < 0 || warmups > 2 ||
+      !Number.isSafeInteger(report.totalRuns) || report.totalRuns !== expectedTotalRuns ||
+      !Number.isSafeInteger(report.completedRuns) || report.completedRuns !== report.totalRuns ||
+      typeof report.suiteVersion !== "string" || report.suiteVersion.trim().length === 0 || report.suiteVersion.length > 32 ||
+      !Number.isSafeInteger(report.contextTokens) || report.contextTokens < 1 || report.contextTokens > 1_048_576 ||
+      (report.cpuThreads !== null && (!Number.isSafeInteger(report.cpuThreads) || report.cpuThreads < 0 || report.cpuThreads > 256)) ||
       !Array.isArray(report.summaries) || report.summaries.length > 6) {
     return false;
   }
