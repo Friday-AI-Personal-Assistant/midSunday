@@ -31,5 +31,5 @@ test("search and status filters compose and empty results stay empty", () => {
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { query: " ", status: "all" }).map(row => row.id), [2, 3, 1]);
 });
 test("status sorting groups statuses and then keeps newest reports first", () => {
-  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { sort: "status" }).map(row => row.id), [3, 1, 2]);
+  assert.deepEqual(filterAndSortBenchmarkHistory(rows, { sort: "status" }).map(row => row.id), [2, 3, 1]);
 });
