@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #845 requires every completed benchmark report to contain evidence for all six supported suite cases. Local saves/imports and same-/cross-model comparison validation reject incomplete case coverage; cancelled/failed reports may retain genuinely partial case evidence.
+
 > **2026-12-09 engineering note:** Batch #843 restricts benchmark evidence to the explicitly supported suite version and its six stable case IDs. Local saves, imports, and same-/cross-model comparisons reject unknown suite/case identifiers instead of treating arbitrary imported labels as comparable measurements.
 
 > **2026-12-09 engineering note:** Batch #842 makes malformed-run-count fixtures satisfy the comparison's initial completion gate, so the tests reach and verify the dedicated evidence validator. Fractional/unsafe counts remain invalid; production validation is unchanged.

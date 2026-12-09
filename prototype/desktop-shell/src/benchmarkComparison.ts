@@ -161,7 +161,7 @@ function validReportEvidence(report: BenchmarkComparisonReport): boolean {
     }
     seen.add(item.caseId);
   }
-  return true;
+  return report.status !== "completed" || seen.size === supportedCaseIds.size;
 }
 
 function compareBenchmarkReportsInternal(

@@ -15,12 +15,17 @@ function summary(overrides = {}) {
     ...overrides,
   };
 }
+const suiteCaseIds = ["en-short-v1", "en-medium-v1", "en-long-v1", "ur-script-v1", "roman-urdu-v1", "code-switch-v1"];
 function report(overrides = {}) {
+  const { preserveSummaries = false, ...values } = overrides;
+  const supplied = values.summaries ?? [summary()];
+  const summaries = preserveSummaries ? supplied : suiteCaseIds.map(caseId =>
+    supplied.find(item => item.caseId === caseId) ?? summary({ caseId }));
   return {
     id: 1, status: "completed", suiteVersion: "1.0.0",
     options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 },
     totalRuns: 24, completedRuns: 24, contextTokens: 2048, environment, cpuThreads: 4,
-    modelSha256: fingerprint, runtimeSha256: "b".repeat(64), summaries: [summary()], ...overrides,
+    modelSha256: fingerprint, runtimeSha256: "b".repeat(64), ...values, summaries,
   };
 }
 
@@ -160,7 +165,7 @@ test("skips incomplete cases while retaining cases with full measured samples", 
   const baseline = report({ summaries: [summary(), baselineComplete] });
   const result = compareBenchmarkReports(current, baseline);
   assert.equal(result.comparable, true);
-  assert.deepEqual(result.cases.map(item => item.caseId), ["en-long-v1"]);
+  assert.deepEqual(result.cases.map(item => item.caseId), suiteCaseIds.filter(caseId => caseId !== "en-short-v1"));
 });
 
 test("does not compare optional metrics when either run lacks complete observations", () => {
@@ -185,7 +190,7 @@ test("a zero baseline remains comparable but has no fabricated percentage", () =
 
 test("rejects duplicate case identifiers instead of comparing ambiguous evidence", () => {
   const duplicate = summary({ caseId: "en-short-v1" });
-  const result = compareBenchmarkReports(report({ summaries: [summary(), duplicate] }), report());
+  const result = compareBenchmarkReports(report({ summaries: [summary(), duplicate], preserveSummaries: true }), report());
   assert.equal(result.comparable, false);
   assert.match(result.reason, /invalid, duplicate, or inconsistent/);
 });
@@ -281,6 +286,11 @@ test("summarises cross-model metric directions independently without inventing a
 
 test("rejects unsupported suite versions and case identifiers", () => {
   assert.match(compareBenchmarkReports(report({ suiteVersion: "9.9.9" }), report()).reason, /invalid, duplicate, or inconsistent/);
-  const unknownCase = report({ summaries: [summary({ caseId: "invented-case-v1" })] });
+  const unknownCase = report({ summaries: [summary({ caseId: "invented-case-v1" })], preserveSummaries: true });
   assert.match(compareBenchmarkReports(unknownCase, report()).reason, /invalid, duplicate, or inconsistent/);
+});
+
+test("rejects completed reports that omit any supported benchmark case", () => {
+  const incomplete = report({ summaries: suiteCaseIds.slice(0, 5).map(caseId => summary({ caseId })), preserveSummaries: true });
+  assert.match(compareBenchmarkReports(incomplete, report()).reason, /invalid, duplicate, or inconsistent/);
 });
