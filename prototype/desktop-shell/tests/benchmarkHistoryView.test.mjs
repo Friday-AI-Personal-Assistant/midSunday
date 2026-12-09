@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonCandidates } from "../src/benchmarkHistoryView.ts";
+import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonCandidates, hasBenchmarkHistoryComparisonIdentity } from "../src/benchmarkHistoryView.ts";
 
 const rows = [
   { id: 1, status: "completed", suiteVersion: "1.0.0", startedAtUnixSeconds: 100, modelSha256: "a".repeat(64), modelFileSizeBytes: 8589934592, cpuThreads: 13, contextTokens: 4096, totalRuns: 24, completedRuns: 24, options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 }, summaries: [{ caseId: "en-long-v1", measuredRuns: 3, generationDurationMs: { sampleCount: 3, minimum: 900, median: 1200, maximum: 1500 }, firstContentLatencyMs: { sampleCount: 3, minimum: 180, median: 250, maximum: 320 }, endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 12000, median: 14500, maximum: 16000 }, peakResidentBytes: 2147483648, peakVirtualBytes: 4294967296, samplesWithoutTokenUsage: 1 }], environment: { osName: "Windows", osVersion: "11", cpuBrand: "Ryzen 5", gpu: { status: "detected", adapters: [{ name: "Radeon RX 6600", vendorId: 4098, deviceId: 29631, dedicatedVideoMemoryBytes: 8589934592, isSoftware: false, memoryBudget: { status: "available", nodeIndex: 0, local: { budgetBytes: 7516192768, currentUsageBytes: 3221225472, availableForReservationBytes: 4294967296, currentReservationBytes: 0 }, nonLocal: null, localErrorCode: null, nonLocalErrorCode: null } }] } } },
