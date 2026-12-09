@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
-    "test": "node --experimental-strip-types --test tests/filePreviewSharing.test.mjs tests/benchmarkComparison.test.mjs"
+    "test": "node --experimental-strip-types --test tests/filePreviewSharing.test.mjs tests/benchmarkComparison.test.mjs tests/appearance.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

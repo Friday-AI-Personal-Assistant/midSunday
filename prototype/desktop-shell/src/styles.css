@@ -15,6 +15,16 @@
   --surface: #151f19;
   --surface-hover: rgba(255,255,255,.055);
   --on-accent: #142219;
+  color-scheme: dark;
+  /* Semantic aliases keep newer and legacy panels on the active theme palette. */
+  --border-subtle: var(--line);
+  --border-color: var(--line);
+  --surface-muted: var(--surface-subtle);
+  --text-muted: var(--muted);
+  --text-primary: var(--text-strong);
+  --danger: #e6a59b;
+  --danger-border: color-mix(in srgb, var(--danger) 42%, var(--line));
+  --warning-border: color-mix(in srgb, #d6a052 48%, var(--line));
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -30,13 +40,13 @@
 :root[data-theme="lavender-dream"] { --green:#c0a8f1; --green-strong:#9676d2; --app-bg:#171321; --sidebar-bg:rgba(27,22,39,.95); --panel:#211a2e; --surface:#292137; --text-main:#f4effb; --text-strong:#e5daf4; --muted:#a497b5; --soft:#c0b4d0; --line:rgba(220,203,244,.13); --on-accent:#241a35; }
 :root[data-theme="rose-blossom"] { --green:#f0a2bc; --green-strong:#ce6e91; --app-bg:#1c1218; --sidebar-bg:rgba(34,21,28,.95); --panel:#291b23; --surface:#32212b; --text-main:#fff0f4; --text-strong:#f1dce4; --muted:#b49aa5; --soft:#d0b6c1; --line:rgba(246,205,220,.14); --on-accent:#351b27; }
 :root[data-theme="warm-sand"] { --green:#d4b58b; --green-strong:#ad895c; --app-bg:#1b1813; --sidebar-bg:rgba(34,29,22,.95); --panel:#292319; --surface:#332b20; --text-main:#f8f1e5; --text-strong:#e9ddc8; --muted:#b2a48e; --soft:#d0c1a9; --line:rgba(235,218,187,.14); --on-accent:#302416; }
-:root[data-mode="light"] { color-scheme:light; --app-bg:#f4f7f4; --sidebar-bg:#e9efe9; --text-main:#1d2b22; --text-strong:#26382b; --muted:#66776b; --soft:#526458; --panel:#ffffff; --surface:#f7faf7; --surface-hover:rgba(20,60,35,.07); --line:rgba(30,65,42,.16); --on-accent:#ffffff; }
+:root[data-mode="light"] { color-scheme:light; --danger:#b42318; --app-bg:#f4f7f4; --sidebar-bg:#e9efe9; --text-main:#1d2b22; --text-strong:#26382b; --muted:#66776b; --soft:#526458; --panel:#ffffff; --surface:#f7faf7; --surface-hover:rgba(20,60,35,.07); --line:rgba(30,65,42,.16); --on-accent:#ffffff; }
 :root[data-mode="light"][data-theme="midnight-blue"] { --app-bg:#f2f6fc; --sidebar-bg:#e7eef8; --panel:#fff; --surface:#f7f9fd; --text-main:#1c2a40; --text-strong:#263b59; --muted:#62748d; --soft:#526681; --line:rgba(35,67,112,.16); }
 :root[data-mode="light"][data-theme="lavender-dream"] { --app-bg:#f8f5fc; --sidebar-bg:#eee8f7; --panel:#fff; --surface:#fbf9fe; --text-main:#30253d; --text-strong:#403052; --muted:#766987; --soft:#655677; --line:rgba(87,61,125,.16); }
 :root[data-mode="light"][data-theme="rose-blossom"] { --app-bg:#fff5f7; --sidebar-bg:#f7e8ed; --panel:#fff; --surface:#fff9fa; --text-main:#39232c; --text-strong:#4a2c38; --muted:#896b77; --soft:#735562; --line:rgba(137,59,87,.16); }
 :root[data-mode="light"][data-theme="warm-sand"] { --app-bg:#faf7f0; --sidebar-bg:#f0e9dc; --panel:#fffdf8; --surface:#fffaf1; --text-main:#352d22; --text-strong:#473b2c; --muted:#82735f; --soft:#6d5d49; --line:rgba(101,80,57,.17); }
 @media (prefers-color-scheme: light) {
-  :root[data-mode="system"] { color-scheme:light; --app-bg:#f4f7f4; --sidebar-bg:#e9efe9; --text-main:#1d2b22; --text-strong:#26382b; --muted:#66776b; --soft:#526458; --panel:#fff; --surface:#f7faf7; --surface-hover:rgba(20,60,35,.07); --line:rgba(30,65,42,.16); --on-accent:#fff; }
+  :root[data-mode="system"] { color-scheme:light; --danger:#b42318; --app-bg:#f4f7f4; --sidebar-bg:#e9efe9; --text-main:#1d2b22; --text-strong:#26382b; --muted:#66776b; --soft:#526458; --panel:#fff; --surface:#f7faf7; --surface-hover:rgba(20,60,35,.07); --line:rgba(30,65,42,.16); --on-accent:#fff; }
   :root[data-mode="system"][data-theme="midnight-blue"] { --app-bg:#f2f6fc; --sidebar-bg:#e7eef8; --panel:#fff; --surface:#f7f9fd; --text-main:#1c2a40; --text-strong:#263b59; --muted:#62748d; --soft:#526681; --line:rgba(35,67,112,.16); }
   :root[data-mode="system"][data-theme="lavender-dream"] { --app-bg:#f8f5fc; --sidebar-bg:#eee8f7; --panel:#fff; --surface:#fbf9fe; --text-main:#30253d; --text-strong:#403052; --muted:#766987; --soft:#655677; --line:rgba(87,61,125,.16); }
   :root[data-mode="system"][data-theme="rose-blossom"] { --app-bg:#fff5f7; --sidebar-bg:#f7e8ed; --panel:#fff; --surface:#fff9fa; --text-main:#39232c; --text-strong:#4a2c38; --muted:#896b77; --soft:#735562; --line:rgba(137,59,87,.16); }

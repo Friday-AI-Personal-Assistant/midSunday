@@ -5067,3 +5067,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** GPU inventory and OS memory budgets do not prove inference-backend support, active GPU offload, free VRAM, model fit, or performance. Non-Windows platforms currently report adapter enumeration as unsupported; their reports remain readable but are excluded from direct benchmark comparisons until equivalent reliable inventory is implemented.
+
+
+### 2026-12-09 — Batch #798: close semantic appearance-token gaps
+
+- [x] Define shared semantic aliases for border, muted surface, primary/muted text, danger, and warning treatments so newer model/system panels resolve to the active theme instead of relying on generic fallback colours.
+- [x] Make dark colour-scheme behaviour explicit and use a higher-contrast danger token in light and system-light appearances.
+- [x] Add regression tests for all five approved theme identities, light/dark palette coverage, system-light variants, accessible theme/mode controls, and local appearance-preference persistence.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This closes missing semantic CSS-token definitions and adds static regression coverage for the existing appearance controls. It does not complete the overall UI design, prove contrast for every component/state, or replace visual and accessibility testing on physical displays.
