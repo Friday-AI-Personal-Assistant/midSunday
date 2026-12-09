@@ -127,6 +127,8 @@ function validMetricSummary(value: MetricSummary | null, expectedSamples: number
 }
 
 function validReportEvidence(report: BenchmarkComparisonReport): boolean {
+  const supportedCaseIds = new Set(["en-short-v1", "en-medium-v1", "en-long-v1", "ur-script-v1", "roman-urdu-v1", "code-switch-v1"]);
+  if (report.suiteVersion !== "1.0.0") return false;
   const expected = report.options?.measuredRunsPerCase;
   const warmups = report.options?.warmupRunsPerCase;
   const expectedTotalRuns = Number.isInteger(expected) && Number.isInteger(warmups)
@@ -145,7 +147,7 @@ function validReportEvidence(report: BenchmarkComparisonReport): boolean {
 
   const seen = new Set<string>();
   for (const item of report.summaries) {
-    if (!item || typeof item.caseId !== "string" || item.caseId.trim().length === 0 ||
+    if (!item || typeof item.caseId !== "string" || !supportedCaseIds.has(item.caseId) ||
         item.caseId.length > 64 || seen.has(item.caseId) ||
         !Number.isSafeInteger(item.measuredRuns) || item.measuredRuns < 1 || item.measuredRuns > expected ||
         !item.generationDurationMs ||

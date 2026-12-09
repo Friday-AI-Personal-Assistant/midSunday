@@ -1,5 +1,5 @@
 //! Local-only, bounded benchmark summary history. Never stores prompts, answers, or raw samples.
-use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetricSummary,BenchmarkRunOptions,BenchmarkRunReport};
+use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetricSummary,BenchmarkRunOptions,BenchmarkRunReport,LLM_PERFORMANCE_CASES,LLM_PERFORMANCE_SUITE_VERSION};
 use rusqlite::{params,Connection,TransactionBehavior};
 use serde::{Deserialize,Serialize};
 use std::{path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -39,7 +39,7 @@ impl BenchmarkHistoryStore{
   Ok(c)
  }
  pub fn save(&self,r:&BenchmarkRunReport)->Result<BenchmarkHistoryEntry,String>{
-  if !matches!(r.status.as_str(),"completed"|"cancelled"|"failed")||r.summaries.is_empty()||r.suite_version.is_empty()||r.suite_version.len()>32||r.summaries.len()>6||r.options.validate().is_err()||r.started_at_unix_seconds>r.completed_at_unix_seconds||r.context_tokens==0||r.cpu_threads.is_some_and(|threads|threads>256)||r.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||r.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){return Err("Benchmark report has no measured results or contains invalid metadata.".into());}
+  if !matches!(r.status.as_str(),"completed"|"cancelled"|"failed")||r.summaries.is_empty()||r.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||r.summaries.len()>6||r.options.validate().is_err()||r.started_at_unix_seconds>r.completed_at_unix_seconds||r.context_tokens==0||r.cpu_threads.is_some_and(|threads|threads>256)||r.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||r.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){return Err("Benchmark report has no measured results or contains invalid metadata.".into());}
   validate_summary_evidence(&r.status,&r.options,r.total_runs,r.completed_runs,&r.summaries)?;
   let environment_json=serde_json::to_string(&r.environment).map_err(|_|"Could not encode benchmark environment metadata.".to_owned())?;if environment_json.len()>4096{return Err("Benchmark environment metadata is too large to store.".into());}
   let json=serde_json::to_string(&r.summaries).map_err(|_|"Could not encode benchmark summaries.".to_owned())?;if json.len()>MAX_JSON{return Err("Benchmark summary is too large to store.".into());}
@@ -93,7 +93,7 @@ impl BenchmarkHistoryStore{
  pub fn clear(&self)->Result<usize,String>{self.connect()?.execute("DELETE FROM benchmark_history",[]).map_err(|_|"Could not clear benchmark history.".to_owned())}
 }
 fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
- if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled"|"failed")||entry.suite_version.is_empty()||entry.suite_version.len()>32||
+ if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled"|"failed")||entry.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||
   entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.options.validate().is_err()||
   entry.total_runs!=entry.options.total_runs()||entry.context_tokens==0||entry.context_tokens>1_048_576||
   entry.cpu_threads.is_some_and(|threads|threads>256)||entry.model_file_size_bytes.is_some_and(|size|size>i64::MAX as u64)||
@@ -141,7 +141,7 @@ fn validate_summary_evidence(status:&str,options:&BenchmarkRunOptions,total_runs
  let mut seen=std::collections::HashSet::new();
  for summary in summaries{
   let valid_metric=|metric:&BenchmarkMetricSummary,required:bool|metric.sample_count>0&&metric.sample_count<=summary.measured_runs&&(!required||metric.sample_count==summary.measured_runs)&&metric.minimum<=metric.median&&metric.median<=metric.maximum;
-  if summary.case_id.trim().is_empty()||summary.case_id.len()>64||!seen.insert(summary.case_id.as_str())||
+  if !LLM_PERFORMANCE_CASES.iter().any(|case|case.id==summary.case_id)||!seen.insert(summary.case_id.as_str())||
    summary.measured_runs==0||summary.measured_runs>expected||(status=="completed"&&summary.measured_runs!=expected)||
    !valid_metric(&summary.generation_duration_ms,true)||
    summary.first_content_latency_ms.as_ref().is_some_and(|metric|!valid_metric(metric,false))||

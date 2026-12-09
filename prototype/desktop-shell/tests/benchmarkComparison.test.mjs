@@ -277,3 +277,10 @@ test("summarises cross-model metric directions independently without inventing a
   assert.deepEqual(result.outputRate, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.peakResidentMemory, { currentBetter: 0, baselineBetter: 1, ties: 1, compared: 2 });
 });
+
+
+test("rejects unsupported suite versions and case identifiers", () => {
+  assert.match(compareBenchmarkReports(report({ suiteVersion: "9.9.9" }), report()).reason, /invalid, duplicate, or inconsistent/);
+  const unknownCase = report({ summaries: [summary({ caseId: "invented-case-v1" })] });
+  assert.match(compareBenchmarkReports(unknownCase, report()).reason, /invalid, duplicate, or inconsistent/);
+});
