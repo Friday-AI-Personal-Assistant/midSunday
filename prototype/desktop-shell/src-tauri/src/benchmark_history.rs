@@ -80,7 +80,7 @@ impl BenchmarkHistoryStore{
   for entry in &document.reports{
    let environment_json=serde_json::to_string(&entry.environment).map_err(|_|"Could not encode imported hardware metadata.".to_owned())?;
    let summaries_json=serde_json::to_string(&entry.summaries).map_err(|_|"Could not encode imported benchmark summaries.".to_owned())?;
-   let duplicate:i64=tx.query_row("SELECT EXISTS(SELECT 1 FROM benchmark_history WHERE status=?1 AND suite_version=?2 AND started_at=?3 AND completed_at=?4 AND context_tokens=?5 AND cpu_threads IS ?6 AND model_sha256 IS ?7 AND runtime_sha256 IS ?8 AND environment_json IS ?9 AND summaries_json=?10)",params![entry.status,entry.suite_version,i64::try_from(entry.started_at_unix_seconds).map_err(|_|"Invalid imported start time.")?,i64::try_from(entry.completed_at_unix_seconds).map_err(|_|"Invalid imported end time.")?,i64::from(entry.context_tokens),entry.cpu_threads.map(i64::from),entry.model_sha256,entry.runtime_sha256,Some(environment_json.clone()),summaries_json],|row|row.get(0)).map_err(|_|"Could not check for duplicate benchmark reports.".to_owned())?;
+   let duplicate:i64=tx.query_row("SELECT EXISTS(SELECT 1 FROM benchmark_history WHERE status=?1 AND suite_version=?2 AND started_at=?3 AND completed_at=?4 AND warmup_runs=?5 AND measured_runs=?6 AND total_runs=?7 AND completed_runs=?8 AND context_tokens=?9 AND model_file_size_bytes IS ?10 AND cpu_threads IS ?11 AND model_sha256 IS ?12 AND runtime_sha256 IS ?13 AND environment_json IS ?14 AND summaries_json=?15)",params![entry.status,entry.suite_version,i64::try_from(entry.started_at_unix_seconds).map_err(|_|"Invalid imported start time.")?,i64::try_from(entry.completed_at_unix_seconds).map_err(|_|"Invalid imported end time.")?,i64::from(entry.options.warmup_runs_per_case),i64::from(entry.options.measured_runs_per_case),i64::try_from(entry.total_runs).map_err(|_|"Invalid imported run count.")?,i64::try_from(entry.completed_runs).map_err(|_|"Invalid imported run count.")?,i64::from(entry.context_tokens),entry.model_file_size_bytes.map(i64::try_from).transpose().map_err(|_|"Invalid imported model size.")?,entry.cpu_threads.map(i64::from),entry.model_sha256,entry.runtime_sha256,Some(environment_json.clone()),summaries_json],|row|row.get(0)).map_err(|_|"Could not check for duplicate benchmark reports.".to_owned())?;
    if duplicate!=0{continue;}
    tx.execute("INSERT INTO benchmark_history(status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,cpu_threads,runtime_sha256,summaries_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![entry.status,entry.suite_version,i64::try_from(entry.started_at_unix_seconds).map_err(|_|"Invalid imported start time.")?,i64::try_from(entry.completed_at_unix_seconds).map_err(|_|"Invalid imported end time.")?,i64::from(entry.options.warmup_runs_per_case),i64::from(entry.options.measured_runs_per_case),i64::try_from(entry.total_runs).map_err(|_|"Invalid imported run count.")?,i64::try_from(entry.completed_runs).map_err(|_|"Invalid imported run count.")?,i64::from(entry.context_tokens),entry.model_file_size_bytes.map(i64::try_from).transpose().map_err(|_|"Invalid imported model size.")?,entry.model_sha256,environment_json,entry.cpu_threads.map(i64::from),entry.runtime_sha256,summaries_json]).map_err(|_|"Could not save an imported benchmark report.".to_owned())?;
    imported+=1;
@@ -100,8 +100,36 @@ fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
   entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||
   entry.summaries.is_empty()||entry.summaries.len()>6{return Err("An imported benchmark report contains invalid metadata or unsupported measurements.".into());}
  validate_summary_evidence(&entry.status,&entry.options,entry.total_runs,entry.completed_runs,&entry.summaries)?;
+ validate_import_environment(entry.environment.as_ref())?;
  let environment=serde_json::to_string(&entry.environment).map_err(|_|"Imported hardware metadata is invalid.".to_owned())?;
  if environment.len()>4096{return Err("Imported hardware metadata exceeds the safety limit.".into());}
+ Ok(())
+}
+fn validate_import_environment(environment:Option<&BenchmarkEnvironment>)->Result<(),String>{
+ let Some(environment)=environment else{return Ok(())};
+ let bounded_text=|value:Option<&String>,limit:usize|value.is_none_or(|text|text.len()<=limit);
+ if environment.architecture.trim().is_empty()||environment.architecture.len()>64||
+  !bounded_text(environment.os_name.as_ref(),256)||!bounded_text(environment.os_version.as_ref(),256)||
+  !bounded_text(environment.cpu_brand.as_ref(),256)||environment.logical_processors.is_some_and(|value|value>256)||
+  environment.physical_cores.is_some_and(|value|value>256)||
+  environment.total_memory_bytes.is_some_and(|value|value>i64::MAX as u64){
+  return Err("Imported benchmark hardware metadata contains out-of-range values.".into());
+ }
+ if let Some(gpu)=&environment.gpu{
+  if gpu.status.len()>32||gpu.adapters.len()>16{return Err("Imported GPU inventory exceeds the safety limits.".into());}
+  for adapter in &gpu.adapters{
+   let budget=&adapter.memory_budget;
+   let segment_valid=|segment:&Option<crate::system_info::GpuMemorySegment>|segment.as_ref().is_none_or(|value|
+    value.budget_bytes<=i64::MAX as u64&&value.current_usage_bytes<=i64::MAX as u64&&
+    value.available_for_reservation_bytes<=i64::MAX as u64&&value.current_reservation_bytes<=i64::MAX as u64);
+   if adapter.name.trim().is_empty()||adapter.name.len()>256||
+    adapter.dedicated_video_memory_bytes>i64::MAX as u64||adapter.dedicated_system_memory_bytes>i64::MAX as u64||
+    adapter.shared_system_memory_bytes>i64::MAX as u64||budget.status.len()>32||
+    !segment_valid(&budget.local)||!segment_valid(&budget.non_local){
+    return Err("Imported GPU inventory contains invalid or out-of-range metadata.".into());
+   }
+  }
+ }
  Ok(())
 }
 fn validate_summary_evidence(status:&str,options:&BenchmarkRunOptions,total_runs:usize,completed_runs:usize,summaries:&[BenchmarkCaseSummary])->Result<(),String>{
@@ -165,6 +193,25 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   let(_d2,target)=setup();assert!(target.import_json(&export).unwrap_err().contains("format or version"));assert!(target.list().unwrap().is_empty());
   value["formatVersion"]=serde_json::json!(1);value["reports"][0]["summaries"][0]["generationDurationMs"]["median"]=serde_json::json!(u64::MAX);
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();assert!(target.import_json(&export).is_err());assert!(target.list().unwrap().is_empty());
+ }
+ #[test]fn import_duplicate_detection_preserves_distinct_model_sizes(){
+  let(_d,source)=setup();source.save(&report(10)).unwrap();let mut second=report(20);second.model_file_size_bytes=Some(2000);source.save(&second).unwrap();
+  let export=_d.path().join("two-reports.json");source.export_json(&export).unwrap();let(_d2,target)=setup();
+  assert_eq!(target.import_json(&export).unwrap(),2);assert_eq!(target.list().unwrap().len(),2);
+ }
+ #[test]fn import_rejects_out_of_range_hardware_metadata_without_writes(){
+  let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("invalid-hardware.json");source.export_json(&export).unwrap();
+  let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+  value["reports"][0]["environment"]["osName"]=serde_json::json!("x".repeat(257));std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
+  let(_d2,target)=setup();assert!(target.import_json(&export).unwrap_err().contains("hardware metadata"));assert!(target.list().unwrap().is_empty());
+ }
+ #[test]fn import_rejects_excessive_gpu_inventory_without_writes(){
+  let(_d,source)=setup();let mut r=report(10);r.environment.gpu=Some(crate::system_info::GpuDetection{status:"detected".into(),adapters:Vec::new()});source.save(&r).unwrap();
+  let export=_d.path().join("invalid-gpu.json");source.export_json(&export).unwrap();let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+  let adapter=serde_json::json!({"name":"GPU","vendorId":1,"deviceId":1,"dedicatedVideoMemoryBytes":0,"dedicatedSystemMemoryBytes":0,"sharedSystemMemoryBytes":0,"isSoftware":false,"memoryBudget":{"status":"unavailable","nodeIndex":0,"local":null,"localErrorCode":null,"nonLocal":null,"nonLocalErrorCode":null}});
+  value["reports"][0]["environment"]["gpu"]["adapters"]=serde_json::Value::Array(vec![adapter;17]);
+  std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();let(_d2,target)=setup();
+  assert!(target.import_json(&export).unwrap_err().contains("GPU inventory"));assert!(target.list().unwrap().is_empty());
  }
  #[test]fn import_rejects_oversized_files_and_database_source(){
   let(_d,s)=setup();let large=_d.path().join("large.json");std::fs::write(&large,vec![b'x';MAX_EXPORT_BYTES+1]).unwrap();assert!(s.import_json(&large).unwrap_err().contains("1 MiB"));
