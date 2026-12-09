@@ -2952,6 +2952,28 @@ export default function App() {
       setBenchmarkHistoryBusy(false);
     }
   }
+  async function importLocalBenchmarkHistory() {
+    if (benchmarkHistoryBusy) return;
+    setBenchmarkHistoryBusy(true); setBenchmarkHistoryError(""); setBenchmarkHistoryStatus("");
+    try {
+      const selected = await open({
+        title: "Import local benchmark history",
+        multiple: false,
+        directory: false,
+        filters: [{ name: "JSON benchmark history", extensions: ["json"] }],
+      });
+      if (!selected || Array.isArray(selected)) return;
+      const count = await invoke<number>("import_local_benchmark_history", { filePath: selected });
+      await refreshLocalBenchmarkHistory();
+      setBenchmarkHistoryStatus(count
+        ? `Imported ${count} aggregate benchmark report(s). Existing duplicates were skipped and history remains limited to 30 reports.`
+        : "No new reports were imported. The selected file may contain only reports already saved on this device.");
+    } catch (error) {
+      setBenchmarkHistoryError(typeof error === "string" ? error : "Benchmark history could not be imported from the selected file.");
+    } finally {
+      setBenchmarkHistoryBusy(false);
+    }
+  }
   async function clearLocalBenchmarkHistory() {
     if(!benchmarkHistory.length || !window.confirm("Delete all saved benchmark reports from this device?")) return;
     try { await invoke<number>("clear_local_benchmark_history"); setBenchmarkHistory([]); setBenchmarkHistoryError(""); }
@@ -3569,6 +3591,7 @@ export default function App() {
                 {benchmarkError && <p className="runtime-error" role="alert">{benchmarkError}</p>}
                 <div className="memory-list-heading"><strong>Saved benchmark history</strong><div className="runtime-actions">
                   <button type="button" className="secondary-action" onClick={() => void refreshLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy}>{benchmarkHistoryBusy?"Refreshing…":"Refresh"}</button>
+                  <button type="button" className="secondary-action" onClick={() => void importLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy}>{benchmarkHistoryBusy?"Working…":"Import JSON"}</button>
                   <button type="button" className="secondary-action" onClick={() => void exportLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy||!benchmarkHistory.length}>{benchmarkHistoryBusy?"Working…":"Export JSON"}</button>
                   <button type="button" className="danger-action" onClick={() => void clearLocalBenchmarkHistory()} disabled={benchmarkHistoryBusy||!benchmarkHistory.length}>Clear all</button>
                 </div></div>

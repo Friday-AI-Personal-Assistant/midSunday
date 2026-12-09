@@ -1398,6 +1398,7 @@ fn cancel_local_benchmark(manager: State<'_, RuntimeManager>) -> Result<bool, St
 #[tauri::command] fn delete_local_benchmark_report(history:State<'_,BenchmarkHistoryStore>,id:i64)->Result<bool,String>{history.delete(id)}
 #[tauri::command] fn clear_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>)->Result<usize,String>{history.clear()}
 #[tauri::command] fn export_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>,file_path:String)->Result<usize,String>{history.export_json(std::path::Path::new(&file_path))}
+#[tauri::command] fn import_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>,file_path:String)->Result<usize,String>{history.import_json(std::path::Path::new(&file_path))}
 
 #[tauri::command]
 async fn start_local_runtime(
@@ -1714,6 +1715,7 @@ pub fn run() {
             delete_local_benchmark_report,
             clear_local_benchmark_history,
             export_local_benchmark_history,
+            import_local_benchmark_history,
             start_local_runtime,
             generate_local_response,
             analyze_conversation_for_awareness,

@@ -9,6 +9,9 @@ const SCHEMA:i64=5;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;co
 pub struct BenchmarkHistoryEntry{id:i64,pub environment:Option<BenchmarkEnvironment>,pub cpu_threads:Option<u16>,pub runtime_sha256:Option<String>,pub status:String,pub suite_version:String,pub started_at_unix_seconds:u64,pub completed_at_unix_seconds:u64,pub options:BenchmarkRunOptions,pub total_runs:usize,pub completed_runs:usize,pub context_tokens:u32,pub model_file_size_bytes:Option<u64>,pub model_sha256:Option<String>,pub summaries:Vec<BenchmarkCaseSummary>}
 #[derive(Clone,Debug)]pub struct BenchmarkHistoryStore{path:PathBuf}
 #[derive(Serialize)]#[serde(rename_all="camelCase")]struct BenchmarkHistoryExport<'a>{format:&'static str,format_version:u32,exported_at_unix_seconds:u64,reports:&'a [BenchmarkHistoryEntry]}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+struct BenchmarkHistoryImport { format:String, format_version:u32, exported_at_unix_seconds:u64, reports:Vec<BenchmarkHistoryEntry> }
 struct Raw{id:i64,cpu_threads:Option<i64>,status:String,suite:String,start:i64,end:i64,warm:i64,measured:i64,total:i64,done:i64,context:i64,size:Option<i64>,fingerprint:Option<String>,environment_json:Option<String>,runtime_fingerprint:Option<String>,json:String}
 impl BenchmarkHistoryStore{
  pub fn new(path:PathBuf)->Self{Self{path}}
@@ -55,8 +58,56 @@ impl BenchmarkHistoryStore{
   std::fs::write(destination,&encoded).map_err(|_|"Could not write benchmark history export to the selected location.".to_owned())?;
   Ok(reports.len())
  }
+ pub fn import_json(&self,source:&Path)->Result<usize,String>{
+  if source.as_os_str().is_empty(){return Err("Choose a benchmark-history JSON file to import.".into());}
+  if source==self.path.as_path()||source.canonicalize().ok().zip(self.path.canonicalize().ok()).is_some_and(|(input,database)|input==database){return Err("Benchmark history cannot be imported from its own database file.".into());}
+  let metadata=std::fs::metadata(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
+  if !metadata.is_file()||metadata.len()>MAX_EXPORT_BYTES as u64{return Err("Benchmark history import must be a regular JSON file no larger than 1 MiB.".into());}
+  let bytes=std::fs::read(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
+  let document:BenchmarkHistoryImport=serde_json::from_slice(&bytes).map_err(|_|"The selected file is not valid midSunday benchmark-history JSON.".to_owned())?;
+  if document.format!="midsunday-benchmark-history"||document.format_version!=1{return Err("The benchmark-history format or version is not supported.".into());}
+  if document.exported_at_unix_seconds==0||document.reports.is_empty()||document.reports.len()>MAX_HISTORY{return Err("The import must contain between 1 and 30 benchmark reports with valid export metadata.".into());}
+  for entry in &document.reports{validate_import_entry(entry)?;}
+  let mut c=self.connect()?;let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_|"Could not begin benchmark-history import.".to_owned())?;
+  let mut imported=0usize;
+  for entry in &document.reports{
+   let environment_json=serde_json::to_string(&entry.environment).map_err(|_|"Could not encode imported hardware metadata.".to_owned())?;
+   let summaries_json=serde_json::to_string(&entry.summaries).map_err(|_|"Could not encode imported benchmark summaries.".to_owned())?;
+   let duplicate:i64=tx.query_row("SELECT EXISTS(SELECT 1 FROM benchmark_history WHERE status=?1 AND suite_version=?2 AND started_at=?3 AND completed_at=?4 AND context_tokens=?5 AND cpu_threads IS ?6 AND model_sha256 IS ?7 AND runtime_sha256 IS ?8 AND environment_json IS ?9 AND summaries_json=?10)",params![entry.status,entry.suite_version,i64::try_from(entry.started_at_unix_seconds).map_err(|_|"Invalid imported start time.")?,i64::try_from(entry.completed_at_unix_seconds).map_err(|_|"Invalid imported end time.")?,i64::from(entry.context_tokens),entry.cpu_threads.map(i64::from),entry.model_sha256,entry.runtime_sha256,Some(environment_json.clone()),summaries_json],|row|row.get(0)).map_err(|_|"Could not check for duplicate benchmark reports.".to_owned())?;
+   if duplicate!=0{continue;}
+   tx.execute("INSERT INTO benchmark_history(status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,cpu_threads,runtime_sha256,summaries_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![entry.status,entry.suite_version,i64::try_from(entry.started_at_unix_seconds).map_err(|_|"Invalid imported start time.")?,i64::try_from(entry.completed_at_unix_seconds).map_err(|_|"Invalid imported end time.")?,i64::from(entry.options.warmup_runs_per_case),i64::from(entry.options.measured_runs_per_case),i64::try_from(entry.total_runs).map_err(|_|"Invalid imported run count.")?,i64::try_from(entry.completed_runs).map_err(|_|"Invalid imported run count.")?,i64::from(entry.context_tokens),entry.model_file_size_bytes.map(i64::try_from).transpose().map_err(|_|"Invalid imported model size.")?,entry.model_sha256,environment_json,entry.cpu_threads.map(i64::from),entry.runtime_sha256,summaries_json]).map_err(|_|"Could not save an imported benchmark report.".to_owned())?;
+   imported+=1;
+  }
+  tx.execute("DELETE FROM benchmark_history WHERE id NOT IN(SELECT id FROM benchmark_history ORDER BY id DESC LIMIT 30)",[]).map_err(|_|"Could not apply benchmark-history retention after import.".to_owned())?;
+  tx.commit().map_err(|_|"Could not commit imported benchmark history.".to_owned())?;
+  Ok(imported)
+ }
  pub fn delete(&self,id:i64)->Result<bool,String>{if id<=0{return Err("Invalid benchmark history ID.".into());}Ok(self.connect()?.execute("DELETE FROM benchmark_history WHERE id=?1",[id]).map_err(|_|"Could not delete benchmark report.".to_owned())?==1)}
  pub fn clear(&self)->Result<usize,String>{self.connect()?.execute("DELETE FROM benchmark_history",[]).map_err(|_|"Could not clear benchmark history.".to_owned())}
+}
+fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
+ let expected=usize::from(entry.options.measured_runs_per_case);
+ if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled")||entry.suite_version.is_empty()||entry.suite_version.len()>32||
+  entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.options.validate().is_err()||
+  entry.total_runs!=entry.options.total_runs()||entry.completed_runs>entry.total_runs||entry.context_tokens==0||entry.context_tokens>1_048_576||
+  entry.cpu_threads.is_some_and(|threads|threads>256)||entry.model_file_size_bytes.is_some_and(|size|size>i64::MAX as u64)||
+  entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||
+  entry.summaries.is_empty()||entry.summaries.len()>6{return Err("An imported benchmark report contains invalid metadata or unsupported measurements.".into());}
+ let environment=serde_json::to_string(&entry.environment).map_err(|_|"Imported hardware metadata is invalid.".to_owned())?;
+ if environment.len()>4096{return Err("Imported hardware metadata exceeds the safety limit.".into());}
+ let mut seen=std::collections::HashSet::new();
+ for summary in &entry.summaries{
+  let valid_metric=|metric:&BenchmarkMetricSummary,required:bool|metric.sample_count>0&&metric.sample_count<=expected&&(!required||metric.sample_count==summary.measured_runs)&&metric.minimum<=metric.median&&metric.median<=metric.maximum;
+  if summary.case_id.trim().is_empty()||summary.case_id.len()>64||!seen.insert(summary.case_id.as_str())||
+   summary.measured_runs==0||summary.measured_runs>expected||!valid_metric(&summary.generation_duration_ms,true)||
+   summary.first_content_latency_ms.as_ref().is_some_and(|metric|!valid_metric(metric,false))||
+   summary.end_to_end_output_tokens_per_second_milli.as_ref().is_some_and(|metric|!valid_metric(metric,false))||
+   summary.peak_resident_bytes.is_some_and(|value|value>i64::MAX as u64)||
+   summary.peak_virtual_bytes.is_some_and(|value|value>i64::MAX as u64)||summary.samples_without_token_usage>summary.measured_runs{
+    return Err("An imported benchmark report contains duplicate cases or invalid metric summaries.".into());
+  }
+ }
+ Ok(())
 }
 fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|byte.is_ascii_hexdigit()&&!byte.is_ascii_uppercase())}
 #[cfg(test)]mod tests{use super::*;use crate::benchmark::{BenchmarkMetricSummary,BenchmarkSample};
@@ -86,4 +137,20 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   let(_d,s)=setup();let destination=_d.path().join("empty.json");assert!(s.export_json(&destination).is_err());assert!(!destination.exists());
  }
  #[test]fn empty_results_not_saved(){let(_d,s)=setup();let mut r=report(10);r.summaries.clear();assert!(s.save(&r).is_err());assert!(s.list().unwrap().is_empty());}
+ #[test]fn imports_versioned_history_and_skips_duplicates(){
+  let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("export.json");source.export_json(&export).unwrap();
+  let(_d2,target)=setup();assert_eq!(target.import_json(&export).unwrap(),1);assert_eq!(target.list().unwrap().len(),1);assert_eq!(target.import_json(&export).unwrap(),0);assert_eq!(target.list().unwrap().len(),1);
+ }
+ #[test]fn import_rejects_unsupported_or_invalid_documents_without_partial_writes(){
+  let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("export.json");source.export_json(&export).unwrap();
+  let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();value["formatVersion"]=serde_json::json!(99);std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
+  let(_d2,target)=setup();assert!(target.import_json(&export).unwrap_err().contains("format or version"));assert!(target.list().unwrap().is_empty());
+  value["formatVersion"]=serde_json::json!(1);value["reports"][0]["summaries"][0]["generationDurationMs"]["median"]=serde_json::json!(u64::MAX);
+  std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();assert!(target.import_json(&export).is_err());assert!(target.list().unwrap().is_empty());
+ }
+ #[test]fn import_rejects_oversized_files_and_database_source(){
+  let(_d,s)=setup();let large=_d.path().join("large.json");std::fs::write(&large,vec![b'x';MAX_EXPORT_BYTES+1]).unwrap();assert!(s.import_json(&large).unwrap_err().contains("1 MiB"));
+  assert!(s.import_json(&s.path).unwrap_err().contains("own database"));
+ }
+
 }
