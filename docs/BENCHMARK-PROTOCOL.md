@@ -1,6 +1,6 @@
 # midSunday — Repeatable AI Benchmark Protocol
 
-**Status:** The versioned synthetic performance suite, local execution, privacy-safe history/export, and evidence-gated same-configuration comparisons with Windows GPU inventory are implemented in code; repeatable physical-hardware evaluation and quality scoring remain pending.  
+**Status:** The versioned synthetic performance suite, local execution, privacy-safe SQLite history and JSON import/export, and evidence-gated same-/cross-model comparisons with Windows GPU inventory are implemented in code; repeatable physical-hardware evaluation and human quality scoring remain pending.  
 **Created:** 2026-11-24  
 **Owner:** Product owner / engineering  
 **Purpose:** Make model, runtime, speech, and hardware decisions from repeatable evidence rather than model-card claims or guesswork.
@@ -359,3 +359,14 @@ The per-report comparison selector is available only for a fully completed repor
 ## 24. Verified runtime identity in comparison choices (2026-12-09)
 
 A report is offered in the comparison selector only when it is completed and has valid lowercase 64-character SHA-256 fingerprints for both the model file and the llama-server executable. Baseline choices must share the current report's runtime executable fingerprint. Legacy reports missing runtime identity remain visible and exportable but are not presented as selectable baselines. This selector filter is an early usability check only; the full comparison validator still checks machine, GPU inventory, context, CPU threads, suite/repetition settings, and metric evidence before displaying any comparison.
+
+
+## 12. Implementation boundary update — 2026-12-09
+
+The implemented comparison path now includes both repeated-run same-model comparisons and pairwise cross-model comparisons. Eligibility requires complete reports, verified model and llama-server fingerprints, matching reported machine context and GPU inventory, and matching suite/context/thread/repetition settings. Completed reports must contain all six supported case summaries and complete configured samples. Reports expose separate resident- and virtual-memory observations, and comparison summaries remain metric-specific rather than producing a blended score.
+
+The local history is bounded to 30 aggregate reports and supports explicit versioned JSON export/import. Export and import remain local user actions; no report is uploaded. Imported data is treated as untrusted and validated before it is stored or compared.
+
+Windows GPU inventory is currently required for direct comparisons because equivalent reliable adapter enumeration is not implemented on Linux/macOS. Those reports remain readable, but their GPU status is unsupported and they are not directly comparable under the current strict gate.
+
+None of these code milestones substitutes for physical-device benchmarking, native-speaker Urdu evaluation, human answer-quality scoring, or model-fit validation.

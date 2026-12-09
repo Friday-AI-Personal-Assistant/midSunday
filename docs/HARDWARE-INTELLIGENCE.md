@@ -986,3 +986,20 @@ Hosted CI can verify cross-platform compilation, but interaction and sampling li
 The Local Model Library now presents a deterministic advisory alongside the existing model-memory evidence. It distinguishes five states: unavailable hardware readings, incomplete tensor/model evidence, a KV-cache estimate that alone exceeds available RAM, a known tensor-payload-plus-KV lower-bound above available RAM or limited headroom, and a provisional snapshot with no immediate red flag. The advisory explains whether reducing context, completing inspection, or running a controlled benchmark is the sensible next step.
 
 The advisory never chooses or changes a model, changes context settings, downloads files, enables cloud inference, or schedules/stops workloads. GPU inventory remains separate: the advisory does not assume that an installed runtime can offload to a detected adapter. Even the provisional state is explicitly not a fit guarantee. Real model residency, runtime overhead, compute buffers, competing applications, and performance must be measured on physical devices before model recommendations can be certified.
+
+
+## 14. Implementation reconciliation — 2026-12-09
+
+**This section supersedes the older Section 11 statement that no detection code exists.** That statement described the initial research stage and is no longer current.
+
+The repository now contains a read-only cross-platform hardware snapshot implementation in `prototype/desktop-shell/src-tauri/src/system_info.rs`. It reports OS and architecture, CPU model/topology and supported instruction-set probes, installed/available RAM, process memory, storage volumes and headroom, and a conservative starting profile. Missing or unsupported measurements are represented explicitly.
+
+GPU support is deliberately asymmetric at present:
+
+- **Windows:** DXGI enumerates display adapters, reports adapter identity and dedicated/shared memory figures, and queries process-local/non-local memory budgets when the adapter exposes `IDXGIAdapter3`.
+- **Linux and macOS:** adapter enumeration currently reports `unsupported_platform`; the app does not invent GPU data or prevent startup.
+- An adapter name, dedicated-memory figure, or OS memory budget does not prove that llama.cpp can use the adapter or that inference is currently offloaded.
+
+The Local Model Library also has GGUF tensor analysis, context-sensitive KV-cache estimates, and an evidence-only resource advisory. The local benchmark captures the available hardware context and applies strict comparison gates. It does not yet provide benchmark-backed model recommendations or automatic workload scheduling.
+
+**Current implementation status:** Inventory and the non-binding advisory are implemented in code; equivalent GPU enumeration across operating systems, hardware-counter validation, model/runtime recommendation logic, and adaptive workload scheduling remain incomplete. Physical validation is still required on representative machines, including constrained 4/6/8 GB systems. This code status does not certify a minimum hardware requirement.

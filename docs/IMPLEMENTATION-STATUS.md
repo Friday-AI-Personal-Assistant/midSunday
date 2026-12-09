@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-01 (installed system-voice selection; application-launch consent disclosure)  
+**Audit date:** 2026-12-09 (benchmark evidence, comparison, and hardware-inventory reconciliation)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow at audit time:** Run #474 — Windows, Linux, and macOS passed  
+**Latest verified cross-platform workflow:** Run #853 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -436,3 +436,37 @@ Direct comparisons now additionally require the same valid SHA-256 digest for th
 ## Benchmark same-machine comparison gate (2026-12-08)
 
 Direct benchmark comparisons now require complete, matching reported environment context in addition to matching model fingerprint, suite, context length, configured CPU threads, and repetition settings. The comparison is blocked when OS name/version, CPU architecture/brand, logical processor count, physical-core count, or installed RAM differ; missing required OS/CPU/logical-processor/memory fields also block it. The history UI explains the specific comparison exclusion rather than displaying a performance delta alongside a machine-mismatch warning. This is a conservative evidence gate, not hardware identity verification or proof that GPU, driver, power, thermal, background-load, or runtime-binary conditions match.
+
+
+## Implementation status reconciliation — 2026-12-09 (supersedes older notes where they conflict)
+
+This addendum reflects the current `main` source after benchmark batches #774–#853. Older dated sections above are retained as project history, not as the current status when they conflict with this update.
+
+### Repeatable local LLM benchmark
+
+- The fixed, versioned six-case synthetic suite is executable against the already-running local model, with bounded warm-up/measured repetitions, exclusive runtime coordination, progress, cancellation, and partial-run reporting.
+- Completed aggregate reports are stored in a separate local SQLite history with a 30-report retention cap. Prompts, generated answers, raw samples, conversation history, saved memory, executable/model paths, and process identifiers are excluded.
+- Explicit local JSON export/import is implemented with versioned format and validation. Import merges without overwriting duplicate reports and rejects malformed, oversized, unsupported, or out-of-range data.
+- Reports retain model and llama-server SHA-256 identities, configured CPU threads, coarse machine context, and GPU inventory evidence where supported.
+- Same-model and cross-model comparisons require completed reports, valid identities, matching runtime, reported machine context, GPU inventory, suite version, context, CPU-thread setting, and repetition plan. Compared cases require full measured samples.
+- Comparison output includes observed ranges/sample counts, generation duration, first-content latency, end-to-end output-token rate, peak resident memory, and peak virtual memory when available. Missing observations remain unavailable. Direction summaries are per metric; there is no blended score or overall model winner.
+- Imported/comparison evidence is guarded against unsupported suite/case IDs, incomplete completed reports, inconsistent counts, malformed ranges, fractional/unsafe integer measurements, and negative memory observations.
+
+**Evidence boundary:** This benchmark implementation is a repeatable local measurement tool, not a quality evaluator or hardware certification. The synthetic prompts do not establish Urdu quality. No representative physical-machine results have yet been recorded or independently reviewed.
+
+### Hardware inventory and advisory
+
+- Cross-platform system snapshots include OS/architecture, CPU information and topology where available, installed/available RAM, storage capacity, process-memory observations, and conservative starting-profile guidance.
+- Windows GPU inventory uses DXGI and can include dedicated/shared memory figures and process-local/non-local memory-budget observations. Linux and macOS currently report GPU adapter enumeration as unsupported; this is explicit and does not block startup.
+- The Local Model Library analyses GGUF tensor metadata and context-dependent KV-cache estimates, then presents a non-binding resource advisory. It does not choose models, infer active GPU offload, or guarantee model fit.
+- The opt-in System Monitor exposes local resource telemetry and bounded in-memory history. It does not collect hardware telemetry for remote upload by default.
+
+**Remaining validation:** Compare reported values with physical Windows, Linux, and macOS machines and vendor tools; verify driver-specific GPU readings; run the benchmark on representative 4/6/8/16/32 GB systems; and record exact model/runtime/configuration evidence before making hardware-tier or model recommendations.
+
+### Voice, PC control, and release readiness
+
+Voice has three separate user-controlled microphone modes (Awareness, Voice Conversation, and Push-to-Talk), local Whisper transcription hooks, installed-system-voice discovery/selection, and a connected local Voice Conversation reply cycle in code. Urdu/Roman Urdu accuracy and natural Urdu speech output are not certified; physical device, permission, interruption, long-session, and native-speaker evaluation remain required.
+
+Safe PC control has a permission broker, action-specific consent, scoped folder/file workflows, and platform launch adapters in code. Hosted tests do not prove real application launch behaviour or close all filesystem race and launcher-trust questions.
+
+midSunday remains an active prototype, not a release-ready product. Restore remains unavailable to users; signing, update/distribution, licence clearance, physical validation, and support readiness remain release blockers.
