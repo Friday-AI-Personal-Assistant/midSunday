@@ -229,7 +229,6 @@ test("summarises cross-model metric directions independently without inventing a
   ];
   const result = summarizeBenchmarkComparison(cases);
   assert.deepEqual(result.generationDuration, { currentBetter: 1, baselineBetter: 1, ties: 1, compared: 3 });
-  assert.deepEqual(result.firstContentLatency, { currentBetter: 0, baselineBetter: 0, ties: 0, compared: 0 });
   assert.deepEqual(result.firstContentLatency, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.outputRate, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.peakResidentMemory, { currentBetter: 0, baselineBetter: 1, ties: 1, compared: 2 });
