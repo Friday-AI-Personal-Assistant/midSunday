@@ -1255,3 +1255,10 @@ button:disabled { cursor: not-allowed; }
 .custom-theme-import-label { position:relative; display:inline-flex; align-items:center; cursor:pointer; }
 .custom-theme-import-label input { position:absolute; width:1px; height:1px; overflow:hidden; opacity:0; }
 .custom-theme-import-label:focus-within { outline:2px solid var(--green); outline-offset:3px; }
+
+
+/* Evidence summary for separate cross-model benchmark metrics. */
+.benchmark-comparison-overview { margin: 12px 0; padding: 12px; border: 1px solid var(--border-subtle, rgba(128,128,128,.25)); border-radius: 10px; background: var(--surface-muted, rgba(128,128,128,.06)); }
+.benchmark-comparison-overview > strong { display: block; margin-bottom: 8px; }
+.benchmark-comparison-overview > p { margin: 5px 0; overflow-wrap: anywhere; }
+.benchmark-comparison-overview > small { display: block; margin-top: 8px; color: var(--text-muted, #777); line-height: 1.5; }

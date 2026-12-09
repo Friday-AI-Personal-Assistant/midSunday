@@ -222,13 +222,15 @@ test("cross-model comparisons still reject malformed metric evidence", () => {
 
 test("summarises cross-model metric directions independently without inventing an overall winner", () => {
   const cases = [
-    { caseId: "a", generationDuration: { baseline: 100, current: 80, changePercent: -20 }, firstContentLatency: null, outputRate: { baseline: 10, current: 12, changePercent: 20 }, peakResidentBytes: { baseline: 500, current: 600, changePercent: 20 } },
-    { caseId: "b", generationDuration: { baseline: 100, current: 120, changePercent: 20 }, firstContentLatency: null, outputRate: { baseline: 10, current: 8, changePercent: -20 }, peakResidentBytes: null },
+    { caseId: "a", generationDuration: { baseline: 100, current: 80, changePercent: -20 }, firstContentLatency: { baseline: 20, current: 15, changePercent: -25 }, outputRate: { baseline: 10, current: 12, changePercent: 20 }, peakResidentBytes: { baseline: 500, current: 600, changePercent: 20 } },
+    { caseId: "b", generationDuration: { baseline: 100, current: 120, changePercent: 20 }, firstContentLatency: { baseline: 20, current: 25, changePercent: 25 }, outputRate: { baseline: 10, current: 8, changePercent: -20 }, peakResidentBytes: null },
     { caseId: "c", generationDuration: { baseline: 100, current: 100, changePercent: 0 }, firstContentLatency: null, outputRate: null, peakResidentBytes: { baseline: 500, current: 500, changePercent: 0 } },
     { caseId: "d", generationDuration: { baseline: 0, current: 10, changePercent: null }, firstContentLatency: null, outputRate: null, peakResidentBytes: null },
   ];
   const result = summarizeBenchmarkComparison(cases);
   assert.deepEqual(result.generationDuration, { currentBetter: 1, baselineBetter: 1, ties: 1, compared: 3 });
+  assert.deepEqual(result.firstContentLatency, { currentBetter: 0, baselineBetter: 0, ties: 0, compared: 0 });
+  assert.deepEqual(result.firstContentLatency, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.outputRate, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.peakResidentMemory, { currentBetter: 0, baselineBetter: 1, ties: 1, compared: 2 });
 });

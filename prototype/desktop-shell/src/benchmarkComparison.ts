@@ -260,7 +260,7 @@ export function compareBenchmarkModelReports(
 
 
 export type BenchmarkDirectionSummary = { currentBetter: number; baselineBetter: number; ties: number; compared: number };
-export type BenchmarkComparisonOverview = { generationDuration: BenchmarkDirectionSummary; outputRate: BenchmarkDirectionSummary; peakResidentMemory: BenchmarkDirectionSummary };
+export type BenchmarkComparisonOverview = { generationDuration: BenchmarkDirectionSummary; firstContentLatency: BenchmarkDirectionSummary; outputRate: BenchmarkDirectionSummary; peakResidentMemory: BenchmarkDirectionSummary };
 
 /** Summarise metric direction without creating a weighted score or overall model winner. */
 export function summarizeBenchmarkComparison(cases: BenchmarkComparisonCase[]): BenchmarkComparisonOverview {
@@ -277,6 +277,7 @@ export function summarizeBenchmarkComparison(cases: BenchmarkComparisonCase[]): 
   };
   return {
     generationDuration: summarize(cases.map(item => item.generationDuration.changePercent), true),
+    firstContentLatency: summarize(cases.map(item => item.firstContentLatency?.changePercent ?? null), true),
     outputRate: summarize(cases.map(item => item.outputRate?.changePercent ?? null), false),
     peakResidentMemory: summarize(cases.map(item => item.peakResidentBytes?.changePercent ?? null), true),
   };
