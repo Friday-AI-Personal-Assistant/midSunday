@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #842 makes malformed-run-count fixtures satisfy the comparison's initial completion gate, so the tests reach and verify the dedicated evidence validator. Fractional/unsafe counts remain invalid; production validation is unchanged.
+
 > **2026-12-09 engineering note:** Batch #841 aligns benchmark comparison regression tests with validation order: fractional completed-run counts are tested as incomplete runs, while malformed metadata assertions target the dedicated evidence validator. No validation rules were relaxed.
 
 > **2026-12-09 engineering note:** Batch #840 corrects benchmark comparison regression fixtures exposed by #839. Repetition-setting tests now keep run totals internally consistent, and incomplete-run rejection remains covered by its dedicated test rather than being duplicated as malformed metadata.
