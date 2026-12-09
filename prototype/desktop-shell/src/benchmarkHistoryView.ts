@@ -68,7 +68,8 @@ export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHisto
         adapter.sharedSystemMemoryBytes?.toString() ?? "", adapter.memoryBudget?.local?.budgetBytes?.toString() ?? "",
         adapter.memoryBudget?.nonLocal?.budgetBytes?.toString() ?? ""]),
     ].join(" ").toLowerCase();
-    return searchable.includes(query);
+    const queryTerms = query.split(/\s+/).filter(Boolean);
+    return queryTerms.every(term => searchable.includes(term));
   });
   return matches.sort((a, b) => {
     if (sort === "oldest") return a.startedAtUnixSeconds - b.startedAtUnixSeconds || a.id - b.id;
