@@ -94,7 +94,7 @@ test("custom theme validation enforces names, colours, duplicate names, and capa
 
 test("custom theme palettes provide complete light and dark token sets", () => {
   const theme = { id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#a3152a", neutral: "#53645a" };
-  for (const mode of ["light", "dark"] as const) {
+  for (const mode of ["light", "dark"]) {
     const tokens = buildCustomThemeTokens(theme, mode);
     for (const token of ["--green", "--green-strong", "--app-bg", "--sidebar-bg", "--panel", "--surface", "--text-main", "--text-strong", "--muted", "--soft", "--line", "--on-accent"]) {
       assert.ok(tokens[token], `missing ${token} in ${mode} palette`);
