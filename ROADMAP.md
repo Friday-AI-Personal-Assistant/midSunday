@@ -5172,3 +5172,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Privacy boundary:** Export files contain only custom theme names and palette colours. No conversations, memories, account data, model paths, or other application settings are included. Exporting is explicit; imports merge and never silently replace existing themes.
+
+
+### 2026-12-09 — Batch #816: close import/export regression-test gaps
+- [x] Import the new pure theme-transfer helpers directly into the appearance test module so behavior tests execute.
+- [x] Use the explicit React ChangeEvent type import for the JSON file input handler.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**CI hardening:** This follow-up addresses test/type integration discovered during source review of #815. Portable import/export behavior is unchanged.

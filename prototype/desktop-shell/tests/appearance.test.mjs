@@ -64,6 +64,7 @@ test("appearance and accessibility preferences persist locally and apply to the 
 import {
   auditCustomThemeContrast, buildCustomThemeTokens, getAccentTextColour, hasAccessibleAccentText,
   normalizeHex, parseCustomThemes, validateCustomTheme, MAX_CUSTOM_THEMES,
+  exportCustomThemes, parseCustomThemeImport, mergeImportedCustomThemes,
 } from "../src/appearanceThemes.ts";
 
 test("custom theme hex values normalize safely and reject malformed input", () => {
