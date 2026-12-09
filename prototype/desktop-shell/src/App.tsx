@@ -4,6 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports } from "./benchmarkComparison";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, CUSTOM_THEME_TOKEN_NAMES, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 
@@ -19,7 +20,7 @@ type LiveSystemMetrics = {
   storageStatus: string; storageVolumes: { label: string; totalBytes: number; availableBytes: number; usedPercent: number | null; status: string }[];
   gpu: { status: string; adapterCount: number; adapters: { label: string; status: string; utilizationPercent: number | null; memoryUsedBytes: number | null; memoryTotalBytes: number | null; memoryUtilizationPercent: number | null; memoryKind: string; source: string }[]; limitations: string };
 };
-type ThemeId = "sunday-green" | "midnight-blue" | "lavender-dream" | "rose-blossom" | "warm-sand";
+type ThemeId = string;
 type AppearanceMode = "system" | "light" | "dark";
 type TextSize = "standard" | "large" | "largest";
 type InterfaceDensity = "comfortable" | "compact";
@@ -435,6 +436,15 @@ export default function App() {
   const [userProfileBusy, setUserProfileBusy] = useState(false);
   const [userProfileNotice, setUserProfileNotice] = useState("");
   const [appearanceTheme, setAppearanceTheme] = useState<ThemeId>("sunday-green");
+  const [customThemes, setCustomThemes] = useState<CustomTheme[]>([]);
+  const [customThemeName, setCustomThemeName] = useState("My custom theme");
+  const [customThemeBase, setCustomThemeBase] = useState("#b42335");
+  const [customThemeAccent, setCustomThemeAccent] = useState("#b42335");
+  const [customThemeNeutral, setCustomThemeNeutral] = useState("#53645a");
+  const [customThemeEditorMode, setCustomThemeEditorMode] = useState<"simple" | "advanced">("simple");
+  const [customThemeEditingId, setCustomThemeEditingId] = useState<string | null>(null);
+  const [customThemeNotice, setCustomThemeNotice] = useState("");
+
   const [appearanceMode, setAppearanceMode] = useState<AppearanceMode>("system");
   const [appearanceTextSize, setAppearanceTextSize] = useState<TextSize>("standard");
   const [interfaceDensity, setInterfaceDensity] = useState<InterfaceDensity>("comfortable");
@@ -620,10 +630,12 @@ export default function App() {
 
   useEffect(() => {
     try {
+      const savedCustomThemes = parseCustomThemes(window.localStorage.getItem(CUSTOM_THEME_STORAGE_KEY));
+      setCustomThemes(savedCustomThemes);
       const saved = window.localStorage.getItem("midsunday-appearance-v1");
       if (saved) {
         const parsed = JSON.parse(saved) as { theme?: string; mode?: string; textSize?: string; density?: string; reduceMotion?: boolean };
-        if (APPEARANCE_THEMES.some((theme) => theme.id === parsed.theme)) setAppearanceTheme(parsed.theme as ThemeId);
+        if (APPEARANCE_THEMES.some((theme) => theme.id === parsed.theme) || savedCustomThemes.some((theme) => theme.id === parsed.theme)) setAppearanceTheme(parsed.theme as ThemeId);
         if (["system", "light", "dark"].includes(parsed.mode ?? "")) setAppearanceMode(parsed.mode as AppearanceMode);
         if (["standard", "large", "largest"].includes(parsed.textSize ?? "")) setAppearanceTextSize(parsed.textSize as TextSize);
         if (["comfortable", "compact"].includes(parsed.density ?? "")) setInterfaceDensity(parsed.density as InterfaceDensity);
@@ -722,6 +734,15 @@ export default function App() {
     if (!appearancePreferencesLoaded) return;
     document.documentElement.dataset.theme = appearanceTheme;
     document.documentElement.dataset.mode = appearanceMode;
+    const customTheme = customThemes.find((theme) => theme.id === appearanceTheme);
+    if (customTheme) {
+      const paletteMode = appearanceMode === "light" || (appearanceMode === "system" && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+      for (const [token, value] of Object.entries(buildCustomThemeTokens(customTheme, paletteMode))) {
+        document.documentElement.style.setProperty(token, value);
+      }
+    } else {
+      for (const token of CUSTOM_THEME_TOKEN_NAMES) document.documentElement.style.removeProperty(token);
+    }
     document.documentElement.dataset.textSize = appearanceTextSize;
     document.documentElement.dataset.density = interfaceDensity;
     document.documentElement.dataset.reduceMotion = String(reduceMotion);
@@ -733,7 +754,27 @@ export default function App() {
     } catch {
       // Appearance remains active for this session if local storage is unavailable.
     }
-  }, [appearancePreferencesLoaded, appearanceTheme, appearanceMode, appearanceTextSize, interfaceDensity, reduceMotion]);
+    if (customTheme && appearanceMode === "system") {
+      const media = window.matchMedia("(prefers-color-scheme: light)");
+      const refreshSystemPalette = () => {
+        const nextMode = media.matches ? "light" : "dark";
+        for (const [token, value] of Object.entries(buildCustomThemeTokens(customTheme, nextMode))) {
+          document.documentElement.style.setProperty(token, value);
+        }
+      };
+      media.addEventListener("change", refreshSystemPalette);
+      return () => media.removeEventListener("change", refreshSystemPalette);
+    }
+  }, [appearancePreferencesLoaded, appearanceTheme, appearanceMode, appearanceTextSize, interfaceDensity, reduceMotion, customThemes]);
+
+  useEffect(() => {
+    if (!appearancePreferencesLoaded) return;
+    try {
+      window.localStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(customThemes));
+    } catch {
+      setCustomThemeNotice("Custom themes are active for this session but could not be saved in local app storage.");
+    }
+  }, [appearancePreferencesLoaded, customThemes]);
 
   useEffect(() => {
     let active = true;
@@ -1385,6 +1426,66 @@ export default function App() {
     } catch (error) {
       setSpeechOutputVoicesNotice("Could not list installed system voices: " + String(error));
     } finally { setSpeechOutputVoicesBusy(false); }
+  }
+
+  function beginCustomThemeEdit(theme: CustomTheme) {
+    setCustomThemeEditingId(theme.id);
+    setCustomThemeName(theme.name);
+    setCustomThemeBase(theme.base);
+    setCustomThemeAccent(theme.accent);
+    setCustomThemeNeutral(theme.neutral);
+    setCustomThemeNotice("Editing a local copy of " + theme.name + ".");
+  }
+
+  function resetCustomThemeDraft() {
+    setCustomThemeEditingId(null);
+    setCustomThemeName("My custom theme");
+    setCustomThemeBase("#b42335");
+    setCustomThemeAccent("#b42335");
+    setCustomThemeNeutral("#53645a");
+    setCustomThemeNotice("");
+  }
+
+  function saveCustomTheme() {
+    const accent = customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent;
+    const neutral = customThemeEditorMode === "simple" ? "#53645a" : customThemeNeutral;
+    const validation = validateCustomTheme(customThemeName, customThemeBase, accent, neutral, customThemes, customThemeEditingId);
+    if (validation) {
+      setCustomThemeNotice(validation);
+      return;
+    }
+    const theme: CustomTheme = {
+      id: customThemeEditingId ?? "custom-" + Date.now().toString(36),
+      name: customThemeName.trim(),
+      base: normalizeHex(customThemeBase)!,
+      accent: normalizeHex(accent)!,
+      neutral: normalizeHex(neutral)!,
+    };
+    setCustomThemes((current) => current.some((item) => item.id === theme.id)
+      ? current.map((item) => item.id === theme.id ? theme : item)
+      : [...current, theme]);
+    setAppearanceTheme(theme.id);
+    setCustomThemeEditingId(theme.id);
+    setCustomThemeNotice(hasAccessibleAccentText(theme.accent)
+      ? theme.name + " saved and applied on this device."
+      : theme.name + " saved and applied. Its accent may need a contrast adjustment for text on accent-filled controls.");
+  }
+
+  function duplicateCustomTheme(theme: CustomTheme) {
+    setCustomThemeEditingId(null);
+    setCustomThemeName(theme.name + " Copy".slice(0, Math.max(0, 32 - theme.name.length)));
+    setCustomThemeBase(theme.base);
+    setCustomThemeAccent(theme.accent);
+    setCustomThemeNeutral(theme.neutral);
+    setCustomThemeEditorMode("advanced");
+    setCustomThemeNotice("A copy is ready to edit. Save it to add it to your themes.");
+  }
+
+  function deleteCustomTheme(theme: CustomTheme) {
+    setCustomThemes((current) => current.filter((item) => item.id !== theme.id));
+    if (appearanceTheme === theme.id) setAppearanceTheme("sunday-green");
+    if (customThemeEditingId === theme.id) resetCustomThemeDraft();
+    setCustomThemeNotice(theme.name + " was deleted from this device.");
   }
 
   function chooseSpeechOutputVoice(voiceId: string) {
@@ -3234,6 +3335,53 @@ export default function App() {
                   <span className="appearance-theme-check" aria-hidden="true">{appearanceTheme === theme.id ? "✓" : ""}</span>
                 </button>)}
               </div>
+              <section className="custom-theme-creator" aria-labelledby="custom-theme-heading">
+                <div className="custom-theme-heading">
+                  <div><h3 id="custom-theme-heading">Create your own theme</h3><p>Choose any colour family, including red. Your themes stay on this device.</p></div>
+                  <span className="custom-theme-count">{customThemes.length}/{12}</span>
+                </div>
+                <div className="custom-theme-mode" role="group" aria-label="Theme creator mode">
+                  <button type="button" className={customThemeEditorMode === "simple" ? "appearance-mode-option active" : "appearance-mode-option"} aria-pressed={customThemeEditorMode === "simple"} onClick={() => setCustomThemeEditorMode("simple")}>Simple</button>
+                  <button type="button" className={customThemeEditorMode === "advanced" ? "appearance-mode-option active" : "appearance-mode-option"} aria-pressed={customThemeEditorMode === "advanced"} onClick={() => setCustomThemeEditorMode("advanced")}>Advanced</button>
+                </div>
+                <div className="custom-theme-editor">
+                  <label className="path-field"><span>Theme name</span><input value={customThemeName} onChange={(event) => setCustomThemeName(event.target.value)} maxLength={32} placeholder="e.g. Ruby Sunset" /></label>
+                  <div className="custom-theme-colour-fields">
+                    <label className="custom-theme-colour-field"><span>{customThemeEditorMode === "simple" ? "Theme colour" : "Base colour"}</span><span className="custom-theme-colour-input"><input type="color" aria-label="Theme base colour" value={normalizeHex(customThemeBase) ?? "#b42335"} onChange={(event) => { setCustomThemeBase(event.target.value); if (customThemeEditorMode === "simple") setCustomThemeAccent(event.target.value); }} /><input aria-label="Theme base colour hex" value={customThemeBase} onChange={(event) => setCustomThemeBase(event.target.value)} maxLength={7} /></span></label>
+                    {customThemeEditorMode === "advanced" && <>
+                      <label className="custom-theme-colour-field"><span>Accent colour</span><span className="custom-theme-colour-input"><input type="color" aria-label="Theme accent colour" value={normalizeHex(customThemeAccent) ?? "#b42335"} onChange={(event) => setCustomThemeAccent(event.target.value)} /><input aria-label="Theme accent colour hex" value={customThemeAccent} onChange={(event) => setCustomThemeAccent(event.target.value)} maxLength={7} /></span></label>
+                      <label className="custom-theme-colour-field"><span>Neutral surfaces</span><span className="custom-theme-colour-input"><input type="color" aria-label="Neutral surface colour" value={normalizeHex(customThemeNeutral) ?? "#53645a"} onChange={(event) => setCustomThemeNeutral(event.target.value)} /><input aria-label="Neutral surface colour hex" value={customThemeNeutral} onChange={(event) => setCustomThemeNeutral(event.target.value)} maxLength={7} /></span></label>
+                    </>}
+                  </div>
+                  <div className="custom-theme-live-preview" aria-label="Custom theme preview">
+                    <div className="custom-theme-preview-top"><span className="custom-theme-preview-dot" style={{ backgroundColor: customThemeBase }} /><strong>{customThemeName.trim() || "Your theme preview"}</strong><span className="custom-theme-preview-label">Preview</span></div>
+                    <div className="custom-theme-preview-body">
+                      <span className="custom-theme-preview-surface" style={{ backgroundColor: customThemeEditorMode === "advanced" ? customThemeNeutral : "#53645a" }} />
+                      <span className="custom-theme-preview-accent" style={{ backgroundColor: customThemeEditorMode === "advanced" ? customThemeAccent : customThemeBase }} />
+                      <span className="custom-theme-preview-sample">Aa</span>
+                      <span className="custom-theme-preview-note">Calm surfaces · clear accents</span>
+                    </div>
+                  </div>
+                  <div className="custom-theme-actions">
+                    <button type="button" className="primary-action" onClick={saveCustomTheme} disabled={!customThemeName.trim()}>Save & apply theme</button>
+                    <button type="button" className="secondary-action" onClick={resetCustomThemeDraft}>New theme</button>
+                  </div>
+                  {!hasAccessibleAccentText(customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent) && <p className="custom-theme-warning" role="status">This accent may need adjustment for text on accent-filled controls. midSunday will choose the stronger black or white text, but review the preview before keeping it.</p>}
+                </div>
+                {customThemes.length > 0 && <div className="custom-theme-saved-list">
+                  <h4>Your saved themes</h4>
+                  {customThemes.map((theme) => <div className="custom-theme-saved-row" key={theme.id}>
+                    <span className="appearance-theme-swatch" style={{ backgroundColor: theme.base }} />
+                    <span className="custom-theme-saved-name"><strong>{theme.name}</strong><small>{theme.accent.toUpperCase()} accent</small></span>
+                    <button type="button" className="secondary-action" onClick={() => { setAppearanceTheme(theme.id); setCustomThemeNotice(theme.name + " applied."); }}>Apply</button>
+                    <button type="button" className="secondary-action" onClick={() => beginCustomThemeEdit(theme)}>Edit</button>
+                    <button type="button" className="secondary-action" onClick={() => duplicateCustomTheme(theme)} disabled={customThemes.length >= 12}>Duplicate</button>
+                    <button type="button" className="secondary-action danger-action" onClick={() => deleteCustomTheme(theme)}>Delete</button>
+                  </div>)}
+                </div>}
+                {customThemeNotice && <p className="memory-notice" role="status">{customThemeNotice}</p>}
+                <p className="settings-footnote">Simple mode builds a coordinated palette from one colour. Advanced mode also lets you tune the accent and neutral surfaces. Custom palettes include light and dark variants and use local storage only.</p>
+              </section>
               <div className="appearance-mode-row"><div><strong>Appearance mode</strong><p>Follow your operating system or choose a mode manually.</p></div><div className="appearance-mode-options" role="group" aria-label="Choose appearance mode">
                 {(["system", "light", "dark"] as AppearanceMode[]).map((mode) => <button key={mode} type="button" className={appearanceMode === mode ? "appearance-mode-option active" : "appearance-mode-option"} aria-pressed={appearanceMode === mode} onClick={() => setAppearanceMode(mode)}>{mode === "system" ? "Follow system" : mode === "light" ? "Light" : "Dark"}</button>)}
               </div></div>

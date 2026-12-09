@@ -5092,3 +5092,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** This closes missing semantic CSS-token definitions and adds static regression coverage for the existing appearance controls. It does not complete the overall UI design, prove contrast for every component/state, or replace visual and accessibility testing on physical displays.
+
+
+### 2026-12-09 — Batch #800: local custom-theme creator foundation
+
+- [x] Add a bounded, validated on-device custom-theme collection (up to 12 themes), with malformed-storage recovery and no account or network dependency.
+- [x] Add Simple mode for a base colour and Advanced mode for independently tuning accent and neutral surfaces.
+- [x] Generate coordinated light and dark semantic token palettes and choose black/white accent foreground by measured contrast.
+- [x] Add save/apply, edit, duplicate, delete, rename-through-edit, and a live palette preview in Appearance settings.
+- [x] Preserve the five built-in theme identities and the existing appearance mode, text-size, spacing, and motion preferences.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** The creator is a first functional palette editor, not final visual approval of every generated palette. Its preview shows the selected palette ingredients in Settings; full-app visual review, broader per-component contrast checks, and refinement against user-provided design references remain necessary. The 60:30:10 principle remains flexible guidance, not a hard constraint.

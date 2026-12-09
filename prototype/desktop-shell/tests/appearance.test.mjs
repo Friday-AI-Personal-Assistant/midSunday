@@ -59,3 +59,53 @@ test("appearance and accessibility preferences persist locally and apply to the 
   assert.match(css, /data-density="compact"/);
   assert.match(css, /data-reduce-motion="true"/);
 });
+
+
+import {
+  buildCustomThemeTokens, getAccentTextColour, hasAccessibleAccentText,
+  normalizeHex, parseCustomThemes, validateCustomTheme, MAX_CUSTOM_THEMES,
+} from "../src/appearanceThemes.ts";
+
+test("custom theme hex values normalize safely and reject malformed input", () => {
+  assert.equal(normalizeHex("#AbC"), "#aabbcc");
+  assert.equal(normalizeHex("#A1B2C3"), "#a1b2c3");
+  for (const value of ["red", "#12", "#12345", "#1234567", "javascript:alert(1)"]) {
+    assert.equal(normalizeHex(value), null);
+  }
+});
+
+test("custom theme persistence parser ignores malformed, duplicate, and excessive entries", () => {
+  const valid = { id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#b42335", neutral: "#53645a" };
+  const parsed = parseCustomThemes(JSON.stringify([valid, valid, null, { ...valid, id: "not-custom" }, ...Array.from({length: MAX_CUSTOM_THEMES + 3}, (_, i) => ({ ...valid, id: "custom-theme-" + i, name: "Theme " + i }))]));
+  assert.equal(parsed.length, MAX_CUSTOM_THEMES);
+  assert.equal(parsed[0].id, "custom-ruby");
+  assert.deepEqual(parseCustomThemes("{broken"), []);
+});
+
+test("custom theme validation enforces names, colours, duplicate names, and capacity", () => {
+  const saved = [{ id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#b42335", neutral: "#53645a" }];
+  assert.match(validateCustomTheme("R", "#b42335", "#b42335", "#53645a", saved) ?? "", /2 and 32/);
+  assert.match(validateCustomTheme("Ruby", "#b42335", "#b42335", "#53645a", saved) ?? "", /already exists/);
+  assert.match(validateCustomTheme("Valid", "not-a-colour", "#b42335", "#53645a", []) ?? "", /valid colours/);
+  assert.equal(validateCustomTheme("Ruby", "#b42335", "#b42335", "#53645a", saved, "custom-ruby"), null);
+  const full = Array.from({length: MAX_CUSTOM_THEMES}, (_, i) => ({ ...saved[0], id: "custom-" + i, name: "Theme " + i }));
+  assert.match(validateCustomTheme("Extra", "#b42335", "#b42335", "#53645a", full) ?? "", /up to/);
+});
+
+test("custom theme palettes provide complete light and dark token sets", () => {
+  const theme = { id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#a3152a", neutral: "#53645a" };
+  for (const mode of ["light", "dark"] as const) {
+    const tokens = buildCustomThemeTokens(theme, mode);
+    for (const token of ["--green", "--green-strong", "--app-bg", "--sidebar-bg", "--panel", "--surface", "--text-main", "--text-strong", "--muted", "--soft", "--line", "--on-accent"]) {
+      assert.ok(tokens[token], `missing ${token} in ${mode} palette`);
+    }
+    assert.equal(tokens["--green"], theme.accent);
+  }
+});
+
+test("custom accent text chooses the stronger black or white foreground", () => {
+  assert.equal(getAccentTextColour("#111111"), "#ffffff");
+  assert.equal(getAccentTextColour("#ffffff"), "#111111");
+  assert.equal(hasAccessibleAccentText("#176b45"), true);
+  assert.equal(hasAccessibleAccentText("#777777"), false);
+});
