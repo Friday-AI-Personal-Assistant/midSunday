@@ -188,7 +188,7 @@ test("cross-model comparisons reject identical or unavailable model identities",
 });
 
 test("cross-model comparisons retain all same-machine, runtime, and benchmark gates", () => {
-  const otherModel = report({ modelSha256: "c".repeat(64) });
+  const otherModel = report({ modelSha256: "e".repeat(64) });
   const cases = [
     [report({ runtimeSha256: "d".repeat(64), modelSha256: "c".repeat(64) }), /executable fingerprints differ/],
     [report({ environment: { ...environment, totalMemoryBytes: 32 * 1024 ** 3 }, modelSha256: "c".repeat(64) }), /hardware context differs/],
