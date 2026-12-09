@@ -121,17 +121,22 @@ function validReportEvidence(report: BenchmarkComparisonReport): boolean {
   return true;
 }
 
-export function compareBenchmarkReports(
+function compareBenchmarkReportsInternal(
   current: BenchmarkComparisonReport,
   baseline: BenchmarkComparisonReport,
+  allowDifferentModels: boolean,
 ): BenchmarkComparison {
   if (!current.modelSha256 || !baseline.modelSha256 ||
       !/^[0-9a-f]{64}$/.test(current.modelSha256) ||
       !/^[0-9a-f]{64}$/.test(baseline.modelSha256)) {
     return notComparable("A verified model fingerprint is unavailable.");
   }
-  if (current.modelSha256 !== baseline.modelSha256) {
-    return notComparable("The model fingerprints differ.");
+  if (allowDifferentModels
+    ? current.modelSha256 === baseline.modelSha256
+    : current.modelSha256 !== baseline.modelSha256) {
+    return notComparable(allowDifferentModels
+      ? "The model fingerprints must differ for a cross-model comparison."
+      : "The model fingerprints differ.");
   }
   if (!current.runtimeSha256 || !baseline.runtimeSha256 ||
       !/^[0-9a-f]{64}$/.test(current.runtimeSha256) ||
@@ -211,4 +216,25 @@ export function compareBenchmarkReports(
     return notComparable("No benchmark case has complete matching measured samples in both reports.");
   }
   return { comparable: true, reason: null, cases };
+}
+
+
+/** Compare repeated runs of the same exact model file. */
+export function compareBenchmarkReports(
+  current: BenchmarkComparisonReport,
+  baseline: BenchmarkComparisonReport,
+): BenchmarkComparison {
+  return compareBenchmarkReportsInternal(current, baseline, false);
+}
+
+/**
+ * Compare two different model files only under matching reported machine,
+ * runtime, and benchmark settings. This is performance evidence, not quality
+ * scoring, model-fit certification, or a universal recommendation.
+ */
+export function compareBenchmarkModelReports(
+  current: BenchmarkComparisonReport,
+  baseline: BenchmarkComparisonReport,
+): BenchmarkComparison {
+  return compareBenchmarkReportsInternal(current, baseline, true);
 }

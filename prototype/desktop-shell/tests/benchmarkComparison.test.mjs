@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compareBenchmarkReports } from "../src/benchmarkComparison.ts";
+import { compareBenchmarkModelReports, compareBenchmarkReports } from "../src/benchmarkComparison.ts";
 
 const fingerprint = "a".repeat(64);
 const environment = { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Example CPU", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 16 * 1024 * 1024 * 1024 };
@@ -160,4 +160,53 @@ test("allows genuinely partial optional metric samples but never compares them",
   const result = compareBenchmarkReports(report({ summaries: [partial] }), report());
   assert.equal(result.comparable, true);
   assert.equal(result.cases[0].firstContentLatency, null);
+});
+
+
+test("compares different model files only under the same reported machine and runtime configuration", () => {
+  const fasterModel = report({
+    modelSha256: "c".repeat(64),
+    summaries: [summary({
+      generationDurationMs: { sampleCount: 3, minimum: 70, median: 80, maximum: 90 },
+      firstContentLatencyMs: { sampleCount: 3, minimum: 10, median: 15, maximum: 20 },
+      endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 12000, median: 12500, maximum: 13000 },
+      peakResidentBytes: 700,
+    })],
+  });
+  const result = compareBenchmarkModelReports(fasterModel, report());
+  assert.equal(result.comparable, true);
+  assert.equal(result.cases.length, 1);
+  assert.equal(result.cases[0].generationDuration.changePercent, -20);
+  assert.equal(result.cases[0].outputRate.changePercent, 25);
+  assert.equal(result.cases[0].peakResidentBytes.changePercent, 40);
+});
+
+test("cross-model comparisons reject identical or unavailable model identities", () => {
+  assert.match(compareBenchmarkModelReports(report(), report()).reason, /must differ/);
+  assert.match(compareBenchmarkModelReports(report({ modelSha256: null }), report()).reason, /fingerprint/);
+  assert.match(compareBenchmarkModelReports(report({ modelSha256: "invalid" }), report()).reason, /fingerprint/);
+});
+
+test("cross-model comparisons retain all same-machine, runtime, and benchmark gates", () => {
+  const otherModel = report({ modelSha256: "c".repeat(64) });
+  const cases = [
+    [report({ runtimeSha256: "d".repeat(64), modelSha256: "c".repeat(64) }), /executable fingerprints differ/],
+    [report({ environment: { ...environment, totalMemoryBytes: 32 * 1024 ** 3 }, modelSha256: "c".repeat(64) }), /hardware context differs/],
+    [report({ cpuThreads: 8, modelSha256: "c".repeat(64) }), /CPU-thread settings differ/],
+    [report({ contextTokens: 4096, modelSha256: "c".repeat(64) }), /context lengths differ/],
+    [report({ suiteVersion: "2.0.0", modelSha256: "c".repeat(64) }), /suite versions differ/],
+    [report({ status: "cancelled", modelSha256: "c".repeat(64) }), /fully completed/],
+    [report({ summaries: [summary({ measuredRuns: 2, generationDurationMs: { sampleCount: 2, minimum: 1, median: 2, maximum: 3 } })], modelSha256: "c".repeat(64) }), /complete matching measured samples/],
+  ];
+  for (const [candidate, expected] of cases) {
+    assert.match(compareBenchmarkModelReports(candidate, otherModel).reason, expected);
+  }
+});
+
+test("cross-model comparisons still reject malformed metric evidence", () => {
+  const malformed = report({
+    modelSha256: "c".repeat(64),
+    summaries: [summary({ generationDurationMs: { sampleCount: 3, minimum: 30, median: 20, maximum: 10 } })],
+  });
+  assert.match(compareBenchmarkModelReports(malformed, report()).reason, /invalid, duplicate, or inconsistent/);
 });

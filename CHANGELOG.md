@@ -1500,3 +1500,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Matching cases show median generation time, first-content latency, end-to-end output rate, and peak sampled resident-memory changes when observations are available.
 - Unavailable values and zero-baseline percentage changes are labelled honestly; same-model reports that fail comparison requirements explain why.
 - Added regression coverage for comparison eligibility and missing-data boundaries.
+
+## [Unreleased] — Batch #795: cross-model benchmark evidence
+- Added a separate cross-model comparison path for reports with distinct verified model-file fingerprints.
+- Reused strict eligibility checks for fully completed reports, matching reported machine context, llama-server executable fingerprint, context length, CPU-thread setting, suite version, and repetition settings.
+- Added Saved benchmark history UI for cross-model comparisons, including model fingerprint prefixes, model file sizes, and per-case speed/memory metrics.
+- Added regression tests proving cross-model comparisons reject identical/missing identities, different runtime or machine context, mismatched settings, partial runs, and malformed evidence.
+- Kept same-model-over-time comparisons separate and unchanged. Cross-model measurements do not score answer quality, certify model fit, rank all models, or switch the active model.
+- Cross-platform CI verification pending.

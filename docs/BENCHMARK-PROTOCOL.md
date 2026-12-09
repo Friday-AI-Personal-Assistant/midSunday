@@ -288,7 +288,7 @@ At most **30** reports are retained. Insertion and pruning happen in one transac
 
 Only status, suite version, timestamps, repetition settings, context length, model-file size, coarse hardware context, and aggregate per-case summaries are persisted. Raw samples, prompts, generated answers, conversations, memories, model/executable paths, and process identifiers are excluded. History is local-only, is not uploaded, and is not included in conversation export or backup.
 
-If the history database is damaged, unreadable, or uses a newer schema, history commands report an error and leave the file untouched. Matching model-file sizes do not prove model identity; controlled model comparisons remain future work.
+If the history database is damaged, unreadable, or uses a newer schema, history commands report an error and leave the file untouched. Matching model-file sizes do not prove model identity. Cross-model performance comparisons are now available only for reports with distinct verified model fingerprints and matching reported machine, runtime executable, context, CPU-thread, suite, and repetition settings.
 
 
 ## Model-aware history comparison
@@ -330,3 +330,12 @@ Each new benchmark report records the configured llama.cpp CPU-thread setting. P
 ## 21. Same-machine comparison gate
 
 Benchmark history comparisons require both reports to contain matching environment context: operating-system name and version, CPU architecture and reported CPU brand, logical processor count, physical-core count when available, and installed memory. Required OS/CPU/logical-processor/memory values must be present in both reports; unavailable required values disable direct comparison rather than being guessed. A difference in any recorded field disables direct comparison, even when model fingerprint and runtime settings match. This prevents a faster or slower result from being attributed to a model/runtime change when the reported machine context changed. The check remains descriptive: it cannot detect every firmware, power-plan, thermal, background-load, GPU, driver, or runtime-binary difference and does not authenticate the report or prove identical physical hardware.
+
+
+## 22. Cross-model performance comparison (2026-12-09)
+
+The Saved benchmark history view can compare two different model files when both reports have distinct, valid model SHA-256 fingerprints and fully completed runs. The reports must also match on the verified llama-server executable fingerprint, complete reported OS/CPU/processor/RAM context, context length, configured CPU-thread setting, suite version, and warm-up/measured repetition counts. Each compared case must contain the full configured measured sample count in both reports.
+
+The view displays model fingerprint prefixes and file sizes, then compares median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory where both reports have valid observations. It does not rank all installed models, infer a best model, score answer quality, test whether either model fits in memory, or change the active model. A faster model may produce worse answers; these measurements do not evaluate quality. Reports remain local and are exported only through the user's explicit history export action.
+
+Reported machine metadata is not a unique device identity and cannot prove identical physical hardware or conditions. GPU placement, drivers, thermal/power state, background load, and runtime-linked libraries are not fully captured. Treat results as local evidence for the reported setup, not a universal recommendation.

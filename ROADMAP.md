@@ -1,3 +1,7 @@
+> **2026-12-09 engineering note:** Batch #795 adds a separate cross-model benchmark comparison for distinct verified model files, requiring matching reported machine context, llama-server executable fingerprint, context, CPU threads, suite and repetition settings. It reports performance observations only; it does not rank all models, evaluate answer quality, guarantee model fit, or change the active model.
+
+> **2026-12-09 engineering note:** Batch #794 adds the SHA-256 fingerprint of the managed llama-server executable to benchmark reports and local history. Comparison now requires matching verified executable bytes; the path and process ID remain private and are not persisted. Legacy reports remain readable but cannot pass the new runtime-identity gate.
+
 > **2026-12-08 engineering note:** Batch #787 hardens same-model benchmark comparisons against duplicate case IDs, non-finite or negative metrics, inconsistent min/median/max ranges, invalid sample counts, and malformed optional evidence. Invalid reports are not compared; partial optional metrics remain explicitly unavailable. This is evidence validation, not model-quality scoring or hardware certification.
 
 > **2026-12-08 engineering note:** Batch #777 adds private on-device benchmark history in a separate versioned SQLite database, with durable transactions, a 30-report cap, and refresh/delete/clear controls. Only aggregate summaries and safe metadata are stored; prompts, generated answers, raw samples, conversations, and local paths are excluded. Model-identity-aware comparison and physical-device validation remain outstanding.
@@ -5038,3 +5042,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** These comparisons describe observed performance differences for the exact matching model fingerprint and benchmark settings. They do not measure model answer quality, certify hardware compatibility, establish a model-fit guarantee, or prove that a performance change is caused by a particular system change.
+
+### 2026-12-09 — Batch #795: cross-model benchmark evidence
+
+- [x] Add a distinct comparison path for reports with different verified model-file SHA-256 fingerprints; preserve the existing same-model comparison behaviour.
+- [x] Require fully completed reports and full configured measured samples for every compared case.
+- [x] Require matching reported OS/CPU/processor/RAM context, verified llama-server executable fingerprint, context length, CPU-thread setting, suite version, and warm-up/measured repetitions.
+- [x] Display cross-model comparisons in Saved benchmark history with model fingerprint prefixes, model file sizes, and per-case generation, first-content, output-rate, and sampled-memory observations.
+- [x] Keep unavailable optional metrics unavailable and explain comparison exclusions.
+- [x] Add regression tests for valid cross-model comparison, identical/missing identities, hardware/runtime/configuration mismatch, partial runs, and malformed metric evidence.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** This is a pairwise comparison of observed performance under matching reported conditions. It does not rank every installed model, measure response quality, prove that either model fits available memory, certify GPU acceleration, establish universal performance, or automatically select/change a model. Physical-device validation remains outstanding.
