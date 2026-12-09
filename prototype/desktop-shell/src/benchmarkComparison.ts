@@ -44,6 +44,7 @@ export type BenchmarkComparisonReport = {
   environment: BenchmarkEnvironment | null;
   cpuThreads: number | null;
   modelSha256: string | null;
+  runtimeSha256: string | null;
   summaries: CaseSummary[];
 };
 
@@ -131,6 +132,14 @@ export function compareBenchmarkReports(
   }
   if (current.modelSha256 !== baseline.modelSha256) {
     return notComparable("The model fingerprints differ.");
+  }
+  if (!current.runtimeSha256 || !baseline.runtimeSha256 ||
+      !/^[0-9a-f]{64}$/.test(current.runtimeSha256) ||
+      !/^[0-9a-f]{64}$/.test(baseline.runtimeSha256)) {
+    return notComparable("A verified llama-server runtime fingerprint is unavailable.");
+  }
+  if (current.runtimeSha256 !== baseline.runtimeSha256) {
+    return notComparable("The llama-server executable fingerprints differ.");
   }
   if (current.status !== "completed" || baseline.status !== "completed" ||
       current.totalRuns <= 0 || baseline.totalRuns <= 0 ||

@@ -49,6 +49,7 @@ pub struct RuntimeSessionSnapshot {
 struct RuntimeSessionDetails {
     model_file_size_bytes: Option<u64>,
     model_path: PathBuf,
+    executable_path: PathBuf,
     context_tokens: u32,
     cpu_threads: Option<u16>,
     started_at: Instant,
@@ -331,6 +332,7 @@ impl RuntimeManager {
                     .map_err(|_| "Runtime session details are unavailable.".to_owned())? = Some(RuntimeSessionDetails {
                         model_file_size_bytes,
                         model_path: PathBuf::from(model),
+                        executable_path: PathBuf::from(executable),
                         context_tokens: config.context_tokens,
                         cpu_threads: config.cpu_threads,
                         started_at: Instant::now(),
@@ -570,8 +572,9 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
         let _activity = BenchmarkActivityGuard(&self.inner.benchmark_active);
         drop(operation);
 
-        let model_path = self.inner.session_details.lock().ok().and_then(|details| details.as_ref().map(|details| details.model_path.clone()));
+        let (model_path, executable_path) = self.inner.session_details.lock().ok().and_then(|details| details.as_ref().map(|details| (details.model_path.clone(), details.executable_path.clone()))).map_or((None, None), |(model, executable)| (Some(model), Some(executable)));
         let model_sha256 = model_path.as_deref().and_then(hash_model_file);
+        let runtime_sha256 = executable_path.as_deref().and_then(hash_model_file);
         let environment = Self::capture_benchmark_environment();
         let started_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         let total_runs = options.total_runs();
@@ -652,6 +655,7 @@ fn capture_benchmark_environment() -> crate::benchmark::BenchmarkEnvironment {
             cpu_threads: Some(initial.session.as_ref().and_then(|session| session.cpu_threads).unwrap_or(0)),
             model_file_size_bytes: initial.session.as_ref().and_then(|session| session.model_file_size_bytes),
             model_sha256,
+            runtime_sha256,
             summaries: summarize_suite(&samples),
             samples,
         };
@@ -930,6 +934,19 @@ mod tests {
     }
 
     #[test]
+    fn executable_fingerprint_hashes_file_contents_without_exposing_its_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("llama-server");
+        std::fs::write(&executable, b"runtime build one").unwrap();
+        let first = hash_model_file(&executable).unwrap();
+        assert_eq!(first.len(), 64);
+        assert_eq!(hash_model_file(&executable), Some(first.clone()));
+        std::fs::write(&executable, b"runtime build two").unwrap();
+        assert_ne!(hash_model_file(&executable), Some(first));
+        assert_eq!(hash_model_file(directory.path()), None);
+    }
+
+    #[test]
     fn memory_delta_reports_positive_negative_zero_and_missing_samples() {
         assert_eq!(memory_delta_bytes(Some(100), Some(150)), Some(50));
         assert_eq!(memory_delta_bytes(Some(150), Some(100)), Some(-50));
@@ -956,6 +973,7 @@ mod tests {
         *manager.inner.session_details.lock().unwrap() = Some(RuntimeSessionDetails {
             model_file_size_bytes: Some(4 * 1024 * 1024 * 1024),
             model_path: PathBuf::from("test-model.gguf"),
+            executable_path: PathBuf::from("test-llama-server"),
             context_tokens: 4096,
             cpu_threads: Some(6),
             started_at: Instant::now() - Duration::from_secs(12),
@@ -986,6 +1004,7 @@ mod tests {
         *manager.inner.session_details.lock().unwrap() = Some(RuntimeSessionDetails {
             model_file_size_bytes: None,
             model_path: PathBuf::from("test-model.gguf"),
+            executable_path: PathBuf::from("test-llama-server"),
             context_tokens: 2048,
             cpu_threads: None,
             started_at: Instant::now(),

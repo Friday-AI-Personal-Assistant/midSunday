@@ -20,7 +20,7 @@ function report(overrides = {}) {
     id: 1, status: "completed", suiteVersion: "1.0.0",
     options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 },
     totalRuns: 24, completedRuns: 24, contextTokens: 2048, environment, cpuThreads: 4,
-    modelSha256: fingerprint, summaries: [summary()], ...overrides,
+    modelSha256: fingerprint, runtimeSha256: "b".repeat(64), summaries: [summary()], ...overrides,
   };
 }
 
@@ -44,6 +44,12 @@ test("refuses comparisons without verified model fingerprints or across models",
   assert.match(compareBenchmarkReports(report({ modelSha256: null }), report()).reason, /fingerprint/);
   assert.match(compareBenchmarkReports(report({ modelSha256: "b".repeat(64) }), report()).reason, /fingerprints differ/);
   assert.match(compareBenchmarkReports(report({ modelSha256: "invalid" }), report()).reason, /fingerprint/);
+});
+
+test("requires matching verified llama-server executable fingerprints", () => {
+  assert.match(compareBenchmarkReports(report({ runtimeSha256: null }), report()).reason, /runtime fingerprint is unavailable/);
+  assert.match(compareBenchmarkReports(report({ runtimeSha256: "invalid" }), report()).reason, /runtime fingerprint is unavailable/);
+  assert.match(compareBenchmarkReports(report({ runtimeSha256: "c".repeat(64) }), report()).reason, /executable fingerprints differ/);
 });
 
 test("refuses cancelled, incomplete, or partial reports", () => {

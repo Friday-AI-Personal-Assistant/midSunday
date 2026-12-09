@@ -1,6 +1,6 @@
 # midSunday — Repeatable AI Benchmark Protocol
 
-**Status:** The versioned synthetic performance suite, local execution, privacy-safe history, export, and evidence-safe same-configuration comparisons are implemented in code; repeatable physical-hardware evaluation and quality scoring remain pending.  
+**Status:** The versioned synthetic performance suite, local execution, privacy-safe history/export, and evidence-gated same-configuration comparisons are implemented in code; repeatable physical-hardware evaluation and quality scoring remain pending.  
 **Created:** 2026-11-24  
 **Owner:** Product owner / engineering  
 **Purpose:** Make model, runtime, speech, and hardware decisions from repeatable evidence rather than model-card claims or guesswork.
@@ -145,6 +145,13 @@ Have fluent listeners rate each sample from 1 to 5 for:
 
 Also measure generation time/real-time factor, peak RAM, CPU/GPU use, audio duration, and stability. Keep voice identity and licensing provenance attached to every sample. Do not clone or use a real person's voice without explicit permission and suitable rights.
 
+
+### Runtime executable identity and comparison gate
+
+Each benchmark attempts to SHA-256 hash the exact `llama-server` executable file used by the active managed session. The digest is stored in local aggregate history and versioned JSON exports; the executable path, process ID, prompts, and generated responses are not stored. A missing or invalid digest, or a digest mismatch, blocks direct report comparison. Benchmark history schema v5 adds this nullable field transactionally; older reports remain readable but are not eligible for direct comparison until a new benchmark is run.
+
+This digest identifies file contents, not a complete runtime environment. It does not capture dynamically linked libraries, compiler flags, build provenance, GPU backend/runtime libraries, GPU offload layers, batch settings, driver versions, power/thermal state, or background load. It is not a software signature or authenticity guarantee. Continue recording these factors for controlled physical-device evaluation.
+
 ## 7. Hardware and environment record
 
 Every run must record the following where available. Missing values must be labelled unavailable—not silently recorded as zero.
@@ -265,7 +272,7 @@ The suite uses synthetic prompts only. The measurement schema stores case IDs an
 
 The Rust runtime coordinator now exposes an execution path for suite 1.0.0 against an already-ready managed local model. The default plan performs one warm-up and three measured repetitions for each of six fixed cases. It refuses to start while another runtime operation is active and gates ordinary chat/start/stop/recovery until it finishes or is cancelled. Progress events carry case IDs, run counters, and status only. Cancellation interrupts the current generation where the local server supports stream disconnect detection and otherwise stops before the next case. A cancelled run returns summaries for completed samples only.
 
-Generated responses are discarded. The report includes the suite version, runtime context length and model file size, numeric per-run observations, and per-case summaries. This commit exposes the execution API; it does not yet add a user-facing panel or persist reports. Output-token rate remains end-to-end wall-clock rate, not pure decode throughput; sampled process memory may miss short-lived peaks.
+Generated responses are discarded. The report includes the suite version, runtime context length and model file size, numeric per-run observations, per-case summaries, and a SHA-256 fingerprint of the exact `llama-server` executable bytes when readable. The executable path itself is never stored. This commit exposes the execution API; it does not yet add a user-facing panel or persist reports. Output-token rate remains end-to-end wall-clock rate, not pure decode throughput; sampled process memory may miss short-lived peaks.
 
 
 ## 15. User-facing benchmark panel

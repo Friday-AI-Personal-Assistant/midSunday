@@ -1,3 +1,11 @@
+## 2026-12-09 — Benchmark runtime executable identity gate
+
+- Hash the exact managed `llama-server` executable bytes with SHA-256 when running a benchmark; never store or expose the executable path or process ID.
+- Persist the nullable runtime fingerprint in local aggregate history and privacy-safe JSON exports; add history schema v5 with transactional migrations from v1-v4 and preserve legacy rows as unknown.
+- Require a valid, matching runtime fingerprint as well as the model fingerprint before showing direct benchmark deltas.
+- Display runtime identity in benchmark history and new report summaries, and add regression coverage for missing, invalid, mismatched, persisted, exported, and migrated runtime fingerprints.
+- Document that executable hashing does not prove build provenance or identify linked libraries, GPU backend, offload, drivers, or other execution conditions.
+
 ## 2026-12-08 — Benchmark same-machine comparison gate
 
 - Require complete matching OS, CPU, processor-count, and installed-memory context before showing direct benchmark deltas.

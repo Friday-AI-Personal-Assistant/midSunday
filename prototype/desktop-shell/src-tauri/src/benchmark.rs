@@ -167,6 +167,8 @@ pub struct BenchmarkRunReport {
     pub cpu_threads: Option<u16>,
     pub model_file_size_bytes: Option<u64>,
     pub model_sha256: Option<String>,
+    /// SHA-256 of the exact llama-server executable bytes used for this run.
+    pub runtime_sha256: Option<String>,
     pub samples: Vec<BenchmarkSample>,
     pub summaries: Vec<BenchmarkCaseSummary>,
 }
