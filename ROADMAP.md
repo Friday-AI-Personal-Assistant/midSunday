@@ -5098,7 +5098,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 - [x] Add a bounded, validated on-device custom-theme collection (up to 12 themes), with malformed-storage recovery and no account or network dependency.
 - [x] Add Simple mode for a base colour and Advanced mode for independently tuning accent and neutral surfaces.
-- [x] Generate coordinated light and dark semantic token palettes and choose black/white accent foreground by measured contrast.
+- [x] Generate coordinated light and dark semantic token palettes and choose black/white accent foreground by measured contrast; block saving when neither foreground reaches the 4.5:1 text contrast target.
 - [x] Add save/apply, edit, duplicate, delete, rename-through-edit, and a live palette preview in Appearance settings.
 - [x] Preserve the five built-in theme identities and the existing appearance mode, text-size, spacing, and motion preferences.
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.

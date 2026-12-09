@@ -93,6 +93,18 @@ export function hasAccessibleAccentText(accent: string): boolean {
   return Math.max(white, dark) >= 4.5;
 }
 
+function mixHex(foreground: string, background: string, foregroundShare: number): string {
+  const first = normalizeHex(foreground)!;
+  const second = normalizeHex(background)!;
+  const share = Math.max(0, Math.min(1, foregroundShare));
+  const channels = [1, 3, 5].map((offset) => {
+    const a = parseInt(first.slice(offset, offset + 2), 16);
+    const b = parseInt(second.slice(offset, offset + 2), 16);
+    return Math.round(a * share + b * (1 - share)).toString(16).padStart(2, "0");
+  });
+  return "#" + channels.join("");
+}
+
 export function buildCustomThemeTokens(theme: CustomTheme, mode: "light" | "dark"): Record<string, string> {
   const base = normalizeHex(theme.base) ?? "#176b45";
   const accent = normalizeHex(theme.accent) ?? base;
@@ -101,31 +113,31 @@ export function buildCustomThemeTokens(theme: CustomTheme, mode: "light" | "dark
   if (mode === "light") {
     return {
       "--green": accent,
-      "--green-strong": `color-mix(in srgb, ${accent} 78%, #18251d)`,
-      "--app-bg": `color-mix(in srgb, ${neutral} 8%, #ffffff)`,
-      "--sidebar-bg": `color-mix(in srgb, ${neutral} 16%, #ffffff)`,
+      "--green-strong": mixHex(accent, "#18251d", 0.78),
+      "--app-bg": mixHex(neutral, "#ffffff", 0.08),
+      "--sidebar-bg": mixHex(neutral, "#ffffff", 0.16),
       "--panel": "#ffffff",
-      "--surface": `color-mix(in srgb, ${base} 4%, #ffffff)`,
+      "--surface": mixHex(base, "#ffffff", 0.04),
       "--text-main": "#202a24",
       "--text-strong": "#26382d",
       "--muted": "#637268",
       "--soft": "#526258",
-      "--line": `color-mix(in srgb, ${neutral} 24%, #ffffff)`,
+      "--line": mixHex(neutral, "#ffffff", 0.24),
       "--on-accent": onAccent,
     };
   }
   return {
     "--green": accent,
-    "--green-strong": `color-mix(in srgb, ${accent} 76%, #080d0a)`,
-    "--app-bg": `color-mix(in srgb, ${neutral} 18%, #090d0b)`,
-    "--sidebar-bg": `color-mix(in srgb, ${neutral} 24%, #0b100d)`,
-    "--panel": `color-mix(in srgb, ${neutral} 28%, #101612)`,
-    "--surface": `color-mix(in srgb, ${base} 14%, #151c17)`,
+    "--green-strong": mixHex(accent, "#080d0a", 0.76),
+    "--app-bg": mixHex(neutral, "#090d0b", 0.18),
+    "--sidebar-bg": mixHex(neutral, "#0b100d", 0.24),
+    "--panel": mixHex(neutral, "#101612", 0.28),
+    "--surface": mixHex(base, "#151c17", 0.14),
     "--text-main": "#edf4ee",
     "--text-strong": "#dce8de",
     "--muted": "#9aa99e",
     "--soft": "#b5c2b8",
-    "--line": `color-mix(in srgb, ${neutral} 38%, transparent)`,
+    "--line": mixHex(neutral, "#090d0b", 0.38),
     "--on-accent": onAccent,
   };
 }

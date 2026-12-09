@@ -100,6 +100,7 @@ test("custom theme palettes provide complete light and dark token sets", () => {
       assert.ok(tokens[token], `missing ${token} in ${mode} palette`);
     }
     assert.equal(tokens["--green"], theme.accent);
+    for (const value of Object.values(tokens)) assert.match(value, /^#[0-9a-f]{6}$/i);
   }
 });
 

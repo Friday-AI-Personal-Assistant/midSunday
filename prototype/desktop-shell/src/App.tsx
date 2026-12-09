@@ -1454,6 +1454,10 @@ export default function App() {
       setCustomThemeNotice(validation);
       return;
     }
+    if (!hasAccessibleAccentText(accent)) {
+      setCustomThemeNotice("This accent does not provide enough contrast with black or white text. Choose a darker or lighter accent before saving.");
+      return;
+    }
     const theme: CustomTheme = {
       id: customThemeEditingId ?? "custom-" + Date.now().toString(36),
       name: customThemeName.trim(),
@@ -3366,7 +3370,7 @@ export default function App() {
                     <button type="button" className="primary-action" onClick={saveCustomTheme} disabled={!customThemeName.trim()}>Save & apply theme</button>
                     <button type="button" className="secondary-action" onClick={resetCustomThemeDraft}>New theme</button>
                   </div>
-                  {!hasAccessibleAccentText(customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent) && <p className="custom-theme-warning" role="status">This accent may need adjustment for text on accent-filled controls. midSunday will choose the stronger black or white text, but review the preview before keeping it.</p>}
+                  {!hasAccessibleAccentText(customThemeEditorMode === "simple" ? customThemeBase : customThemeAccent) && <p className="custom-theme-warning" role="status">This accent needs a contrast adjustment before it can be saved. Choose a noticeably darker or lighter colour.</p>}
                 </div>
                 {customThemes.length > 0 && <div className="custom-theme-saved-list">
                   <h4>Your saved themes</h4>
