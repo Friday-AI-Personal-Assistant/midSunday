@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #841 aligns benchmark comparison regression tests with validation order: fractional completed-run counts are tested as incomplete runs, while malformed metadata assertions target the dedicated evidence validator. No validation rules were relaxed.
+
 > **2026-12-09 engineering note:** Batch #840 corrects benchmark comparison regression fixtures exposed by #839. Repetition-setting tests now keep run totals internally consistent, and incomplete-run rejection remains covered by its dedicated test rather than being duplicated as malformed metadata.
 
 > **2026-12-09 engineering note:** Batch #839 strengthens same-model and cross-model comparison evidence checks. Completed reports must now have safe, internally consistent run counts matching the six-case suite and configured repetitions, bounded context length, valid CPU-thread settings, and a non-empty bounded suite version. Added regression coverage for malformed and out-of-range metadata.

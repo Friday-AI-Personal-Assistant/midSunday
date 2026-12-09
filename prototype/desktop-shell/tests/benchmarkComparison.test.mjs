@@ -63,6 +63,7 @@ test("requires matching verified llama-server executable fingerprints", () => {
 test("refuses cancelled, incomplete, or partial reports", () => {
   assert.match(compareBenchmarkReports(report({ status: "cancelled" }), report()).reason, /fully completed/);
   assert.match(compareBenchmarkReports(report({ completedRuns: 23 }), report()).reason, /fully completed/);
+  assert.match(compareBenchmarkReports(report({ completedRuns: 24.5 }), report()).reason, /fully completed/);
   assert.match(compareBenchmarkReports(report(), report({ totalRuns: 24, completedRuns: 23 })).reason, /fully completed/);
 });
 
@@ -93,7 +94,6 @@ test("rejects completed reports with inconsistent run counts or invalid comparis
     { totalRuns: 25 },
     { totalRuns: 24.5 },
     { totalRuns: Number.MAX_SAFE_INTEGER + 1 },
-    { completedRuns: 24.5 },
     { contextTokens: 0 },
     { contextTokens: 1_048_577 },
     { contextTokens: Number.MAX_SAFE_INTEGER + 1 },
