@@ -39,7 +39,8 @@ impl BenchmarkHistoryStore{
   Ok(c)
  }
  pub fn save(&self,r:&BenchmarkRunReport)->Result<BenchmarkHistoryEntry,String>{
-  if !matches!(r.status.as_str(),"completed"|"cancelled"|"failed")||r.summaries.is_empty()||r.suite_version.is_empty()||r.suite_version.len()>32||r.summaries.len()>6||r.options.validate().is_err()||r.started_at_unix_seconds>r.completed_at_unix_seconds||r.context_tokens==0||r.cpu_threads.is_some_and(|threads|threads>256)||r.completed_runs>r.total_runs||r.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||r.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){return Err("Benchmark report has no measured results or contains invalid metadata.".into());}
+  if !matches!(r.status.as_str(),"completed"|"cancelled"|"failed")||r.summaries.is_empty()||r.suite_version.is_empty()||r.suite_version.len()>32||r.summaries.len()>6||r.options.validate().is_err()||r.started_at_unix_seconds>r.completed_at_unix_seconds||r.context_tokens==0||r.cpu_threads.is_some_and(|threads|threads>256)||r.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||r.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){return Err("Benchmark report has no measured results or contains invalid metadata.".into());}
+  validate_summary_evidence(&r.status,&r.options,r.total_runs,r.completed_runs,&r.summaries)?;
   let environment_json=serde_json::to_string(&r.environment).map_err(|_|"Could not encode benchmark environment metadata.".to_owned())?;if environment_json.len()>4096{return Err("Benchmark environment metadata is too large to store.".into());}
   let json=serde_json::to_string(&r.summaries).map_err(|_|"Could not encode benchmark summaries.".to_owned())?;if json.len()>MAX_JSON{return Err("Benchmark summary is too large to store.".into());}
   let mut c=self.connect()?;let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_|"Could not begin local history transaction.".to_owned())?;
@@ -92,25 +93,34 @@ impl BenchmarkHistoryStore{
  pub fn clear(&self)->Result<usize,String>{self.connect()?.execute("DELETE FROM benchmark_history",[]).map_err(|_|"Could not clear benchmark history.".to_owned())}
 }
 fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
- let expected=usize::from(entry.options.measured_runs_per_case);
  if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled"|"failed")||entry.suite_version.is_empty()||entry.suite_version.len()>32||
   entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.options.validate().is_err()||
-  entry.total_runs!=entry.options.total_runs()||entry.completed_runs>entry.total_runs||entry.context_tokens==0||entry.context_tokens>1_048_576||
+  entry.total_runs!=entry.options.total_runs()||entry.context_tokens==0||entry.context_tokens>1_048_576||
   entry.cpu_threads.is_some_and(|threads|threads>256)||entry.model_file_size_bytes.is_some_and(|size|size>i64::MAX as u64)||
   entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||
   entry.summaries.is_empty()||entry.summaries.len()>6{return Err("An imported benchmark report contains invalid metadata or unsupported measurements.".into());}
+ validate_summary_evidence(&entry.status,&entry.options,entry.total_runs,entry.completed_runs,&entry.summaries)?;
  let environment=serde_json::to_string(&entry.environment).map_err(|_|"Imported hardware metadata is invalid.".to_owned())?;
  if environment.len()>4096{return Err("Imported hardware metadata exceeds the safety limit.".into());}
+ Ok(())
+}
+fn validate_summary_evidence(status:&str,options:&BenchmarkRunOptions,total_runs:usize,completed_runs:usize,summaries:&[BenchmarkCaseSummary])->Result<(),String>{
+ let expected=usize::from(options.measured_runs_per_case);
+ if total_runs!=options.total_runs()||completed_runs>total_runs||
+  (status=="completed"&&completed_runs!=total_runs)||(status!="completed"&&completed_runs==total_runs){
+  return Err("Benchmark run status and completed-generation counts are inconsistent.".into());
+ }
  let mut seen=std::collections::HashSet::new();
- for summary in &entry.summaries{
-  let valid_metric=|metric:&BenchmarkMetricSummary,required:bool|metric.sample_count>0&&metric.sample_count<=expected&&(!required||metric.sample_count==summary.measured_runs)&&metric.minimum<=metric.median&&metric.median<=metric.maximum;
+ for summary in summaries{
+  let valid_metric=|metric:&BenchmarkMetricSummary,required:bool|metric.sample_count>0&&metric.sample_count<=summary.measured_runs&&(!required||metric.sample_count==summary.measured_runs)&&metric.minimum<=metric.median&&metric.median<=metric.maximum;
   if summary.case_id.trim().is_empty()||summary.case_id.len()>64||!seen.insert(summary.case_id.as_str())||
-   summary.measured_runs==0||summary.measured_runs>expected||!valid_metric(&summary.generation_duration_ms,true)||
+   summary.measured_runs==0||summary.measured_runs>expected||(status=="completed"&&summary.measured_runs!=expected)||
+   !valid_metric(&summary.generation_duration_ms,true)||
    summary.first_content_latency_ms.as_ref().is_some_and(|metric|!valid_metric(metric,false))||
    summary.end_to_end_output_tokens_per_second_milli.as_ref().is_some_and(|metric|!valid_metric(metric,false))||
    summary.peak_resident_bytes.is_some_and(|value|value>i64::MAX as u64)||
    summary.peak_virtual_bytes.is_some_and(|value|value>i64::MAX as u64)||summary.samples_without_token_usage>summary.measured_runs{
-    return Err("An imported benchmark report contains duplicate cases or invalid metric summaries.".into());
+   return Err("Benchmark report contains duplicate cases or inconsistent partial metric evidence.".into());
   }
  }
  Ok(())
@@ -128,6 +138,8 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
  #[test]fn migrates_v2_history_without_inventing_environment(){let(_d,s)=setup();let c=Connection::open(&s.path).unwrap();c.execute_batch("CREATE TABLE benchmark_history(id INTEGER PRIMARY KEY AUTOINCREMENT,status TEXT NOT NULL,suite_version TEXT NOT NULL,started_at INTEGER NOT NULL,completed_at INTEGER NOT NULL,warmup_runs INTEGER NOT NULL,measured_runs INTEGER NOT NULL,total_runs INTEGER NOT NULL,completed_runs INTEGER NOT NULL,context_tokens INTEGER NOT NULL,model_file_size_bytes INTEGER,model_sha256 TEXT,summaries_json TEXT NOT NULL);INSERT INTO benchmark_history(status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,summaries_json) VALUES('completed','1.0.0',1,2,1,3,24,24,2048,1000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','[]');PRAGMA user_version=2;").unwrap();drop(c);let entries=s.list().unwrap();assert_eq!(entries.len(),1);assert_eq!(entries[0].environment,None);assert_eq!(entries[0].cpu_threads,None);let c=Connection::open(&s.path).unwrap();let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(version,6);}
  #[test]fn migrates_v3_history_with_unknown_cpu_thread_setting(){let(_d,s)=setup();let c=Connection::open(&s.path).unwrap();c.execute_batch("CREATE TABLE benchmark_history(id INTEGER PRIMARY KEY AUTOINCREMENT,status TEXT NOT NULL,suite_version TEXT NOT NULL,started_at INTEGER NOT NULL,completed_at INTEGER NOT NULL,warmup_runs INTEGER NOT NULL,measured_runs INTEGER NOT NULL,total_runs INTEGER NOT NULL,completed_runs INTEGER NOT NULL,context_tokens INTEGER NOT NULL,model_file_size_bytes INTEGER,model_sha256 TEXT,environment_json TEXT,summaries_json TEXT NOT NULL);INSERT INTO benchmark_history(status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,summaries_json) VALUES('completed','1.0.0',1,2,1,3,24,24,2048,1000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',NULL,'[]');PRAGMA user_version=3;").unwrap();drop(c);let entries=s.list().unwrap();assert_eq!(entries.len(),1);assert_eq!(entries[0].cpu_threads,None);let c=Connection::open(&s.path).unwrap();let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(version,6);}
  #[test]fn migrates_v4_history_with_unknown_runtime_fingerprint(){let(_d,s)=setup();let c=Connection::open(&s.path).unwrap();c.execute_batch("CREATE TABLE benchmark_history(id INTEGER PRIMARY KEY AUTOINCREMENT,status TEXT NOT NULL,suite_version TEXT NOT NULL,started_at INTEGER NOT NULL,completed_at INTEGER NOT NULL,warmup_runs INTEGER NOT NULL,measured_runs INTEGER NOT NULL,total_runs INTEGER NOT NULL,completed_runs INTEGER NOT NULL,context_tokens INTEGER NOT NULL,model_file_size_bytes INTEGER,model_sha256 TEXT,environment_json TEXT,cpu_threads INTEGER,summaries_json TEXT NOT NULL);INSERT INTO benchmark_history(status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,cpu_threads,summaries_json) VALUES('completed','1.0.0',1,2,1,3,24,24,2048,1000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',NULL,4,'[]');PRAGMA user_version=4;").unwrap();drop(c);let entries=s.list().unwrap();assert_eq!(entries.len(),1);assert_eq!(entries[0].runtime_sha256,None);let c=Connection::open(&s.path).unwrap();let version:i64=c.pragma_query_value(None,"user_version",|r|r.get(0)).unwrap();assert_eq!(version,6);}
+ #[test]fn rejects_completed_report_with_partial_measurements(){let(_d,s)=setup();let mut r=report(10);r.summaries[0].measured_runs=2;r.summaries[0].generation_duration_ms.sample_count=2;assert!(s.save(&r).unwrap_err().contains("partial metric evidence"));}
+ #[test]fn saves_failed_report_with_consistent_partial_measurements(){let(_d,s)=setup();let mut r=report(10);r.status="failed".into();r.completed_runs=8;r.summaries[0].measured_runs=1;r.summaries[0].generation_duration_ms=BenchmarkMetricSummary{sample_count:1,minimum:200,median:200,maximum:200};let saved=s.save(&r).unwrap();assert_eq!(saved.status,"failed");assert_eq!(saved.summaries[0].measured_runs,1);}
  #[test]fn rejects_bad_fingerprint(){let(_d,s)=setup();let mut r=report(10);r.model_sha256=Some("bad".into());assert!(s.save(&r).is_err());r=report(10);r.runtime_sha256=Some("bad".into());assert!(s.save(&r).is_err());}
  #[test]fn exports_versioned_aggregate_only_json(){
   let(_d,s)=setup();s.save(&report(10)).unwrap();let destination=_d.path().join("benchmark-export.json");
