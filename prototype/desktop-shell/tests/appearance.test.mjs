@@ -147,3 +147,21 @@ test("theme preview controls use valid React conditional rendering in TSX", () =
   assert.doesNotMatch(app, /\{#if\s+pendingThemeId/);
   assert.doesNotMatch(app, /\{:else\}/);
 });
+
+test("theme preview follows the selected light or dark appearance mode", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /LIGHT_APPEARANCE_PREVIEWS: Record<string, Record<string, string>>/);
+  assert.match(app, /previewAppearanceMode: "light" \| "dark"/);
+  assert.match(app, /appearanceMode === "system" \? \(systemPrefersLight \? "light" : "dark"\)/);
+  assert.match(app, /window\.matchMedia\("\(prefers-color-scheme: light\)"\)/);
+  assert.match(app, /buildCustomThemeTokens\(custom, previewAppearanceMode\)/);
+  assert.match(app, /buildCustomThemeTokens\(theme, previewAppearanceMode\)/);
+  for (const theme of ["sunday-green", "midnight-blue", "lavender-dream", "rose-blossom", "warm-sand"]) {
+    assert.ok(app.includes(`"${theme}": { "--app-bg":`), `missing light preview palette for ${theme}`);
+  }
+});
+
+test("theme preview labels the effective palette mode", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /previewAppearanceMode === "light" \? "Light preview" : "Dark preview"/);
+});

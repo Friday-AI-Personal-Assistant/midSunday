@@ -4,7 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports } from "./benchmarkComparison";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, CUSTOM_THEME_TOKEN_NAMES, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
+import { buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 
@@ -31,6 +31,13 @@ const APPEARANCE_THEMES: { id: ThemeId; name: string; description: string; swatc
   { id: "rose-blossom", name: "Rose Blossom", description: "Warm blush and rose accents", swatch: "#c05a7a", preview: { "--app-bg": "#1c1218", "--sidebar-bg": "#22151c", "--panel": "#291b23", "--surface": "#32212b", "--text-main": "#fff0f4", "--muted": "#b49aa5", "--line": "rgba(246,205,220,.14)", "--green": "#f0a2bc", "--on-accent": "#351b27" } },
   { id: "warm-sand", name: "Warm Sand", description: "Cream, beige and understated warmth", swatch: "#94734e", preview: { "--app-bg": "#1b1813", "--sidebar-bg": "#221d16", "--panel": "#292319", "--surface": "#332b20", "--text-main": "#f8f1e5", "--muted": "#b2a48e", "--line": "rgba(235,218,187,.14)", "--green": "#d4b58b", "--on-accent": "#302416" } },
 ];
+const LIGHT_APPEARANCE_PREVIEWS: Record<string, Record<string, string>> = {
+  "sunday-green": { "--app-bg": "#f4f7f4", "--sidebar-bg": "#e9efe9", "--panel": "#ffffff", "--surface": "#f7faf7", "--text-main": "#1d2b22", "--muted": "#66776b", "--line": "rgba(30,65,42,.16)" },
+  "midnight-blue": { "--app-bg": "#f2f6fc", "--sidebar-bg": "#e7eef8", "--panel": "#ffffff", "--surface": "#f7f9fd", "--text-main": "#1c2a40", "--muted": "#62748d", "--line": "rgba(35,67,112,.16)" },
+  "lavender-dream": { "--app-bg": "#f8f5fc", "--sidebar-bg": "#eee8f7", "--panel": "#ffffff", "--surface": "#fbf9fe", "--text-main": "#30253d", "--muted": "#766987", "--line": "rgba(87,61,125,.16)" },
+  "rose-blossom": { "--app-bg": "#fff5f7", "--sidebar-bg": "#f7e8ed", "--panel": "#ffffff", "--surface": "#fff9fa", "--text-main": "#39232c", "--muted": "#896b77", "--line": "rgba(137,59,87,.16)" },
+  "warm-sand": { "--app-bg": "#faf7f0", "--sidebar-bg": "#f0e9dc", "--panel": "#fffdf8", "--surface": "#fffaf1", "--text-main": "#352d22", "--muted": "#82735f", "--line": "rgba(101,80,57,.17)" },
+};
 type Section = "chat" | "characters" | "settings";
 type Message = { id: number; role: "user" | "assistant" | "system"; text: string };
 type RuntimeStartupMemoryReport = { status: string; startupDurationMs: number; initialResidentBytes: number | null; initialVirtualBytes: number | null; peakResidentBytes: number | null; peakVirtualBytes: number | null; peakResidentGrowthBytes: number | null; peakVirtualGrowthBytes: number | null; sampleCount: number; samplingIntervalMs: number; capturedAtUnixSeconds: number };
@@ -452,13 +459,18 @@ export default function App() {
   const [interfaceDensity, setInterfaceDensity] = useState<InterfaceDensity>("comfortable");
   const [reduceMotion, setReduceMotion] = useState(false);
   const [appearancePreferencesLoaded, setAppearancePreferencesLoaded] = useState(false);
+  const [systemPrefersLight, setSystemPrefersLight] = useState(false);
+  const previewAppearanceMode: "light" | "dark" = appearanceMode === "system" ? (systemPrefersLight ? "light" : "dark") : appearanceMode;
   const previewThemeId = pendingThemeId ?? appearanceTheme;
   const previewThemeName = APPEARANCE_THEMES.find((theme) => theme.id === previewThemeId)?.name ?? customThemes.find((theme) => theme.id === previewThemeId)?.name ?? "Sunday Green";
   const previewThemeTokens = (() => {
     const builtIn = APPEARANCE_THEMES.find((theme) => theme.id === previewThemeId);
-    if (builtIn) return builtIn.preview;
+    if (builtIn) {
+      if (previewAppearanceMode === "dark") return builtIn.preview;
+      return { ...LIGHT_APPEARANCE_PREVIEWS[builtIn.id], "--green": builtIn.swatch, "--on-accent": getAccentTextColour(builtIn.swatch) };
+    }
     const custom = customThemes.find((theme) => theme.id === previewThemeId);
-    return custom ? buildCustomThemeTokens(custom, "dark") : APPEARANCE_THEMES[0].preview;
+    return custom ? buildCustomThemeTokens(custom, previewAppearanceMode) : APPEARANCE_THEMES[0].preview;
   })();
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [launchAtLoginBusy, setLaunchAtLoginBusy] = useState(false);
@@ -637,6 +649,14 @@ export default function App() {
     const timer = window.setInterval(poll, 1500);
     return () => { active = false; window.clearInterval(timer); };
   }, [monitorRunning, monitorPaused, section]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const updateSystemAppearance = () => setSystemPrefersLight(media.matches);
+    updateSystemAppearance();
+    media.addEventListener("change", updateSystemAppearance);
+    return () => media.removeEventListener("change", updateSystemAppearance);
+  }, []);
 
   useEffect(() => {
     try {
@@ -3375,7 +3395,7 @@ export default function App() {
                 </button>)}
               </div>
               <div className="theme-preview-stage" aria-label={previewThemeName + " full interface preview"}>
-                <div className="theme-preview-stage-heading"><div><strong>{pendingThemeId ? "Previewing " : "Current theme: "}{previewThemeName}</strong><small>{pendingThemeId ? "Your current appearance has not changed yet." : "This is the theme currently applied to midSunday."}</small></div><span className="theme-preview-stage-chip">{pendingThemeId ? "Not applied" : "Active"}</span></div>
+                <div className="theme-preview-stage-heading"><div><strong>{pendingThemeId ? "Previewing " : "Current theme: "}{previewThemeName}</strong><small>{pendingThemeId ? "Your current appearance has not changed yet." : "This is the theme currently applied to midSunday."}</small></div><span className="theme-preview-stage-chip">{pendingThemeId ? "Not applied" : "Active"} · {previewAppearanceMode === "light" ? "Light preview" : "Dark preview"}</span></div>
                 <div className="theme-preview-window" style={{ backgroundColor: previewThemeTokens["--app-bg"], color: previewThemeTokens["--text-main"], borderColor: previewThemeTokens["--line"] }}>
                   <div className="theme-preview-window-sidebar" style={{ backgroundColor: previewThemeTokens["--sidebar-bg"], borderColor: previewThemeTokens["--line"] }}>
                     <strong style={{ color: previewThemeTokens["--text-main"] }}>midSunday</strong><span style={{ backgroundColor: previewThemeTokens["--green"], color: previewThemeTokens["--on-accent"] }}>◉ Chat</span><i /><i /><i />
@@ -3432,8 +3452,8 @@ export default function App() {
                   {customThemes.map((theme) => <div className="custom-theme-saved-row" key={theme.id}>
                     <span className="appearance-theme-swatch" style={{ backgroundColor: theme.base }} />
                     <span className="custom-theme-saved-name"><strong>{theme.name}</strong><small>{theme.accent.toUpperCase()} accent</small></span>
-                    <span className="custom-theme-saved-preview" aria-label={theme.name + " palette preview"} style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--app-bg"], borderColor: buildCustomThemeTokens(theme, "dark")["--line"] }}>
-                      <i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--sidebar-bg"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--green"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--panel"] }} />
+                    <span className="custom-theme-saved-preview" aria-label={theme.name + " palette preview"} style={{ backgroundColor: buildCustomThemeTokens(theme, previewAppearanceMode)["--app-bg"], borderColor: buildCustomThemeTokens(theme, previewAppearanceMode)["--line"] }}>
+                      <i style={{ backgroundColor: buildCustomThemeTokens(theme, previewAppearanceMode)["--sidebar-bg"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, previewAppearanceMode)["--green"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, previewAppearanceMode)["--panel"] }} />
                     </span>
                     <button type="button" className="secondary-action" onClick={() => { setPendingThemeId(theme.id); setCustomThemeNotice(""); }}>Apply</button>
                     <button type="button" className="secondary-action" onClick={() => beginCustomThemeEdit(theme)}>Edit</button>
