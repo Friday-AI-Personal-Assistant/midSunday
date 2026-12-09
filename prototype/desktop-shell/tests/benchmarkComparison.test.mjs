@@ -12,6 +12,7 @@ function summary(overrides = {}) {
     firstContentLatencyMs: { sampleCount: 3, minimum: 15, median: 20, maximum: 25 },
     endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 9000, median: 10000, maximum: 11000 },
     peakResidentBytes: 500,
+    peakVirtualBytes: 1000,
     ...overrides,
   };
 }
@@ -35,6 +36,7 @@ test("compares complete reports for the same model and exact benchmark configura
     firstContentLatencyMs: { sampleCount: 3, minimum: 20, median: 25, maximum: 30 },
     endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 10000, median: 12000, maximum: 13000 },
     peakResidentBytes: 600,
+    peakVirtualBytes: 1200,
   })] });
   const result = compareBenchmarkReports(current, report());
   assert.equal(result.comparable, true);
@@ -51,6 +53,9 @@ test("compares complete reports for the same model and exact benchmark configura
   assert.equal(result.cases[0].peakResidentBytes.changePercent, 20);
   assert.equal(result.cases[0].peakResidentBytes.baselineRange, null);
   assert.equal(result.cases[0].peakResidentBytes.currentRange, null);
+  assert.equal(result.cases[0].peakVirtualBytes.changePercent, 20);
+  assert.equal(result.cases[0].peakVirtualBytes.baseline, 1000);
+  assert.equal(result.cases[0].peakVirtualBytes.current, 1200);
 });
 
 test("refuses comparisons without verified model fingerprints or across models", () => {
@@ -174,12 +179,14 @@ test("does not compare optional metrics when either run lacks complete observati
     firstContentLatencyMs: { sampleCount: 2, minimum: 15, median: 20, maximum: 25 },
     endToEndOutputTokensPerSecondMilli: null,
     peakResidentBytes: null,
+    peakVirtualBytes: null,
   })] });
   const result = compareBenchmarkReports(current, report());
   assert.equal(result.comparable, true);
   assert.equal(result.cases[0].firstContentLatency, null);
   assert.equal(result.cases[0].outputRate, null);
   assert.equal(result.cases[0].peakResidentBytes, null);
+  assert.equal(result.cases[0].peakVirtualBytes, null);
 });
 
 test("a zero baseline remains comparable but has no fabricated percentage", () => {
@@ -279,16 +286,17 @@ test("cross-model comparisons still reject malformed metric evidence", () => {
 
 test("summarises cross-model metric directions independently without inventing an overall winner", () => {
   const cases = [
-    { caseId: "a", generationDuration: { baseline: 100, current: 80, changePercent: -20 }, firstContentLatency: { baseline: 20, current: 15, changePercent: -25 }, outputRate: { baseline: 10, current: 12, changePercent: 20 }, peakResidentBytes: { baseline: 500, current: 600, changePercent: 20 } },
-    { caseId: "b", generationDuration: { baseline: 100, current: 120, changePercent: 20 }, firstContentLatency: { baseline: 20, current: 25, changePercent: 25 }, outputRate: { baseline: 10, current: 8, changePercent: -20 }, peakResidentBytes: null },
-    { caseId: "c", generationDuration: { baseline: 100, current: 100, changePercent: 0 }, firstContentLatency: null, outputRate: null, peakResidentBytes: { baseline: 500, current: 500, changePercent: 0 } },
-    { caseId: "d", generationDuration: { baseline: 0, current: 10, changePercent: null }, firstContentLatency: null, outputRate: null, peakResidentBytes: null },
+    { caseId: "a", generationDuration: { baseline: 100, current: 80, changePercent: -20 }, firstContentLatency: { baseline: 20, current: 15, changePercent: -25 }, outputRate: { baseline: 10, current: 12, changePercent: 20 }, peakResidentBytes: { baseline: 500, current: 600, changePercent: 20 }, peakVirtualBytes: { baseline: 1000, current: 1200, changePercent: 20 } },
+    { caseId: "b", generationDuration: { baseline: 100, current: 120, changePercent: 20 }, firstContentLatency: { baseline: 20, current: 25, changePercent: 25 }, outputRate: { baseline: 10, current: 8, changePercent: -20 }, peakResidentBytes: null, peakVirtualBytes: null },
+    { caseId: "c", generationDuration: { baseline: 100, current: 100, changePercent: 0 }, firstContentLatency: null, outputRate: null, peakResidentBytes: { baseline: 500, current: 500, changePercent: 0 }, peakVirtualBytes: { baseline: 1000, current: 1000, changePercent: 0 } },
+    { caseId: "d", generationDuration: { baseline: 0, current: 10, changePercent: null }, firstContentLatency: null, outputRate: null, peakResidentBytes: null, peakVirtualBytes: null },
   ];
   const result = summarizeBenchmarkComparison(cases);
   assert.deepEqual(result.generationDuration, { currentBetter: 1, baselineBetter: 1, ties: 1, compared: 3 });
   assert.deepEqual(result.firstContentLatency, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.outputRate, { currentBetter: 1, baselineBetter: 1, ties: 0, compared: 2 });
   assert.deepEqual(result.peakResidentMemory, { currentBetter: 0, baselineBetter: 1, ties: 1, compared: 2 });
+  assert.deepEqual(result.peakVirtualMemory, { currentBetter: 0, baselineBetter: 1, ties: 1, compared: 2 });
 });
 
 

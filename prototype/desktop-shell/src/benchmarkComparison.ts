@@ -17,6 +17,7 @@ export type BenchmarkComparisonCase = {
   firstContentLatency: BenchmarkComparisonMetric | null;
   outputRate: BenchmarkComparisonMetric | null;
   peakResidentBytes: BenchmarkComparisonMetric | null;
+  peakVirtualBytes: BenchmarkComparisonMetric | null;
 };
 
 export type BenchmarkComparison = {
@@ -35,6 +36,7 @@ type CaseSummary = {
   firstContentLatencyMs: MetricSummary | null;
   endToEndOutputTokensPerSecondMilli: MetricSummary | null;
   peakResidentBytes: number | null;
+  peakVirtualBytes: number | null;
 };
 export type BenchmarkComparisonReport = {
   id: number;
@@ -248,6 +250,9 @@ function compareBenchmarkReportsInternal(
     const peakResident = item.peakResidentBytes !== null && previous.peakResidentBytes !== null
       ? metric(previous.peakResidentBytes, item.peakResidentBytes)
       : null;
+    const peakVirtual = item.peakVirtualBytes !== null && previous.peakVirtualBytes !== null
+      ? metric(previous.peakVirtualBytes, item.peakVirtualBytes)
+      : null;
 
     cases.push({
       caseId: item.caseId,
@@ -255,6 +260,7 @@ function compareBenchmarkReportsInternal(
       firstContentLatency: firstContent,
       outputRate,
       peakResidentBytes: peakResident,
+      peakVirtualBytes: peakVirtual,
     });
   }
 
@@ -287,7 +293,7 @@ export function compareBenchmarkModelReports(
 
 
 export type BenchmarkDirectionSummary = { currentBetter: number; baselineBetter: number; ties: number; compared: number };
-export type BenchmarkComparisonOverview = { generationDuration: BenchmarkDirectionSummary; firstContentLatency: BenchmarkDirectionSummary; outputRate: BenchmarkDirectionSummary; peakResidentMemory: BenchmarkDirectionSummary };
+export type BenchmarkComparisonOverview = { generationDuration: BenchmarkDirectionSummary; firstContentLatency: BenchmarkDirectionSummary; outputRate: BenchmarkDirectionSummary; peakResidentMemory: BenchmarkDirectionSummary; peakVirtualMemory: BenchmarkDirectionSummary };
 
 /** Summarise metric direction without creating a weighted score or overall model winner. */
 export function summarizeBenchmarkComparison(cases: BenchmarkComparisonCase[]): BenchmarkComparisonOverview {
@@ -307,5 +313,6 @@ export function summarizeBenchmarkComparison(cases: BenchmarkComparisonCase[]): 
     firstContentLatency: summarize(cases.map(item => item.firstContentLatency?.changePercent ?? null), true),
     outputRate: summarize(cases.map(item => item.outputRate?.changePercent ?? null), false),
     peakResidentMemory: summarize(cases.map(item => item.peakResidentBytes?.changePercent ?? null), true),
+    peakVirtualMemory: summarize(cases.map(item => item.peakVirtualBytes?.changePercent ?? null), true),
   };
 }

@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #852 exposes the already-collected peak virtual-memory observation in benchmark history and same-/cross-model comparisons. Resident and virtual memory remain separate measurements; missing values stay unavailable, and no blended score or model-fit claim is introduced.
+
 > **2026-12-09 engineering note:** Batch #850 prevents unusable benchmark comparison choices. The selector now requires valid lowercase SHA-256 fingerprints for both the model and llama-server runtime, and baseline choices must use the same verified runtime fingerprint. Legacy reports missing runtime identity remain visible but are not offered as comparison candidates; the existing full comparison gates remain authoritative.
 
 > **2026-12-09 engineering note:** Batch #849 limits benchmark comparison baseline choices to fully completed reports with verified model fingerprints. Cancelled/failed partial observations remain visible in history but are no longer offered as comparison candidates; the selected report must also be completed. Regression tests cover incomplete current and baseline reports.

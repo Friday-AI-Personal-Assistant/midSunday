@@ -2955,6 +2955,7 @@ export default function App() {
         <p>First-content latency (lower is faster): {overviewLabel(overview.firstContentLatency)}</p>
         <p>End-to-end output rate (higher is faster): {overviewLabel(overview.outputRate)}</p>
         <p>Peak sampled resident memory (lower is less memory observed): {overviewLabel(overview.peakResidentMemory)}</p>
+        <p>Peak sampled virtual memory (lower is less memory observed): {overviewLabel(overview.peakVirtualMemory)}</p>
         <small>These are separate metric counts, not a combined score or overall model ranking.</small>
       </div>}
       {comparison.cases.map(item => <div key={item.caseId}>
@@ -2966,6 +2967,7 @@ export default function App() {
         <p>End-to-end output rate: {item.outputRate ? formatBenchmarkComparisonMetric(item.outputRate, "tokens/s", 1000) : "Unavailable in one or both reports"}</p>
         {item.outputRate && renderBenchmarkRangeVisual(item.outputRate, "End-to-end output rate", "tokens/s", 1000)}
         <p>Peak sampled resident memory: {item.peakResidentBytes !== null ? formatBenchmarkMemoryComparison(item.peakResidentBytes) : "Unavailable in one or both reports"}</p>
+        <p>Peak sampled virtual memory: {item.peakVirtualBytes !== null ? formatBenchmarkMemoryComparison(item.peakVirtualBytes) : "Unavailable in one or both reports"}</p>
       </div>)}
       <p>Performance observations only—not answer-quality scoring, model-fit certification, or a guarantee for other machines.</p>
     </div>;
@@ -3682,7 +3684,7 @@ export default function App() {
                     </label>
                   </div>}
                   {renderSelectedBenchmarkComparison(entry)}
-                  {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p></div>)}
+                  {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p><p>Peak sampled virtual memory: {summary.peakVirtualBytes===null?"Unavailable":formatModelSize(summary.peakVirtualBytes)}</p></div>)}
                   <button type="button" className="danger-action" onClick={()=>void deleteLocalBenchmarkHistory(entry.id)} disabled={benchmarkHistoryBusy}>Delete this report</button>
                 </details>)}
 
@@ -3705,6 +3707,7 @@ export default function App() {
                       <p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs, "ms")}</p>
                       <p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli, "tokens/s", 1000)}</p>
                       <p>Peak sampled resident memory: {summary.peakResidentBytes === null ? "Unavailable" : formatModelSize(summary.peakResidentBytes)}</p>
+                      <p>Peak sampled virtual memory: {summary.peakVirtualBytes === null ? "Unavailable" : formatModelSize(summary.peakVirtualBytes)}</p>
                       <p className="settings-footnote">{summary.measuredRuns} measured runs · {summary.samplesWithoutTokenUsage} run(s) without tokenizer usage</p>
                     </div>)}
                   <p className="settings-footnote">Warm-ups are excluded from summaries. Output-token rate uses full wall-clock generation time, including prompt processing and first-content wait; it is not pure decode speed. Process memory is sampled and may miss short-lived peaks. Reports with measured results are saved to private local history.</p>
