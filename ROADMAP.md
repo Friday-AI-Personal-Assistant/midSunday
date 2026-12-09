@@ -1,4 +1,6 @@
-> **2026-12-09 engineering note:** Batch #847 replaces automatic all-pairs benchmark comparison rendering with an explicit per-report baseline selector. Users can inspect one same-model or cross-model comparison at a time; strict comparison eligibility and separate per-metric evidence remain unchanged.\n\n> **2026-12-09 engineering note:** Batch #845 requires every completed benchmark report to contain evidence for all six supported suite cases. Local saves/imports and same-/cross-model comparison validation reject incomplete case coverage; cancelled/failed reports may retain genuinely partial case evidence.
+> **2026-12-09 engineering note:** Batch #847 replaces automatic all-pairs benchmark comparison rendering with an explicit per-report baseline selector. Users can inspect one same-model or cross-model comparison at a time; strict comparison eligibility and separate per-metric evidence remain unchanged.
+
+> **2026-12-09 engineering note:** Batch #845 requires every completed benchmark report to contain evidence for all six supported suite cases. Local saves/imports and same-/cross-model comparison validation reject incomplete case coverage; cancelled/failed reports may retain genuinely partial case evidence.
 
 > **2026-12-09 engineering note:** Batch #843 restricts benchmark evidence to the explicitly supported suite version and its six stable case IDs. Local saves, imports, and same-/cross-model comparisons reject unknown suite/case identifiers instead of treating arbitrary imported labels as comparable measurements.
 
@@ -66,7 +68,9 @@
 
 > **2026-12-07 engineering note:** Batch #704 verifies that each disposable local account resolves to a valid user SID, that its LogonUserW token carries that exact SID, and that the intended and unrelated test accounts have distinct SIDs. Synthetic checks cover mismatch and duplicate rejection; production Restore remains unavailable.
 
-> **2026-12-07 engineering note:** Batch #703 restores the `SID_NAME_USE` declaration required by the disposable Windows service probe's account SID lookup after #702's account-ownership change. This is a narrow Windows compile correction; production Restore remains unavailable.\n\n> **2026-12-06 engineering note:** Batch #695 adds scoped LocalFree ownership for security descriptors and converted SID allocations in the disposable Windows service probe. Borrowed ACL/ACE pointers remain non-owning; production Restore remains unavailable.
+> **2026-12-07 engineering note:** Batch #703 restores the `SID_NAME_USE` declaration required by the disposable Windows service probe's account SID lookup after #702's account-ownership change. This is a narrow Windows compile correction; production Restore remains unavailable.
+
+> **2026-12-06 engineering note:** Batch #695 adds scoped LocalFree ownership for security descriptors and converted SID allocations in the disposable Windows service probe. Borrowed ACL/ACE pointers remain non-owning; production Restore remains unavailable.
 
 > **2026-12-06 engineering note:** Batch #694 applies a dedicated FindClose-based owner to the remaining disposable peer-probe file-search handles. This is separate from CloseHandle-based owners and does not implement production Restore.
 
@@ -2952,7 +2956,8 @@ This batch is a design/safety gate only. It does not add a restore command, chan
 - [x] Reject restore-gate acquisition while the runtime is starting, ready, or generating; the engine must be stopped first.
 - [x] Reuse the same operation mutex as runtime start, generation, stop, and recovery so no new runtime operation can begin while a restore holds the guard.
 - [x] Add regression tests for allowed/blocked states, fail-fast busy behaviour, and exclusive guard lifetime.
-- [x] Add a separately callable encrypted pre-restore safety-archive operation that holds the runtime gate and live database lock, verifies the encrypted archive, and refuses destination overwrite.\n- [ ] Wire the safety archive into the future restore transaction together with source validation, live-connection copy, rollback, and crash recovery. Restore remains unavailable.
+- [x] Add a separately callable encrypted pre-restore safety-archive operation that holds the runtime gate and live database lock, verifies the encrypted archive, and refuses destination overwrite.
+- [ ] Wire the safety archive into the future restore transaction together with source validation, live-connection copy, rollback, and crash recovery. Restore remains unavailable.
 
 This is a coordination primitive only. It does not modify the database or enable restore.
 
@@ -3468,7 +3473,8 @@ This framer is device-independent and does not access the microphone or activate
 - [x] Add a separate device-local user permission for file discovery and a native Tauri command that resolves only the active session folder scope.
 - [x] Build a visible manual search UI with explicit selected-folder scope disclosure and bounded filename/metadata results.
 - [x] Add a capability-based read-only opener that pins the selected folder handle and rejects symlinks in every relative path component; keep it internal until bounded preview integration is separately reviewed.
-- [x] Add an internal read-only text preview primitive with a 64 KiB per-file cap, an allowlist of text extensions, strict UTF-8 validation, binary-control rejection, and no-follow capability opening.\n- [ ] Add a separately permission-gated, manually invoked UI preview and enforce aggregate/session byte limits before exposing content.
+- [x] Add an internal read-only text preview primitive with a 64 KiB per-file cap, an allowlist of text extensions, strict UTF-8 validation, binary-control rejection, and no-follow capability opening.
+- [ ] Add a separately permission-gated, manually invoked UI preview and enforce aggregate/session byte limits before exposing content.
 - [ ] Keep file modification, deletion, uploads, and arbitrary path access out of this milestone.
 
 **Boundary:** The current implementation searches names and returns metadata only. It is not exposed to the frontend or model yet and does not read file contents.
