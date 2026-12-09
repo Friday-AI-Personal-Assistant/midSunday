@@ -7,6 +7,8 @@ export type BenchmarkComparisonMetric = {
   baseline: number;
   current: number;
   changePercent: number | null;
+  baselineRange: { minimum: number; maximum: number; sampleCount: number } | null;
+  currentRange: { minimum: number; maximum: number; sampleCount: number } | null;
 };
 
 export type BenchmarkComparisonCase = {
@@ -49,11 +51,21 @@ export type BenchmarkComparisonReport = {
   summaries: CaseSummary[];
 };
 
-function metric(baseline: number, current: number): BenchmarkComparisonMetric {
+function metric(
+  baseline: number,
+  current: number,
+  baselineSummary: MetricSummary | null = null,
+  currentSummary: MetricSummary | null = null,
+): BenchmarkComparisonMetric {
+  const range = (summary: MetricSummary | null) => summary
+    ? { minimum: summary.minimum, maximum: summary.maximum, sampleCount: summary.sampleCount }
+    : null;
   return {
     baseline,
     current,
     changePercent: baseline > 0 ? ((current - baseline) / baseline) * 100 : null,
+    baselineRange: range(baselineSummary),
+    currentRange: range(currentSummary),
   };
 }
 
@@ -217,11 +229,11 @@ function compareBenchmarkReportsInternal(
     }
     const firstContent = fullMetric(item.firstContentLatencyMs, expected) &&
       fullMetric(previous.firstContentLatencyMs, expected)
-      ? metric(previous.firstContentLatencyMs.median, item.firstContentLatencyMs.median)
+      ? metric(previous.firstContentLatencyMs.median, item.firstContentLatencyMs.median, previous.firstContentLatencyMs, item.firstContentLatencyMs)
       : null;
     const outputRate = fullMetric(item.endToEndOutputTokensPerSecondMilli, expected) &&
       fullMetric(previous.endToEndOutputTokensPerSecondMilli, expected)
-      ? metric(previous.endToEndOutputTokensPerSecondMilli.median, item.endToEndOutputTokensPerSecondMilli.median)
+      ? metric(previous.endToEndOutputTokensPerSecondMilli.median, item.endToEndOutputTokensPerSecondMilli.median, previous.endToEndOutputTokensPerSecondMilli, item.endToEndOutputTokensPerSecondMilli)
       : null;
     const peakResident = item.peakResidentBytes !== null && previous.peakResidentBytes !== null
       ? metric(previous.peakResidentBytes, item.peakResidentBytes)
@@ -229,7 +241,7 @@ function compareBenchmarkReportsInternal(
 
     cases.push({
       caseId: item.caseId,
-      generationDuration: metric(previous.generationDurationMs.median, item.generationDurationMs.median),
+      generationDuration: metric(previous.generationDurationMs.median, item.generationDurationMs.median, previous.generationDurationMs, item.generationDurationMs),
       firstContentLatency: firstContent,
       outputRate,
       peakResidentBytes: peakResident,

@@ -35,9 +35,17 @@ test("compares complete reports for the same model and exact benchmark configura
   assert.equal(result.comparable, true);
   assert.equal(result.cases.length, 1);
   assert.equal(result.cases[0].generationDuration.changePercent, 20);
+  assert.deepEqual(result.cases[0].generationDuration.baselineRange, { minimum: 90, maximum: 110, sampleCount: 3 });
+  assert.deepEqual(result.cases[0].generationDuration.currentRange, { minimum: 110, maximum: 130, sampleCount: 3 });
   assert.equal(result.cases[0].firstContentLatency.changePercent, 25);
+  assert.deepEqual(result.cases[0].firstContentLatency.baselineRange, { minimum: 15, maximum: 25, sampleCount: 3 });
+  assert.deepEqual(result.cases[0].firstContentLatency.currentRange, { minimum: 20, maximum: 30, sampleCount: 3 });
   assert.equal(result.cases[0].outputRate.changePercent, 20);
+  assert.deepEqual(result.cases[0].outputRate.baselineRange, { minimum: 9000, maximum: 11000, sampleCount: 3 });
+  assert.deepEqual(result.cases[0].outputRate.currentRange, { minimum: 10000, maximum: 13000, sampleCount: 3 });
   assert.equal(result.cases[0].peakResidentBytes.changePercent, 20);
+  assert.equal(result.cases[0].peakResidentBytes.baselineRange, null);
+  assert.equal(result.cases[0].peakResidentBytes.currentRange, null);
 });
 
 test("refuses comparisons without verified model fingerprints or across models", () => {
