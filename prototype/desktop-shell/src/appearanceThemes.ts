@@ -93,6 +93,24 @@ export function hasAccessibleAccentText(accent: string): boolean {
   return Math.max(white, dark) >= 4.5;
 }
 
+export type ThemeContrastCheck = { foreground: string; background: string; ratio: number; passes: boolean };
+
+/** Audit the text/background combinations represented by the theme preview. */
+export function auditCustomThemeContrast(tokens: Record<string, string>): ThemeContrastCheck[] {
+  const pairs: [string, string][] = [
+    ["--text-main", "--app-bg"], ["--text-main", "--sidebar-bg"],
+    ["--text-main", "--panel"], ["--text-main", "--surface"],
+    ["--text-strong", "--app-bg"], ["--muted", "--app-bg"],
+    ["--muted", "--panel"], ["--soft", "--surface"],
+  ];
+  return pairs.map(([foreground, background]) => {
+    const first = normalizeHex(tokens[foreground] ?? "");
+    const second = normalizeHex(tokens[background] ?? "");
+    const ratio = first && second ? contrastRatio(first, second) : 0;
+    return { foreground, background, ratio, passes: ratio >= 4.5 };
+  });
+}
+
 function mixHex(foreground: string, background: string, foregroundShare: number): string {
   const first = normalizeHex(foreground)!;
   const second = normalizeHex(background)!;

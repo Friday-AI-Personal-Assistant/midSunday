@@ -4,7 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports } from "./benchmarkComparison";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
+import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
 
@@ -480,6 +480,8 @@ export default function App() {
     neutral: normalizeHex(customThemeEditorMode === "simple" ? "#53645a" : customThemeNeutral) ?? "#53645a",
   };
   const customThemeDraftTokens = buildCustomThemeTokens(customThemeDraft, previewAppearanceMode);
+  const customThemeContrastChecks = auditCustomThemeContrast(customThemeDraftTokens);
+  const customThemeContrastFailures = customThemeContrastChecks.filter((check) => !check.passes);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [launchAtLoginBusy, setLaunchAtLoginBusy] = useState(false);
   const [launchAtLoginError, setLaunchAtLoginError] = useState("");
@@ -3452,6 +3454,11 @@ export default function App() {
                         <div className="theme-preview-window-reply" style={{ backgroundColor: customThemeDraftTokens["--green"], color: customThemeDraftTokens["--on-accent"] }}>Ready when you are</div>
                       </div>
                     </div>
+                  </div>
+                  <div className={"custom-theme-contrast-report " + (customThemeContrastFailures.length ? "has-contrast-issues" : "contrast-ok")} role="status" aria-live="polite">
+                    <strong>{customThemeContrastFailures.length === 0 ? "Preview text contrast checks passed" : customThemeContrastFailures.length + " preview text contrast check" + (customThemeContrastFailures.length === 1 ? " needs" : "s need") + " attention"}</strong>
+                    <span>WCAG AA 4.5:1 target · {customThemeContrastChecks.length} representative text/background pairs checked</span>
+                    {customThemeContrastFailures.length > 0 && <ul>{customThemeContrastFailures.map((check) => <li key={check.foreground + check.background}>{check.foreground.replace("--", "")} on {check.background.replace("--", "")}: {check.ratio.toFixed(2)}:1</li>)}</ul>}
                   </div>
                   <div className="custom-theme-actions">
                     <button type="button" className="primary-action" onClick={saveCustomTheme} disabled={!customThemeName.trim()}>Save & preview theme</button>

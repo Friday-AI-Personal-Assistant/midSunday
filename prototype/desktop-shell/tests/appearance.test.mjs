@@ -62,7 +62,7 @@ test("appearance and accessibility preferences persist locally and apply to the 
 
 
 import {
-  buildCustomThemeTokens, getAccentTextColour, hasAccessibleAccentText,
+  auditCustomThemeContrast, buildCustomThemeTokens, getAccentTextColour, hasAccessibleAccentText,
   normalizeHex, parseCustomThemes, validateCustomTheme, MAX_CUSTOM_THEMES,
 } from "../src/appearanceThemes.ts";
 
@@ -175,4 +175,15 @@ test("unsaved custom theme editor renders a live full-interface preview in the e
   assert.match(app, /customThemeDraftTokens\["--sidebar-bg"\]/);
   assert.match(app, /customThemeDraftTokens\["--panel"\]/);
   assert.match(app, /customThemeDraftTokens\["--green"\]/);
+});
+
+
+test("custom theme contrast audit checks representative text and surface combinations", () => {
+  const theme = { id: "custom-ruby", name: "Ruby", base: "#b42335", accent: "#176b45", neutral: "#53645a" };
+  const checks = auditCustomThemeContrast(buildCustomThemeTokens(theme, "light"));
+  assert.equal(checks.length, 8);
+  assert.ok(checks.every((check) => Number.isFinite(check.ratio) && check.ratio >= 1));
+  assert.ok(checks.every((check) => check.passes === (check.ratio >= 4.5)));
+  const lowContrast = auditCustomThemeContrast({ "--text-main": "#ffffff", "--app-bg": "#ffffff", "--sidebar-bg": "#ffffff", "--panel": "#ffffff", "--surface": "#ffffff", "--text-strong": "#ffffff", "--muted": "#ffffff", "--soft": "#ffffff" });
+  assert.equal(lowContrast.filter((check) => !check.passes).length, 8);
 });

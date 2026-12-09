@@ -1240,3 +1240,12 @@ button:disabled { cursor: not-allowed; }
 .theme-preview-window-reply { align-self:flex-end; max-width:85%; padding:7px 10px; border-radius:8px; font-size:9px; font-weight:700; }
 .theme-preview-stage-actions { display:flex; flex-wrap:wrap; gap:8px; }
 @media (max-width:480px) { .theme-preview-stage { padding:10px; } .theme-preview-window-sidebar { flex-basis:27%; padding:10px 7px; } .theme-preview-window-main { padding:10px; } }
+
+
+/* Transparent, non-destructive WCAG contrast feedback for custom theme drafts. */
+.custom-theme-contrast-report { display:grid; gap:5px; margin:12px 0; padding:11px 12px; border:1px solid var(--line); border-radius:9px; background:var(--surface); }
+.custom-theme-contrast-report strong { color:var(--text-strong); font-size:11px; }
+.custom-theme-contrast-report span,.custom-theme-contrast-report li { color:var(--muted); font-size:10px; line-height:1.5; }
+.custom-theme-contrast-report ul { display:grid; gap:3px; margin:2px 0 0; padding-left:17px; }
+.custom-theme-contrast-report.has-contrast-issues { border-color:var(--warning-border,var(--line)); }
+.custom-theme-contrast-report.contrast-ok { border-color:var(--accent-border,var(--line)); }
