@@ -1,5 +1,5 @@
 //! Local-only, bounded benchmark summary history. Never stores prompts, answers, or raw samples.
-use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkRunOptions,BenchmarkRunReport};
+use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetricSummary,BenchmarkRunOptions,BenchmarkRunReport};
 use rusqlite::{params,Connection,TransactionBehavior};
 use serde::{Deserialize,Serialize};
 use std::{path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
