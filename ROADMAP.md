@@ -1,3 +1,5 @@
+> **2026-12-09 engineering note:** Batch #849 limits benchmark comparison baseline choices to fully completed reports with verified model fingerprints. Cancelled/failed partial observations remain visible in history but are no longer offered as comparison candidates; the selected report must also be completed. Regression tests cover incomplete current and baseline reports.
+
 > **2026-12-09 engineering note:** Batch #847 replaces automatic all-pairs benchmark comparison rendering with an explicit per-report baseline selector. Users can inspect one same-model or cross-model comparison at a time; strict comparison eligibility and separate per-metric evidence remain unchanged.
 
 > **2026-12-09 engineering note:** Batch #845 requires every completed benchmark report to contain evidence for all six supported suite cases. Local saves/imports and same-/cross-model comparison validation reject incomplete case coverage; cancelled/failed reports may retain genuinely partial case evidence.

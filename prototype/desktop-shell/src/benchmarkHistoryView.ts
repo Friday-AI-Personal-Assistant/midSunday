@@ -36,9 +36,10 @@ export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenc
   currentId: number,
 ): T[] {
   const current = entries.find(entry => entry.id === currentId);
-  if (!current?.modelSha256) return [];
+  // Partial, cancelled, and failed reports are observations, not valid comparison baselines.
+  if (!current || current.status !== "completed" || !current.modelSha256) return [];
   return entries
-    .filter(entry => entry.id !== currentId && !!entry.modelSha256)
+    .filter(entry => entry.id !== currentId && entry.status === "completed" && !!entry.modelSha256)
     .slice()
     .sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);
 }

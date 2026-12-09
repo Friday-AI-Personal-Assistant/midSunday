@@ -348,3 +348,9 @@ Reported machine metadata is not a unique device identity and cannot prove ident
 ## GPU evidence captured by local benchmark runs
 
 Benchmark reports retain the OS-reported display-adapter inventory alongside CPU and memory context. On Windows this includes adapter name, vendor/device IDs, dedicated-memory figures, software-adapter status, and available local/non-local memory-budget observations exposed by DXGI. These are inventory and point-in-time OS budget observations only; they do not prove that llama.cpp uses the adapter, that reported budget is free VRAM, or that a model fits. Platforms without supported adapter enumeration record the unsupported/unavailable state rather than synthesising an adapter. Direct comparisons require a complete detected GPU inventory with matching adapter identities; volatile memory-budget values are displayed but are not identity keys. Older reports without GPU evidence remain readable but are not eligible for direct comparison.
+
+
+## 23. Comparison selector eligibility (2026-12-09)
+
+The per-report comparison selector is available only for a fully completed report with a verified model-file fingerprint. Its baseline list includes only other fully completed reports with verified model fingerprints. Cancelled and failed reports remain in local history for transparency and troubleshooting, but their partial measurements are not offered as comparison baselines. All existing runtime, machine, GPU, configuration, and metric-evidence gates still apply after a baseline is selected.
+

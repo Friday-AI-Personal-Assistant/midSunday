@@ -57,9 +57,19 @@ test("status sorting groups statuses and then keeps newest reports first", () =>
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { sort: "status" }).map(row => row.id), [2, 3, 1, 4]);
 });
 
-test("comparison baseline candidates require model fingerprints and sort newest first", () => {
-  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 1).map(row => row.id), [4, 2]);
+test("comparison baseline candidates require completed reports and model fingerprints", () => {
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 1), []);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 3), []);
-  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 2).map(row => row.id), [4, 1]);
-  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 4).map(row => row.id), [2, 1]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 2), []);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 4), []);
+
+  const eligibleRows = [
+    rows[0],
+    { ...rows[1], id: 5, status: "completed", modelSha256: "e".repeat(64), startedAtUnixSeconds: 500 },
+    { ...rows[2], id: 6, status: "completed", modelSha256: "f".repeat(64), startedAtUnixSeconds: 400 },
+  ];
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(
+    [{ ...eligibleRows[0], status: "failed" }, ...eligibleRows.slice(1)], 1,
+  ), []);
 });
