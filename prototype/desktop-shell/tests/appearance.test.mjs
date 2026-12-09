@@ -110,3 +110,18 @@ test("custom accent text chooses the stronger black or white foreground", () => 
   assert.equal(hasAccessibleAccentText("#176b45"), true);
   assert.equal(hasAccessibleAccentText("#777777"), false);
 });
+
+test("all five built-in theme cards show a miniature interface preview", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const themeBlock = app.slice(app.indexOf("const APPEARANCE_THEMES"), app.indexOf("type Section"));
+  assert.equal((themeBlock.match(/preview: \{/g) ?? []).length, 5);
+  assert.match(app, /appearance-theme-preview-sidebar/);
+  assert.match(app, /appearance-theme-preview-message/);
+  assert.match(app, /appearance-theme-preview-reply/);
+});
+
+test("saved custom themes show a generated miniature palette preview", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /custom-theme-saved-preview/);
+  assert.match(app, /buildCustomThemeTokens\(theme, "dark"\)/);
+});

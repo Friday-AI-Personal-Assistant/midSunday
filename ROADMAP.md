@@ -298,7 +298,7 @@ These HEX values are initial design tokens, not final locked colours. Refine the
 
 - [ ] Establish **Sunday Green** as the first complete design system: navigation/sidebar, chat workspace, typography, buttons, cards, dialogs, settings, notifications, empty/loading/error states, and focus states.
 - [ ] Build the remaining four themes on the same shared component system and semantic design tokens; they must feel like five expressions of one product, not five separate applications.
-- [ ] Add **Settings → Appearance & Themes** with all five named theme choices and clear visual previews/swatches.
+- [x] Add **Settings → Appearance & Themes** with all five named theme choices and clear visual previews/swatches, including compact miniature interface previews.
 - [ ] Support instant live preview before the user applies or keeps a theme; provide an obvious way to revert/cancel.
 - [ ] Provide light and dark appearances for each theme, refining each palette for both modes rather than merely inverting colours.
 - [ ] Include **Follow System / System Default** so the app follows the operating system's light/dark preference, plus a manual light/dark override.
@@ -310,7 +310,7 @@ These HEX values are initial design tokens, not final locked colours. Refine the
 - [ ] Add a **Custom Theme Creator** after the five built-in theme experience is established, allowing users to create and save their own themes beyond the five presets (for example, a red-based theme).
 - [ ] Provide a simple creation path (choose a theme name, base/theme colour, and accent) and an advanced path for editing the generated palette and semantic colour roles.
 - [ ] Generate a coordinated family of lighter and darker shades from the user's chosen base colour, while allowing users to adjust neutral surfaces and the accent independently.
-- [ ] Allow users to preview, apply, rename, edit, duplicate, and delete their saved custom themes; keep custom theme data on-device by default and do not require an account or network connection.
+- [x] Allow users to preview, apply, rename, edit, duplicate, and delete their saved custom themes; keep custom theme data on-device by default and do not require an account or network connection.
 - [ ] Give every custom theme both light and dark palettes and support Follow System, with accessible contrast and readable controls validated before saving or applying.
 
 #### Colour-balance principle — 60:30:10 (guideline, not a constraint)
@@ -328,7 +328,7 @@ Apply this principle to all five built-in themes and to user-created themes. A u
 
 Use semantic tokens (for example, primary, primary-strong, accent, surface, elevated-surface, text, muted-text, border, focus, success, warning, and danger) rather than tying components directly to a theme's raw HEX values. A theme should supply token values for light and dark modes. The proposed HEX palette above is a starting reference for design work, not a locked specification; visual previews, contrast testing, and refinement take precedence over preserving particular values. Provide representative in-app previews of all five built-in themes and custom themes so design choices are judged in the real interface rather than from HEX values alone.
 
-**Status:** Theme names, overall visual directions, default theme, and equal availability are approved product decisions. Palette HEX values and the 60:30:10 proportions are flexible design guidance, not final locked colours or mandatory measurements. The Custom Theme Creator and visual preview/refinement remain planned work; recording this specification does not mean these features have been implemented.
+**Status:** Theme names, overall visual directions, default theme, and equal availability are approved product decisions. Palette HEX values and the 60:30:10 proportions are flexible design guidance, not final locked colours or mandatory measurements. The first Custom Theme Creator and compact built-in/custom palette previews are implemented in the desktop-shell prototype. Full-app visual review, preview-before-apply/cancel flow, complete component token coverage, and final visual refinement remain planned; these prototype features do not mean the overall UI design is complete.
 
 ## Phase 3 — Engineering foundation and desktop shell
 
@@ -5104,3 +5104,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** The creator is a first functional palette editor, not final visual approval of every generated palette. Its preview shows the selected palette ingredients in Settings; full-app visual review, broader per-component contrast checks, and refinement against user-provided design references remain necessary. The 60:30:10 principle remains flexible guidance, not a hard constraint.
+
+
+### 2026-12-09 — Batch #804: visual theme previews
+
+- [x] Add compact miniature interface previews to all five built-in theme choices, showing sidebar, workspace surface, message card, and accent action together.
+- [x] Add a generated palette preview to each saved custom theme row.
+- [x] Add regression coverage that every built-in theme includes preview tokens and custom themes use generated palette tokens.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** These are compact theme-selection previews, not a full-size interactive application preview. Theme selection still applies immediately; a separate preview-before-apply and cancel/revert flow remains future work. The 60:30:10 balance remains a flexible visual guideline, not a fixed ratio.

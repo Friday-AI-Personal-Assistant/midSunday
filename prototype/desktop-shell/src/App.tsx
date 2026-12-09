@@ -24,12 +24,12 @@ type ThemeId = string;
 type AppearanceMode = "system" | "light" | "dark";
 type TextSize = "standard" | "large" | "largest";
 type InterfaceDensity = "comfortable" | "compact";
-const APPEARANCE_THEMES: { id: ThemeId; name: string; description: string; swatch: string }[] = [
-  { id: "sunday-green", name: "Sunday Green", description: "Calm, modern and distinctly midSunday", swatch: "#176b45" },
-  { id: "midnight-blue", name: "Midnight Blue", description: "Deep navy with cool blue highlights", swatch: "#315b9a" },
-  { id: "lavender-dream", name: "Lavender Dream", description: "Soft lavender with gentle purple accents", swatch: "#8064b5" },
-  { id: "rose-blossom", name: "Rose Blossom", description: "Warm blush and rose accents", swatch: "#c05a7a" },
-  { id: "warm-sand", name: "Warm Sand", description: "Cream, beige and understated warmth", swatch: "#94734e" },
+const APPEARANCE_THEMES: { id: ThemeId; name: string; description: string; swatch: string; preview: Record<string, string> }[] = [
+  { id: "sunday-green", name: "Sunday Green", description: "Calm, modern and distinctly midSunday", swatch: "#176b45", preview: { "--app-bg": "#0d1410", "--sidebar-bg": "#0f1712", "--panel": "#131d17", "--surface": "#151f19", "--text-main": "#edf4ee", "--muted": "#829287", "--line": "rgba(207,230,212,.1)", "--green": "#a9e6b7", "--on-accent": "#142219" } },
+  { id: "midnight-blue", name: "Midnight Blue", description: "Deep navy with cool blue highlights", swatch: "#315b9a", preview: { "--app-bg": "#0d1420", "--sidebar-bg": "#0e1624", "--panel": "#151f30", "--surface": "#19263a", "--text-main": "#edf3ff", "--muted": "#8799b4", "--line": "rgba(190,211,244,.13)", "--green": "#8dbbfa", "--on-accent": "#10213b" } },
+  { id: "lavender-dream", name: "Lavender Dream", description: "Soft lavender with gentle purple accents", swatch: "#8064b5", preview: { "--app-bg": "#171321", "--sidebar-bg": "#1b1627", "--panel": "#211a2e", "--surface": "#292137", "--text-main": "#f4effb", "--muted": "#a497b5", "--line": "rgba(220,203,244,.13)", "--green": "#c0a8f1", "--on-accent": "#241a35" } },
+  { id: "rose-blossom", name: "Rose Blossom", description: "Warm blush and rose accents", swatch: "#c05a7a", preview: { "--app-bg": "#1c1218", "--sidebar-bg": "#22151c", "--panel": "#291b23", "--surface": "#32212b", "--text-main": "#fff0f4", "--muted": "#b49aa5", "--line": "rgba(246,205,220,.14)", "--green": "#f0a2bc", "--on-accent": "#351b27" } },
+  { id: "warm-sand", name: "Warm Sand", description: "Cream, beige and understated warmth", swatch: "#94734e", preview: { "--app-bg": "#1b1813", "--sidebar-bg": "#221d16", "--panel": "#292319", "--surface": "#332b20", "--text-main": "#f8f1e5", "--muted": "#b2a48e", "--line": "rgba(235,218,187,.14)", "--green": "#d4b58b", "--on-accent": "#302416" } },
 ];
 type Section = "chat" | "characters" | "settings";
 type Message = { id: number; role: "user" | "assistant" | "system"; text: string };
@@ -3334,9 +3334,11 @@ export default function App() {
               <div className="settings-section-title"><div><h2>Appearance & themes</h2><p>Make midSunday feel like your space. Changes apply immediately and stay on this device.</p></div><span className="settings-symbol">◐</span></div>
               <div className="appearance-theme-grid" role="group" aria-label="Choose a colour theme">
                 {APPEARANCE_THEMES.map((theme) => <button key={theme.id} type="button" className={appearanceTheme === theme.id ? "appearance-theme-option selected" : "appearance-theme-option"} aria-pressed={appearanceTheme === theme.id} onClick={() => setAppearanceTheme(theme.id)}>
-                  <span className="appearance-theme-swatch" style={{ backgroundColor: theme.swatch }} />
-                  <span className="appearance-theme-copy"><strong>{theme.name}</strong><small>{theme.description}</small></span>
-                  <span className="appearance-theme-check" aria-hidden="true">{appearanceTheme === theme.id ? "✓" : ""}</span>
+                  <span className="appearance-theme-card-heading"><span className="appearance-theme-swatch" style={{ backgroundColor: theme.swatch }} /><span className="appearance-theme-copy"><strong>{theme.name}</strong><small>{theme.description}</small></span><span className="appearance-theme-check" aria-hidden="true">{appearanceTheme === theme.id ? "✓" : ""}</span></span>
+                  <span className="appearance-theme-preview" aria-hidden="true" style={{ backgroundColor: theme.preview["--app-bg"], borderColor: theme.preview["--line"] }}>
+                    <span className="appearance-theme-preview-sidebar" style={{ backgroundColor: theme.preview["--sidebar-bg"] }}><span style={{ backgroundColor: theme.preview["--green"] }} /><i /><i /><i /></span>
+                    <span className="appearance-theme-preview-content"><span className="appearance-theme-preview-title" style={{ backgroundColor: theme.preview["--text-main"] }} /><span className="appearance-theme-preview-message" style={{ backgroundColor: theme.preview["--panel"], borderColor: theme.preview["--line"] }}><i style={{ backgroundColor: theme.preview["--muted"] }} /><i style={{ backgroundColor: theme.preview["--muted"] }} /></span><span className="appearance-theme-preview-reply" style={{ backgroundColor: theme.preview["--green"], color: theme.preview["--on-accent"] }}>Aa</span></span>
+                  </span>
                 </button>)}
               </div>
               <section className="custom-theme-creator" aria-labelledby="custom-theme-heading">
@@ -3377,6 +3379,9 @@ export default function App() {
                   {customThemes.map((theme) => <div className="custom-theme-saved-row" key={theme.id}>
                     <span className="appearance-theme-swatch" style={{ backgroundColor: theme.base }} />
                     <span className="custom-theme-saved-name"><strong>{theme.name}</strong><small>{theme.accent.toUpperCase()} accent</small></span>
+                    <span className="custom-theme-saved-preview" aria-label={theme.name + " palette preview"} style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--app-bg"], borderColor: buildCustomThemeTokens(theme, "dark")["--line"] }}>
+                      <i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--sidebar-bg"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--green"] }} /><i style={{ backgroundColor: buildCustomThemeTokens(theme, "dark")["--panel"] }} />
+                    </span>
                     <button type="button" className="secondary-action" onClick={() => { setAppearanceTheme(theme.id); setCustomThemeNotice(theme.name + " applied."); }}>Apply</button>
                     <button type="button" className="secondary-action" onClick={() => beginCustomThemeEdit(theme)}>Edit</button>
                     <button type="button" className="secondary-action" onClick={() => duplicateCustomTheme(theme)} disabled={customThemes.length >= 12}>Duplicate</button>
