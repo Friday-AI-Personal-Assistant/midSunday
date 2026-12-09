@@ -38,7 +38,7 @@ test("compares complete reports for the same model and exact benchmark configura
   })] });
   const result = compareBenchmarkReports(current, report());
   assert.equal(result.comparable, true);
-  assert.equal(result.cases.length, 1);
+  assert.equal(result.cases.length, 6);
   assert.equal(result.cases[0].generationDuration.changePercent, 20);
   assert.deepEqual(result.cases[0].generationDuration.baselineRange, { minimum: 90, maximum: 110, sampleCount: 3 });
   assert.deepEqual(result.cases[0].generationDuration.currentRange, { minimum: 110, maximum: 130, sampleCount: 3 });
@@ -150,8 +150,9 @@ test("refuses comparisons when configured CPU-thread settings differ or are unav
 test("compares only cases with the full configured measured sample count", () => {
   const partial = summary({ measuredRuns: 2, generationDurationMs: { sampleCount: 2, minimum: 90, median: 100, maximum: 110 } });
   const result = compareBenchmarkReports(report({ summaries: [partial] }), report());
-  assert.equal(result.comparable, false);
-  assert.match(result.reason, /complete matching measured samples/);
+  assert.equal(result.comparable, true);
+  assert.equal(result.cases.length, 5);
+  assert.equal(result.cases.some(item => item.caseId === "en-short-v1"), false);
 });
 
 test("skips incomplete cases while retaining cases with full measured samples", () => {
@@ -232,7 +233,7 @@ test("compares different model files only under the same reported machine and ru
   });
   const result = compareBenchmarkModelReports(fasterModel, report());
   assert.equal(result.comparable, true);
-  assert.equal(result.cases.length, 1);
+  assert.equal(result.cases.length, 6);
   assert.equal(result.cases[0].generationDuration.changePercent, -20);
   assert.equal(result.cases[0].outputRate.changePercent, 25);
   assert.equal(result.cases[0].peakResidentBytes.changePercent, 40);
@@ -253,11 +254,18 @@ test("cross-model comparisons retain all same-machine, runtime, and benchmark ga
     [report({ contextTokens: 4096, modelSha256: "c".repeat(64) }), /context lengths differ/],
     [report({ suiteVersion: "2.0.0", modelSha256: "c".repeat(64) }), /invalid, duplicate, or inconsistent/],
     [report({ status: "cancelled", modelSha256: "c".repeat(64) }), /fully completed/],
-    [report({ summaries: [summary({ measuredRuns: 2, generationDurationMs: { sampleCount: 2, minimum: 1, median: 2, maximum: 3 } })], modelSha256: "c".repeat(64) }), /complete matching measured samples/],
   ];
   for (const [candidate, expected] of cases) {
     assert.match(compareBenchmarkModelReports(candidate, otherModel).reason, expected);
   }
+  const partialCase = report({ summaries: [summary({
+    measuredRuns: 2,
+    generationDurationMs: { sampleCount: 2, minimum: 1, median: 2, maximum: 3 },
+  })], modelSha256: "c".repeat(64) });
+  const partialResult = compareBenchmarkModelReports(partialCase, otherModel);
+  assert.equal(partialResult.comparable, true);
+  assert.equal(partialResult.cases.length, 5);
+  assert.equal(partialResult.cases.some(item => item.caseId === "en-short-v1"), false);
 });
 
 test("cross-model comparisons still reject malformed metric evidence", () => {
