@@ -56,3 +56,11 @@ test("search and status filters compose and empty results stay empty", () => {
 test("status sorting groups statuses and then keeps newest reports first", () => {
   assert.deepEqual(filterAndSortBenchmarkHistory(rows, { sort: "status" }).map(row => row.id), [2, 3, 1, 4]);
 });
+
+test("comparison baseline candidates require model fingerprints and sort newest first", () => {
+  const candidates = getBenchmarkHistoryComparisonCandidates(rows, 1);
+  assert.deepEqual(candidates.map(row => row.id), [2]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 3), [rows[0], rows[1], rows[3]]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 2).map(row => row.id), [1]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 4), []);
+});

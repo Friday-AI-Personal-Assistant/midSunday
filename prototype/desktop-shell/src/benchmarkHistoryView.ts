@@ -30,6 +30,19 @@ export type SearchableBenchmarkHistoryEntry = {
   } | null;
 };
 
+/** Return fingerprinted comparison baselines newest-first for one saved report. */
+export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenchmarkHistoryEntry>(
+  entries: readonly T[],
+  currentId: number,
+): T[] {
+  const current = entries.find(entry => entry.id === currentId);
+  if (!current?.modelSha256) return [];
+  return entries
+    .filter(entry => entry.id !== currentId && !!entry.modelSha256)
+    .slice()
+    .sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);
+}
+
 /** Filter and order the bounded local history without mutating its source array. */
 export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHistoryEntry>(
   entries: readonly T[],

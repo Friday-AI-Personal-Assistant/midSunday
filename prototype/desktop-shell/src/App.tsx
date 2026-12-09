@@ -4,7 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports, summarizeBenchmarkComparison } from "./benchmarkComparison";
 import { getBenchmarkComparisonRange } from "./benchmarkComparisonView";
-import { filterAndSortBenchmarkHistory, type BenchmarkHistorySort } from "./benchmarkHistoryView";
+import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonCandidates, type BenchmarkHistorySort } from "./benchmarkHistoryView";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, exportCustomThemes, mergeImportedCustomThemes, parseCustomThemeImport, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -529,6 +529,7 @@ export default function App() {
   const [benchmarkHistorySearch, setBenchmarkHistorySearch] = useState("");
   const [benchmarkHistoryStatusFilter, setBenchmarkHistoryStatusFilter] = useState<"all" | "completed" | "cancelled" | "failed">("all");
   const [benchmarkHistorySort, setBenchmarkHistorySort] = useState<BenchmarkHistorySort>("newest");
+  const [benchmarkComparisonSelection, setBenchmarkComparisonSelection] = useState<Record<number, number>>({});
   const [hardwareSnapshot, setHardwareSnapshot] = useState<HardwareSnapshot | null>(null);
   const [hardwareBusy, setHardwareBusy] = useState(false);
   const [hardwareError, setHardwareError] = useState("");
@@ -2929,6 +2930,47 @@ export default function App() {
     }
   }
 
+  function renderSelectedBenchmarkComparison(entry: BenchmarkHistoryEntry) {
+    const baselineId = benchmarkComparisonSelection[entry.id];
+    const baseline = benchmarkHistory.find(item => item.id === baselineId);
+    if (!baseline) return null;
+    const sameModel = entry.modelSha256 === baseline.modelSha256;
+    const comparison = sameModel
+      ? compareBenchmarkReports(entry, baseline)
+      : compareBenchmarkModelReports(entry, baseline);
+    if (!comparison.comparable) {
+      return <div className="settings-footnote"><strong>{sameModel ? "Same-model" : "Cross-model"} comparison unavailable</strong><p>{comparison.reason}</p></div>;
+    }
+    const overview = sameModel ? null : summarizeBenchmarkComparison(comparison.cases);
+    const overviewLabel = (value: { currentBetter: number; baselineBetter: number; ties: number; compared: number }) =>
+      value.compared
+        ? "This model: " + value.currentBetter + " · Other model: " + value.baselineBetter + " · Ties: " + value.ties + " · Compared: " + value.compared
+        : "Insufficient matching metric samples";
+    return <div className="settings-footnote">
+      <strong>{sameModel ? "Same-model comparison" : "Cross-model comparison"}</strong>
+      <p>Compared with {new Date(baseline.startedAtUnixSeconds * 1000).toLocaleString()} · model {baseline.modelSha256?.slice(0, 16)}…</p>
+      {overview && <div className="benchmark-comparison-overview">
+        <strong>Per-metric comparison overview</strong>
+        <p>Generation time (lower is faster): {overviewLabel(overview.generationDuration)}</p>
+        <p>First-content latency (lower is faster): {overviewLabel(overview.firstContentLatency)}</p>
+        <p>End-to-end output rate (higher is faster): {overviewLabel(overview.outputRate)}</p>
+        <p>Peak sampled resident memory (lower is less memory observed): {overviewLabel(overview.peakResidentMemory)}</p>
+        <small>These are separate metric counts, not a combined score or overall model ranking.</small>
+      </div>}
+      {comparison.cases.map(item => <div key={item.caseId}>
+        <strong>{item.caseId.replace(/-/g, " ")}</strong>
+        <p>Generation: {formatBenchmarkComparisonMetric(item.generationDuration, "ms")}</p>
+        {renderBenchmarkRangeVisual(item.generationDuration, "Generation time", "ms")}
+        <p>First-content: {item.firstContentLatency ? formatBenchmarkComparisonMetric(item.firstContentLatency, "ms") : "Unavailable in one or both reports"}</p>
+        {item.firstContentLatency && renderBenchmarkRangeVisual(item.firstContentLatency, "First-content latency", "ms")}
+        <p>End-to-end output rate: {item.outputRate ? formatBenchmarkComparisonMetric(item.outputRate, "tokens/s", 1000) : "Unavailable in one or both reports"}</p>
+        {item.outputRate && renderBenchmarkRangeVisual(item.outputRate, "End-to-end output rate", "tokens/s", 1000)}
+        <p>Peak sampled resident memory: {item.peakResidentBytes !== null ? formatBenchmarkMemoryComparison(item.peakResidentBytes) : "Unavailable in one or both reports"}</p>
+      </div>)}
+      <p>Performance observations only—not answer-quality scoring, model-fit certification, or a guarantee for other machines.</p>
+    </div>;
+  }
+
   async function refreshLocalBenchmarkHistory() {
     setBenchmarkHistoryBusy(true); setBenchmarkHistoryError("");
     try { setBenchmarkHistory(await invoke<BenchmarkHistoryEntry[]>("get_local_benchmark_history")); }
@@ -3631,8 +3673,15 @@ export default function App() {
                   {entry.status==="cancelled"&&<p className="settings-footnote" role="status">This benchmark was cancelled. The measurements below may be partial observations and are not eligible for completed-run comparisons.</p>}
                   <div className="model-kv-grid"><span>Completed generations<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Configured CPU threads<strong>{entry.cpuThreads===null?"Unavailable (legacy)":entry.cpuThreads===0?"Automatic":entry.cpuThreads+" threads"}</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Model fingerprint<strong>{entry.modelSha256?entry.modelSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Runtime executable fingerprint<strong>{entry.runtimeSha256?entry.runtimeSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Benchmark machine<strong>{entry.environment?[entry.environment.osName,entry.environment.osVersion,entry.environment.architecture].filter(Boolean).join(" · "):"Unavailable (older report)"}</strong></span><span>CPU<strong>{entry.environment?.cpuBrand||"Unavailable"}</strong></span><span>Processors<strong>{entry.environment?(entry.environment.logicalProcessors===null?"Unavailable":entry.environment.logicalProcessors+" logical")+" · "+(entry.environment.physicalCores===null?"physical count unavailable":entry.environment.physicalCores+" physical"):"Unavailable"}</strong></span><span>Installed RAM<strong>{entry.environment?.totalMemoryBytes?formatModelSize(entry.environment.totalMemoryBytes):"Unavailable"}</strong></span><span>GPU inventory<strong>{entry.environment?.gpu?.status=== "detected"?entry.environment.gpu.adapters.map(adapter=>adapter.name).join(" · "):entry.environment?.gpu?.status||"Unavailable (legacy report)"}</strong></span><span>GPU memory budgets<strong>{entry.environment?.gpu?.adapters?.map(adapter=>adapter.memoryBudget.local?formatModelSize(adapter.memoryBudget.local.budgetBytes)+" local budget":"Local budget unavailable").join(" · ")||"Unavailable"}</strong></span><span>Same-model comparisons<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256===entry.modelSha256&&compareBenchmarkReports(entry,other).comparable).length:"0 — identity unavailable"}</strong></span><span>Cross-model comparisons<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256!==entry.modelSha256&&compareBenchmarkModelReports(entry,other).comparable).length:"0 — identity unavailable"}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
 
-                  {benchmarkHistory.filter(other=>other.id!==entry.id&&!!entry.modelSha256&&other.modelSha256===entry.modelSha256).map(other=>{const comparison=compareBenchmarkReports(entry,other);return <div key={other.id} className="settings-footnote"><strong>Comparison with {new Date(other.startedAtUnixSeconds*1000).toLocaleString()}</strong><p>{comparison.comparable?"Reported OS, CPU, processor counts and installed RAM match.":"Direct comparison unavailable: "+comparison.reason}</p>{comparison.comparable?comparison.cases.map(item=><div key={item.caseId}><strong>{item.caseId.replace(/-/g," ")}</strong><p>Generation: {formatBenchmarkComparisonMetric(item.generationDuration,"ms")}</p>{renderBenchmarkRangeVisual(item.generationDuration,"Generation time","ms")}<p>First-content: {item.firstContentLatency?formatBenchmarkComparisonMetric(item.firstContentLatency,"ms"):"Unavailable in one or both reports"}</p>{item.firstContentLatency&&renderBenchmarkRangeVisual(item.firstContentLatency,"First-content latency","ms")}<p>End-to-end output rate: {item.outputRate?formatBenchmarkComparisonMetric(item.outputRate,"tokens/s",1000):"Unavailable in one or both reports"}</p>{item.outputRate&&renderBenchmarkRangeVisual(item.outputRate,"End-to-end output rate","tokens/s",1000)}<p>Peak sampled resident memory: {item.peakResidentBytes!==null?formatBenchmarkMemoryComparison(item.peakResidentBytes):"Unavailable in one or both reports"}</p></div>):<p>{comparison.reason}</p>}</div>;})}
-                  {benchmarkHistory.filter(other=>other.id!==entry.id&&!!entry.modelSha256&&!!other.modelSha256&&other.modelSha256!==entry.modelSha256).map(other=>{const comparison=compareBenchmarkModelReports(entry,other);return <div key={"model-"+other.id} className="settings-footnote"><strong>Cross-model comparison · {other.modelSha256?.slice(0,16)}… · {new Date(other.startedAtUnixSeconds*1000).toLocaleString()}</strong><p>Compared with model fingerprint {other.modelSha256?.slice(0,16)}… ({other.modelFileSizeBytes===null?"file size unavailable":formatModelSize(other.modelFileSizeBytes)}). This report: {entry.modelSha256?.slice(0,16)}… ({entry.modelFileSizeBytes===null?"file size unavailable":formatModelSize(entry.modelFileSizeBytes)}).</p>{comparison.comparable?<><p>Reported machine, runtime executable, context, CPU-thread setting, suite and repetitions match.</p>{(() => { const overview=summarizeBenchmarkComparison(comparison.cases); const label=(value:{currentBetter:number;baselineBetter:number;ties:number;compared:number})=>value.compared?("This model better: "+value.currentBetter+" · Other model better: "+value.baselineBetter+" · Ties: "+value.ties+" · Compared: "+value.compared):"Insufficient matching metric samples"; return <div className="benchmark-comparison-overview"><strong>Per-metric comparison overview</strong><p>Generation time (lower is faster): {label(overview.generationDuration)}</p><p>First-content latency (lower is faster): {label(overview.firstContentLatency)}</p><p>End-to-end output rate (higher is faster): {label(overview.outputRate)}</p><p>Peak sampled resident memory (lower is less memory observed): {label(overview.peakResidentMemory)}</p><small>These are separate metric counts, not a combined score or overall model ranking.</small></div>; })()}{comparison.cases.map(item=><div key={item.caseId}><strong>{item.caseId.replace(/-/g," ")}</strong><p>Generation: {formatBenchmarkComparisonMetric(item.generationDuration,"ms")}</p>{renderBenchmarkRangeVisual(item.generationDuration,"Generation time","ms")}<p>First-content: {item.firstContentLatency?formatBenchmarkComparisonMetric(item.firstContentLatency,"ms"):"Unavailable in one or both reports"}</p>{item.firstContentLatency&&renderBenchmarkRangeVisual(item.firstContentLatency,"First-content latency","ms")}<p>End-to-end output rate: {item.outputRate?formatBenchmarkComparisonMetric(item.outputRate,"tokens/s",1000):"Unavailable in one or both reports"}</p>{item.outputRate&&renderBenchmarkRangeVisual(item.outputRate,"End-to-end output rate","tokens/s",1000)}<p>Peak sampled resident memory: {item.peakResidentBytes!==null?formatBenchmarkMemoryComparison(item.peakResidentBytes):"Unavailable in one or both reports"}</p></div>)}</>:<p>Cross-model comparison unavailable: {comparison.reason}</p>}<p>Performance observations only—not answer-quality scoring, model-fit certification, or a guarantee for other machines.</p></div>;})}
+                  {!!entry.modelSha256 && <div className="runtime-actions" aria-label="Choose benchmark comparison baseline">
+                    <label>Compare with
+                      <select value={benchmarkComparisonSelection[entry.id] ? String(benchmarkComparisonSelection[entry.id]) : ""} onChange={event => setBenchmarkComparisonSelection(current => ({ ...current, [entry.id]: Number(event.target.value) || 0 }))}>
+                        <option value="">Choose another report…</option>
+                        {getBenchmarkHistoryComparisonCandidates(benchmarkHistory, entry.id).map(other => <option key={other.id} value={other.id}>{new Date(other.startedAtUnixSeconds * 1000).toLocaleString()} · {other.modelSha256 === entry.modelSha256 ? "same model" : "different model"} · {other.modelSha256?.slice(0, 12)}… · {other.status}</option>)}
+                      </select>
+                    </label>
+                  </div>}
+                  {renderSelectedBenchmarkComparison(entry)}
                   {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p></div>)}
                   <button type="button" className="danger-action" onClick={()=>void deleteLocalBenchmarkHistory(entry.id)} disabled={benchmarkHistoryBusy}>Delete this report</button>
                 </details>)}
