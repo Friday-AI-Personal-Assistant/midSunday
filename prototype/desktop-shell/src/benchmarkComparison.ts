@@ -257,3 +257,27 @@ export function compareBenchmarkModelReports(
 ): BenchmarkComparison {
   return compareBenchmarkReportsInternal(current, baseline, true);
 }
+
+
+export type BenchmarkDirectionSummary = { currentBetter: number; baselineBetter: number; ties: number; compared: number };
+export type BenchmarkComparisonOverview = { generationDuration: BenchmarkDirectionSummary; outputRate: BenchmarkDirectionSummary; peakResidentMemory: BenchmarkDirectionSummary };
+
+/** Summarise metric direction without creating a weighted score or overall model winner. */
+export function summarizeBenchmarkComparison(cases: BenchmarkComparisonCase[]): BenchmarkComparisonOverview {
+  const summarize = (values: Array<number | null>, lowerIsBetter: boolean): BenchmarkDirectionSummary => {
+    const result: BenchmarkDirectionSummary = { currentBetter: 0, baselineBetter: 0, ties: 0, compared: 0 };
+    for (const change of values) {
+      if (change === null || !Number.isFinite(change)) continue;
+      result.compared++;
+      if (change === 0) result.ties++;
+      else if ((change < 0) === lowerIsBetter) result.currentBetter++;
+      else result.baselineBetter++;
+    }
+    return result;
+  };
+  return {
+    generationDuration: summarize(cases.map(item => item.generationDuration.changePercent), true),
+    outputRate: summarize(cases.map(item => item.outputRate?.changePercent ?? null), false),
+    peakResidentMemory: summarize(cases.map(item => item.peakResidentBytes?.changePercent ?? null), true),
+  };
+}
