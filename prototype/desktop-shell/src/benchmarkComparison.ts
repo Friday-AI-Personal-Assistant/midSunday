@@ -24,7 +24,7 @@ export type BenchmarkComparison = {
 };
 
 type MetricSummary = { sampleCount: number; minimum: number; median: number; maximum: number };
-type BenchmarkGpuAdapter = { name: string; vendorId: number; deviceId: number; dedicatedVideoMemoryBytes: number; isSoftware: boolean };
+type BenchmarkGpuAdapter = { name: string; vendorId: number; deviceId: number; dedicatedVideoMemoryBytes: number; dedicatedSystemMemoryBytes: number; sharedSystemMemoryBytes: number; isSoftware: boolean };
 type BenchmarkEnvironment = { osName: string | null; osVersion: string | null; architecture: string; cpuBrand: string | null; logicalProcessors: number | null; physicalCores: number | null; totalMemoryBytes: number | null; gpu: { status: string; adapters: BenchmarkGpuAdapter[] } | null };
 type CaseSummary = {
   caseId: string;
@@ -74,6 +74,8 @@ function validEnvironment(value: BenchmarkEnvironment | null): value is Benchmar
     value.gpu.adapters.every(adapter => typeof adapter.name === "string" && adapter.name.trim().length > 0 &&
       Number.isSafeInteger(adapter.vendorId) && Number.isSafeInteger(adapter.deviceId) &&
       Number.isSafeInteger(adapter.dedicatedVideoMemoryBytes) && adapter.dedicatedVideoMemoryBytes >= 0 &&
+      Number.isSafeInteger(adapter.dedicatedSystemMemoryBytes) && adapter.dedicatedSystemMemoryBytes >= 0 &&
+      Number.isSafeInteger(adapter.sharedSystemMemoryBytes) && adapter.sharedSystemMemoryBytes >= 0 &&
       typeof adapter.isSoftware === "boolean");
 }
 
@@ -86,12 +88,15 @@ function sameEnvironment(current: BenchmarkEnvironment, baseline: BenchmarkEnvir
 
 function sameGpuInventory(current: BenchmarkEnvironment, baseline: BenchmarkEnvironment): boolean {
   if (!current.gpu || !baseline.gpu || current.gpu.adapters.length !== baseline.gpu.adapters.length) return false;
-  return current.gpu.adapters.every((adapter, index) => {
-    const previous = baseline.gpu!.adapters[index];
-    return adapter.name === previous.name && adapter.vendorId === previous.vendorId &&
-      adapter.deviceId === previous.deviceId && adapter.dedicatedVideoMemoryBytes === previous.dedicatedVideoMemoryBytes &&
-      adapter.isSoftware === previous.isSoftware;
-  });
+  // Adapter enumeration order can change between boots; compare sorted hardware identities instead.
+  const identity = (adapter: BenchmarkGpuAdapter) => [
+    adapter.name, adapter.vendorId, adapter.deviceId, adapter.dedicatedVideoMemoryBytes,
+    adapter.dedicatedSystemMemoryBytes, adapter.sharedSystemMemoryBytes, adapter.isSoftware,
+  ];
+  const sorted = (adapters: BenchmarkGpuAdapter[]) => adapters
+    .map(adapter => JSON.stringify(identity(adapter)))
+    .sort();
+  return JSON.stringify(sorted(current.gpu.adapters)) === JSON.stringify(sorted(baseline.gpu.adapters));
 }
 
 function notComparable(reason: string): BenchmarkComparison {

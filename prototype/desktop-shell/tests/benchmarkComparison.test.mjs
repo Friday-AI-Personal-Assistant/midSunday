@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { compareBenchmarkModelReports, compareBenchmarkReports, summarizeBenchmarkComparison } from "../src/benchmarkComparison.ts";
 
 const fingerprint = "a".repeat(64);
-const environment = { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Example CPU", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 16 * 1024 * 1024 * 1024, gpu: { status: "detected", adapters: [{ name: "Example GPU", vendorId: 4318, deviceId: 1234, dedicatedVideoMemoryBytes: 8 * 1024 ** 3, isSoftware: false }] } };
+const environment = { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Example CPU", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 16 * 1024 * 1024 * 1024, gpu: { status: "detected", adapters: [{ name: "Example GPU", vendorId: 4318, deviceId: 1234, dedicatedVideoMemoryBytes: 8 * 1024 ** 3, dedicatedSystemMemoryBytes: 0, sharedSystemMemoryBytes: 8 * 1024 ** 3, isSoftware: false }] } };
 function summary(overrides = {}) {
   return {
     caseId: "en-short-v1",
@@ -90,6 +90,18 @@ test("refuses comparisons when GPU inventory is unavailable or adapter identity 
   assert.match(compareBenchmarkReports(report({ environment: { ...environment, gpu: null } }), report()).reason, /context is unavailable/);
   const changed = { ...environment, gpu: { ...environment.gpu, adapters: [{ ...environment.gpu.adapters[0], vendorId: 9999 }] } };
   assert.match(compareBenchmarkReports(report({ environment: changed }), report()).reason, /GPU adapter inventory differs/);
+  const changedDedicatedSystem = { ...environment, gpu: { ...environment.gpu, adapters: [{ ...environment.gpu.adapters[0], dedicatedSystemMemoryBytes: 1024 }] } };
+  assert.match(compareBenchmarkReports(report({ environment: changedDedicatedSystem }), report()).reason, /GPU adapter inventory differs/);
+  const changedShared = { ...environment, gpu: { ...environment.gpu, adapters: [{ ...environment.gpu.adapters[0], sharedSystemMemoryBytes: 1024 }] } };
+  assert.match(compareBenchmarkReports(report({ environment: changedShared }), report()).reason, /GPU adapter inventory differs/);
+});
+
+test("GPU adapter enumeration order does not make identical hardware incomparable", () => {
+  const second = { name: "Second GPU", vendorId: 1234, deviceId: 5678, dedicatedVideoMemoryBytes: 4 * 1024 ** 3, dedicatedSystemMemoryBytes: 0, sharedSystemMemoryBytes: 4 * 1024 ** 3, isSoftware: false };
+  const first = environment.gpu.adapters[0];
+  const baselineEnvironment = { ...environment, gpu: { status: "detected", adapters: [first, second] } };
+  const currentEnvironment = { ...environment, gpu: { status: "detected", adapters: [second, first] } };
+  assert.equal(compareBenchmarkReports(report({ environment: currentEnvironment }), report({ environment: baselineEnvironment })).comparable, true);
 });
 
 test("refuses comparisons when configured CPU-thread settings differ or are unavailable", () => {
