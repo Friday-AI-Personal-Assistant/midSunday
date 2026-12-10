@@ -1,3 +1,11 @@
+## 2026-12-10 — Batch #869: reconcile saved benchmark comparison selections
+
+- Add a pure helper that retains a selected baseline only while both report IDs exist and the authoritative comparison validator still accepts the pair.
+- Reconcile selection state after history refresh, import, and deletion; clear all selections when history is cleared.
+- Add regression coverage for retained valid pairs, removed baseline/current reports, and newly incompatible pairs.
+- Document that this is UI-state cleanup and does not modify report evidence or relax comparison requirements.
+- Update the implementation audit to verified workflow #868.
+
 ## 2026-12-10 — Batch #867: explain benchmark baseline exclusions
 
 - Add a structured eligibility result that returns valid baseline candidates plus grouped exclusion reasons from the authoritative same-model/cross-model comparison validator.

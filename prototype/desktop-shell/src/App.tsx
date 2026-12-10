@@ -4,7 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports, summarizeBenchmarkComparison } from "./benchmarkComparison";
 import { getBenchmarkComparisonRange } from "./benchmarkComparisonView";
-import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonEligibility, hasBenchmarkHistoryComparisonIdentity, type BenchmarkHistorySort } from "./benchmarkHistoryView";
+import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonEligibility, hasBenchmarkHistoryComparisonIdentity, reconcileBenchmarkComparisonSelections, type BenchmarkHistorySort } from "./benchmarkHistoryView";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, exportCustomThemes, mergeImportedCustomThemes, parseCustomThemeImport, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -2973,9 +2973,13 @@ export default function App() {
     </div>;
   }
 
+  function applyLocalBenchmarkHistory(entries: BenchmarkHistoryEntry[]) {
+    setBenchmarkHistory(entries);
+    setBenchmarkComparisonSelection(current => reconcileBenchmarkComparisonSelections(entries, current));
+  }
   async function refreshLocalBenchmarkHistory() {
     setBenchmarkHistoryBusy(true); setBenchmarkHistoryError("");
-    try { setBenchmarkHistory(await invoke<BenchmarkHistoryEntry[]>("get_local_benchmark_history")); }
+    try { applyLocalBenchmarkHistory(await invoke<BenchmarkHistoryEntry[]>("get_local_benchmark_history")); }
     catch(error) { setBenchmarkHistoryError(String(error)); }
     finally { setBenchmarkHistoryBusy(false); }
   }
@@ -3025,7 +3029,7 @@ export default function App() {
   }
   async function clearLocalBenchmarkHistory() {
     if(!benchmarkHistory.length || !window.confirm("Delete all saved benchmark reports from this device?")) return;
-    try { await invoke<number>("clear_local_benchmark_history"); setBenchmarkHistory([]); setBenchmarkHistoryError(""); }
+    try { await invoke<number>("clear_local_benchmark_history"); applyLocalBenchmarkHistory([]); setBenchmarkHistoryError(""); }
     catch(error) { setBenchmarkHistoryError(String(error)); }
   }
   async function runLocalBenchmark() {

@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-10 (benchmark baseline eligibility alignment)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #866 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #868 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -486,3 +486,8 @@ The saved-history baseline selector now uses the same comparison engine as the r
 ## Benchmark baseline exclusion clarity — 2026-12-10
 
 The saved-history comparison selector explains why a selected report cannot be compared and groups the authoritative reasons that other reports are excluded. This makes strict baseline eligibility understandable without hiding or deleting reports, fabricating missing evidence, or weakening the comparison validator.
+
+
+## Benchmark comparison selection lifecycle — 2026-12-10
+
+Saved comparison selections are reconciled whenever local history is refreshed or cleared. A selection survives only if the current and baseline reports still exist and pass the same authoritative comparability gate used by the comparison UI. Import and deletion flow through refresh, so stale report IDs are removed without altering report history.

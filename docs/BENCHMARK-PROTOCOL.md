@@ -403,3 +403,8 @@ The history baseline selector calls the same same-model or cross-model compariso
 ## 20. Baseline exclusion explanations (2026-12-10)
 
 The saved-history comparison selector explains when the selected report itself lacks complete six-case evidence and groups the reasons other saved reports are excluded. Exclusion counts use the authoritative same-model/cross-model comparison validator after basic completion, evidence, and fingerprint checks. Reports remain preserved in history and are not modified; these explanations do not relax comparison requirements or claim that an excluded report is defective.
+
+
+## 21. Comparison selection reconciliation (2026-12-10)
+
+A selected baseline is retained only while both reports remain in saved history and the authoritative comparison validator still accepts the pair. Refresh and import reconcile selections against the newly loaded records; deleting either report or changing evidence/identity so the pair is no longer comparable clears the stale selection. Clearing history removes every selection. This is UI-state cleanup only and does not modify saved reports or loosen comparison gates.

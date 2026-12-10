@@ -157,3 +157,19 @@ export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHisto
     return b.startedAtUnixSeconds - a.startedAtUnixSeconds || b.id - a.id;
   });
 }
+
+
+/** Keep saved comparison selections valid when history is refreshed or changed. */
+export function reconcileBenchmarkComparisonSelections<T extends SearchableBenchmarkHistoryEntry>(
+  entries: readonly T[],
+  selections: Readonly<Record<number, number>>,
+): Record<number, number> {
+  const reconciled: Record<number, number> = {};
+  for (const [currentIdText, baselineId] of Object.entries(selections)) {
+    const currentId = Number(currentIdText);
+    if (!Number.isSafeInteger(currentId) || !Number.isSafeInteger(baselineId) || baselineId <= 0) continue;
+    const eligibility = getBenchmarkHistoryComparisonEligibility(entries, currentId);
+    if (eligibility.candidates.some(candidate => candidate.id === baselineId)) reconciled[currentId] = baselineId;
+  }
+  return reconciled;
+}
