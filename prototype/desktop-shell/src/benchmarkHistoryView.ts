@@ -1,4 +1,4 @@
-import { compareBenchmarkModelReports, compareBenchmarkReports, type BenchmarkComparisonReport } from "./benchmarkComparison";
+import { compareBenchmarkModelReports, compareBenchmarkReports, type BenchmarkComparisonReport } from "./benchmarkComparison.ts";
 
 export type BenchmarkHistorySort = "newest" | "oldest" | "status";
 export type BenchmarkHistoryFilter = {
