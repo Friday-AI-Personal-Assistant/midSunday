@@ -379,3 +379,12 @@ Benchmark summary measurements are exchanged between the Rust core, versioned JS
 The Rust save and import paths enforce this limit before writing. History reads also reject an out-of-range summary without deleting or rewriting the stored record. This preserves the distinction between invalid evidence and damaged history: the app reports the record as unreadable and leaves the original bytes available for recovery. Values at the exact safe-integer boundary remain valid.
 
 This is a serialization/interoperability constraint, not a measurement cap or a change to the benchmark's runtime sampling. No prompts, generated answers, raw samples, or new machine identifiers are added to history.
+
+
+## 14. Saved-history read validation — 2026-12-10
+
+Local SQLite history is not assumed trustworthy merely because it was previously written by the application. Every non-empty saved evidence set is revalidated on read with the same evidence rules used by report saving and JSON import. This includes supported case identities and uniqueness, metric sample counts and ordered ranges, safe-integer bounds, status/completed-run consistency, and all-six-case coverage for completed reports. Stored run metadata, fingerprints, context bounds, and optional hardware metadata are also checked before an entry is returned for display or export.
+
+A rejected row is reported as unreadable and is not silently deleted or rewritten. This keeps recovery possible and prevents malformed local data from being presented as valid evidence. Older summary-less history entries remain visible for reference, but contain no case evidence and therefore cannot qualify for comparisons. They are not upgraded or assigned invented measurements.
+
+This read-time validation is defense in depth for local persistence; it does not add telemetry, change benchmark sampling, or upload history.

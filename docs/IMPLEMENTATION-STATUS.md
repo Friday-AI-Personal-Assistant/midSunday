@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-09 (benchmark evidence, comparison, and hardware-inventory reconciliation)  
+**Audit date:** 2026-12-10 (benchmark-history integrity reconciliation)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #853 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #856 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -451,6 +451,7 @@ This addendum reflects the current `main` source after benchmark batches #774–
 - Same-model and cross-model comparisons require completed reports, valid identities, matching runtime, reported machine context, GPU inventory, suite version, context, CPU-thread setting, and repetition plan. Compared cases require full measured samples.
 - Comparison output includes observed ranges/sample counts, generation duration, first-content latency, end-to-end output-token rate, peak resident memory, and peak virtual memory when available. Missing observations remain unavailable. Direction summaries are per metric; there is no blended score or overall model winner.
 - Imported/comparison evidence is guarded against unsupported suite/case IDs, incomplete completed reports, inconsistent counts, malformed ranges, fractional/unsafe integer measurements, and negative memory observations.
+- Local history reads revalidate persisted report metadata and every non-empty evidence set with the same validator as save/import before display or export. Corrupted IDs, counts, sample ranges, or completed-suite coverage are rejected without deleting the stored row; summary-less legacy entries remain visible but carry no comparison evidence.
 
 **Evidence boundary:** This benchmark implementation is a repeatable local measurement tool, not a quality evaluator or hardware certification. The synthetic prompts do not establish Urdu quality. No representative physical-machine results have yet been recorded or independently reviewed.
 

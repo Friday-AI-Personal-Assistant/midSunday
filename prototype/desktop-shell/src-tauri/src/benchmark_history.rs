@@ -49,9 +49,40 @@ impl BenchmarkHistoryStore{
   Ok(BenchmarkHistoryEntry{id,environment:Some(r.environment.clone()),cpu_threads:r.cpu_threads,runtime_sha256:r.runtime_sha256.clone(),status:r.status.clone(),suite_version:r.suite_version.clone(),started_at_unix_seconds:r.started_at_unix_seconds,completed_at_unix_seconds:r.completed_at_unix_seconds,options:r.options,total_runs:r.total_runs,completed_runs:r.completed_runs,context_tokens:r.context_tokens,model_file_size_bytes:r.model_file_size_bytes,model_sha256:r.model_sha256.clone(),summaries:r.summaries.clone()})
  }
  pub fn list(&self)->Result<Vec<BenchmarkHistoryEntry>,String>{
-  let c=self.connect()?;let mut s=c.prepare("SELECT id,status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,cpu_threads,runtime_sha256,summaries_json FROM benchmark_history ORDER BY id DESC LIMIT 30").map_err(|_|"Could not query benchmark history.".to_owned())?;
-  let rows=s.query_map([],|r|Ok(Raw{id:r.get(0)?,status:r.get(1)?,suite:r.get(2)?,start:r.get(3)?,end:r.get(4)?,warm:r.get(5)?,measured:r.get(6)?,total:r.get(7)?,done:r.get(8)?,context:r.get(9)?,size:r.get(10)?,fingerprint:r.get(11)?,environment_json:r.get(12)?,cpu_threads:r.get(13)?,runtime_fingerprint:r.get(14)?,json:r.get(15)?})).map_err(|_|"Could not read benchmark history.".to_owned())?.collect::<Result<Vec<_>,_>>().map_err(|_|"A benchmark history row is unreadable; records were not deleted.".to_owned())?;
-  rows.into_iter().map(|x|{let u=|n:i64|u64::try_from(n).map_err(|_|"Invalid numeric history value.".to_owned());let z=|n:i64|usize::try_from(n).map_err(|_|"Invalid history run count.".to_owned());let environment=x.environment_json.map(|json|serde_json::from_str::<BenchmarkEnvironment>(&json).map_err(|_|"Benchmark environment metadata is damaged; the record was left untouched.".to_owned())).transpose()?;let summaries:Vec<BenchmarkCaseSummary>=serde_json::from_str(&x.json).map_err(|_|"A benchmark summary is damaged; the record was left untouched.".to_owned())?;if summaries.len()>6||!matches!(x.status.as_str(),"completed"|"cancelled"|"failed"){return Err("Benchmark history contains unsupported data.".into());}if !summaries_use_safe_integer_values(&summaries){return Err("A benchmark summary contains values outside the safe integer range; the record was left untouched.".into());}Ok(BenchmarkHistoryEntry{id:x.id,environment,cpu_threads:x.cpu_threads.map(|value|u16::try_from(value).map_err(|_|"Invalid CPU-thread setting.".to_owned())).transpose()?,runtime_sha256:x.runtime_fingerprint,status:x.status,suite_version:x.suite,started_at_unix_seconds:u(x.start)?,completed_at_unix_seconds:u(x.end)?,options:BenchmarkRunOptions{warmup_runs_per_case:u8::try_from(x.warm).map_err(|_|"Invalid warm-up setting.")?,measured_runs_per_case:u8::try_from(x.measured).map_err(|_|"Invalid repetition setting.")?},total_runs:z(x.total)?,completed_runs:z(x.done)?,context_tokens:u32::try_from(x.context).map_err(|_|"Invalid context length.")?,model_file_size_bytes:x.size.map(u).transpose()?,model_sha256:x.fingerprint,summaries})}).collect()
+  let c=self.connect()?;
+  let mut statement=c.prepare("SELECT id,status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,cpu_threads,runtime_sha256,summaries_json FROM benchmark_history ORDER BY id DESC LIMIT 30").map_err(|_|"Could not query benchmark history.".to_owned())?;
+  let rows=statement.query_map([],|row|Ok(Raw{id:row.get(0)?,status:row.get(1)?,suite:row.get(2)?,start:row.get(3)?,end:row.get(4)?,warm:row.get(5)?,measured:row.get(6)?,total:row.get(7)?,done:row.get(8)?,context:row.get(9)?,size:row.get(10)?,fingerprint:row.get(11)?,environment_json:row.get(12)?,cpu_threads:row.get(13)?,runtime_fingerprint:row.get(14)?,json:row.get(15)?})).map_err(|_|"Could not read benchmark history.".to_owned())?.collect::<Result<Vec<_>,_>>().map_err(|_|"A benchmark history row is unreadable; records were not deleted.".to_owned())?;
+  rows.into_iter().map(|raw|{
+   if raw.json.len()>MAX_JSON||raw.environment_json.as_ref().is_some_and(|json|json.len()>4096){return Err("A benchmark history record exceeds its stored-data safety limit; the record was left untouched.".to_owned());}
+   let environment=raw.environment_json.map(|json|serde_json::from_str::<BenchmarkEnvironment>(&json).map_err(|_|"Benchmark environment metadata is damaged; the record was left untouched.".to_owned())).transpose()?;
+   let summaries:Vec<BenchmarkCaseSummary>=serde_json::from_str(&raw.json).map_err(|_|"A benchmark summary is damaged; the record was left untouched.".to_owned())?;
+   if summaries.len()>6||!matches!(raw.status.as_str(),"completed"|"cancelled"|"failed")||raw.suite.is_empty()||raw.suite.len()>32{return Err("Benchmark history contains unsupported metadata; the record was left untouched.".into());}
+   let u=|value:i64|u64::try_from(value).map_err(|_|"Invalid numeric history value; the record was left untouched.".to_owned());
+   let z=|value:i64|usize::try_from(value).map_err(|_|"Invalid history run count; the record was left untouched.".to_owned());
+   let entry=BenchmarkHistoryEntry{
+    id:raw.id,environment,cpu_threads:raw.cpu_threads.map(|value|u16::try_from(value).map_err(|_|"Invalid CPU-thread setting; the record was left untouched.".to_owned())).transpose()?,
+    runtime_sha256:raw.runtime_fingerprint,status:raw.status,suite_version:raw.suite,
+    started_at_unix_seconds:u(raw.start)?,completed_at_unix_seconds:u(raw.end)?,
+    options:BenchmarkRunOptions{warmup_runs_per_case:u8::try_from(raw.warm).map_err(|_|"Invalid warm-up setting; the record was left untouched.".to_owned())?,measured_runs_per_case:u8::try_from(raw.measured).map_err(|_|"Invalid repetition setting; the record was left untouched.".to_owned())?},
+    total_runs:z(raw.total)?,completed_runs:z(raw.done)?,context_tokens:u32::try_from(raw.context).map_err(|_|"Invalid context length; the record was left untouched.".to_owned())?,
+    model_file_size_bytes:raw.size.map(u).transpose()?,model_sha256:raw.fingerprint,summaries
+   };
+   if entry.id<=0||entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.options.validate().is_err()||
+    entry.total_runs!=entry.options.total_runs()||entry.completed_runs>entry.total_runs||entry.context_tokens==0||entry.context_tokens>1_048_576||
+    entry.cpu_threads.is_some_and(|value|value>256)||entry.model_file_size_bytes.is_some_and(|value|value>i64::MAX as u64)||
+    entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){
+    return Err("Benchmark history contains inconsistent metadata; the record was left untouched.".into());
+   }
+   validate_import_environment(entry.environment.as_ref()).map_err(|_|"Benchmark history contains invalid hardware metadata; the record was left untouched.".to_owned())?;
+   // Summary-less rows are retained for visibility as legacy history. They carry
+   // no comparison evidence. Every row with evidence must pass the same validator
+   // used by save and import before it can be displayed or exported.
+   if !entry.summaries.is_empty(){
+    validate_summary_evidence(&entry.status,&entry.options,entry.total_runs,entry.completed_runs,&entry.summaries)
+     .map_err(|error|format!("{error} The history record was left untouched."))?;
+   }
+   Ok(entry)
+  }).collect()
  }
  pub fn export_json(&self,destination:&Path)->Result<usize,String>{
   if destination.as_os_str().is_empty(){return Err("Choose a destination file for the benchmark export.".into());}
@@ -157,7 +188,6 @@ fn validate_summary_evidence(status:&str,options:&BenchmarkRunOptions,total_runs
  Ok(())
 }
 fn metric_uses_safe_integer_values(metric:&BenchmarkMetricSummary)->bool{metric.minimum<=MAX_SAFE_INTEGER&&metric.median<=MAX_SAFE_INTEGER&&metric.maximum<=MAX_SAFE_INTEGER}
-fn summaries_use_safe_integer_values(summaries:&[BenchmarkCaseSummary])->bool{summaries.iter().all(|summary|metric_uses_safe_integer_values(&summary.generation_duration_ms)&&summary.first_content_latency_ms.as_ref().is_none_or(metric_uses_safe_integer_values)&&summary.end_to_end_output_tokens_per_second_milli.as_ref().is_none_or(metric_uses_safe_integer_values)&&summary.peak_resident_bytes.is_none_or(|value|value<=MAX_SAFE_INTEGER)&&summary.peak_virtual_bytes.is_none_or(|value|value<=MAX_SAFE_INTEGER))}
 fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|byte.is_ascii_hexdigit()&&!byte.is_ascii_uppercase())}
 #[cfg(test)]mod tests{use super::*;use crate::benchmark::{BenchmarkMetricSummary,BenchmarkSample};
  fn case_summary(case_id:&str)->BenchmarkCaseSummary{BenchmarkCaseSummary{case_id:case_id.into(),measured_runs:3,generation_duration_ms:BenchmarkMetricSummary{sample_count:3,minimum:100,median:200,maximum:300},first_content_latency_ms:None,end_to_end_output_tokens_per_second_milli:None,peak_resident_bytes:Some(500),peak_virtual_bytes:None,samples_without_token_usage:0}}
@@ -255,7 +285,34 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   let mut value:serde_json::Value=serde_json::from_str(&connection.query_row::<String,_,_>("SELECT summaries_json FROM benchmark_history",[],|row|row.get(0)).unwrap()).unwrap();
   value[0]["generationDurationMs"]["median"]=serde_json::json!(MAX_SAFE_INTEGER+1);
   connection.execute("UPDATE benchmark_history SET summaries_json=?1",[serde_json::to_string(&value).unwrap()]).unwrap();drop(connection);
-  assert!(s.list().unwrap_err().contains("safe integer range"));
+  assert!(s.list().unwrap_err().contains("inconsistent partial metric evidence"));
+  let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
+ }
+
+
+ #[test]fn list_rejects_duplicate_case_evidence_without_deleting_history(){
+  let(_d,s)=setup();s.save(&report(10)).unwrap();
+  let connection=Connection::open(&s.path).unwrap();
+  let mut value:serde_json::Value=serde_json::from_str(&connection.query_row::<String,_,_>("SELECT summaries_json FROM benchmark_history",[],|row|row.get(0)).unwrap()).unwrap();
+  value[1]["caseId"]=value[0]["caseId"].clone();
+  connection.execute("UPDATE benchmark_history SET summaries_json=?1",[serde_json::to_string(&value).unwrap()]).unwrap();drop(connection);
+  assert!(s.list().unwrap_err().contains("duplicate cases"));
+  let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
+ }
+ #[test]fn list_rejects_inconsistent_metric_ranges_without_deleting_history(){
+  let(_d,s)=setup();s.save(&report(10)).unwrap();
+  let connection=Connection::open(&s.path).unwrap();
+  let mut value:serde_json::Value=serde_json::from_str(&connection.query_row::<String,_,_>("SELECT summaries_json FROM benchmark_history",[],|row|row.get(0)).unwrap()).unwrap();
+  value[0]["generationDurationMs"]["minimum"]=serde_json::json!(250);
+  connection.execute("UPDATE benchmark_history SET summaries_json=?1",[serde_json::to_string(&value).unwrap()]).unwrap();drop(connection);
+  assert!(s.list().unwrap_err().contains("inconsistent partial metric evidence"));
+  let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
+ }
+ #[test]fn list_rejects_inconsistent_run_metadata_without_deleting_history(){
+  let(_d,s)=setup();s.save(&report(10)).unwrap();
+  let connection=Connection::open(&s.path).unwrap();
+  connection.execute("UPDATE benchmark_history SET total_runs=25",[]).unwrap();drop(connection);
+  assert!(s.list().unwrap_err().contains("inconsistent metadata"));
   let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
  }
 
