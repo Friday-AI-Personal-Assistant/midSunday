@@ -408,3 +408,8 @@ The saved-history comparison selector explains when the selected report itself l
 ## 21. Comparison selection reconciliation (2026-12-10)
 
 A selected baseline is retained only while both reports remain in saved history and the authoritative comparison validator still accepts the pair. Refresh and import reconcile selections against the newly loaded records; deleting either report or changing evidence/identity so the pair is no longer comparable clears the stale selection. Clearing history removes every selection. This is UI-state cleanup only and does not modify saved reports or loosen comparison gates.
+
+
+## 22. JavaScript-safe benchmark timestamps
+
+Benchmark report start/end timestamps and export timestamps must not exceed JavaScript's maximum safe integer (`2^53 - 1`). Enforce this at report save, history read, and JSON import boundaries so desktop UI date formatting and ordering never silently round imported or damaged values. Reject out-of-range data without deleting or partially importing history.

@@ -491,3 +491,8 @@ The saved-history comparison selector explains why a selected report cannot be c
 ## Benchmark comparison selection lifecycle — 2026-12-10
 
 Saved comparison selections are reconciled whenever local history is refreshed or cleared. A selection survives only if the current and baseline reports still exist and pass the same authoritative comparability gate used by the comparison UI. Import and deletion flow through refresh, so stale report IDs are removed without altering report history.
+
+
+### Batch #870 — safe benchmark timestamp precision
+- Enforce JavaScript-safe integer bounds for report start/end timestamps at save, read, and import boundaries, and for export metadata during import.
+- Reject unsafe timestamp values without partial imports or deletion of existing history; add native regression tests for save, import, and damaged stored rows.

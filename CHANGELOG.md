@@ -1,3 +1,9 @@
+## 2026-12-10 — Batch #870: enforce safe benchmark timestamp precision
+
+- Reject report start/end timestamps beyond JavaScript's maximum safe integer at save, history-read, and import boundaries.
+- Reject unsafe export timestamps during import, preventing silent precision loss in desktop date formatting and ordering.
+- Add regression tests for save, import metadata, and damaged stored history; invalid rows remain untouched.
+
 ## 2026-12-10 — Batch #869: reconcile saved benchmark comparison selections
 
 - Add a pure helper that retains a selected baseline only while both report IDs exist and the authoritative comparison validator still accepts the pair.
