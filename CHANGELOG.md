@@ -1553,3 +1553,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added regression tests proving cross-model comparisons reject identical/missing identities, different runtime or machine context, mismatched settings, partial runs, and malformed evidence.
 - Kept same-model-over-time comparisons separate and unchanged. Cross-model measurements do not score answer quality, certify model fit, rank all models, or switch the active model.
 - Cross-platform CI verification pending.
+
+## [Unreleased] — Batch #875: verify benchmark Date-boundary history reads
+- Prove a report ending exactly at the inclusive JavaScript Date limit survives save and history readback.
+- Independently corrupt persisted start and completion timestamps just beyond the Date limit and verify reads fail closed without deleting the stored report.
+- No benchmark measurements, export format, or comparison eligibility rules changed.

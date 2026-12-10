@@ -304,6 +304,27 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   assert!(s.list().unwrap_err().contains("inconsistent metadata"));
   let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
  }
+ #[test]fn list_roundtrips_inclusive_javascript_date_boundary_and_rejects_each_field_above_it(){
+  let(_d,s)=setup();let saved=s.save(&report(MAX_DATE_SECONDS-1)).unwrap();
+  assert_eq!(saved.completed_at_unix_seconds,MAX_DATE_SECONDS);
+  assert_eq!(s.list().unwrap(),vec![saved]);
+  for corrupt_start in [true,false]{
+   let(_d,store)=setup();store.save(&report(10)).unwrap();
+   let connection=Connection::open(&store.path).unwrap();
+   let outside=i64::try_from(MAX_DATE_SECONDS+1).unwrap();
+   let boundary=i64::try_from(MAX_DATE_SECONDS).unwrap();
+   if corrupt_start{
+    connection.execute("UPDATE benchmark_history SET started_at=?1,completed_at=?2",[outside,outside]).unwrap();
+   }else{
+    connection.execute("UPDATE benchmark_history SET started_at=?1,completed_at=?2",[boundary,outside]).unwrap();
+   }
+   drop(connection);
+   assert!(store.list().unwrap_err().contains("inconsistent metadata"));
+   let connection=Connection::open(&store.path).unwrap();
+   let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();
+   assert_eq!(count,1);
+  }
+ }
  #[test]fn list_rejects_unsafe_timestamps_without_deleting_history(){
   let(_d,s)=setup();s.save(&report(10)).unwrap();
   let connection=Connection::open(&s.path).unwrap();connection.execute("UPDATE benchmark_history SET started_at=?1,completed_at=?1",[i64::try_from(MAX_SAFE_INTEGER+1).unwrap()]).unwrap();drop(connection);

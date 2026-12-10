@@ -512,3 +512,8 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - The Date upper-bound test previously moved only the report start time while the shared report fixture sets completion to start + 1. That accidentally made the supposedly valid boundary report exceed the supported Date range.
 - Construct the valid case one second below the limit so its completion lands exactly on the inclusive boundary; keep the next report one second beyond it to verify rejection.
 - Exercise the export-metadata Date-range rejection with a value just beyond the Date boundary.
+
+### Batch #875 — benchmark Date-boundary readback coverage
+- Verify save and list round-trip a report whose completion timestamp is exactly the inclusive JavaScript Date maximum.
+- Independently verify persisted start-time and completion-time values one second beyond that maximum are rejected during history reads.
+- Confirm malformed rows remain stored and are not silently deleted; no runtime benchmark behavior or comparison rules changed.
