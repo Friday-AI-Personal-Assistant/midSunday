@@ -517,3 +517,8 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Verify save and list round-trip a report whose completion timestamp is exactly the inclusive JavaScript Date maximum.
 - Independently verify persisted start-time and completion-time values one second beyond that maximum are rejected during history reads.
 - Confirm malformed rows remain stored and are not silently deleted; no runtime benchmark behavior or comparison rules changed.
+
+### Batch #876 — import/export inclusive Date-boundary round-trip
+- Verify import accepts report completion and export metadata at the inclusive JavaScript Date maximum.
+- Verify the imported report remains readable and a subsequent export preserves the exact boundary timestamp.
+- No benchmark measurements or comparison eligibility behavior changed.

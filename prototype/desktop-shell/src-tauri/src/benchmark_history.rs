@@ -298,6 +298,22 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
   assert!(target.import_json(&export).unwrap_err().contains("export metadata"));assert!(target.list().unwrap().is_empty());
  }
+ #[test]fn import_accepts_inclusive_javascript_date_boundary_for_report_and_export_metadata(){
+  let(_d,source)=setup();source.save(&report(MAX_DATE_SECONDS-1)).unwrap();
+  let export=_d.path().join("inclusive-date-boundary.json");source.export_json(&export).unwrap();
+  let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+  value["exportedAtUnixSeconds"]=serde_json::json!(MAX_DATE_SECONDS);
+  assert_eq!(value["reports"][0]["completedAtUnixSeconds"],serde_json::json!(MAX_DATE_SECONDS));
+  std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
+  let(_d2,target)=setup();assert_eq!(target.import_json(&export).unwrap(),1);
+  let imported=target.list().unwrap();assert_eq!(imported.len(),1);
+  assert_eq!(imported[0].started_at_unix_seconds,MAX_DATE_SECONDS-1);
+  assert_eq!(imported[0].completed_at_unix_seconds,MAX_DATE_SECONDS);
+  let roundtrip=_d.path().join("inclusive-date-boundary-roundtrip.json");
+  assert_eq!(target.export_json(&roundtrip).unwrap(),1);
+  let reimport_value:serde_json::Value=serde_json::from_slice(&std::fs::read(roundtrip).unwrap()).unwrap();
+  assert_eq!(reimport_value["reports"][0]["completedAtUnixSeconds"],serde_json::json!(MAX_DATE_SECONDS));
+ }
  #[test]fn list_rejects_timestamps_outside_javascript_date_range_without_deleting_history(){
   let(_d,s)=setup();s.save(&report(10)).unwrap();
   let connection=Connection::open(&s.path).unwrap();connection.execute("UPDATE benchmark_history SET started_at=?1,completed_at=?1",[i64::try_from(MAX_DATE_SECONDS+1).unwrap()]).unwrap();drop(connection);

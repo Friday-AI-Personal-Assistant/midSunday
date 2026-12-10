@@ -1558,3 +1558,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Prove a report ending exactly at the inclusive JavaScript Date limit survives save and history readback.
 - Independently corrupt persisted start and completion timestamps just beyond the Date limit and verify reads fail closed without deleting the stored report.
 - No benchmark measurements, export format, or comparison eligibility rules changed.
+
+## [Unreleased] — Batch #876: import/export inclusive Date-boundary round-trip
+- Verify an imported report ending exactly at the inclusive JavaScript Date maximum is accepted.
+- Verify export metadata at that same maximum is accepted.
+- Export the imported history again and confirm the boundary timestamp is preserved.
+- No benchmark measurements or comparison rules changed.
