@@ -2,7 +2,7 @@
 use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetricSummary,BenchmarkRunOptions,BenchmarkRunReport,LLM_PERFORMANCE_CASES,LLM_PERFORMANCE_SUITE_VERSION};
 use rusqlite::{params,Connection,TransactionBehavior};
 use serde::{Deserialize,Serialize};
-use std::{path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
+use std::{io::Read,path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
 const SCHEMA:i64=6;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;const MAX_EXPORT_BYTES:usize=1_048_576;const MAX_SAFE_INTEGER:u64=9_007_199_254_740_991;const MAX_DATE_SECONDS:u64=8_640_000_000_000;
 #[derive(Clone,Debug,Deserialize,Serialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
@@ -99,9 +99,7 @@ impl BenchmarkHistoryStore{
  pub fn import_json(&self,source:&Path)->Result<usize,String>{
   if source.as_os_str().is_empty(){return Err("Choose a benchmark-history JSON file to import.".into());}
   if source==self.path.as_path()||source.canonicalize().ok().zip(self.path.canonicalize().ok()).is_some_and(|(input,database)|input==database){return Err("Benchmark history cannot be imported from its own database file.".into());}
-  let metadata=std::fs::metadata(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
-  if !metadata.is_file()||metadata.len()>MAX_EXPORT_BYTES as u64{return Err("Benchmark history import must be a regular JSON file no larger than 1 MiB.".into());}
-  let bytes=std::fs::read(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
+  let bytes=read_bounded_import(source)?;
   let document:BenchmarkHistoryImport=serde_json::from_slice(&bytes).map_err(|_|"The selected file is not valid midSunday benchmark-history JSON.".to_owned())?;
   if document.format!="midsunday-benchmark-history"||document.format_version!=1{return Err("The benchmark-history format or version is not supported.".into());}
   if document.exported_at_unix_seconds==0||document.exported_at_unix_seconds>MAX_SAFE_INTEGER||document.exported_at_unix_seconds>MAX_DATE_SECONDS||document.reports.is_empty()||document.reports.len()>MAX_HISTORY{return Err("The import must contain between 1 and 30 benchmark reports with valid export metadata.".into());}
@@ -122,6 +120,20 @@ impl BenchmarkHistoryStore{
  }
  pub fn delete(&self,id:i64)->Result<bool,String>{if id<=0{return Err("Invalid benchmark history ID.".into());}Ok(self.connect()?.execute("DELETE FROM benchmark_history WHERE id=?1",[id]).map_err(|_|"Could not delete benchmark report.".to_owned())?==1)}
  pub fn clear(&self)->Result<usize,String>{self.connect()?.execute("DELETE FROM benchmark_history",[]).map_err(|_|"Could not clear benchmark history.".to_owned())}
+}
+fn read_bounded_import(source:&Path)->Result<Vec<u8>,String>{
+ let file=std::fs::File::open(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
+ let metadata=file.metadata().map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
+ if !metadata.is_file()||metadata.len()>MAX_EXPORT_BYTES as u64{
+  return Err("Benchmark history import must be a regular JSON file no larger than 1 MiB.".into());
+ }
+ let mut bytes=Vec::with_capacity(metadata.len() as usize);
+ let mut limited=file.take(MAX_EXPORT_BYTES as u64+1);
+ limited.read_to_end(&mut bytes).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
+ if bytes.len()>MAX_EXPORT_BYTES{
+  return Err("Benchmark history import must be a regular JSON file no larger than 1 MiB.".into());
+ }
+ Ok(bytes)
 }
 fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
  if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled"|"failed")||entry.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||
@@ -262,6 +274,15 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   value["reports"][0]["environment"]["gpu"]["adapters"]=serde_json::Value::Array(vec![adapter;17]);
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();let(_d2,target)=setup();
   assert!(target.import_json(&export).unwrap_err().contains("GPU inventory"));assert!(target.list().unwrap().is_empty());
+ }
+ #[test]fn bounded_import_reader_enforces_actual_bytes_at_the_one_mib_boundary(){
+  let directory=tempfile::tempdir().unwrap();
+  let exact=directory.path().join("exact-limit.json");
+  std::fs::write(&exact,vec![b'x';MAX_EXPORT_BYTES]).unwrap();
+  assert_eq!(read_bounded_import(&exact).unwrap().len(),MAX_EXPORT_BYTES);
+  let oversized=directory.path().join("over-limit.json");
+  std::fs::write(&oversized,vec![b'x';MAX_EXPORT_BYTES+1]).unwrap();
+  assert!(read_bounded_import(&oversized).unwrap_err().contains("1 MiB"));
  }
  #[test]fn import_rejects_oversized_files_and_database_source(){
   let(_d,s)=setup();let large=_d.path().join("large.json");std::fs::write(&large,vec![b'x';MAX_EXPORT_BYTES+1]).unwrap();assert!(s.import_json(&large).unwrap_err().contains("1 MiB"));

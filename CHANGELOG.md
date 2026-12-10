@@ -1564,3 +1564,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Verify export metadata at that same maximum is accepted.
 - Export the imported history again and confirm the boundary timestamp is preserved.
 - No benchmark measurements or comparison rules changed.
+
+## [Unreleased] — Batch #877: enforce benchmark import read limit
+- Bound the bytes actually read from benchmark-history imports to 1 MiB, even if a file changes size after its initial metadata check.
+- Add exact-limit and over-limit regression coverage for the bounded reader.
+- Preserve the existing import format, validation rules, and stored history.

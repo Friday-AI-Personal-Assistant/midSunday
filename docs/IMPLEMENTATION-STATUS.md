@@ -522,3 +522,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Verify import accepts report completion and export metadata at the inclusive JavaScript Date maximum.
 - Verify the imported report remains readable and a subsequent export preserves the exact boundary timestamp.
 - No benchmark measurements or comparison eligibility behavior changed.
+
+
+### Batch #877 — bounded benchmark import reads
+- Enforce the 1 MiB limit against the bytes actually read from the opened import file, not only its earlier metadata size.
+- Add exact-limit and over-limit regression tests for the bounded reader.
+- Keep the accepted JSON format and history semantics unchanged.
