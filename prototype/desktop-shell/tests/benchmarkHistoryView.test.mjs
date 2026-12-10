@@ -64,11 +64,13 @@ test("comparison candidates require completed reports and matching verified mode
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(rows, 4), []);
 
   const runtime = "9".repeat(64);
-  const current = { ...rows[0], runtimeSha256: runtime };
+  const caseIds = ["en-short-v1", "en-medium-v1", "en-long-v1", "ur-script-v1", "roman-urdu-v1", "code-switch-v1"];
+  const completeSummaries = caseIds.map(caseId => ({ ...rows[0].summaries[0], caseId }));
+  const current = { ...rows[0], runtimeSha256: runtime, summaries: completeSummaries };
   const eligibleRows = [
     current,
-    { ...rows[0], id: 5, status: "completed", modelSha256: "e".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 500 },
-    { ...rows[0], id: 6, status: "completed", modelSha256: "f".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 400 },
+    { ...rows[0], id: 5, status: "completed", modelSha256: "e".repeat(64), runtimeSha256: runtime, summaries: completeSummaries, startedAtUnixSeconds: 500 },
+    { ...rows[0], id: 6, status: "completed", modelSha256: "f".repeat(64), runtimeSha256: runtime, summaries: completeSummaries, startedAtUnixSeconds: 400 },
     { ...rows[0], id: 7, status: "completed", modelSha256: "7".repeat(64), runtimeSha256: "8".repeat(64), startedAtUnixSeconds: 600 },
     { ...rows[0], id: 8, status: "completed", modelSha256: "not-a-fingerprint", runtimeSha256: runtime },
     { ...rows[0], id: 9, status: "completed", modelSha256: "a".repeat(64), runtimeSha256: null },
