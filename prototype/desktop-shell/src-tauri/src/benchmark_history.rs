@@ -3,7 +3,7 @@ use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetric
 use rusqlite::{params,Connection,TransactionBehavior};
 use serde::{Deserialize,Serialize};
 use std::{path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
-const SCHEMA:i64=6;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;const MAX_EXPORT_BYTES:usize=1_048_576;const MAX_SAFE_INTEGER:u64=9_007_199_254_740_991;
+const SCHEMA:i64=6;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;const MAX_EXPORT_BYTES:usize=1_048_576;const MAX_SAFE_INTEGER:u64=9_007_199_254_740_991;const MAX_DATE_SECONDS:u64=8_640_000_000_000;
 #[derive(Clone,Debug,Deserialize,Serialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
 pub struct BenchmarkHistoryEntry{id:i64,pub environment:Option<BenchmarkEnvironment>,pub cpu_threads:Option<u16>,pub runtime_sha256:Option<String>,pub status:String,pub suite_version:String,pub started_at_unix_seconds:u64,pub completed_at_unix_seconds:u64,pub options:BenchmarkRunOptions,pub total_runs:usize,pub completed_runs:usize,pub context_tokens:u32,pub model_file_size_bytes:Option<u64>,pub model_sha256:Option<String>,pub summaries:Vec<BenchmarkCaseSummary>}
@@ -39,7 +39,7 @@ impl BenchmarkHistoryStore{
   Ok(c)
  }
  pub fn save(&self,r:&BenchmarkRunReport)->Result<BenchmarkHistoryEntry,String>{
-  if !matches!(r.status.as_str(),"completed"|"cancelled"|"failed")||r.summaries.is_empty()||r.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||r.summaries.len()>6||r.options.validate().is_err()||r.started_at_unix_seconds>r.completed_at_unix_seconds||r.started_at_unix_seconds>MAX_SAFE_INTEGER||r.completed_at_unix_seconds>MAX_SAFE_INTEGER||r.context_tokens==0||r.cpu_threads.is_some_and(|threads|threads>256)||r.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||r.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){return Err("Benchmark report has no measured results or contains invalid metadata.".into());}
+  if !matches!(r.status.as_str(),"completed"|"cancelled"|"failed")||r.summaries.is_empty()||r.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||r.summaries.len()>6||r.options.validate().is_err()||r.started_at_unix_seconds>r.completed_at_unix_seconds||r.started_at_unix_seconds>MAX_SAFE_INTEGER||r.completed_at_unix_seconds>MAX_SAFE_INTEGER||r.started_at_unix_seconds>MAX_DATE_SECONDS||r.completed_at_unix_seconds>MAX_DATE_SECONDS||r.context_tokens==0||r.cpu_threads.is_some_and(|threads|threads>256)||r.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||r.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){return Err("Benchmark report has no measured results or contains invalid metadata.".into());}
   validate_summary_evidence(&r.status,&r.options,r.total_runs,r.completed_runs,&r.summaries)?;
   let environment_json=serde_json::to_string(&r.environment).map_err(|_|"Could not encode benchmark environment metadata.".to_owned())?;if environment_json.len()>4096{return Err("Benchmark environment metadata is too large to store.".into());}
   let json=serde_json::to_string(&r.summaries).map_err(|_|"Could not encode benchmark summaries.".to_owned())?;if json.len()>MAX_JSON{return Err("Benchmark summary is too large to store.".into());}
@@ -67,7 +67,7 @@ impl BenchmarkHistoryStore{
     total_runs:z(raw.total)?,completed_runs:z(raw.done)?,context_tokens:u32::try_from(raw.context).map_err(|_|"Invalid context length; the record was left untouched.".to_owned())?,
     model_file_size_bytes:raw.size.map(u).transpose()?,model_sha256:raw.fingerprint,summaries
    };
-   if entry.id<=0||entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.started_at_unix_seconds>MAX_SAFE_INTEGER||entry.completed_at_unix_seconds>MAX_SAFE_INTEGER||entry.options.validate().is_err()||
+   if entry.id<=0||entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.started_at_unix_seconds>MAX_SAFE_INTEGER||entry.completed_at_unix_seconds>MAX_SAFE_INTEGER||entry.started_at_unix_seconds>MAX_DATE_SECONDS||entry.completed_at_unix_seconds>MAX_DATE_SECONDS||entry.started_at_unix_seconds>MAX_DATE_SECONDS||entry.completed_at_unix_seconds>MAX_DATE_SECONDS||entry.options.validate().is_err()||
     entry.total_runs!=entry.options.total_runs()||entry.completed_runs>entry.total_runs||entry.context_tokens==0||entry.context_tokens>1_048_576||
     entry.cpu_threads.is_some_and(|value|value>256)||entry.model_file_size_bytes.is_some_and(|value|value>i64::MAX as u64)||
     entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){
@@ -104,7 +104,7 @@ impl BenchmarkHistoryStore{
   let bytes=std::fs::read(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
   let document:BenchmarkHistoryImport=serde_json::from_slice(&bytes).map_err(|_|"The selected file is not valid midSunday benchmark-history JSON.".to_owned())?;
   if document.format!="midsunday-benchmark-history"||document.format_version!=1{return Err("The benchmark-history format or version is not supported.".into());}
-  if document.exported_at_unix_seconds==0||document.exported_at_unix_seconds>MAX_SAFE_INTEGER||document.reports.is_empty()||document.reports.len()>MAX_HISTORY{return Err("The import must contain between 1 and 30 benchmark reports with valid export metadata.".into());}
+  if document.exported_at_unix_seconds==0||document.exported_at_unix_seconds>MAX_SAFE_INTEGER||document.exported_at_unix_seconds>MAX_DATE_SECONDS||document.reports.is_empty()||document.reports.len()>MAX_HISTORY{return Err("The import must contain between 1 and 30 benchmark reports with valid export metadata.".into());}
   for entry in &document.reports{validate_import_entry(entry)?;}
   let mut c=self.connect()?;let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|_|"Could not begin benchmark-history import.".to_owned())?;
   let mut imported=0usize;
@@ -275,6 +275,13 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   let mut r=report(MAX_SAFE_INTEGER);r.completed_at_unix_seconds=MAX_SAFE_INTEGER+1;
   assert!(s.save(&r).is_err());assert!(s.list().unwrap().is_empty());
  }
+ #[test]fn save_rejects_timestamps_outside_javascript_date_range(){
+  let(_d,s)=setup();let mut r=report(MAX_DATE_SECONDS);r.started_at_unix_seconds=MAX_DATE_SECONDS-1;
+  assert!(s.save(&r).is_ok());
+  let mut r=report(MAX_DATE_SECONDS+1);r.completed_at_unix_seconds=MAX_DATE_SECONDS+1;
+  assert!(s.save(&r).unwrap_err().contains("invalid metadata"));
+  assert_eq!(s.list().unwrap().len(),1);
+ }
  #[test]fn import_rejects_unsafe_report_and_export_timestamps_without_writes(){
   let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("unsafe-time.json");source.export_json(&export).unwrap();
   let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
@@ -285,6 +292,12 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   value["exportedAtUnixSeconds"]=serde_json::json!(MAX_SAFE_INTEGER+1);
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
   assert!(target.import_json(&export).unwrap_err().contains("export metadata"));assert!(target.list().unwrap().is_empty());
+ }
+ #[test]fn list_rejects_timestamps_outside_javascript_date_range_without_deleting_history(){
+  let(_d,s)=setup();s.save(&report(10)).unwrap();
+  let connection=Connection::open(&s.path).unwrap();connection.execute("UPDATE benchmark_history SET started_at=?1,completed_at=?1",[i64::try_from(MAX_DATE_SECONDS+1).unwrap()]).unwrap();drop(connection);
+  assert!(s.list().unwrap_err().contains("inconsistent metadata"));
+  let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
  }
  #[test]fn list_rejects_unsafe_timestamps_without_deleting_history(){
   let(_d,s)=setup();s.save(&report(10)).unwrap();

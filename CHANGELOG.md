@@ -1,3 +1,9 @@
+## 2026-12-10 — Batch #872: enforce JavaScript Date-range benchmark timestamps
+
+- Tighten report start/end and imported export timestamp validation to the inclusive JavaScript Date range (8,640,000,000,000 Unix seconds), preventing invalid Date values after seconds-to-milliseconds conversion.
+- Apply the boundary at save, persisted-history read, and JSON import; add boundary and damaged-history regression coverage.
+- Preserve rejected persisted rows and prevent partial imports.
+
 ## 2026-12-10 — #870 follow-up: correct unsafe timestamp fixture
 
 - Updated the damaged-history regression fixture to move start and completion timestamps together, preserving the database's existing chronological constraint while testing safe-integer rejection.

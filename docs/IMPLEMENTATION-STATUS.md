@@ -500,3 +500,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 
 ### Batch #870 follow-up — regression fixture correction
 - Keep the damaged-row timestamp fixture internally ordered (`completed_at >= started_at`) while testing the JavaScript-safe upper bound, so it reaches the intended read-time validation rather than the SQLite table constraint.
+
+
+### Batch #872 — JavaScript Date-range benchmark timestamps
+- Tighten benchmark timestamp validation to the inclusive JavaScript Date range, not merely the safe-integer range, because seconds are converted to milliseconds for display.
+- Apply the bound consistently to report save, persisted history reads, and JSON import metadata.
+- Add regression tests for the accepted upper boundary and out-of-range save/read behavior; preserve invalid stored rows and prevent partial imports.

@@ -413,3 +413,8 @@ A selected baseline is retained only while both reports remain in saved history 
 ## 22. JavaScript-safe benchmark timestamps
 
 Benchmark report start/end timestamps and export timestamps must not exceed JavaScript's maximum safe integer (`2^53 - 1`). Enforce this at report save, history read, and JSON import boundaries so desktop UI date formatting and ordering never silently round imported or damaged values. Reject out-of-range data without deleting or partially importing history.
+
+
+## 23. JavaScript Date-range benchmark timestamps (2026-12-10)
+
+JavaScript-safe integers can still exceed the built-in Date range after conversion from Unix seconds to milliseconds. Report start/end timestamps and imported export timestamps are therefore capped at 8,640,000,000,000 seconds (the inclusive Date range boundary). Save, persisted-history read, and JSON import reject values outside this range; valid boundary values remain accepted. This protects date display as well as numeric precision and ordering. Invalid persisted rows are reported without deletion, and invalid imports do not partially modify history.
