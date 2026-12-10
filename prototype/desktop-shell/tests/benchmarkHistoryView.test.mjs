@@ -68,7 +68,7 @@ test("comparison candidates require completed reports and matching verified mode
   const eligibleRows = [
     current,
     { ...rows[1], id: 5, status: "completed", modelSha256: "e".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 500 },
-    { ...rows[2], id: 6, status: "completed", modelSha256: "f".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 400 },
+    { ...rows[0], id: 6, status: "completed", modelSha256: "f".repeat(64), runtimeSha256: runtime, startedAtUnixSeconds: 400 },
     { ...rows[0], id: 7, status: "completed", modelSha256: "7".repeat(64), runtimeSha256: "8".repeat(64), startedAtUnixSeconds: 600 },
     { ...rows[0], id: 8, status: "completed", modelSha256: "not-a-fingerprint", runtimeSha256: runtime },
     { ...rows[0], id: 9, status: "completed", modelSha256: "a".repeat(64), runtimeSha256: null },
