@@ -370,3 +370,12 @@ The local history is bounded to 30 aggregate reports and supports explicit versi
 Windows GPU inventory is currently required for direct comparisons because equivalent reliable adapter enumeration is not implemented on Linux/macOS. Those reports remain readable, but their GPU status is unsupported and they are not directly comparable under the current strict gate.
 
 None of these code milestones substitutes for physical-device benchmarking, native-speaker Urdu evaluation, human answer-quality scoring, or model-fit validation.
+
+
+## 13. Numeric evidence interoperability boundary — 2026-12-10
+
+Benchmark summary measurements are exchanged between the Rust core, versioned JSON files, and the TypeScript UI. To prevent JSON numbers from being rounded when JavaScript reads them, every summary minimum, median, maximum, and peak resident/virtual-memory observation must be a non-negative safe integer no greater than 9,007,199,254,740,991 (2^53−1).
+
+The Rust save and import paths enforce this limit before writing. History reads also reject an out-of-range summary without deleting or rewriting the stored record. This preserves the distinction between invalid evidence and damaged history: the app reports the record as unreadable and leaves the original bytes available for recovery. Values at the exact safe-integer boundary remain valid.
+
+This is a serialization/interoperability constraint, not a measurement cap or a change to the benchmark's runtime sampling. No prompts, generated answers, raw samples, or new machine identifiers are added to history.

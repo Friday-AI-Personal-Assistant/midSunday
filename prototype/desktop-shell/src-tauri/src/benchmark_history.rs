@@ -3,7 +3,7 @@ use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetric
 use rusqlite::{params,Connection,TransactionBehavior};
 use serde::{Deserialize,Serialize};
 use std::{path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
-const SCHEMA:i64=6;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;const MAX_EXPORT_BYTES:usize=1_048_576;
+const SCHEMA:i64=6;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;const MAX_EXPORT_BYTES:usize=1_048_576;const MAX_SAFE_INTEGER:u64=9_007_199_254_740_991;
 #[derive(Clone,Debug,Deserialize,Serialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
 pub struct BenchmarkHistoryEntry{id:i64,pub environment:Option<BenchmarkEnvironment>,pub cpu_threads:Option<u16>,pub runtime_sha256:Option<String>,pub status:String,pub suite_version:String,pub started_at_unix_seconds:u64,pub completed_at_unix_seconds:u64,pub options:BenchmarkRunOptions,pub total_runs:usize,pub completed_runs:usize,pub context_tokens:u32,pub model_file_size_bytes:Option<u64>,pub model_sha256:Option<String>,pub summaries:Vec<BenchmarkCaseSummary>}
@@ -51,7 +51,7 @@ impl BenchmarkHistoryStore{
  pub fn list(&self)->Result<Vec<BenchmarkHistoryEntry>,String>{
   let c=self.connect()?;let mut s=c.prepare("SELECT id,status,suite_version,started_at,completed_at,warmup_runs,measured_runs,total_runs,completed_runs,context_tokens,model_file_size_bytes,model_sha256,environment_json,cpu_threads,runtime_sha256,summaries_json FROM benchmark_history ORDER BY id DESC LIMIT 30").map_err(|_|"Could not query benchmark history.".to_owned())?;
   let rows=s.query_map([],|r|Ok(Raw{id:r.get(0)?,status:r.get(1)?,suite:r.get(2)?,start:r.get(3)?,end:r.get(4)?,warm:r.get(5)?,measured:r.get(6)?,total:r.get(7)?,done:r.get(8)?,context:r.get(9)?,size:r.get(10)?,fingerprint:r.get(11)?,environment_json:r.get(12)?,cpu_threads:r.get(13)?,runtime_fingerprint:r.get(14)?,json:r.get(15)?})).map_err(|_|"Could not read benchmark history.".to_owned())?.collect::<Result<Vec<_>,_>>().map_err(|_|"A benchmark history row is unreadable; records were not deleted.".to_owned())?;
-  rows.into_iter().map(|x|{let u=|n:i64|u64::try_from(n).map_err(|_|"Invalid numeric history value.".to_owned());let z=|n:i64|usize::try_from(n).map_err(|_|"Invalid history run count.".to_owned());let environment=x.environment_json.map(|json|serde_json::from_str::<BenchmarkEnvironment>(&json).map_err(|_|"Benchmark environment metadata is damaged; the record was left untouched.".to_owned())).transpose()?;let summaries:Vec<BenchmarkCaseSummary>=serde_json::from_str(&x.json).map_err(|_|"A benchmark summary is damaged; the record was left untouched.".to_owned())?;if summaries.len()>6||!matches!(x.status.as_str(),"completed"|"cancelled"|"failed"){return Err("Benchmark history contains unsupported data.".into());}Ok(BenchmarkHistoryEntry{id:x.id,environment,cpu_threads:x.cpu_threads.map(|value|u16::try_from(value).map_err(|_|"Invalid CPU-thread setting.".to_owned())).transpose()?,runtime_sha256:x.runtime_fingerprint,status:x.status,suite_version:x.suite,started_at_unix_seconds:u(x.start)?,completed_at_unix_seconds:u(x.end)?,options:BenchmarkRunOptions{warmup_runs_per_case:u8::try_from(x.warm).map_err(|_|"Invalid warm-up setting.")?,measured_runs_per_case:u8::try_from(x.measured).map_err(|_|"Invalid repetition setting.")?},total_runs:z(x.total)?,completed_runs:z(x.done)?,context_tokens:u32::try_from(x.context).map_err(|_|"Invalid context length.")?,model_file_size_bytes:x.size.map(u).transpose()?,model_sha256:x.fingerprint,summaries})}).collect()
+  rows.into_iter().map(|x|{let u=|n:i64|u64::try_from(n).map_err(|_|"Invalid numeric history value.".to_owned());let z=|n:i64|usize::try_from(n).map_err(|_|"Invalid history run count.".to_owned());let environment=x.environment_json.map(|json|serde_json::from_str::<BenchmarkEnvironment>(&json).map_err(|_|"Benchmark environment metadata is damaged; the record was left untouched.".to_owned())).transpose()?;let summaries:Vec<BenchmarkCaseSummary>=serde_json::from_str(&x.json).map_err(|_|"A benchmark summary is damaged; the record was left untouched.".to_owned())?;if summaries.len()>6||!matches!(x.status.as_str(),"completed"|"cancelled"|"failed"){return Err("Benchmark history contains unsupported data.".into());}if !summaries_use_safe_integer_values(&summaries){return Err("A benchmark summary contains values outside the safe integer range; the record was left untouched.".into());}Ok(BenchmarkHistoryEntry{id:x.id,environment,cpu_threads:x.cpu_threads.map(|value|u16::try_from(value).map_err(|_|"Invalid CPU-thread setting.".to_owned())).transpose()?,runtime_sha256:x.runtime_fingerprint,status:x.status,suite_version:x.suite,started_at_unix_seconds:u(x.start)?,completed_at_unix_seconds:u(x.end)?,options:BenchmarkRunOptions{warmup_runs_per_case:u8::try_from(x.warm).map_err(|_|"Invalid warm-up setting.")?,measured_runs_per_case:u8::try_from(x.measured).map_err(|_|"Invalid repetition setting.")?},total_runs:z(x.total)?,completed_runs:z(x.done)?,context_tokens:u32::try_from(x.context).map_err(|_|"Invalid context length.")?,model_file_size_bytes:x.size.map(u).transpose()?,model_sha256:x.fingerprint,summaries})}).collect()
  }
  pub fn export_json(&self,destination:&Path)->Result<usize,String>{
   if destination.as_os_str().is_empty(){return Err("Choose a destination file for the benchmark export.".into());}
@@ -140,14 +140,14 @@ fn validate_summary_evidence(status:&str,options:&BenchmarkRunOptions,total_runs
  }
  let mut seen=std::collections::HashSet::new();
  for summary in summaries{
-  let valid_metric=|metric:&BenchmarkMetricSummary,required:bool|metric.sample_count>0&&metric.sample_count<=summary.measured_runs&&(!required||metric.sample_count==summary.measured_runs)&&metric.minimum<=metric.median&&metric.median<=metric.maximum;
+  let valid_metric=|metric:&BenchmarkMetricSummary,required:bool|metric.sample_count>0&&metric.sample_count<=summary.measured_runs&&(!required||metric.sample_count==summary.measured_runs)&&metric.minimum<=metric.median&&metric.median<=metric.maximum&&metric_uses_safe_integer_values(metric);
   if !LLM_PERFORMANCE_CASES.iter().any(|case|case.id==summary.case_id)||!seen.insert(summary.case_id.as_str())||
    summary.measured_runs==0||summary.measured_runs>expected||(status=="completed"&&summary.measured_runs!=expected)||
    !valid_metric(&summary.generation_duration_ms,true)||
    summary.first_content_latency_ms.as_ref().is_some_and(|metric|!valid_metric(metric,false))||
    summary.end_to_end_output_tokens_per_second_milli.as_ref().is_some_and(|metric|!valid_metric(metric,false))||
-   summary.peak_resident_bytes.is_some_and(|value|value>i64::MAX as u64)||
-   summary.peak_virtual_bytes.is_some_and(|value|value>i64::MAX as u64)||summary.samples_without_token_usage>summary.measured_runs{
+   summary.peak_resident_bytes.is_some_and(|value|value>MAX_SAFE_INTEGER)||
+   summary.peak_virtual_bytes.is_some_and(|value|value>MAX_SAFE_INTEGER)||summary.samples_without_token_usage>summary.measured_runs{
    return Err("Benchmark report contains duplicate cases or inconsistent partial metric evidence.".into());
   }
  }
@@ -156,6 +156,8 @@ fn validate_summary_evidence(status:&str,options:&BenchmarkRunOptions,total_runs
  }
  Ok(())
 }
+fn metric_uses_safe_integer_values(metric:&BenchmarkMetricSummary)->bool{metric.minimum<=MAX_SAFE_INTEGER&&metric.median<=MAX_SAFE_INTEGER&&metric.maximum<=MAX_SAFE_INTEGER}
+fn summaries_use_safe_integer_values(summaries:&[BenchmarkCaseSummary])->bool{summaries.iter().all(|summary|metric_uses_safe_integer_values(&summary.generation_duration_ms)&&summary.first_content_latency_ms.as_ref().is_none_or(metric_uses_safe_integer_values)&&summary.end_to_end_output_tokens_per_second_milli.as_ref().is_none_or(metric_uses_safe_integer_values)&&summary.peak_resident_bytes.is_none_or(|value|value<=MAX_SAFE_INTEGER)&&summary.peak_virtual_bytes.is_none_or(|value|value<=MAX_SAFE_INTEGER))}
 fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|byte.is_ascii_hexdigit()&&!byte.is_ascii_uppercase())}
 #[cfg(test)]mod tests{use super::*;use crate::benchmark::{BenchmarkMetricSummary,BenchmarkSample};
  fn case_summary(case_id:&str)->BenchmarkCaseSummary{BenchmarkCaseSummary{case_id:case_id.into(),measured_runs:3,generation_duration_ms:BenchmarkMetricSummary{sample_count:3,minimum:100,median:200,maximum:300},first_content_latency_ms:None,end_to_end_output_tokens_per_second_milli:None,peak_resident_bytes:Some(500),peak_virtual_bytes:None,samples_without_token_usage:0}}
@@ -221,6 +223,40 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
  #[test]fn import_rejects_oversized_files_and_database_source(){
   let(_d,s)=setup();let large=_d.path().join("large.json");std::fs::write(&large,vec![b'x';MAX_EXPORT_BYTES+1]).unwrap();assert!(s.import_json(&large).unwrap_err().contains("1 MiB"));
   assert!(s.import_json(&s.path).unwrap_err().contains("own database"));
+ }
+
+
+ #[test]fn rejects_summary_values_outside_javascript_safe_integer_range(){
+  let unsafe_value=MAX_SAFE_INTEGER+1;
+  let(_d,s)=setup();
+  let mut r=report(10);r.summaries[0].generation_duration_ms.maximum=MAX_SAFE_INTEGER;
+  assert!(s.save(&r).is_ok());
+  let mut r=report(20);r.summaries[0].generation_duration_ms.maximum=unsafe_value;
+  assert!(s.save(&r).unwrap_err().contains("inconsistent partial metric evidence"));
+  let mut r=report(30);r.summaries[0].first_content_latency_ms=Some(BenchmarkMetricSummary{sample_count:3,minimum:1,median:2,maximum:unsafe_value});
+  assert!(s.save(&r).is_err());
+  let mut r=report(40);r.summaries[0].end_to_end_output_tokens_per_second_milli=Some(BenchmarkMetricSummary{sample_count:3,minimum:1,median:2,maximum:unsafe_value});
+  assert!(s.save(&r).is_err());
+  let mut r=report(50);r.summaries[0].peak_resident_bytes=Some(unsafe_value);
+  assert!(s.save(&r).is_err());
+  let mut r=report(60);r.summaries[0].peak_virtual_bytes=Some(unsafe_value);
+  assert!(s.save(&r).is_err());
+ }
+ #[test]fn import_rejects_unsafe_summary_integer_without_partial_writes(){
+  let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("unsafe-summary.json");source.export_json(&export).unwrap();
+  let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+  value["reports"][0]["summaries"][0]["generationDurationMs"]["maximum"]=serde_json::json!(MAX_SAFE_INTEGER+1);
+  std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
+  let(_d2,target)=setup();assert!(target.import_json(&export).unwrap_err().contains("inconsistent partial metric evidence"));assert!(target.list().unwrap().is_empty());
+ }
+ #[test]fn list_rejects_unsafe_summary_values_without_deleting_history(){
+  let(_d,s)=setup();s.save(&report(10)).unwrap();
+  let connection=Connection::open(&s.path).unwrap();
+  let mut value:serde_json::Value=serde_json::from_str(&connection.query_row::<String,_,_>("SELECT summaries_json FROM benchmark_history",[],|row|row.get(0)).unwrap()).unwrap();
+  value[0]["generationDurationMs"]["median"]=serde_json::json!(MAX_SAFE_INTEGER+1);
+  connection.execute("UPDATE benchmark_history SET summaries_json=?1",[serde_json::to_string(&value).unwrap()]).unwrap();drop(connection);
+  assert!(s.list().unwrap_err().contains("safe integer range"));
+  let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
  }
 
 }
