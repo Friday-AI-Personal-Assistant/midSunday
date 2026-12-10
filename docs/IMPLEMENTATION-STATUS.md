@@ -471,3 +471,8 @@ Voice has three separate user-controlled microphone modes (Awareness, Voice Conv
 Safe PC control has a permission broker, action-specific consent, scoped folder/file workflows, and platform launch adapters in code. Hosted tests do not prove real application launch behaviour or close all filesystem race and launcher-trust questions.
 
 midSunday remains an active prototype, not a release-ready product. Restore remains unavailable to users; signing, update/distribution, licence clearance, physical validation, and support readiness remain release blockers.
+
+
+## Benchmark legacy-history portability — 2026-12-10
+
+Summary-less legacy history entries remain readable and exportable, and versioned JSON import now preserves them without fabricating measurements. Any non-empty imported evidence still passes the full current validator. The comparison selector excludes legacy rows unless all six supported case summaries are present, so a completed status or matching fingerprint alone cannot make an evidence-free row a baseline. Re-importing an exported legacy row is idempotent; it remains visible but is not comparison evidence.

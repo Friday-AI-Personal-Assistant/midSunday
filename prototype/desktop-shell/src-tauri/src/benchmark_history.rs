@@ -129,8 +129,8 @@ fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
   entry.total_runs!=entry.options.total_runs()||entry.context_tokens==0||entry.context_tokens>1_048_576||
   entry.cpu_threads.is_some_and(|threads|threads>256)||entry.model_file_size_bytes.is_some_and(|size|size>i64::MAX as u64)||
   entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||
-  entry.summaries.is_empty()||entry.summaries.len()>6{return Err("An imported benchmark report contains invalid metadata or unsupported measurements.".into());}
- validate_summary_evidence(&entry.status,&entry.options,entry.total_runs,entry.completed_runs,&entry.summaries)?;
+  entry.summaries.len()>6{return Err("An imported benchmark report contains invalid metadata or unsupported measurements.".into());}
+ if !entry.summaries.is_empty(){validate_summary_evidence(&entry.status,&entry.options,entry.total_runs,entry.completed_runs,&entry.summaries)?;}
  validate_import_environment(entry.environment.as_ref())?;
  let environment=serde_json::to_string(&entry.environment).map_err(|_|"Imported hardware metadata is invalid.".to_owned())?;
  if environment.len()>4096{return Err("Imported hardware metadata exceeds the safety limit.".into());}
@@ -223,6 +223,19 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
  #[test]fn imports_versioned_history_and_skips_duplicates(){
   let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("export.json");source.export_json(&export).unwrap();
   let(_d2,target)=setup();assert_eq!(target.import_json(&export).unwrap(),1);assert_eq!(target.list().unwrap().len(),1);assert_eq!(target.import_json(&export).unwrap(),0);assert_eq!(target.list().unwrap().len(),1);
+ }
+ #[test]fn imports_and_reexports_summaryless_legacy_history_without_inventing_evidence(){
+  let(_d,source)=setup();source.save(&report(10)).unwrap();
+  let export=_d.path().join("legacy-source.json");source.export_json(&export).unwrap();
+  let bytes=std::fs::read(&export).unwrap();let mut value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+  value["reports"][0]["summaries"]=serde_json::json!([]);
+  std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
+  let(_d2,target)=setup();assert_eq!(target.import_json(&export).unwrap(),1);
+  let entries=target.list().unwrap();assert_eq!(entries.len(),1);assert!(entries[0].summaries.is_empty());
+  let roundtrip=_d2.path().join("legacy-roundtrip.json");assert_eq!(target.export_json(&roundtrip).unwrap(),1);
+  let(_d3,restored)=setup();assert_eq!(restored.import_json(&roundtrip).unwrap(),1);
+  assert!(restored.list().unwrap()[0].summaries.is_empty());
+  assert_eq!(restored.import_json(&roundtrip).unwrap(),0);
  }
  #[test]fn import_rejects_unsupported_or_invalid_documents_without_partial_writes(){
   let(_d,source)=setup();source.save(&report(10)).unwrap();let export=_d.path().join("export.json");source.export_json(&export).unwrap();

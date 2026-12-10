@@ -388,3 +388,8 @@ Local SQLite history is not assumed trustworthy merely because it was previously
 A rejected row is reported as unreadable and is not silently deleted or rewritten. This keeps recovery possible and prevents malformed local data from being presented as valid evidence. Older summary-less history entries remain visible for reference, but contain no case evidence and therefore cannot qualify for comparisons. They are not upgraded or assigned invented measurements.
 
 This read-time validation is defense in depth for local persistence; it does not add telemetry, change benchmark sampling, or upload history.
+
+
+## 15. Summary-less legacy history interchange — 2026-12-10
+
+Older saved history rows may contain valid run metadata but no case summaries. These rows remain visible and may be exported and imported through the versioned local JSON format without inventing measurements. Import still validates report metadata and hardware context; if a report contains any summaries, the complete current evidence validator applies. A summary-less row is reference-only and is excluded from comparison selection even if its status is completed and its model/runtime fingerprints are present. Re-export and repeated import preserve the empty evidence set and skip duplicates.

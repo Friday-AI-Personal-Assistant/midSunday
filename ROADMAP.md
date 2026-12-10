@@ -5220,3 +5220,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **CI hardening:** This follow-up addresses test/type integration discovered during source review of #815. Portable import/export behavior is unchanged.
+
+
+### 2026-12-10 — Batch #858: preserve legacy benchmark history during portable transfer
+
+- [x] Permit versioned JSON import of valid summary-less legacy history entries while continuing to validate all report metadata and hardware context.
+- [x] Apply the full evidence validator to every non-empty imported summary set; do not weaken validation for current reports.
+- [x] Preserve empty evidence through import/export round-trips and make repeated imports idempotent.
+- [x] Keep summary-less completed legacy rows out of comparison selection unless all six case summaries are present.
+- [x] Add Rust and frontend regression coverage for legacy round-trips and comparison exclusion.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Evidence boundary:** Legacy rows remain available as historical references only. No measurements are reconstructed, and these rows cannot be used to produce same-model or cross-model comparisons.

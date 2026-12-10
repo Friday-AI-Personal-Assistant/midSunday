@@ -36,6 +36,11 @@ export function hasBenchmarkHistoryComparisonIdentity(entry: SearchableBenchmark
     typeof entry.runtimeSha256 === "string" && /^[0-9a-f]{64}$/.test(entry.runtimeSha256);
 }
 
+/** Legacy rows without all six case summaries remain visible but cannot be comparison candidates. */
+function hasCompleteBenchmarkHistoryEvidence(entry: SearchableBenchmarkHistoryEntry): boolean {
+  return Array.isArray(entry.summaries) && entry.summaries.length === 6;
+}
+
 /** Return completed reports using the same verified runtime, newest-first. */
 export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenchmarkHistoryEntry>(
   entries: readonly T[],
@@ -43,9 +48,9 @@ export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenc
 ): T[] {
   const current = entries.find(entry => entry.id === currentId);
   // Partial reports and legacy/incomplete identities cannot yield a valid comparison.
-  if (!current || current.status !== "completed" || !hasBenchmarkHistoryComparisonIdentity(current)) return [];
+  if (!current || current.status !== "completed" || !hasCompleteBenchmarkHistoryEvidence(current) || !hasBenchmarkHistoryComparisonIdentity(current)) return [];
   return entries
-    .filter(entry => entry.id !== currentId && entry.status === "completed" &&
+    .filter(entry => entry.id !== currentId && entry.status === "completed" && hasCompleteBenchmarkHistoryEvidence(entry) &&
       hasBenchmarkHistoryComparisonIdentity(entry) && entry.runtimeSha256 === current.runtimeSha256)
     .slice()
     .sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);

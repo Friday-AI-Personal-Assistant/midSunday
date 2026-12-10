@@ -75,6 +75,10 @@ test("comparison candidates require completed reports and matching verified mode
     { ...rows[0], id: 10, status: "failed", modelSha256: "a".repeat(64), runtimeSha256: runtime },
   ];
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6]);
+  const legacyWithoutEvidence = { ...rows[0], id: 11, status: "completed", runtimeSha256: runtime, summaries: [] };
+  const withLegacy = [...eligibleRows, legacyWithoutEvidence];
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(withLegacy, 1).map(row => row.id), [5, 6]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates([legacyWithoutEvidence, ...eligibleRows], 11), []);
   assert.equal(hasBenchmarkHistoryComparisonIdentity(current), true);
   assert.equal(hasBenchmarkHistoryComparisonIdentity({ ...current, runtimeSha256: null }), false);
   assert.equal(hasBenchmarkHistoryComparisonIdentity({ ...current, modelSha256: "A".repeat(64) }), false);
