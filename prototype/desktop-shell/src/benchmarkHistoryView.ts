@@ -36,9 +36,22 @@ export function hasBenchmarkHistoryComparisonIdentity(entry: SearchableBenchmark
     typeof entry.runtimeSha256 === "string" && /^[0-9a-f]{64}$/.test(entry.runtimeSha256);
 }
 
-/** Legacy rows without all six case summaries remain visible but cannot be comparison candidates. */
+/** The comparison gate mirrors the exact, stable six-case suite supported by Rust. */
+const SUPPORTED_BENCHMARK_CASE_IDS = new Set([
+  "en-short-v1",
+  "en-medium-v1",
+  "en-long-v1",
+  "ur-script-v1",
+  "roman-urdu-v1",
+  "code-switch-v1",
+]);
+
+/** Legacy or malformed rows remain visible but cannot be comparison candidates. */
 function hasCompleteBenchmarkHistoryEvidence(entry: SearchableBenchmarkHistoryEntry): boolean {
-  return Array.isArray(entry.summaries) && entry.summaries.length === 6;
+  if (!Array.isArray(entry.summaries) || entry.summaries.length !== SUPPORTED_BENCHMARK_CASE_IDS.size) return false;
+  const caseIds = entry.summaries.map(summary => summary.caseId);
+  return new Set(caseIds).size === SUPPORTED_BENCHMARK_CASE_IDS.size &&
+    caseIds.every(caseId => SUPPORTED_BENCHMARK_CASE_IDS.has(caseId));
 }
 
 /** Return completed reports using the same verified runtime, newest-first. */

@@ -75,8 +75,16 @@ test("comparison candidates require completed reports and matching verified mode
     { ...rows[0], id: 8, status: "completed", modelSha256: "not-a-fingerprint", runtimeSha256: runtime },
     { ...rows[0], id: 9, status: "completed", modelSha256: "a".repeat(64), runtimeSha256: null },
     { ...rows[0], id: 10, status: "failed", modelSha256: "a".repeat(64), runtimeSha256: runtime },
+    { ...rows[0], id: 12, status: "completed", modelSha256: "c".repeat(64), runtimeSha256: runtime,
+      summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "roman-urdu-v1" }] },
+    { ...rows[0], id: 13, status: "completed", modelSha256: "d".repeat(64), runtimeSha256: runtime,
+      summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "unsupported-case-v1" }] },
   ];
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6]);
+  const duplicateCaseCurrent = { ...current, summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "roman-urdu-v1" }] };
+  const unknownCaseCurrent = { ...current, summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "unsupported-case-v1" }] };
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates([duplicateCaseCurrent, ...eligibleRows.slice(1)], 1), []);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates([unknownCaseCurrent, ...eligibleRows.slice(1)], 1), []);
   const legacyWithoutEvidence = { ...rows[0], id: 11, status: "completed", runtimeSha256: runtime, summaries: [] };
   const withLegacy = [...eligibleRows, legacyWithoutEvidence];
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(withLegacy, 1).map(row => row.id), [5, 6]);
