@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonCandidates, hasBenchmarkHistoryComparisonIdentity } from "../src/benchmarkHistoryView.ts";
+import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonCandidates, getBenchmarkHistoryComparisonEligibility, hasBenchmarkHistoryComparisonIdentity } from "../src/benchmarkHistoryView.ts";
 
 const rows = [
   { id: 1, status: "completed", suiteVersion: "1.0.0", startedAtUnixSeconds: 100, modelSha256: "a".repeat(64), modelFileSizeBytes: 8589934592, cpuThreads: 13, contextTokens: 4096, totalRuns: 24, completedRuns: 24, options: { warmupRunsPerCase: 1, measuredRunsPerCase: 3 }, summaries: [{ caseId: "en-long-v1", measuredRuns: 3, generationDurationMs: { sampleCount: 3, minimum: 900, median: 1200, maximum: 1500 }, firstContentLatencyMs: { sampleCount: 3, minimum: 180, median: 250, maximum: 320 }, endToEndOutputTokensPerSecondMilli: { sampleCount: 3, minimum: 12000, median: 14500, maximum: 16000 }, peakResidentBytes: 2147483648, peakVirtualBytes: 4294967296, samplesWithoutTokenUsage: 1 }], environment: { osName: "Windows", osVersion: "11", architecture: "x86_64", cpuBrand: "Ryzen 5", logicalProcessors: 8, physicalCores: 4, totalMemoryBytes: 17179869184, gpu: { status: "detected", adapters: [{ name: "Radeon RX 6600", vendorId: 4098, deviceId: 29631, dedicatedVideoMemoryBytes: 8589934592, dedicatedSystemMemoryBytes: 0, sharedSystemMemoryBytes: 8589934592, isSoftware: false, memoryBudget: { status: "available", nodeIndex: 0, local: { budgetBytes: 7516192768, currentUsageBytes: 3221225472, availableForReservationBytes: 4294967296, currentReservationBytes: 0 }, nonLocal: null, localErrorCode: null, nonLocalErrorCode: null } }] } } },
@@ -87,6 +87,14 @@ test("comparison candidates require completed reports and matching verified mode
       summaries: completeSummaries, startedAtUnixSeconds: 300 },
   ];
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6, 17]);
+  const eligibility = getBenchmarkHistoryComparisonEligibility(eligibleRows, 1);
+  assert.deepEqual(eligibility.candidates.map(row => row.id), [5, 6, 17]);
+  assert.equal(eligibility.selectedReportReason, null);
+  assert.equal(eligibility.exclusionReasons.reduce((sum, item) => sum + item.count, 0), eligibleRows.length - 4);
+  assert.ok(eligibility.exclusionReasons.some(item => item.reason === "Report did not complete."));
+  assert.ok(eligibility.exclusionReasons.some(item => item.reason === "llama-server executable fingerprints differ."));
+  assert.ok(eligibility.exclusionReasons.some(item => item.reason.includes("context") || item.reason.includes("CPU-thread") || item.reason.includes("hardware context")));
+  assert.match(getBenchmarkHistoryComparisonEligibility([{ ...current, summaries: [] }], 1).selectedReportReason ?? "", /six supported case summaries/);
   const duplicateCaseCurrent = { ...current, summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "roman-urdu-v1" }] };
   const unknownCaseCurrent = { ...current, summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "unsupported-case-v1" }] };
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates([duplicateCaseCurrent, ...eligibleRows.slice(1)], 1), []);

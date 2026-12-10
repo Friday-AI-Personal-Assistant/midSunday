@@ -56,32 +56,58 @@ function hasCompleteBenchmarkHistoryEvidence(entry: SearchableBenchmarkHistoryEn
     caseIds.every(caseId => SUPPORTED_BENCHMARK_CASE_IDS.has(caseId));
 }
 
-/** Return completed reports using the same verified runtime, newest-first. */
+export type BenchmarkHistoryComparisonEligibility<T> = {
+  candidates: T[];
+  selectedReportReason: string | null;
+  exclusionReasons: { reason: string; count: number }[];
+};
+
+/** Explain why saved reports are or are not eligible as a baseline for one report. */
+export function getBenchmarkHistoryComparisonEligibility<T extends SearchableBenchmarkHistoryEntry>(
+  entries: readonly T[],
+  currentId: number,
+): BenchmarkHistoryComparisonEligibility<T> {
+  const current = entries.find(entry => entry.id === currentId);
+  if (!current) return { candidates: [], selectedReportReason: "The selected report is no longer in saved history.", exclusionReasons: [] };
+  if (current.status !== "completed") return { candidates: [], selectedReportReason: "The selected report did not complete.", exclusionReasons: [] };
+  if (!hasCompleteBenchmarkHistoryEvidence(current)) return { candidates: [], selectedReportReason: "The selected report does not contain all six supported case summaries.", exclusionReasons: [] };
+  if (!hasBenchmarkHistoryComparisonIdentity(current)) return { candidates: [], selectedReportReason: "Verified model and runtime fingerprints are unavailable for the selected report.", exclusionReasons: [] };
+
+  const candidates: T[] = [];
+  const reasons = new Map<string, number>();
+  const exclude = (reason: string) => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  for (const entry of entries) {
+    if (entry.id === currentId) continue;
+    if (entry.status !== "completed") { exclude("Report did not complete."); continue; }
+    if (!hasCompleteBenchmarkHistoryEvidence(entry)) { exclude("Report does not contain all six supported case summaries."); continue; }
+    if (!hasBenchmarkHistoryComparisonIdentity(entry)) { exclude("Verified model or runtime fingerprint is unavailable."); continue; }
+    if (entry.runtimeSha256 !== current.runtimeSha256) { exclude("llama-server executable fingerprints differ."); continue; }
+    const currentReport = current as unknown as BenchmarkComparisonReport;
+    const candidateReport = entry as unknown as BenchmarkComparisonReport;
+    const comparison = current.modelSha256 === entry.modelSha256
+      ? compareBenchmarkReports(currentReport, candidateReport)
+      : compareBenchmarkModelReports(currentReport, candidateReport);
+    if (!comparison.comparable) { exclude(comparison.reason ?? "The reports do not meet comparison requirements."); continue; }
+    candidates.push(entry);
+  }
+  candidates.sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);
+  return {
+    candidates,
+    selectedReportReason: null,
+    exclusionReasons: [...reasons].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+  };
+}
+
+/** Return only reports that the authoritative comparison engine accepts, newest-first. */
 export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenchmarkHistoryEntry>(
   entries: readonly T[],
   currentId: number,
 ): T[] {
-  const current = entries.find(entry => entry.id === currentId);
-  // Partial reports and legacy/incomplete identities cannot yield a valid comparison.
-  if (!current || current.status !== "completed" || !hasCompleteBenchmarkHistoryEvidence(current) || !hasBenchmarkHistoryComparisonIdentity(current)) return [];
-  return entries
-    .filter(entry => entry.id !== currentId && entry.status === "completed" && hasCompleteBenchmarkHistoryEvidence(entry) &&
-      hasBenchmarkHistoryComparisonIdentity(entry) && entry.runtimeSha256 === current.runtimeSha256 &&
-      hasComparableBenchmarkHistoryPair(current, entry))
-    .slice()
-    .sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);
+  return getBenchmarkHistoryComparisonEligibility(entries, currentId).candidates;
 }
 
 
-/** Keep the baseline selector limited to pairs the comparison engine can actually compare. */
-function hasComparableBenchmarkHistoryPair(current: SearchableBenchmarkHistoryEntry, candidate: SearchableBenchmarkHistoryEntry): boolean {
-  const currentReport = current as unknown as BenchmarkComparisonReport;
-  const candidateReport = candidate as unknown as BenchmarkComparisonReport;
-  const comparison = current.modelSha256 === candidate.modelSha256
-    ? compareBenchmarkReports(currentReport, candidateReport)
-    : compareBenchmarkModelReports(currentReport, candidateReport);
-  return comparison.comparable;
-}
+
 
 /** Filter and order the bounded local history without mutating its source array. */
 export function filterAndSortBenchmarkHistory<T extends SearchableBenchmarkHistoryEntry>(

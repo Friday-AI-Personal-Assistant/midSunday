@@ -398,3 +398,8 @@ Older saved history rows may contain valid run metadata but no case summaries. T
 ## 19. Baseline selector eligibility (2026-12-10)
 
 The history baseline selector calls the same same-model or cross-model comparison validator used to render the result. It offers only report pairs that pass the full comparison gate: verified model and runtime fingerprints, completed six-case evidence, matching reported machine and GPU inventory, context length, configured CPU threads, and repetition settings. Incompatible reports remain visible in history and can still be exported or deleted; they are simply not presented as selectable baselines. This is a UI eligibility rule, not a new hardware identity guarantee.
+
+
+## 20. Baseline exclusion explanations (2026-12-10)
+
+The saved-history comparison selector explains when the selected report itself lacks complete six-case evidence and groups the reasons other saved reports are excluded. Exclusion counts use the authoritative same-model/cross-model comparison validator after basic completion, evidence, and fingerprint checks. Reports remain preserved in history and are not modified; these explanations do not relax comparison requirements or claim that an excluded report is defective.

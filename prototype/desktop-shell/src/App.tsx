@@ -4,7 +4,7 @@ import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
 import { compareBenchmarkModelReports, compareBenchmarkReports, summarizeBenchmarkComparison } from "./benchmarkComparison";
 import { getBenchmarkComparisonRange } from "./benchmarkComparisonView";
-import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonCandidates, hasBenchmarkHistoryComparisonIdentity, type BenchmarkHistorySort } from "./benchmarkHistoryView";
+import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonEligibility, hasBenchmarkHistoryComparisonIdentity, type BenchmarkHistorySort } from "./benchmarkHistoryView";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, exportCustomThemes, mergeImportedCustomThemes, parseCustomThemeImport, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -3675,14 +3675,25 @@ export default function App() {
                   {entry.status==="cancelled"&&<p className="settings-footnote" role="status">This benchmark was cancelled. The measurements below may be partial observations and are not eligible for completed-run comparisons.</p>}
                   <div className="model-kv-grid"><span>Completed generations<strong>{entry.completedRuns}/{entry.totalRuns}</strong></span><span>Context<strong>{entry.contextTokens.toLocaleString()} tokens</strong></span><span>Configured CPU threads<strong>{entry.cpuThreads===null?"Unavailable (legacy)":entry.cpuThreads===0?"Automatic":entry.cpuThreads+" threads"}</strong></span><span>Model file size<strong>{entry.modelFileSizeBytes===null?"Unavailable":formatModelSize(entry.modelFileSizeBytes)}</strong></span><span>Model fingerprint<strong>{entry.modelSha256?entry.modelSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Runtime executable fingerprint<strong>{entry.runtimeSha256?entry.runtimeSha256.slice(0,16)+"…":"Unavailable (legacy report)"}</strong></span><span>Benchmark machine<strong>{entry.environment?[entry.environment.osName,entry.environment.osVersion,entry.environment.architecture].filter(Boolean).join(" · "):"Unavailable (older report)"}</strong></span><span>CPU<strong>{entry.environment?.cpuBrand||"Unavailable"}</strong></span><span>Processors<strong>{entry.environment?(entry.environment.logicalProcessors===null?"Unavailable":entry.environment.logicalProcessors+" logical")+" · "+(entry.environment.physicalCores===null?"physical count unavailable":entry.environment.physicalCores+" physical"):"Unavailable"}</strong></span><span>Installed RAM<strong>{entry.environment?.totalMemoryBytes?formatModelSize(entry.environment.totalMemoryBytes):"Unavailable"}</strong></span><span>GPU inventory<strong>{entry.environment?.gpu?.status=== "detected"?entry.environment.gpu.adapters.map(adapter=>adapter.name).join(" · "):entry.environment?.gpu?.status||"Unavailable (legacy report)"}</strong></span><span>GPU memory budgets<strong>{entry.environment?.gpu?.adapters?.map(adapter=>adapter.memoryBudget.local?formatModelSize(adapter.memoryBudget.local.budgetBytes)+" local budget":"Local budget unavailable").join(" · ")||"Unavailable"}</strong></span><span>Same-model comparisons<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256===entry.modelSha256&&compareBenchmarkReports(entry,other).comparable).length:"0 — identity unavailable"}</strong></span><span>Cross-model comparisons<strong>{entry.modelSha256?benchmarkHistory.filter(other=>other.id!==entry.id&&other.modelSha256!==entry.modelSha256&&compareBenchmarkModelReports(entry,other).comparable).length:"0 — identity unavailable"}</strong></span><span>Measured repetitions<strong>{entry.options.measuredRunsPerCase} per case</strong></span></div>
 
-                  {entry.status === "completed" && hasBenchmarkHistoryComparisonIdentity(entry) && <div className="runtime-actions" aria-label="Choose benchmark comparison baseline">
-                    <label>Compare with
-                      <select value={benchmarkComparisonSelection[entry.id] ? String(benchmarkComparisonSelection[entry.id]) : ""} onChange={event => setBenchmarkComparisonSelection(current => ({ ...current, [entry.id]: Number(event.target.value) || 0 }))}>
-                        <option value="">Choose another report…</option>
-                        {getBenchmarkHistoryComparisonCandidates(benchmarkHistory, entry.id).map(other => <option key={other.id} value={other.id}>{new Date(other.startedAtUnixSeconds * 1000).toLocaleString()} · {other.modelSha256 === entry.modelSha256 ? "same model" : "different model"} · {other.modelSha256?.slice(0, 12)}… · {other.status}</option>)}
-                      </select>
-                    </label>
-                  </div>}
+                  {entry.status === "completed" && hasBenchmarkHistoryComparisonIdentity(entry) && (() => {
+                    const eligibility = getBenchmarkHistoryComparisonEligibility(benchmarkHistory, entry.id);
+                    return <div className="benchmark-baseline-eligibility">
+                      <div className="runtime-actions" aria-label="Choose benchmark comparison baseline">
+                        <label>Compare with
+                          <select value={benchmarkComparisonSelection[entry.id] ? String(benchmarkComparisonSelection[entry.id]) : ""} onChange={event => setBenchmarkComparisonSelection(current => ({ ...current, [entry.id]: Number(event.target.value) || 0 }))}>
+                            <option value="">Choose another report…</option>
+                            {eligibility.candidates.map(other => <option key={other.id} value={other.id}>{new Date(other.startedAtUnixSeconds * 1000).toLocaleString()} · {other.modelSha256 === entry.modelSha256 ? "same model" : "different model"} · {other.modelSha256?.slice(0, 12)}…</option>)}
+                          </select>
+                        </label>
+                      </div>
+                      {eligibility.selectedReportReason && <p className="settings-footnote" role="status">{eligibility.selectedReportReason}</p>}
+                      {eligibility.candidates.length === 0 && !eligibility.selectedReportReason && <p className="settings-footnote" role="status">No compatible baseline reports are available yet. Other saved reports remain in history; they are excluded here because they do not meet the comparison requirements.</p>}
+                      {eligibility.exclusionReasons.length > 0 && <details className="settings-footnote">
+                        <summary>Why other reports are not listed ({eligibility.exclusionReasons.reduce((sum, item) => sum + item.count, 0)})</summary>
+                        <ul>{eligibility.exclusionReasons.map(item => <li key={item.reason}>{item.count} report(s): {item.reason}</li>)}</ul>
+                      </details>}
+                    </div>;
+                  })()}
                   {renderSelectedBenchmarkComparison(entry)}
                   {entry.summaries.map(summary=><div key={summary.caseId}><strong>{summary.caseId.replace(/-/g," ")}</strong><p>Generation duration: {formatBenchmarkMetric(summary.generationDurationMs,"ms")}</p><p>First content: {formatBenchmarkMetric(summary.firstContentLatencyMs,"ms")}</p><p>End-to-end output rate: {formatBenchmarkMetric(summary.endToEndOutputTokensPerSecondMilli,"tokens/s",1000)}</p><p>Peak sampled resident memory: {summary.peakResidentBytes===null?"Unavailable":formatModelSize(summary.peakResidentBytes)}</p><p>Peak sampled virtual memory: {summary.peakVirtualBytes===null?"Unavailable":formatModelSize(summary.peakVirtualBytes)}</p></div>)}
                   <button type="button" className="danger-action" onClick={()=>void deleteLocalBenchmarkHistory(entry.id)} disabled={benchmarkHistoryBusy}>Delete this report</button>

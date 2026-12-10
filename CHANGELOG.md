@@ -1,3 +1,11 @@
+## 2026-12-10 — Batch #867: explain benchmark baseline exclusions
+
+- Add a structured eligibility result that returns valid baseline candidates plus grouped exclusion reasons from the authoritative same-model/cross-model comparison validator.
+- Explain when the selected report lacks completion, verified identities, or all six supported case summaries.
+- Show grouped reasons and counts for reports omitted from the baseline selector, while preserving all saved history rows.
+- Add regression tests for eligibility counts, non-completed reports, runtime mismatches, configuration/environment mismatches, and incomplete selected reports.
+- Update the implementation audit to the verified #866 cross-platform run.
+
 ## 2026-12-10 — Batch #863: align benchmark baseline choices with comparison eligibility
 
 - Reuse the authoritative same-model/cross-model comparison validators when building the saved-history baseline selector.
