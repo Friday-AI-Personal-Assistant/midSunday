@@ -276,9 +276,10 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   assert!(s.save(&r).is_err());assert!(s.list().unwrap().is_empty());
  }
  #[test]fn save_rejects_timestamps_outside_javascript_date_range(){
-  let(_d,s)=setup();let mut r=report(MAX_DATE_SECONDS);r.started_at_unix_seconds=MAX_DATE_SECONDS-1;
+  let(_d,s)=setup();let r=report(MAX_DATE_SECONDS-1);
+  assert_eq!(r.completed_at_unix_seconds,MAX_DATE_SECONDS);
   assert!(s.save(&r).is_ok());
-  let mut r=report(MAX_DATE_SECONDS+1);r.completed_at_unix_seconds=MAX_DATE_SECONDS+1;
+  let r=report(MAX_DATE_SECONDS);
   assert!(s.save(&r).unwrap_err().contains("invalid metadata"));
   assert_eq!(s.list().unwrap().len(),1);
  }
@@ -293,7 +294,7 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
   assert!(target.import_json(&export).unwrap_err().contains("invalid metadata"));assert!(target.list().unwrap().is_empty());
   value["reports"][0]["startedAtUnixSeconds"]=serde_json::json!(10);
-  value["exportedAtUnixSeconds"]=serde_json::json!(MAX_SAFE_INTEGER+1);
+  value["exportedAtUnixSeconds"]=serde_json::json!(MAX_DATE_SECONDS+1);
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
   assert!(target.import_json(&export).unwrap_err().contains("export metadata"));assert!(target.list().unwrap().is_empty());
  }

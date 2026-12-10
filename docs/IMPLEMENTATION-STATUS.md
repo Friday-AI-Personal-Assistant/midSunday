@@ -506,3 +506,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Tighten benchmark timestamp validation to the inclusive JavaScript Date range, not merely the safe-integer range, because seconds are converted to milliseconds for display.
 - Apply the bound consistently to report save, persisted history reads, and JSON import metadata.
 - Add regression tests for the accepted upper boundary and out-of-range save/read behavior; preserve invalid stored rows and prevent partial imports.
+
+
+### Batch #872/#873 follow-up — correct Date-boundary regression fixture
+- The Date upper-bound test previously moved only the report start time while the shared report fixture sets completion to start + 1. That accidentally made the supposedly valid boundary report exceed the supported Date range.
+- Construct the valid case one second below the limit so its completion lands exactly on the inclusive boundary; keep the next report one second beyond it to verify rejection.
+- Exercise the export-metadata Date-range rejection with a value just beyond the Date boundary.

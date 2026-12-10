@@ -1,3 +1,9 @@
+## 2026-12-10 — #872/#873 follow-up: correct Date-boundary test fixture
+
+- Fix the valid-boundary report fixture: the shared helper sets completion to start + 1, so the prior test unintentionally made its completion timestamp exceed the Date limit.
+- Verify a report ending exactly at the inclusive Date boundary is accepted and one ending beyond it is rejected.
+- Tighten the export timestamp regression case to the first value beyond the Date boundary.
+
 ## 2026-12-10 — Batch #872: enforce JavaScript Date-range benchmark timestamps
 
 - Tighten report start/end and imported export timestamp validation to the inclusive JavaScript Date range (8,640,000,000,000 Unix seconds), preventing invalid Date values after seconds-to-milliseconds conversion.
