@@ -67,7 +67,7 @@ impl BenchmarkHistoryStore{
     total_runs:z(raw.total)?,completed_runs:z(raw.done)?,context_tokens:u32::try_from(raw.context).map_err(|_|"Invalid context length; the record was left untouched.".to_owned())?,
     model_file_size_bytes:raw.size.map(u).transpose()?,model_sha256:raw.fingerprint,summaries
    };
-   if entry.id<=0||entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.started_at_unix_seconds>MAX_SAFE_INTEGER||entry.completed_at_unix_seconds>MAX_SAFE_INTEGER||entry.started_at_unix_seconds>MAX_DATE_SECONDS||entry.completed_at_unix_seconds>MAX_DATE_SECONDS||entry.started_at_unix_seconds>MAX_DATE_SECONDS||entry.completed_at_unix_seconds>MAX_DATE_SECONDS||entry.options.validate().is_err()||
+   if entry.id<=0||entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.started_at_unix_seconds>MAX_SAFE_INTEGER||entry.completed_at_unix_seconds>MAX_SAFE_INTEGER||entry.started_at_unix_seconds>MAX_DATE_SECONDS||entry.completed_at_unix_seconds>MAX_DATE_SECONDS||entry.options.validate().is_err()||
     entry.total_runs!=entry.options.total_runs()||entry.completed_runs>entry.total_runs||entry.context_tokens==0||entry.context_tokens>1_048_576||
     entry.cpu_threads.is_some_and(|value|value>256)||entry.model_file_size_bytes.is_some_and(|value|value>i64::MAX as u64)||
     entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash)){
@@ -125,7 +125,7 @@ impl BenchmarkHistoryStore{
 }
 fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
  if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled"|"failed")||entry.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||
-  entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.started_at_unix_seconds>MAX_SAFE_INTEGER||entry.completed_at_unix_seconds>MAX_SAFE_INTEGER||entry.options.validate().is_err()||
+  entry.started_at_unix_seconds>entry.completed_at_unix_seconds||entry.started_at_unix_seconds>MAX_SAFE_INTEGER||entry.completed_at_unix_seconds>MAX_SAFE_INTEGER||entry.started_at_unix_seconds>MAX_DATE_SECONDS||entry.completed_at_unix_seconds>MAX_DATE_SECONDS||entry.options.validate().is_err()||
   entry.total_runs!=entry.options.total_runs()||entry.context_tokens==0||entry.context_tokens>1_048_576||
   entry.cpu_threads.is_some_and(|threads|threads>256)||entry.model_file_size_bytes.is_some_and(|size|size>i64::MAX as u64)||
   entry.model_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||entry.runtime_sha256.as_ref().is_some_and(|hash|!valid_fingerprint(hash))||
@@ -288,6 +288,10 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
   value["reports"][0]["startedAtUnixSeconds"]=serde_json::json!(MAX_SAFE_INTEGER+1);
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
   let(_d2,target)=setup();assert!(target.import_json(&export).unwrap_err().contains("invalid metadata"));assert!(target.list().unwrap().is_empty());
+  value["reports"][0]["startedAtUnixSeconds"]=serde_json::json!(MAX_DATE_SECONDS+1);
+  value["exportedAtUnixSeconds"]=serde_json::json!(10);
+  std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
+  assert!(target.import_json(&export).unwrap_err().contains("invalid metadata"));assert!(target.list().unwrap().is_empty());
   value["reports"][0]["startedAtUnixSeconds"]=serde_json::json!(10);
   value["exportedAtUnixSeconds"]=serde_json::json!(MAX_SAFE_INTEGER+1);
   std::fs::write(&export,serde_json::to_vec(&value).unwrap()).unwrap();
