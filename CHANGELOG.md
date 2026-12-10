@@ -1,3 +1,7 @@
+## 2026-12-10 — #870 follow-up: correct unsafe timestamp fixture
+
+- Updated the damaged-history regression fixture to move start and completion timestamps together, preserving the database's existing chronological constraint while testing safe-integer rejection.
+
 ## 2026-12-10 — Batch #870: enforce safe benchmark timestamp precision
 
 - Reject report start/end timestamps beyond JavaScript's maximum safe integer at save, history-read, and import boundaries.

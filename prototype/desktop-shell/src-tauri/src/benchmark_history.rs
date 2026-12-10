@@ -288,7 +288,7 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
  }
  #[test]fn list_rejects_unsafe_timestamps_without_deleting_history(){
   let(_d,s)=setup();s.save(&report(10)).unwrap();
-  let connection=Connection::open(&s.path).unwrap();connection.execute("UPDATE benchmark_history SET started_at=?1",[i64::try_from(MAX_SAFE_INTEGER+1).unwrap()]).unwrap();drop(connection);
+  let connection=Connection::open(&s.path).unwrap();connection.execute("UPDATE benchmark_history SET started_at=?1,completed_at=?1",[i64::try_from(MAX_SAFE_INTEGER+1).unwrap()]).unwrap();drop(connection);
   assert!(s.list().unwrap_err().contains("inconsistent metadata"));
   let connection=Connection::open(&s.path).unwrap();let count:i64=connection.query_row("SELECT COUNT(*) FROM benchmark_history",[],|row|row.get(0)).unwrap();assert_eq!(count,1);
  }

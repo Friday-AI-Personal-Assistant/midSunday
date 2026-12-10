@@ -496,3 +496,7 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 ### Batch #870 — safe benchmark timestamp precision
 - Enforce JavaScript-safe integer bounds for report start/end timestamps at save, read, and import boundaries, and for export metadata during import.
 - Reject unsafe timestamp values without partial imports or deletion of existing history; add native regression tests for save, import, and damaged stored rows.
+
+
+### Batch #870 follow-up — regression fixture correction
+- Keep the damaged-row timestamp fixture internally ordered (`completed_at >= started_at`) while testing the JavaScript-safe upper bound, so it reaches the intended read-time validation rather than the SQLite table constraint.
