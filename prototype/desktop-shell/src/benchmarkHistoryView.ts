@@ -1,3 +1,5 @@
+import { compareBenchmarkModelReports, compareBenchmarkReports, type BenchmarkComparisonReport } from "./benchmarkComparison";
+
 export type BenchmarkHistorySort = "newest" | "oldest" | "status";
 export type BenchmarkHistoryFilter = {
   query?: string;
@@ -64,9 +66,21 @@ export function getBenchmarkHistoryComparisonCandidates<T extends SearchableBenc
   if (!current || current.status !== "completed" || !hasCompleteBenchmarkHistoryEvidence(current) || !hasBenchmarkHistoryComparisonIdentity(current)) return [];
   return entries
     .filter(entry => entry.id !== currentId && entry.status === "completed" && hasCompleteBenchmarkHistoryEvidence(entry) &&
-      hasBenchmarkHistoryComparisonIdentity(entry) && entry.runtimeSha256 === current.runtimeSha256)
+      hasBenchmarkHistoryComparisonIdentity(entry) && entry.runtimeSha256 === current.runtimeSha256 &&
+      hasComparableBenchmarkHistoryPair(current, entry))
     .slice()
     .sort((left, right) => right.startedAtUnixSeconds - left.startedAtUnixSeconds || right.id - left.id);
+}
+
+
+/** Keep the baseline selector limited to pairs the comparison engine can actually compare. */
+function hasComparableBenchmarkHistoryPair(current: SearchableBenchmarkHistoryEntry, candidate: SearchableBenchmarkHistoryEntry): boolean {
+  const currentReport = current as unknown as BenchmarkComparisonReport;
+  const candidateReport = candidate as unknown as BenchmarkComparisonReport;
+  const comparison = current.modelSha256 === candidate.modelSha256
+    ? compareBenchmarkReports(currentReport, candidateReport)
+    : compareBenchmarkModelReports(currentReport, candidateReport);
+  return comparison.comparable;
 }
 
 /** Filter and order the bounded local history without mutating its source array. */

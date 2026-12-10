@@ -393,3 +393,8 @@ This read-time validation is defense in depth for local persistence; it does not
 ## 15. Summary-less legacy history interchange — 2026-12-10
 
 Older saved history rows may contain valid run metadata but no case summaries. These rows remain visible and may be exported and imported through the versioned local JSON format without inventing measurements. Import still validates report metadata and hardware context; if a report contains any summaries, the complete current evidence validator applies. A summary-less row is reference-only and is excluded from comparison selection even if its status is completed and its model/runtime fingerprints are present. Re-export and repeated import preserve the empty evidence set and skip duplicates.
+
+
+## 19. Baseline selector eligibility (2026-12-10)
+
+The history baseline selector calls the same same-model or cross-model comparison validator used to render the result. It offers only report pairs that pass the full comparison gate: verified model and runtime fingerprints, completed six-case evidence, matching reported machine and GPU inventory, context length, configured CPU threads, and repetition settings. Incompatible reports remain visible in history and can still be exported or deleted; they are simply not presented as selectable baselines. This is a UI eligibility rule, not a new hardware identity guarantee.

@@ -79,15 +79,21 @@ test("comparison candidates require completed reports and matching verified mode
       summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "roman-urdu-v1" }] },
     { ...rows[0], id: 13, status: "completed", modelSha256: "d".repeat(64), runtimeSha256: runtime,
       summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "unsupported-case-v1" }] },
+    { ...rows[0], id: 14, status: "completed", modelSha256: "1".repeat(64), runtimeSha256: runtime, contextTokens: 8192, summaries: completeSummaries },
+    { ...rows[0], id: 15, status: "completed", modelSha256: "2".repeat(64), runtimeSha256: runtime, cpuThreads: 12, summaries: completeSummaries },
+    { ...rows[0], id: 16, status: "completed", modelSha256: "3".repeat(64), runtimeSha256: runtime,
+      environment: { ...rows[0].environment, cpuBrand: "Different CPU" }, summaries: completeSummaries },
+    { ...rows[0], id: 17, status: "completed", modelSha256: current.modelSha256, runtimeSha256: runtime,
+      summaries: completeSummaries, startedAtUnixSeconds: 300 },
   ];
-  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(eligibleRows, 1).map(row => row.id), [5, 6, 17]);
   const duplicateCaseCurrent = { ...current, summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "roman-urdu-v1" }] };
   const unknownCaseCurrent = { ...current, summaries: [...completeSummaries.slice(0, 5), { ...completeSummaries[5], caseId: "unsupported-case-v1" }] };
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates([duplicateCaseCurrent, ...eligibleRows.slice(1)], 1), []);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates([unknownCaseCurrent, ...eligibleRows.slice(1)], 1), []);
   const legacyWithoutEvidence = { ...rows[0], id: 11, status: "completed", runtimeSha256: runtime, summaries: [] };
   const withLegacy = [...eligibleRows, legacyWithoutEvidence];
-  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(withLegacy, 1).map(row => row.id), [5, 6]);
+  assert.deepEqual(getBenchmarkHistoryComparisonCandidates(withLegacy, 1).map(row => row.id), [5, 6, 17]);
   assert.deepEqual(getBenchmarkHistoryComparisonCandidates([legacyWithoutEvidence, ...eligibleRows], 11), []);
   assert.equal(hasBenchmarkHistoryComparisonIdentity(current), true);
   assert.equal(hasBenchmarkHistoryComparisonIdentity({ ...current, runtimeSha256: null }), false);

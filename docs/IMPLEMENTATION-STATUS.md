@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-10 (benchmark comparison case-identity hardening)  
+**Audit date:** 2026-12-10 (benchmark baseline eligibility alignment)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #861 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #862 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -476,3 +476,8 @@ midSunday remains an active prototype, not a release-ready product. Restore rema
 ## Benchmark legacy-history portability — 2026-12-10
 
 Summary-less legacy history entries remain readable and exportable, and versioned JSON import now preserves them without fabricating measurements. Any non-empty imported evidence still passes the full current validator. The comparison selector excludes legacy rows unless all six supported case summaries are present, so a completed status or matching fingerprint alone cannot make an evidence-free row a baseline. Re-importing an exported legacy row is idempotent; it remains visible but is not comparison evidence.
+
+
+## Benchmark baseline selector integrity — 2026-12-10
+
+The saved-history baseline selector now uses the same comparison engine as the rendered same-model and cross-model result. A report is offered only when the selected pair passes all comparison gates, including verified model/runtime identity, complete evidence, reported machine and GPU inventory, context length, configured CPU threads, and repetition settings. Incompatible reports remain visible and searchable in history, but are not offered as baselines that would immediately produce an unavailable-comparison message. This changes selection guidance only; it does not alter measurements, stored reports, or comparison rules.

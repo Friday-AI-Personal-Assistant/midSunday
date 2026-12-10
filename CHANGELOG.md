@@ -1,3 +1,10 @@
+## 2026-12-10 — Batch #863: align benchmark baseline choices with comparison eligibility
+
+- Reuse the authoritative same-model/cross-model comparison validators when building the saved-history baseline selector.
+- Hide candidate pairs that fail runtime, machine/GPU inventory, context, CPU-thread, repetition, or evidence gates, preventing selectors from offering comparisons that immediately fail.
+- Keep incompatible reports visible, searchable, exportable, and deletable in history; no report data or benchmark measurements change.
+- Add regression coverage for mismatched context, CPU threads, machine context, and valid same-model plus cross-model baseline candidates.
+
 ## 2026-12-09 — Benchmark runtime executable identity gate
 
 - Hash the exact managed `llama-server` executable bytes with SHA-256 when running a benchmark; never store or expose the executable path or process ID.
