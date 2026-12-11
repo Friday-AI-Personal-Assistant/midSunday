@@ -2,11 +2,27 @@
 //! Discovery never reads or executes an application's command line or binary.
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MAX_APPLICATIONS: usize = 300;
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
+
+// Read UTF-8 launcher metadata with a hard byte cap. The extra byte detects
+// oversized or concurrently-grown files without trusting an earlier stat.
+fn read_bounded_utf8(reader: impl Read) -> Option<String> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(MAX_METADATA_BYTES as usize + 1).ok()?;
+    reader
+        .take(MAX_METADATA_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_METADATA_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,8 +114,9 @@ fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expecte
         {
             return false;
         }
-        return std::fs::read_to_string(path)
+        return std::fs::File::open(path)
             .ok()
+            .and_then(read_bounded_utf8)
             .and_then(|contents| parse_linux_desktop_entry(&contents))
             .as_deref() == Some(expected_name);
     }
@@ -212,7 +229,7 @@ fn discover_linux() -> Vec<ApplicationRecord> {
             if path.extension().and_then(|value| value.to_str()) != Some("desktop") { continue; }
             let Ok(metadata) = entry.metadata() else { continue };
             if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES { continue; }
-            let Ok(contents) = std::fs::read_to_string(&path) else { continue };
+            let Some(contents) = std::fs::File::open(&path).ok().and_then(read_bounded_utf8) else { continue };
             if let Some(name) = parse_linux_desktop_entry(&contents) {
                 if let Some(record) = make_record(path, name, "Linux application menu") { found.push(record); }
             }
@@ -302,6 +319,19 @@ fn scan_windows_shortcuts(root: &Path, depth: usize, found: &mut Vec<Application
 
 #[cfg(test)]
 mod tests {
+    use super::read_bounded_utf8;
+    use std::io::Cursor;
+
+    #[test]
+    fn launcher_metadata_reader_accepts_limit_and_rejects_oversize_or_invalid_utf8() {
+        let exact = vec![b'a'; super::MAX_METADATA_BYTES as usize];
+        assert_eq!(read_bounded_utf8(Cursor::new(exact.clone())).unwrap().len(), exact.len());
+
+        let oversized = vec![b'a'; super::MAX_METADATA_BYTES as usize + 1];
+        assert!(read_bounded_utf8(Cursor::new(oversized)).is_none());
+        assert!(read_bounded_utf8(Cursor::new(vec![0xff])).is_none());
+    }
+
     #[cfg(target_os = "linux")]
     use super::parse_linux_desktop_entry;
 

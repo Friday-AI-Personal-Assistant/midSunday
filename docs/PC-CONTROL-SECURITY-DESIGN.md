@@ -268,3 +268,10 @@ A native `PcApplicationCatalog` now performs bounded, user-triggered discovery o
 - Directory-entry iterator errors now fail the search with an unavailable result instead of silently dropping the affected entry.
 - This avoids presenting an I/O-interrupted partial listing as a complete result or relying on an inaccurate truncation flag.
 - The bounded ordered retention, deterministic ordering, depth/entry caps, and symlink exclusions are unchanged.
+
+
+## 23. Bounded application-menu metadata reads (2026-12-11)
+
+- Linux desktop-entry discovery and launch-time metadata revalidation read UTF-8 metadata through a capped reader that consumes at most 64 KiB plus one detection byte.
+- The byte limit is enforced while reading, not only through a prior filesystem metadata check, so a file that grows or is replaced during discovery cannot cause an unbounded read.
+- Oversized or invalid UTF-8 metadata is rejected; the existing 300-application catalog cap and rule against reading or executing launcher command lines remain unchanged.

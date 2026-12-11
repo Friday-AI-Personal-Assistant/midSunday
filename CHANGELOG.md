@@ -1,3 +1,9 @@
+## 2026-12-11 — Batch #882: bound application-menu metadata reads
+
+- Replace unbounded Linux desktop-entry text reads with a capped UTF-8 reader that consumes at most 64 KiB plus one detection byte.
+- Apply the same bound during discovery and launch-time metadata revalidation, so a concurrent file-size change cannot bypass the read limit.
+- Add exact-limit, oversized-input, and invalid-UTF-8 regression coverage.
+
 ## 2026-12-11 — Batch #881: fail closed on filename discovery I/O errors
 
 - Propagate directory-entry iterator failures as an unavailable search result instead of silently skipping entries.

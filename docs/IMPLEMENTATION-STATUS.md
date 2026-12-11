@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (filename discovery iterator error handling)  
+**Audit date:** 2026-12-11 (application metadata read bounds)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #880 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #881 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -554,3 +554,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Propagate errors raised while iterating directory entries as an unavailable search result; do not silently omit entries and return a potentially misleading partial listing.
 - Keep the existing bounded ordered retention, deterministic ordering, 500-entry/depth limits, and symlink/special-file exclusions.
 - Automated cross-platform validation is pending workflow #881; hosted CI does not replace physical filesystem testing.
+
+
+### Batch #882 — bounded application-menu metadata reads
+- Linux desktop-entry discovery and current-entry revalidation use a capped UTF-8 reader; no more than 64 KiB plus one detection byte is consumed regardless of earlier file metadata.
+- Reject oversized metadata and invalid UTF-8; add tests for the exact accepted boundary and rejection cases.
+- The existing application count cap and non-execution of desktop-entry command lines are unchanged. Cross-platform workflow #882 is pending; physical desktop validation remains separate.
