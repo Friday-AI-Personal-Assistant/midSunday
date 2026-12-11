@@ -1,3 +1,10 @@
+## 2026-12-11 — #912 prevent stale overlapping folder-picker registrations
+
+- Give each operating-system folder-picker invocation a request identity and allow only the latest picker to publish a selected folder scope.
+- Ignore stale native registration completions and prevent older requests from clearing the latest request's busy state.
+- Add regression coverage for out-of-order picker completion and cancellation of the latest picker.
+- Workflow #912 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #911 prevent stale overlapping folder-picker results
 
 - Give every operating-system folder-picker invocation a request identity and allow only the latest picker to register or publish a folder scope.

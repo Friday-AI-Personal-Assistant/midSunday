@@ -5263,3 +5263,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
 
 **Evidence boundary:** Legacy rows remain available as historical references only. No measurements are reconstructed, and these rows cannot be used to produce same-model or cross-model comparisons.
+
+
+## Launch-readiness security scanning — two independent CI workflows
+
+Before public launch, keep two separate GitHub Actions security checks, each triggered independently on pushes to `main`, pull requests targeting `main`, and manual dispatch:
+
+1. **Credential and secret history scan (Gitleaks):** scan the complete fetched Git history and all fetched refs, not only the current working tree or latest commit. Use a full-history checkout and Gitleaks Git mode with `--log-opts="--all"`. Detect supported API keys, access tokens, passwords, private keys, connection strings, and other credential patterns. Keep reports redacted; never print matched secret values in CI logs.
+2. **Personal-data history scan:** separately inspect added file-content lines across Git history for exposed email addresses and international phone numbers. Do not treat Git author/committer metadata as repository-file leaks. Redact matched values in CI output. Keep placeholder/example domains explicitly exempt and maintain tests for false-positive boundaries. Expand carefully with reviewed patterns for additional personal data; address detection is not claimed until a reliable, tested rule exists.
+
+These workflows are independent of the cross-platform build workflow so a security scan can fail and be triaged without conflating it with packaging. A finding is a release blocker until reviewed. If a real credential was committed, revoke/rotate it immediately; rewriting Git history does not make an exposed credential safe. Scanning is detection, not prevention: enable available GitHub secret-scanning/push-protection features and local pre-commit checks where the repository/account plan supports them. A clean scan is not proof that every possible secret or personal detail is absent; document scanner coverage and false-positive/false-negative limitations.
+
+**Status:** Planned launch-readiness control. Implementation and workflow validation must be recorded in the implementation audit only after their dedicated CI runs pass.
