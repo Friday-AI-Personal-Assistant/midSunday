@@ -1,16 +1,3 @@
-## 2026-12-11 — #904 align reported search counter validation
-- Correct the frontend IPC guard to cap `scannedEntries` at 500, matching the native processed-entry counter; the separate 4,096 iterator-inspection cap is internal and is not returned in the payload.
-- Keep the 500-result limit, five-component relative-path boundary, and 4,096 native iterator-work bound distinct.
-- Correct the #903 regression fixture and documentation so the accepted IPC contract matches the native result type.
-- Workflow #904 is the cross-platform verification target.
- 
-## 2026-12-11 — #903 validate selected-folder IPC responses
-- Replace permissive inline checks with shared runtime validators for native filename-search and text-preview payloads before the UI renders or shares them.
-- Enforce the native 500-result/processed-entry, 2,048-byte relative-path, and five-component depth limits; verify entry names match their relative-path basenames and file/folder size metadata is coherent. The separate 4,096 directory-iterator work cap remains native-internal and is not exposed as this counter.
-- Validate safe-integer preview byte/request counters, UTF-8 byte accounting, the 64 KiB per-preview and 256 KiB/128-request session budgets, and reject binary control characters.
-- Add regression coverage for malformed counters, path traversal/absolute paths, excessive depth, mismatched names, invalid metadata, and preview budget boundaries.
-- Workflow #903 is the cross-platform verification target; physical filesystem and real-device behaviour remain separate validation requirements.
-
 ## 2026-12-11 — #902 bound selected-folder preview path depth
 - Enforce the same maximum of four parent directories plus one file component in the native preview path validator that filename discovery already applies during traversal.
 - Reject over-depth paths at the native IPC boundary even when a caller bypasses the search-result list and supplies a path directly.
