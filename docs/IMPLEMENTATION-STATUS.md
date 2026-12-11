@@ -2,13 +2,13 @@
 
 Filename discovery and text preview run through the in-memory directory capability retained by the active session folder scope. Discovery does not re-resolve the original selected path; child directories are opened relative to the pinned capability without following symlinks. Preview opens every path component without following symlinks, accepts only allow-listed text extensions, rejects invalid UTF-8 and binary control bytes, and limits each preview to 64 KiB. A separate process-session budget caps exposed preview text at 256 KiB across files and folder changes. Preview requires its own default-off permission and a manual per-file action; sharing an excerpt into chat requires a separate user action and a second Send action.
 
-Batch #894 passed Windows, Linux, macOS, and Gitleaks, resolving the shared generic metadata test-inference regression from #890–#893. Batch #895 adds regression coverage for preview size limits, malformed/binary content, UTF-8 boundaries, symlink refusal, failed-read accounting, and concurrent budget enforcement. Physical filesystem race, permission, and end-to-end consent behaviour still require real-device validation.
+Batch #894 passed Windows, Linux, macOS, and Gitleaks, resolving the shared generic metadata test-inference regression from #890–#893. Batch #895 also passed all four checks and adds regression coverage for preview size limits, malformed/binary content, UTF-8 boundaries, symlink refusal, failed-read accounting, and concurrent budget enforcement. Batch #896 holds the shared settings lock for the full bounded discovery/preview operation, serializing permission revocation against in-flight work. Physical filesystem race, permission, and end-to-end consent behaviour still require real-device validation.
 
 # midSunday — Implementation Status Audit
 
 **Audit date:** 2026-12-11 (selected-folder discovery and bounded preview security coverage)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #894 — Windows, Linux, macOS, and Gitleaks passed. Batch #895 adds further preview regression coverage and must pass its own workflow before it is considered verified.  
+**Latest verified cross-platform workflow:** Run #895 — Windows, Linux, macOS, and Gitleaks passed. Batch #896 serializes file-discovery and file-preview operations with their permission settings so revocation cannot race an active background operation; its workflow remains pending.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -376,7 +376,7 @@ Added an internal read-only preview primitive on top of the pinned directory cap
 
 Regression tests cover ordinary text, oversized input and truncation, UTF-8 boundary handling, NUL/binary data, invalid UTF-8, unapproved extensions, and traversal.
 
-**Deliberate boundary:** This helper is internal Rust code only. It is not a Tauri command, is not available to the frontend or model, and has no UI permission yet. A later milestone must add a separate default-off File preview permission, manual user action, aggregate/session byte limits, and explicit disclosure before showing previews or allowing any separately consented AI sharing.
+**Historical boundary:** At the time this primitive was introduced it was internal-only. The current implementation is connected to the separate default-off File preview permission, a manual per-file UI action, and a process-session aggregate budget as described below.
 
 
 ## Scoped manual text preview — permission and aggregate budget (2026-12-01)
@@ -384,6 +384,8 @@ Regression tests cover ordinary text, oversized input and truncation, UTF-8 boun
 The internal bounded text-preview primitive is now connected to a narrow native Tauri command and a manual per-file action in the PC Control panel. A separate device-local **File preview** permission defaults off and is independent of filename-only File discovery and Open selected folders. The command checks the PC Control master switch and File preview permission, resolves only the current in-memory selected-folder capability, and performs the read on a blocking worker.
 
 The preview path retains the extension allowlist, no-follow directory-capability opening, strict UTF-8 validation, and binary-control rejection. It reads at most 64 KiB per file and no more than the remaining 256 KiB process-session aggregate budget. The aggregate budget is serialized across concurrent requests and is not reset by changing selected folders; it resets only when the application process exits. The UI displays the preview only after an explicit click, reports budget use and truncation, and offers a close control.
+
+**Permission-revocation boundary:** Filename discovery and text preview re-check their independent opt-ins inside the blocking worker while holding the shared settings lock. Saving a permission change waits for any already-authorized bounded operation to finish; once the change is saved, later operations cannot start under the revoked permission. Discovery remains capped at 500 entries and preview remains capped at 64 KiB per file/256 KiB per process session. This serialization is automated-test covered; physical UX timing and filesystem race behaviour still require validation.
 
 **Privacy boundary:** Previewed content remains in the explicit PC Control panel. It is not included in chat/model context, saved to memory or disk, uploaded, or executed. A future AI-sharing feature would require a separate explicit consent flow and its own scope review. Cross-platform CI does not replace physical validation of selected-folder behaviour and file handling on Windows 10/11, Linux, and macOS.
 
@@ -399,7 +401,7 @@ This is an explicit two-step transfer, not automatic context access. Preview con
 
 Added a dependency-free test suite using Node 22's built-in test runner and TypeScript type stripping. Tests cover hostile marker/quote/backslash/newline content round-tripping through JSON, Unicode code-point truncation, UTF-8 prompt-byte limits with non-ASCII drafts, exact-cap acceptance, oversized framing rejection, and invalid arguments. The `npm test` script is now included in the Windows, Linux, and macOS workflow immediately after the frontend build and before Rust tests and packaging.
 
-These tests validate helper behaviour only. They do not prove prompt-injection resistance or replace physical UI, permission-revocation, and end-to-end consent testing.
+These tests validate helper behaviour only. They do not prove prompt-injection resistance or replace physical UI and end-to-end consent testing. Native permission-lease regression tests now cover the serialization of in-flight file operations against settings revocation.
 
 
 ## Model-memory evidence wording correction (2026-12-08)

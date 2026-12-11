@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -86,9 +86,12 @@ fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// Stores only the user's PC-control opt-in and per-action allow-list.
+/// Clones share the same in-memory settings lock so background file operations
+/// can hold their permission lease until the bounded operation has finished.
+#[derive(Clone)]
 pub struct PcControlSettingsStore {
     path: PathBuf,
-    settings: Mutex<PcControlSettings>,
+    settings: Arc<Mutex<PcControlSettings>>,
 }
 
 impl PcControlSettingsStore {
@@ -106,12 +109,42 @@ impl PcControlSettingsStore {
             }
             None => PcControlSettings::default(),
         };
-        Ok(Self { path: path.to_path_buf(), settings: Mutex::new(settings) })
+        Ok(Self { path: path.to_path_buf(), settings: Arc::new(Mutex::new(settings)) })
     }
 
     pub fn get(&self) -> Result<PcControlSettings, String> {
         self.settings.lock().map(|settings| settings.clone())
             .map_err(|_| "PC-control settings are unavailable.".to_owned())
+    }
+
+
+    /// Runs a bounded filename-discovery operation while holding the settings
+    /// lock. A permission change cannot complete until the operation returns.
+    pub fn with_file_discovery_permission<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let settings = self.settings.lock()
+            .map_err(|_| "PC-control settings are unavailable.".to_owned())?;
+        if !settings.enabled || !settings.file_discovery_enabled {
+            return Err("Enable File discovery in PC Control permissions first.".to_owned());
+        }
+        operation()
+    }
+
+    /// Runs a bounded text-preview operation while holding the settings lock.
+    /// Revocation waits for this small, byte-limited read to finish; no later
+    /// preview can begin until the new settings have been saved.
+    pub fn with_file_preview_permission<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let settings = self.settings.lock()
+            .map_err(|_| "PC-control settings are unavailable.".to_owned())?;
+        if !settings.enabled || !settings.file_preview_enabled {
+            return Err("Enable File preview in PC Control permissions first.".to_owned());
+        }
+        operation()
     }
 
     pub fn save(&self, settings: PcControlSettings) -> Result<PcControlSettings, String> {
@@ -205,6 +238,126 @@ mod tests {
         drop(store);
         let reopened = PcControlSettingsStore::open(&path).unwrap();
         assert_eq!(reopened.get().unwrap(), settings);
+        let _ = std::fs::remove_file(path);
+    }
+
+
+    #[test]
+    fn file_discovery_and_preview_require_independent_opt_ins() {
+        let path = test_path();
+        let store = PcControlSettingsStore::open(&path).unwrap();
+        let mut discovery_called = false;
+        let mut preview_called = false;
+
+        assert!(store.with_file_discovery_permission(|| {
+            discovery_called = true;
+            Ok(())
+        }).is_err());
+        assert!(store.with_file_preview_permission(|| {
+            preview_called = true;
+            Ok(())
+        }).is_err());
+        assert!(!discovery_called);
+        assert!(!preview_called);
+
+        store.save(PcControlSettings {
+            enabled: true,
+            file_preview_enabled: true,
+            ..PcControlSettings::default()
+        }).unwrap();
+
+        assert!(store.with_file_discovery_permission(|| {
+            discovery_called = true;
+            Ok(())
+        }).is_err());
+        store.with_file_preview_permission(|| {
+            preview_called = true;
+            Ok(())
+        }).unwrap();
+
+        assert!(!discovery_called);
+        assert!(preview_called);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn cloned_store_shares_permission_revocation_with_background_operations() {
+        let path = test_path();
+        let store = PcControlSettingsStore::open(&path).unwrap();
+        let worker_store = store.clone();
+        store.save(PcControlSettings {
+            enabled: true,
+            file_discovery_enabled: true,
+            file_preview_enabled: true,
+            ..PcControlSettings::default()
+        }).unwrap();
+
+        let mut ran = false;
+        worker_store.with_file_discovery_permission(|| {
+            ran = true;
+            Ok(())
+        }).unwrap();
+        assert!(ran);
+
+        let mut disabled = store.get().unwrap();
+        disabled.file_discovery_enabled = false;
+        disabled.file_preview_enabled = false;
+        store.save(disabled).unwrap();
+
+        let mut ran_after_revoke = false;
+        assert!(worker_store.with_file_discovery_permission(|| {
+            ran_after_revoke = true;
+            Ok(())
+        }).is_err());
+        assert!(worker_store.with_file_preview_permission(|| {
+            ran_after_revoke = true;
+            Ok(())
+        }).is_err());
+        assert!(!ran_after_revoke);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn permission_lease_serializes_a_concurrent_revocation() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let path = test_path();
+        let store = PcControlSettingsStore::open(&path).unwrap();
+        store.save(PcControlSettings {
+            enabled: true,
+            file_preview_enabled: true,
+            ..PcControlSettings::default()
+        }).unwrap();
+
+        let worker_store = store.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            worker_store.with_file_preview_permission(|| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok(())
+            })
+        });
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(store.settings.try_lock().is_err());
+
+        let revoker_store = store.clone();
+        let (revoked_tx, revoked_rx) = mpsc::channel();
+        let revoker = std::thread::spawn(move || {
+            let mut disabled = revoker_store.get().unwrap();
+            disabled.file_preview_enabled = false;
+            revoker_store.save(disabled).unwrap();
+            revoked_tx.send(()).unwrap();
+        });
+
+        release_tx.send(()).unwrap();
+        worker.join().unwrap().unwrap();
+        revoked_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        revoker.join().unwrap();
+
+        assert!(store.with_file_preview_permission(|| Ok(())).is_err());
         let _ = std::fs::remove_file(path);
     }
 

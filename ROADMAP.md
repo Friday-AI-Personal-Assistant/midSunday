@@ -1,4 +1,4 @@
-> **2026-12-11 roadmap reconciliation:** Batch #890 pins selected-folder filename discovery to the session directory capability; #894 resolves its shared generic metadata test-inference regression. Workflow #894 passed Windows, Linux, macOS, and Gitleaks. Batch #895 strengthens bounded-preview regression coverage for byte limits, malformed/binary data, UTF-8 boundaries, symlinks, failed-read accounting, and concurrent aggregate-budget enforcement. Physical-device validation remains outstanding.
+> **2026-12-11 roadmap reconciliation:** Batch #890 pins selected-folder filename discovery to the session directory capability; #894 resolves its shared generic metadata test-inference regression. Workflow #895 passed Windows, Linux, macOS, and Gitleaks. Batch #895 strengthens bounded-preview regression coverage for byte limits, malformed/binary data, UTF-8 boundaries, symlinks, failed-read accounting, and concurrent aggregate-budget enforcement. Batch #896 serializes file discovery/preview with permission updates so revocation cannot race active background work; CI verification is pending. Physical-device validation remains outstanding.
 
 > **2026-12-11 roadmap reconciliation:** Workflow #888 passed Windows, Linux, macOS, and Gitleaks. Batch #889 hardens user-selected folder filename discovery: metadata and canonical-path access failures now fail closed, while entries that disappear during scanning remain safely skippable. No file contents are exposed by filename search, and physical-device validation remains outstanding.
 
@@ -109,7 +109,7 @@
 > **Product:** midSunday  
 > **Descriptor:** AI Personal Companion  
 > **Roadmap version:** 0.1  
-> **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for implementation evidence and validation boundaries; roadmap reconciled through verified workflow #894  
+> **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for implementation evidence and validation boundaries; roadmap reconciled through verified workflow #895  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
 > **Last updated:** 2026-12-11  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.

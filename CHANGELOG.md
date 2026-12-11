@@ -1,3 +1,12 @@
+## 2026-12-11 — #896 serialize file operations with permission revocation
+
+- Make the PC-control settings store cheaply cloneable through one shared in-memory settings lock, allowing bounded background operations to hold a permission lease.
+- Run filename discovery and text preview only while their respective independent opt-ins are held under that lock; saving settings waits for the active bounded operation to finish.
+- Re-check authorization inside the blocking worker instead of relying on a potentially stale pre-dispatch snapshot.
+- Add regression coverage for independent discovery/preview opt-ins, shared settings across cloned worker handles, denied operations after revocation, and concurrent revocation serialization.
+- Correct historical implementation-status notes that still described the preview primitive as internal-only or its helper tests as missing.
+- Reconcile the roadmap and audit with the confirmed #895 four-job pass; physical-device validation remains outstanding.
+
 ## 2026-12-11 — #895 strengthen scoped text-preview safety regression coverage
 
 - Add native regression tests for exact and oversized per-file limits, smaller caller-supplied limits, incomplete UTF-8 at the byte boundary, invalid UTF-8 before the boundary, NUL/DEL binary controls, unapproved extensions, and final-component symlink refusal.

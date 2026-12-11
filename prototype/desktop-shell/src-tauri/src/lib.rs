@@ -1221,17 +1221,16 @@ async fn search_pc_files(
     scope_id: String,
     query: String,
 ) -> Result<pc_file_catalog::PcFileSearchResult, String> {
-    let settings = store.get()?;
-    if !settings.enabled || !settings.file_discovery_enabled {
-        return Err("Enable File discovery in PC Control permissions first.".to_owned());
-    }
     if query.trim().is_empty() || query.len() > 256 || query.contains('\0') {
         return Err("Enter a search term of 1–256 bytes.".to_owned());
     }
     let directory = folder_scopes.resolve_directory(&scope_id)?;
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        pc_file_catalog::search_names_in_directory(&directory, &query)
-            .map_err(|error| pc_file_search_error_message(error).to_owned())
+        store.with_file_discovery_permission(|| {
+            pc_file_catalog::search_names_in_directory(&directory, &query)
+                .map_err(|error| pc_file_search_error_message(error).to_owned())
+        })
     })
     .await
     .map_err(|_| background_worker_failure("File discovery"))?
@@ -1246,15 +1245,14 @@ async fn preview_pc_file(
     scope_id: String,
     relative_path: String,
 ) -> Result<pc_file_preview_budget::PcFilePreviewResult, String> {
-    let settings = store.get()?;
-    if !settings.enabled || !settings.file_preview_enabled {
-        return Err("Enable File preview in PC Control permissions first.".to_owned());
-    }
     let directory = folder_scopes.resolve_directory(&scope_id)?;
     let budget = budget.inner().clone();
+    let store = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        budget.preview(&directory, &relative_path)
-            .map_err(|error| pc_file_search_error_message(error).to_owned())
+        store.with_file_preview_permission(|| {
+            budget.preview(&directory, &relative_path)
+                .map_err(|error| pc_file_search_error_message(error).to_owned())
+        })
     })
     .await
     .map_err(|_| background_worker_failure("File preview"))?
