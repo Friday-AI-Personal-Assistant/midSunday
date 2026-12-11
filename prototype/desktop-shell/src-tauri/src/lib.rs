@@ -1228,9 +1228,9 @@ async fn search_pc_files(
     if query.trim().is_empty() || query.len() > 256 || query.contains('\0') {
         return Err("Enter a search term of 1–256 bytes.".to_owned());
     }
-    let root = folder_scopes.resolve(&scope_id)?;
+    let directory = folder_scopes.resolve_directory(&scope_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        pc_file_catalog::search_names(&root, &query)
+        pc_file_catalog::search_names_in_directory(&directory, &query)
             .map_err(|error| pc_file_search_error_message(error).to_owned())
     })
     .await

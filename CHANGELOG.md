@@ -1,3 +1,10 @@
+## 2026-12-11 — Batch #890: pin filename discovery to the selected folder capability
+
+- Run filename discovery through the already-open session folder capability instead of resolving the selected folder's original path again.
+- Enumerate entries and open child directories relative to the pinned capability, with symlink following disabled and no absolute-path re-resolution.
+- Preserve bounded deterministic enumeration, depth/entry limits, fail-closed iterator/metadata handling, and filename-only results.
+- Extend the folder-replacement regression test to prove discovery remains inside the originally selected directory.
+
 ## 2026-12-11 — Batch #889: fail closed on folder-search metadata errors
 
 - Propagate per-entry metadata and canonical-path access failures as an unavailable search instead of silently returning a potentially incomplete filename list.

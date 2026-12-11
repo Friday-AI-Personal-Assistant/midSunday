@@ -80,22 +80,18 @@ fn optional_entry_metadata(result: std::io::Result<std::fs::Metadata>) -> Result
     }
 }
 
-fn optional_canonical_entry(
-    result: std::io::Result<PathBuf>,
-    root: &Path,
-) -> Result<Option<PathBuf>, PcFileSearchError> {
+fn optional_directory(result: std::io::Result<Dir>) -> Result<Option<Dir>, PcFileSearchError> {
     match result {
-        Ok(path) if path.starts_with(root) => Ok(Some(path)),
-        // A vanished entry is a normal concurrent filesystem change; an escape is never listed.
-        Ok(_) => Ok(None),
+        Ok(directory) => Ok(Some(directory)),
+        // A child directory may disappear between metadata inspection and opening.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err(PcFileSearchError::Unavailable),
     }
 }
 
 fn visit(
-    root: &Path,
-    directory: &Path,
+    directory: &Dir,
+    relative_directory: &Path,
     depth: usize,
     query: &str,
     entries: &mut Vec<PcFileEntry>,
@@ -114,9 +110,7 @@ fn visit(
     }
     let mut children = BTreeMap::new();
     let mut directory_has_more = false;
-    for child in std::fs::read_dir(directory)
-        .map_err(|_| PcFileSearchError::Unavailable)?
-    {
+    for child in directory.read_dir(".").map_err(|_| PcFileSearchError::Unavailable)? {
         // Do not silently turn an iterator I/O failure into a successful,
         // apparently complete search result. A partial listing must fail
         // closed rather than hide entries without setting a trustworthy
@@ -124,7 +118,7 @@ fn visit(
         let child = child.map_err(|_| PcFileSearchError::Unavailable)?;
         let name = child.file_name();
         if children.len() < remaining {
-            children.insert(name, child);
+            children.insert(name.clone(), name);
         } else {
             // Remember overflow even when this entry replaces a later
             // retained name. The selected set stays bounded and sorted,
@@ -133,47 +127,44 @@ fn visit(
             if let Some((largest, _)) = children.last_key_value() {
                 if name < *largest {
                     children.pop_last();
-                    children.insert(name, child);
+                    children.insert(name.clone(), name);
                 }
             }
         }
     }
 
-    for child in children.into_values() {
+    for name in children.into_values() {
         if *scanned >= MAX_ENTRIES {
             *truncated = true;
             break;
         }
         *scanned += 1;
-        let path = child.path();
-        let Some(metadata) = optional_entry_metadata(std::fs::symlink_metadata(&path))? else {
+        let Some(metadata) = optional_entry_metadata(directory.symlink_metadata(name.as_os_str()))? else {
             continue;
         };
         // Never recurse through symlinks, sockets, devices, pipes, or other
-        // special filesystem entries.
+        // special filesystem entries. Child directories are opened relative
+        // to this already-pinned capability and with symlink following disabled.
         if metadata.file_type().is_symlink() { continue; }
-        let Some(canonical) = optional_canonical_entry(std::fs::canonicalize(&path), root)? else {
-            continue;
-        };
-        let name = child.file_name().to_string_lossy().into_owned();
-        let relative = match canonical.strip_prefix(root).ok().and_then(relative_string) {
-            Some(value) => value,
-            None => continue,
-        };
         let is_directory = metadata.is_dir();
         let is_file = metadata.is_file();
         if !is_directory && !is_file { continue; }
+        let relative_path = relative_directory.join(&name);
+        let Some(relative) = relative_string(&relative_path) else { continue; };
+        let display_name = name.to_string_lossy().into_owned();
 
-        if name.to_lowercase().contains(query) {
+        if display_name.to_lowercase().contains(query) {
             entries.push(PcFileEntry {
                 relative_path: relative,
-                name,
+                name: display_name,
                 kind: if is_directory { PcFileEntryKind::Folder } else { PcFileEntryKind::File },
                 size_bytes: if is_file { Some(metadata.len()) } else { None },
             });
         }
         if is_directory && depth < MAX_DEPTH && !*truncated {
-            visit(root, &canonical, depth + 1, query, entries, scanned, truncated)?;
+            if let Some(child_directory) = optional_directory(directory.open_dir_nofollow(name.as_os_str()))? {
+                visit(&child_directory, &relative_path, depth + 1, query, entries, scanned, truncated)?;
+            }
         }
     }
     if directory_has_more {
@@ -182,18 +173,26 @@ fn visit(
     Ok(())
 }
 
-/// Search filenames only beneath a canonical, user-selected root.
-/// Results are deterministic, bounded, and contain no absolute paths.
-pub fn search_names(root: &Path, query: &str) -> Result<PcFileSearchResult, PcFileSearchError> {
-    if query.len() > MAX_QUERY_BYTES || query.contains('\0') {
+/// Search filenames beneath an already-open, user-selected directory capability.
+/// Traversal stays relative to the pinned directory and never re-resolves its path.
+pub fn search_names_in_directory(root: &Dir, query: &str) -> Result<PcFileSearchResult, PcFileSearchError> {
+    if query.len() > MAX_QUERY_BYTES || query.contains('\\0') {
         return Err(PcFileSearchError::InvalidQuery);
     }
-    let root = safe_root(root)?;
     let mut entries = Vec::new();
     let mut scanned = 0;
     let mut truncated = false;
-    visit(&root, &root, 0, &query.to_lowercase(), &mut entries, &mut scanned, &mut truncated)?;
+    visit(root, Path::new(""), 0, &query.to_lowercase(), &mut entries, &mut scanned, &mut truncated)?;
     Ok(PcFileSearchResult { entries, truncated, scanned_entries: scanned })
+}
+
+/// Path-based helper for isolated callers and tests. Production folder search
+/// uses search_names_in_directory with the session-pinned capability.
+pub fn search_names(root: &Path, query: &str) -> Result<PcFileSearchResult, PcFileSearchError> {
+    let root = safe_root(root)?;
+    let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority())
+        .map_err(|_| PcFileSearchError::InvalidRoot)?;
+    search_names_in_directory(&directory, query)
 }
 
 /// Open a regular file beneath an already-open folder capability.
@@ -435,17 +434,14 @@ mod tests {
     }
 
     #[test]
-    fn canonical_entry_errors_fail_closed_and_paths_must_remain_inside_root() {
+    fn child_directory_open_errors_fail_closed_but_vanished_directories_are_skipped() {
         let root = temp_dir();
-        let inside = root.join("inside.txt");
-        std::fs::write(&inside, b"ok").unwrap();
-        assert_eq!(optional_canonical_entry(Ok(inside.clone()), &root).unwrap(), Some(inside));
-        let outside = temp_dir().join("outside.txt");
-        assert!(optional_canonical_entry(Ok(outside), &root).unwrap().is_none());
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+        assert!(optional_directory(Ok(directory.try_clone().unwrap())).unwrap().is_some());
         let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "vanished");
-        assert!(optional_canonical_entry(Err(missing), &root).unwrap().is_none());
+        assert!(optional_directory(Err(missing)).unwrap().is_none());
         let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
-        assert_eq!(optional_canonical_entry(Err(denied), &root).unwrap_err(), PcFileSearchError::Unavailable);
+        assert_eq!(optional_directory(Err(denied)).unwrap_err(), PcFileSearchError::Unavailable);
         let _ = std::fs::remove_dir_all(root);
     }
 
