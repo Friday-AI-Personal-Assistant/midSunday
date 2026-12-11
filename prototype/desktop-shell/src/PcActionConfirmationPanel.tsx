@@ -2,22 +2,24 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isCurrentFolderScopeRequest } from "./fileScopeRequestGuard.ts";
 import { isValidPcFilePreviewResult, isValidPcFileSearchResult, type PcFilePreviewResult, type PcFileSearchResult } from "./fileScopeResponseValidation.ts";
+import {
+  isSamePcActionPreview,
+  isValidDiscoveredApplication,
+  isValidDiscoveredApplications,
+  isValidPcActionPreview,
+  isValidPcControlSettings,
+  isValidPreparedPcAction,
+  isValidRegisteredFolderScope,
+  type DiscoveredApplication,
+  type PcActionKind,
+  type PcActionPreview,
+  type PcControlSettings,
+  type PreparedPcAction,
+  type RegisteredFolderScope,
+} from "./pcControlResponseValidation.ts";
 import { open } from "@tauri-apps/plugin-dialog";
 
-type PcControlSettings = { enabled: boolean; filePreviewEnabled: boolean };
-
-type PcActionKind = "openWebsite" | "openFolder" | "openApplication";
-type PcActionPreview = {
-  action: "openWebsite" | "openApplication" | "openFolder";
-  title: string;
-  target: string;
-  riskTier: "t1" | "t2";
-  usesNetwork: boolean;
-};
-type PreparedPcAction = { approvalId: string; preview: PcActionPreview; expiresInSeconds: number };
 type PendingApproval = PreparedPcAction & { requestJson: string };
-type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
-type DiscoveredApplication = { id: string; name: string; source: string };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -58,10 +60,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setCompletedPreview(null);
     setNotice("Checking the request against your saved native permissions…");
     try {
-      const prepared = await invoke<PreparedPcAction>("prepare_pc_action", { requestJson });
-      if (!prepared || typeof prepared.approvalId !== "string" || !/^[a-f0-9]{64}$/.test(prepared.approvalId) ||
-          !prepared.preview || prepared.preview.action !== expectedAction ||
-          typeof prepared.preview.target !== "string" || typeof prepared.preview.usesNetwork !== "boolean") {
+      const prepared = await invoke<unknown>("prepare_pc_action", { requestJson });
+      if (!isValidPreparedPcAction(prepared, expectedAction)) {
         throw new Error("The native approval service returned an invalid preview.");
       }
       setPending({ ...prepared, requestJson });
@@ -86,8 +86,12 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       if (typeof selected !== "string") return;
       setBusy(true);
       setNotice("Registering the exact folder selected in the native picker…");
-      const registered = await invoke<RegisteredFolderScope>("register_pc_folder_scope", { selectedPath: selected });
-      if (!registered || !/^[a-f0-9]{64}$/.test(registered.scopeId) || typeof registered.path !== "string") {
+      const registered = await invoke<unknown>("register_pc_folder_scope", { selectedPath: selected });
+      if (!isValidRegisteredFolderScope(registered)) {
+        activeFolderScopeIdRef.current = null;
+        setFolderScope(null);
+        setFileSearchResult(null);
+        setFilePreview(null);
         throw new Error("The native folder-scope service returned an invalid selection.");
       }
       activeFolderScopeIdRef.current = registered.scopeId;
@@ -163,8 +167,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     if (!filePreview || sharingPreview || busy || pending) return;
     setSharingPreview(true);
     try {
-      const settings = await invoke<PcControlSettings>("get_pc_control_settings");
-      if (!settings || typeof settings.enabled !== "boolean" || typeof settings.filePreviewEnabled !== "boolean") {
+      const settings = await invoke<unknown>("get_pc_control_settings");
+      if (!isValidPcControlSettings(settings)) {
         throw new Error("PC Control settings could not be verified.");
       }
       if (!settings.enabled || !settings.filePreviewEnabled) {
@@ -187,10 +191,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setApplicationsBusy(true);
     setApplicationsNotice("Checking the operating-system application menu…");
     try {
-      const found = await invoke<DiscoveredApplication[]>("refresh_pc_application_catalog");
-      if (!Array.isArray(found) || found.length > 300 || found.some((item) =>
-        !item || typeof item.id !== "string" || !/^app-[a-f0-9]{32}$/.test(item.id) ||
-        typeof item.name !== "string" || typeof item.source !== "string")) {
+      const found = await invoke<unknown>("refresh_pc_application_catalog");
+      if (!isValidDiscoveredApplications(found)) {
         throw new Error("The native application catalog returned invalid data.");
       }
       setApplications(found);
@@ -209,8 +211,9 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     if (applicationsBusy || busy || pending) return;
     setApplicationsNotice(`Verifying "${application.name}" against the current native catalog…`);
     try {
-      const resolved = await invoke<DiscoveredApplication>("resolve_pc_application", { applicationId: application.id });
-      if (!resolved || resolved.id !== application.id || resolved.name !== application.name || resolved.source !== application.source) {
+      const resolved = await invoke<unknown>("resolve_pc_application", { applicationId: application.id });
+      if (!isValidDiscoveredApplication(resolved) || resolved.id !== application.id ||
+          resolved.name !== application.name || resolved.source !== application.source) {
         throw new Error("The native resolver returned a different application entry.");
       }
       setSelectedApplication(resolved);
@@ -241,11 +244,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setNotice("Recording your confirmation and rechecking the exact request…");
     try {
       await invoke("approve_pc_action", { approvalId: current.approvalId });
-      const consumed = await invoke<PcActionPreview>("execute_approved_pc_action", {
+      const consumed = await invoke<unknown>("execute_approved_pc_action", {
         approvalId: current.approvalId, requestJson: current.requestJson,
       });
-      if (!consumed || consumed.action !== current.preview.action || consumed.target !== current.preview.target ||
-          consumed.usesNetwork !== current.preview.usesNetwork) {
+      if (!isSamePcActionPreview(consumed, current.preview)) {
         throw new Error("The native confirmation result did not match the displayed preview.");
       }
       setCompletedPreview({ ...consumed, target: current.preview.target });

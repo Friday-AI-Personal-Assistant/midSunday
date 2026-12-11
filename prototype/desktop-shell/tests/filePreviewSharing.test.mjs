@@ -1,5 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {
+  isSamePcActionPreview,
+  isValidDiscoveredApplication,
+  isValidDiscoveredApplications,
+  isValidPcActionPreview,
+  isValidPcControlSettings,
+  isValidPreparedPcAction,
+  isValidRegisteredFolderScope,
+} from "../src/pcControlResponseValidation.ts";
+
 import { appendFilePreviewToDraft } from "../src/filePreviewSharing.ts";
 import { isCurrentFolderScopeRequest } from "../src/fileScopeRequestGuard.ts";
 
@@ -171,4 +181,97 @@ test("rejects impossible preview byte budgets, request counters, and binary cont
     assert.equal(isValidPcFilePreviewResult(result, "notes/plan.txt"), false);
   }
   assert.equal(isValidPcFilePreviewResult(validPreviewResult(), "../outside.txt"), false);
+});
+
+
+const validFolderScope = () => ({
+  scopeId: "a".repeat(64),
+  path: "/home/user/Documents",
+  displayName: "Documents",
+});
+const validApplication = () => ({
+  id: "app-" + "b".repeat(32),
+  name: "Text Editor",
+  source: "Applications menu",
+});
+const validPcSettings = () => ({
+  schemaVersion: 1,
+  enabled: true,
+  allowedActions: ["openFolder", "openApplication"],
+  fileDiscoveryEnabled: true,
+  filePreviewEnabled: false,
+});
+const validActionPreview = (action = "openFolder") => ({
+  action,
+  title: action === "openWebsite" ? "Open website" :
+    action === "openApplication" ? "Open application" : "Open approved folder",
+  target: action === "openFolder" ? "/home/user/Documents" :
+    action === "openWebsite" ? "example.com — https://example.com" : "app-" + "b".repeat(32),
+  riskTier: action === "openWebsite" ? "t2" : "t1",
+  usesNetwork: action === "openWebsite",
+});
+const validPreparedAction = (action = "openFolder") => ({
+  approvalId: "c".repeat(64),
+  preview: validActionPreview(action),
+  expiresInSeconds: 60,
+});
+
+test("validates registered folder IPC payloads and rejects malformed identity or paths", () => {
+  assert.equal(isValidRegisteredFolderScope(validFolderScope()), true);
+  for (const patch of [
+    { scopeId: "short" },
+    { scopeId: "A".repeat(64) },
+    { path: "" },
+    { path: "x".repeat(4097) },
+    { path: "bad\0path" },
+    { displayName: "" },
+    { extra: true },
+  ]) {
+    assert.equal(isValidRegisteredFolderScope({ ...validFolderScope(), ...patch }), false);
+  }
+});
+
+test("validates application catalog entries, count bounds, and unique IDs", () => {
+  assert.equal(isValidDiscoveredApplication(validApplication()), true);
+  assert.equal(isValidDiscoveredApplications([validApplication()]), true);
+  assert.equal(isValidDiscoveredApplications([]), true);
+  assert.equal(isValidDiscoveredApplication({ ...validApplication(), id: "app-" + "B".repeat(32) }), false);
+  assert.equal(isValidDiscoveredApplication({ ...validApplication(), name: "" }), false);
+  assert.equal(isValidDiscoveredApplication({ ...validApplication(), source: "x".repeat(16385) }), false);
+  assert.equal(isValidDiscoveredApplications([validApplication(), validApplication()]), false);
+  assert.equal(isValidDiscoveredApplications(Array.from({ length: 301 }, (_, i) => ({
+    ...validApplication(), id: "app-" + i.toString(16).padStart(32, "0"),
+  }))), false);
+});
+
+test("validates complete PC-control settings and rejects duplicate or unknown permissions", () => {
+  assert.equal(isValidPcControlSettings(validPcSettings()), true);
+  assert.equal(isValidPcControlSettings({ ...validPcSettings(), schemaVersion: 2 }), false);
+  assert.equal(isValidPcControlSettings({ ...validPcSettings(), allowedActions: ["openFolder", "openFolder"] }), false);
+  assert.equal(isValidPcControlSettings({ ...validPcSettings(), allowedActions: ["openShell"] }), false);
+  assert.equal(isValidPcControlSettings({ ...validPcSettings(), filePreviewEnabled: "false" }), false);
+  assert.equal(isValidPcControlSettings({ ...validPcSettings(), unexpected: true }), false);
+});
+
+test("validates action previews against action-specific title, risk and network metadata", () => {
+  for (const action of ["openWebsite", "openApplication", "openFolder"]) {
+    assert.equal(isValidPcActionPreview(validActionPreview(action), action), true);
+  }
+  assert.equal(isValidPcActionPreview({ ...validActionPreview(), riskTier: "t2" }), false);
+  assert.equal(isValidPcActionPreview({ ...validActionPreview(), usesNetwork: true }), false);
+  assert.equal(isValidPcActionPreview({ ...validActionPreview(), title: "Run command" }), false);
+  assert.equal(isValidPcActionPreview({ ...validActionPreview(), target: "" }), false);
+  assert.equal(isValidPcActionPreview(validActionPreview("openWebsite"), "openFolder"), false);
+});
+
+test("validates prepared approvals and compares the entire executed preview", () => {
+  const prepared = validPreparedAction();
+  assert.equal(isValidPreparedPcAction(prepared, "openFolder"), true);
+  assert.equal(isValidPreparedPcAction({ ...prepared, expiresInSeconds: 0 }, "openFolder"), false);
+  assert.equal(isValidPreparedPcAction({ ...prepared, expiresInSeconds: 61 }, "openFolder"), false);
+  assert.equal(isValidPreparedPcAction({ ...prepared, approvalId: "z".repeat(64) }, "openFolder"), false);
+  assert.equal(isValidPreparedPcAction(prepared, "openWebsite"), false);
+  assert.equal(isSamePcActionPreview(validActionPreview(), validActionPreview()), true);
+  assert.equal(isSamePcActionPreview({ ...validActionPreview(), riskTier: "t2" }, validActionPreview()), false);
+  assert.equal(isSamePcActionPreview({ ...validActionPreview(), title: "Different" }, validActionPreview()), false);
 });
