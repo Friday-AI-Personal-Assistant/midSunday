@@ -1,3 +1,16 @@
+## 2026-12-11 — #903 validate selected-folder IPC responses
+- Replace permissive inline checks with shared runtime validators for native filename-search and text-preview payloads before the UI renders or shares them.
+- Enforce the native 500-result, 4,096-scan, 2,048-byte relative-path, and five-component depth limits; verify entry names match their relative-path basenames and file/folder size metadata is coherent.
+- Validate safe-integer preview byte/request counters, UTF-8 byte accounting, the 64 KiB per-preview and 256 KiB/128-request session budgets, and reject binary control characters.
+- Add regression coverage for malformed counters, path traversal/absolute paths, excessive depth, mismatched names, invalid metadata, and preview budget boundaries.
+- Workflow #903 is the cross-platform verification target; physical filesystem and real-device behaviour remain separate validation requirements.
+
+## 2026-12-11 — #902 bound selected-folder preview path depth
+- Enforce the same maximum of four parent directories plus one file component in the native preview path validator that filename discovery already applies during traversal.
+- Reject over-depth paths at the native IPC boundary even when a caller bypasses the search-result list and supplies a path directly.
+- Add regression coverage proving a maximum-depth discovered file can be previewed and the next depth level is rejected.
+- Workflow #902 passed Windows, Linux, macOS, and Gitleaks; physical filesystem race and permission validation remain outstanding.
+
 ## 2026-12-11 — #899 discard stale selected-folder responses
 
 - Bind each asynchronous filename-search and text-preview request to the exact session folder-scope ID captured when the operation starts.

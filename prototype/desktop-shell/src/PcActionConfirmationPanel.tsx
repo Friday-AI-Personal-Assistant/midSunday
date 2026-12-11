@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isCurrentFolderScopeRequest } from "./fileScopeRequestGuard.ts";
+import { isValidPcFilePreviewResult, isValidPcFileSearchResult, type PcFilePreviewResult, type PcFileSearchResult } from "./fileScopeResponseValidation.ts";
 import { open } from "@tauri-apps/plugin-dialog";
 
 type PcControlSettings = { enabled: boolean; filePreviewEnabled: boolean };
@@ -16,9 +17,6 @@ type PcActionPreview = {
 type PreparedPcAction = { approvalId: string; preview: PcActionPreview; expiresInSeconds: number };
 type PendingApproval = PreparedPcAction & { requestJson: string };
 type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
-type PcFileEntry = { relativePath: string; name: string; kind: "file" | "folder"; sizeBytes: number | null };
-type PcFileSearchResult = { entries: PcFileEntry[]; truncated: boolean; scannedEntries: number };
-type PcFilePreviewResult = { content: string; bytesRead: number; truncated: boolean; sessionBytesUsed: number; sessionBytesLimit: number; previewRequestsUsed: number; previewRequestsLimit: number };
 type DiscoveredApplication = { id: string; name: string; source: string };
 
 function errorMessage(error: unknown): string {
@@ -116,13 +114,9 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setFilePreview(null);
     setFileSearchNotice("Searching names inside the selected folder…");
     try {
-      const result = await invoke<PcFileSearchResult>("search_pc_files", { scopeId: requestedScopeId, query });
+      const result = await invoke<unknown>("search_pc_files", { scopeId: requestedScopeId, query });
       if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
-      if (!result || !Array.isArray(result.entries) || result.entries.length > 500 ||
-          typeof result.truncated !== "boolean" || typeof result.scannedEntries !== "number" ||
-          result.entries.some((entry) => !entry || typeof entry.name !== "string" ||
-            typeof entry.relativePath !== "string" || !["file", "folder"].includes(entry.kind) ||
-            !(entry.sizeBytes === null || (typeof entry.sizeBytes === "number" && Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0)))) {
+      if (!isValidPcFileSearchResult(result)) {
         throw new Error("The native file-discovery service returned invalid results.");
       }
       setFileSearchResult(result);
@@ -145,19 +139,12 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setFilePreview(null);
     setFilePreviewNotice("Reading a bounded text preview through the selected folder's read-only capability…");
     try {
-      const result = await invoke<PcFilePreviewResult>("preview_pc_file", {
+      const result = await invoke<unknown>("preview_pc_file", {
         scopeId: requestedScopeId,
         relativePath,
       });
       if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
-      if (!result || typeof result.content !== "string" || typeof result.bytesRead !== "number" ||
-          typeof result.truncated !== "boolean" || typeof result.sessionBytesUsed !== "number" ||
-          typeof result.sessionBytesLimit !== "number" || typeof result.previewRequestsUsed !== "number" ||
-          typeof result.previewRequestsLimit !== "number" || result.bytesRead !== new TextEncoder().encode(result.content).length ||
-          result.bytesRead > 64 * 1024 || result.sessionBytesUsed > result.sessionBytesLimit ||
-          result.sessionBytesLimit !== 256 * 1024 || !Number.isInteger(result.previewRequestsUsed) ||
-          result.previewRequestsUsed < 1 || result.previewRequestsUsed > result.previewRequestsLimit ||
-          result.previewRequestsLimit !== 128) {
+      if (!isValidPcFilePreviewResult(result, relativePath)) {
         throw new Error("The native file-preview service returned invalid or over-limit data.");
       }
       setFilePreview({ path: relativePath, result });

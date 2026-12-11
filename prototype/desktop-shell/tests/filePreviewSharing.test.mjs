@@ -75,3 +75,100 @@ test("folder search and preview results are accepted only for the currently sele
   assert.equal(isCurrentFolderScopeRequest("", originalScope), false);
   assert.equal(isCurrentFolderScopeRequest("short", "short"), false);
 });
+
+import {
+  isValidPcFilePreviewResult,
+  isValidPcFileSearchResult,
+  isValidPcRelativePath,
+} from "../src/fileScopeResponseValidation.ts";
+
+const validSearchResult = () => ({
+  entries: [
+    { relativePath: "notes/plan.txt", name: "plan.txt", kind: "file", sizeBytes: 12 },
+    { relativePath: "archive", name: "archive", kind: "folder", sizeBytes: null },
+  ],
+  truncated: false,
+  scannedEntries: 4,
+});
+
+const validPreviewResult = () => ({
+  content: "hello 🙂\n",
+  bytesRead: byteLength("hello 🙂\n"),
+  truncated: false,
+  sessionBytesUsed: byteLength("hello 🙂\n"),
+  sessionBytesLimit: 256 * 1024,
+  previewRequestsUsed: 1,
+  previewRequestsLimit: 128,
+});
+
+test("accepts bounded native folder-search payloads and exact path-depth boundary", () => {
+  assert.equal(isValidPcFileSearchResult(validSearchResult()), true);
+  assert.equal(isValidPcRelativePath("a/b/c/d/file.txt"), true);
+  assert.equal(isValidPcRelativePath("a/b/c/d/e/file.txt"), false);
+});
+
+test("rejects malformed search counters, result counts, and entry metadata", () => {
+  for (const scannedEntries of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, 4097, 0]) {
+    const result = validSearchResult();
+    result.scannedEntries = scannedEntries;
+    assert.equal(isValidPcFileSearchResult(result), false);
+  }
+
+  const tooMany = validSearchResult();
+  tooMany.entries = Array.from({ length: 501 }, () => tooMany.entries[0]);
+  tooMany.scannedEntries = 501;
+  assert.equal(isValidPcFileSearchResult(tooMany), false);
+
+  for (const entry of [
+    { relativePath: "../secret.txt", name: "secret.txt", kind: "file", sizeBytes: 1 },
+    { relativePath: "folder/other.txt", name: "claimed.txt", kind: "file", sizeBytes: 1 },
+    { relativePath: "file.txt", name: "file.txt", kind: "file", sizeBytes: Number.MAX_SAFE_INTEGER + 1 },
+    { relativePath: "folder", name: "folder", kind: "folder", sizeBytes: 0 },
+    { relativePath: "bad\\name.txt", name: "bad\\name.txt", kind: "file", sizeBytes: 1 },
+  ]) {
+    const result = validSearchResult();
+    result.entries = [entry];
+    result.scannedEntries = 1;
+    assert.equal(isValidPcFileSearchResult(result), false);
+  }
+});
+
+test("relative-path guard rejects absolute, ambiguous, oversized, and excessive-depth paths", () => {
+  for (const path of ["", "/root/file.txt", "C:/root/file.txt", "a\\b.txt", "a//b.txt",
+    "a/./b.txt", "a/../b.txt", "a/b/c/d/e/file.txt", "x".repeat(2049)]) {
+    assert.equal(isValidPcRelativePath(path), false, path);
+  }
+});
+
+test("accepts valid bounded preview payloads, including empty files", () => {
+  assert.equal(isValidPcFilePreviewResult(validPreviewResult(), "notes/plan.txt"), true);
+  const empty = validPreviewResult();
+  empty.content = "";
+  empty.bytesRead = 0;
+  empty.sessionBytesUsed = 0;
+  assert.equal(isValidPcFilePreviewResult(empty, "empty.txt"), true);
+});
+
+test("rejects impossible preview byte budgets, request counters, and binary controls", () => {
+  for (const patch of [
+    { bytesRead: -1 },
+    { bytesRead: 1.5 },
+    { bytesRead: Number.MAX_SAFE_INTEGER + 1 },
+    { bytesRead: 64 * 1024 + 1 },
+    { sessionBytesUsed: -1 },
+    { sessionBytesUsed: byteLength("hello 🙂\n") - 1 },
+    { sessionBytesUsed: 256 * 1024 + 1 },
+    { sessionBytesLimit: 1 },
+    { previewRequestsUsed: 0 },
+    { previewRequestsUsed: 1.5 },
+    { previewRequestsUsed: 129 },
+    { previewRequestsLimit: 127 },
+  ]) {
+    assert.equal(isValidPcFilePreviewResult({ ...validPreviewResult(), ...patch }, "notes/plan.txt"), false);
+  }
+  for (const content of ["bad\0text", "bad\u0001text", "bad\u007ftext"]) {
+    const result = { ...validPreviewResult(), content, bytesRead: byteLength(content), sessionBytesUsed: byteLength(content) };
+    assert.equal(isValidPcFilePreviewResult(result, "notes/plan.txt"), false);
+  }
+  assert.equal(isValidPcFilePreviewResult(validPreviewResult(), "../outside.txt"), false);
+});
