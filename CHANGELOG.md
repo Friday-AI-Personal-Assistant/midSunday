@@ -1,3 +1,8 @@
+## 2026-12-11 — #890 source-review correction
+
+- Correct the Rust NUL-character literal in the new capability-bound search entry point and add explicit NUL-query regression coverage.
+- No discovery policy or capability boundary changed.
+
 ## 2026-12-11 — Batch #890: pin filename discovery to the selected folder capability
 
 - Run filename discovery through the already-open session folder capability instead of resolving the selected folder's original path again.
