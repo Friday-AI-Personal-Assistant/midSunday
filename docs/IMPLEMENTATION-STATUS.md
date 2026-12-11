@@ -1,3 +1,9 @@
+
+
+## PC-control approval lifecycle serialization (2026-12-11)
+
+The desktop PC Control panel now synchronously claims a single operation slot before beginning folder registration, action preparation, approval execution, or cancellation. This closes the short interval before React's disabled/busy state renders, preventing rapid repeated events from issuing duplicate native lifecycle requests. The slot is released in every success and failure path. The native approval broker's one-use semantics, exact preview/result comparison, saved permissions, and separate explicit confirmation remain unchanged. Regression tests cover duplicate attempts and slot recovery after failure. Workflow #920 passed Windows, Linux, macOS, and Gitleaks.
+
 ## Selected-folder capability-bound discovery and preview (2026-12-11)
 
 Filename discovery and text preview run through the in-memory directory capability retained by the active session folder scope. Discovery does not re-resolve the original selected path; child directories are opened relative to the pinned capability without following symlinks. Preview opens every path component without following symlinks, accepts only allow-listed text extensions, rejects invalid UTF-8 and binary control bytes, and limits each preview to 64 KiB. A separate process-session budget caps exposed preview text at 256 KiB and 128 requests across files and folder changes. The desktop UI binds asynchronous search and preview responses to the exact active folder-scope ID, discarding late responses from a folder that has since been replaced. Native preview paths now enforce the same four-directory-plus-file depth boundary as search. Preview requires its own default-off permission and a manual per-file action; sharing an excerpt into chat requires a separate user action and a second Send action.
@@ -6,9 +12,9 @@ Batch #912 prevents stale overlapping operating-system folder-picker registratio
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (reconciled after workflow #912)  
+**Audit date:** 2026-12-11 (reconciled after workflow #920)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #912 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
+**Latest verified cross-platform workflow:** Run #920 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.

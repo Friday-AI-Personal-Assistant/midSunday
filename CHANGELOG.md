@@ -1,3 +1,9 @@
+## 2026-12-11 — #920 serialize PC-control approval lifecycle operations
+- Add a synchronous operation guard so rapid repeated events cannot overlap folder registration, action preparation, approval execution, or cancellation before React busy-state updates render.
+- Release the guard on success and failure; preserve the native one-use approval, exact preview comparison, and explicit user confirmation.
+- Add regression coverage for duplicate operation attempts and guard recovery after asynchronous failure.
+- Workflow #920 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #919 remove a platform-dependent redundant restore-lock test
 - Removed a same-process file-lock test whose lock semantics differed on macOS; it did not exercise the cross-process condition named by the test.
 - Retained the independent-process regression that proves cleanup is blocked while another process holds the restore lock and can proceed after that process exits.

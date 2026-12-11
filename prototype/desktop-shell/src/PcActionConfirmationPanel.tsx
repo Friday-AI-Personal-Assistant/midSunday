@@ -55,6 +55,11 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const applicationCatalogRequestIdRef = useRef(0);
   const applicationSelectionRequestIdRef = useRef(0);
   const pcActionOperationRef = useRef(false);
+  const fileSearchOperationRef = useRef(false);
+  const filePreviewOperationRef = useRef(false);
+  const previewShareOperationRef = useRef(false);
+  const applicationCatalogOperationRef = useRef(false);
+  const applicationSelectionOperationRef = useRef(false);
 
   useEffect(() => { pendingRef.current = pending; }, [pending]);
   useEffect(() => () => {
@@ -141,7 +146,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   async function searchSelectedFolder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const query = fileSearchQuery.trim();
-    if (!folderScope || !query || fileSearchBusy || busy || pending) return;
+    if (!folderScope || !query || fileSearchBusy || busy || pending || !tryAcquireExclusiveOperation(fileSearchOperationRef)) return;
     const requestedScopeId = folderScope.scopeId;
     const requestId = ++fileSearchRequestIdRef.current;
     setFileSearchBusy(true);
@@ -165,12 +170,13 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setFileSearchNotice("File discovery did not run: " + errorMessage(error));
     } finally {
       if (isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current)) setFileSearchBusy(false);
+      releaseExclusiveOperation(fileSearchOperationRef);
     }
   }
 
 
   async function previewSelectedFile(relativePath: string) {
-    if (!folderScope || filePreviewBusyPath || busy || pending) return;
+    if (!folderScope || filePreviewBusyPath || busy || pending || !tryAcquireExclusiveOperation(filePreviewOperationRef)) return;
     const requestedScopeId = folderScope.scopeId;
     const requestId = ++filePreviewRequestIdRef.current;
     setFilePreviewBusyPath(relativePath);
@@ -196,11 +202,12 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setFilePreviewNotice("File preview did not run: " + errorMessage(error));
     } finally {
       if (isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current)) setFilePreviewBusyPath(null);
+      releaseExclusiveOperation(filePreviewOperationRef);
     }
   }
 
   async function sharePreviewWithChat() {
-    if (!filePreview || !folderScope || sharingPreview || busy || pending) return;
+    if (!filePreview || !folderScope || sharingPreview || busy || pending || !tryAcquireExclusiveOperation(previewShareOperationRef)) return;
     const preview = filePreview;
     const requestedScopeId = folderScope.scopeId;
     if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) {
@@ -228,11 +235,12 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setFilePreviewNotice("The excerpt was not shared: " + errorMessage(error));
     } finally {
       setSharingPreview(false);
+      releaseExclusiveOperation(previewShareOperationRef);
     }
   }
 
   async function refreshApplications() {
-    if (applicationsBusy) return;
+    if (applicationsBusy || !tryAcquireExclusiveOperation(applicationCatalogOperationRef)) return;
     const requestId = ++applicationCatalogRequestIdRef.current;
     applicationSelectionRequestIdRef.current += 1;
     setApplicationsBusy(true);
@@ -253,11 +261,12 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setApplicationsNotice(`Application discovery failed: ${errorMessage(error)}`);
     } finally {
       if (isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) setApplicationsBusy(false);
+      releaseExclusiveOperation(applicationCatalogOperationRef);
     }
   }
 
   async function selectApplication(application: DiscoveredApplication) {
-    if (applicationsBusy || busy || pending) return;
+    if (applicationsBusy || busy || pending || !tryAcquireExclusiveOperation(applicationSelectionOperationRef)) return;
     const catalogRequestId = applicationCatalogRequestIdRef.current;
     const selectionRequestId = ++applicationSelectionRequestIdRef.current;
     setSelectedApplication(null);
@@ -277,6 +286,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
           !isCurrentAsyncRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
       setSelectedApplication(null);
       setApplicationsNotice(`Selection was rejected: ${errorMessage(error)} Refresh the list and try again.`);
+    } finally {
+      releaseExclusiveOperation(applicationSelectionOperationRef);
     }
   }
 

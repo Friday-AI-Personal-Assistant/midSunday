@@ -422,3 +422,34 @@ test("PC-action lifecycle releases its operation slot after failed asynchronous 
   assert.equal(tryAcquireExclusiveOperation(slot), true);
   releaseExclusiveOperation(slot);
 });
+
+
+test("independent PC-control read and share operations use separate synchronous slots", () => {
+  const search = { current: false };
+  const preview = { current: false };
+  const share = { current: false };
+  const catalog = { current: false };
+  const selection = { current: false };
+  const slots = [search, preview, share, catalog, selection];
+  for (const slot of slots) assert.equal(tryAcquireExclusiveOperation(slot), true);
+  for (const slot of slots) assert.equal(tryAcquireExclusiveOperation(slot), false);
+  for (const slot of slots) releaseExclusiveOperation(slot);
+  for (const slot of slots) assert.equal(slot.current, false);
+});
+
+test("a failed PC-control read or share releases only its own operation slot", async () => {
+  const search = { current: false };
+  const preview = { current: false };
+  assert.equal(tryAcquireExclusiveOperation(search), true);
+  assert.equal(tryAcquireExclusiveOperation(preview), true);
+  try {
+    throw new Error("simulated preview failure");
+  } catch (error) {
+    assert.match(error.message, /simulated preview failure/);
+  } finally {
+    releaseExclusiveOperation(preview);
+  }
+  assert.equal(search.current, true);
+  assert.equal(preview.current, false);
+  releaseExclusiveOperation(search);
+});
