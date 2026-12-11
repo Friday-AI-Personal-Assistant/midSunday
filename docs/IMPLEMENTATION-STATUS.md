@@ -570,3 +570,11 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Apply the existing 64 KiB plus one-byte detection limit to binary Info.plist fingerprint reads; do not trust a prior metadata-size check as the read bound.
 - Share a bounded byte reader between binary bundle metadata and UTF-8 launcher metadata, and test exact-limit and oversized binary inputs.
 - Preserve the existing application discovery and launch trust boundaries; physical macOS bundle validation remains outstanding.
+
+
+### Batch #885 — fail-closed application catalog enumeration
+- Propagate directory-entry iterator failures through Linux, macOS, and Windows application discovery instead of silently returning a potentially incomplete catalog.
+- Keep streaming enumeration and the existing application-count cap; do not materialize complete directory listings to detect errors.
+- Preserve the existing behavior for unavailable optional roots and per-entry metadata that cannot be safely inspected.
+- Add a regression test proving an iterator error is surfaced rather than skipped.
+- Physical desktop discovery validation remains outstanding.

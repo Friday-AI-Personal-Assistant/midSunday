@@ -1,3 +1,10 @@
+## 2026-12-11 — Batch #885: fail closed on application discovery I/O errors
+
+- Propagate directory-entry iterator failures through Linux, macOS, and Windows application discovery rather than presenting a partial catalog as complete.
+- Keep streaming enumeration and the existing application-count cap; do not collect unbounded directory listings.
+- Preserve missing optional roots and existing per-entry validation behavior.
+- Add regression coverage for an injected iterator failure. No application launch permissions or behavior changed.
+
 ## 2026-12-11 — Batch #884: bound macOS application-bundle metadata reads
 
 - Apply the 64 KiB plus one-byte detection limit to binary macOS Info.plist fingerprint reads, preventing concurrent file growth from bypassing the intended memory bound.

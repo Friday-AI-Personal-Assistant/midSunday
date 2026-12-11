@@ -56,7 +56,7 @@ pub struct PcApplicationCatalog {
 
 impl PcApplicationCatalog {
     pub fn refresh(&self) -> Result<Vec<DiscoveredApplication>, String> {
-        let mut records = discover_applications();
+        let mut records = discover_applications()?;
         records.sort_by(|a, b| a.public.name.to_lowercase().cmp(&b.public.name.to_lowercase()));
         records.dedup_by(|a, b| a.public.id == b.public.id);
         records.truncate(MAX_APPLICATIONS);
@@ -207,7 +207,17 @@ fn make_record(locator: PathBuf, name: String, source: &str) -> Option<Applicati
     })
 }
 
-fn discover_applications() -> Vec<ApplicationRecord> {
+// Preserve bounded streaming discovery while refusing to report a partial catalog
+// when a directory iterator fails after yielding some entries.
+fn checked_directory_entries<T>(
+    entries: impl Iterator<Item = std::io::Result<T>>,
+) -> impl Iterator<Item = Result<T, String>> {
+    entries.map(|entry| {
+        entry.map_err(|_| "Application discovery stopped because a directory could not be read.".to_owned())
+    })
+}
+
+fn discover_applications() -> Result<Vec<ApplicationRecord>, String> {
     #[cfg(target_os = "linux")]
     { discover_linux() }
     #[cfg(target_os = "macos")]
@@ -215,11 +225,11 @@ fn discover_applications() -> Vec<ApplicationRecord> {
     #[cfg(target_os = "windows")]
     { discover_windows() }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    { Vec::new() }
+    { Ok(Vec::new()) }
 }
 
 #[cfg(target_os = "linux")]
-fn discover_linux() -> Vec<ApplicationRecord> {
+fn discover_linux() -> Result<Vec<ApplicationRecord>, String> {
     let mut roots = vec![PathBuf::from("/usr/share/applications"), PathBuf::from("/usr/local/share/applications"), PathBuf::from("/var/lib/flatpak/exports/share/applications")];
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
@@ -229,7 +239,8 @@ fn discover_linux() -> Vec<ApplicationRecord> {
     let mut found = Vec::new();
     for root in roots {
         let Ok(entries) = std::fs::read_dir(root) else { continue };
-        for entry in entries.flatten() {
+        for entry in checked_directory_entries(entries) {
+            let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|value| value.to_str()) != Some("desktop") { continue; }
             let Ok(metadata) = entry.metadata() else { continue };
@@ -241,7 +252,7 @@ fn discover_linux() -> Vec<ApplicationRecord> {
             if found.len() >= MAX_APPLICATIONS { return found; }
         }
     }
-    found
+    Ok(found)
 }
 
 #[cfg(target_os = "linux")]
@@ -273,13 +284,14 @@ fn parse_linux_desktop_entry(contents: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn discover_macos() -> Vec<ApplicationRecord> {
+fn discover_macos() -> Result<Vec<ApplicationRecord>, String> {
     let mut roots = vec![PathBuf::from("/Applications"), PathBuf::from("/System/Applications")];
     if let Some(home) = std::env::var_os("HOME") { roots.push(PathBuf::from(home).join("Applications")); }
     let mut found = Vec::new();
     for root in roots {
         let Ok(entries) = std::fs::read_dir(root) else { continue };
-        for entry in entries.flatten() {
+        for entry in checked_directory_entries(entries) {
+            let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|value| value.to_str()) != Some("app") { continue; }
             if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) { continue; }
@@ -288,11 +300,11 @@ fn discover_macos() -> Vec<ApplicationRecord> {
             if found.len() >= MAX_APPLICATIONS { return found; }
         }
     }
-    found
+    Ok(found)
 }
 
 #[cfg(target_os = "windows")]
-fn discover_windows() -> Vec<ApplicationRecord> {
+fn discover_windows() -> Result<Vec<ApplicationRecord>, String> {
     let mut roots = Vec::new();
     if let Some(app_data) = std::env::var_os("APPDATA") {
         roots.push(PathBuf::from(app_data).join("Microsoft/Windows/Start Menu/Programs"));
@@ -301,31 +313,45 @@ fn discover_windows() -> Vec<ApplicationRecord> {
         roots.push(PathBuf::from(program_data).join("Microsoft/Windows/Start Menu/Programs"));
     }
     let mut found = Vec::new();
-    for root in roots { scan_windows_shortcuts(&root, 0, &mut found); }
-    found
+    for root in roots { scan_windows_shortcuts(&root, 0, &mut found)?; }
+    Ok(found)
 }
 
 #[cfg(target_os = "windows")]
-fn scan_windows_shortcuts(root: &Path, depth: usize, found: &mut Vec<ApplicationRecord>) {
-    if depth > 3 || found.len() >= MAX_APPLICATIONS { return; }
-    let Ok(entries) = std::fs::read_dir(root) else { return };
-    for entry in entries.flatten() {
+fn scan_windows_shortcuts(root: &Path, depth: usize, found: &mut Vec<ApplicationRecord>) -> Result<(), String> {
+    if depth > 3 || found.len() >= MAX_APPLICATIONS { return Ok(()); }
+    let Ok(entries) = std::fs::read_dir(root) else { return Ok(()) };
+    for entry in checked_directory_entries(entries) {
+        let entry = entry?;
         let path = entry.path();
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_dir() {
-            scan_windows_shortcuts(&path, depth + 1, found);
+            scan_windows_shortcuts(&path, depth + 1, found)?;
         } else if kind.is_file() && path.extension().and_then(|value| value.to_str()).map(|ext| ext.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
             let name = path.file_stem().and_then(|value| value.to_str()).unwrap_or_default().to_owned();
             if let Some(record) = make_record(path, name, "Windows Start Menu shortcut") { found.push(record); }
         }
-        if found.len() >= MAX_APPLICATIONS { return; }
+        if found.len() >= MAX_APPLICATIONS { return Ok(()); }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{read_bounded_bytes, read_bounded_utf8};
     use std::io::Cursor;
+
+    #[test]
+    fn application_discovery_iterator_errors_are_not_silently_skipped() {
+        let entries = vec![
+            Ok(1),
+            Err(std::io::Error::new(std::io::ErrorKind::Other, "injected iterator failure")),
+            Ok(3),
+        ];
+        let mut checked = super::checked_directory_entries(entries.into_iter());
+        assert_eq!(checked.next().unwrap().unwrap(), 1);
+        assert!(checked.next().unwrap().unwrap_err().contains("directory could not be read"));
+    }
 
     #[test]
     fn launcher_metadata_reader_accepts_limit_and_rejects_oversize_or_invalid_utf8() {
