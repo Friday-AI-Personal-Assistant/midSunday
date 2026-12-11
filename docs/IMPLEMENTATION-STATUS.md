@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (application discovery access-error handling)  
+**Audit date:** 2026-12-11 (application and selected-folder discovery access-error handling)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #886 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #888 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.

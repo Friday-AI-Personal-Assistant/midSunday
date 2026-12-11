@@ -1,3 +1,10 @@
+## 2026-12-11 — Batch #889: fail closed on folder-search metadata errors
+
+- Propagate per-entry metadata and canonical-path access failures as an unavailable search instead of silently returning a potentially incomplete filename list.
+- Continue to skip entries that disappear during a live scan and reject canonical paths outside the selected root.
+- Preserve no-follow symlink handling, deterministic bounded enumeration, depth and entry caps, and filename-only search behavior.
+- Add regression tests for vanished entries, permission failures, and canonical paths escaping the selected root.
+
 ## 2026-12-11 — #887 test assertion follow-up
 
 - Align the directory-iterator regression assertion with the shared discovery error wording, which now also covers root and per-entry metadata access failures.

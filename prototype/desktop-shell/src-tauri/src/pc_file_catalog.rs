@@ -71,6 +71,28 @@ fn relative_string(path: &Path) -> Option<String> {
     if joined.is_empty() || joined.len() > MAX_RELATIVE_PATH_BYTES { None } else { Some(joined) }
 }
 
+fn optional_entry_metadata(result: std::io::Result<std::fs::Metadata>) -> Result<Option<std::fs::Metadata>, PcFileSearchError> {
+    match result {
+        Ok(metadata) => Ok(Some(metadata)),
+        // Entries may legitimately disappear while a live directory is scanned.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(PcFileSearchError::Unavailable),
+    }
+}
+
+fn optional_canonical_entry(
+    result: std::io::Result<PathBuf>,
+    root: &Path,
+) -> Result<Option<PathBuf>, PcFileSearchError> {
+    match result {
+        Ok(path) if path.starts_with(root) => Ok(Some(path)),
+        // A vanished entry is a normal concurrent filesystem change; an escape is never listed.
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(PcFileSearchError::Unavailable),
+    }
+}
+
 fn visit(
     root: &Path,
     directory: &Path,
@@ -124,16 +146,14 @@ fn visit(
         }
         *scanned += 1;
         let path = child.path();
-        let metadata = match std::fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
+        let Some(metadata) = optional_entry_metadata(std::fs::symlink_metadata(&path))? else {
+            continue;
         };
         // Never recurse through symlinks, sockets, devices, pipes, or other
         // special filesystem entries.
         if metadata.file_type().is_symlink() { continue; }
-        let canonical = match std::fs::canonicalize(&path) {
-            Ok(value) if value.starts_with(root) => value,
-            _ => continue,
+        let Some(canonical) = optional_canonical_entry(std::fs::canonicalize(&path), root)? else {
+            continue;
         };
         let name = child.file_name().to_string_lossy().into_owned();
         let relative = match canonical.strip_prefix(root).ok().and_then(relative_string) {
@@ -402,6 +422,31 @@ mod tests {
             assert!(validate_relative_path(value).is_err(), "accepted {value}");
         }
         assert_eq!(validate_relative_path("notes/today.txt").unwrap(), PathBuf::from("notes/today.txt"));
+    }
+
+    #[test]
+    fn entry_metadata_errors_fail_closed_but_vanished_entries_are_skipped() {
+        let metadata = std::fs::metadata(std::env::temp_dir()).unwrap();
+        assert!(optional_entry_metadata(Ok(metadata)).unwrap().is_some());
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "vanished");
+        assert!(optional_entry_metadata(Err(missing)).unwrap().is_none());
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert_eq!(optional_entry_metadata(Err(denied)).unwrap_err(), PcFileSearchError::Unavailable);
+    }
+
+    #[test]
+    fn canonical_entry_errors_fail_closed_and_paths_must_remain_inside_root() {
+        let root = temp_dir();
+        let inside = root.join("inside.txt");
+        std::fs::write(&inside, b"ok").unwrap();
+        assert_eq!(optional_canonical_entry(Ok(inside.clone()), &root).unwrap(), Some(inside));
+        let outside = temp_dir().join("outside.txt");
+        assert!(optional_canonical_entry(Ok(outside), &root).unwrap().is_none());
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "vanished");
+        assert!(optional_canonical_entry(Err(missing), &root).unwrap().is_none());
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert_eq!(optional_canonical_entry(Err(denied), &root).unwrap_err(), PcFileSearchError::Unavailable);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
