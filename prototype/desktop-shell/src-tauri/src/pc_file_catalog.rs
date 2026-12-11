@@ -91,6 +91,7 @@ fn visit(
         return Ok(());
     }
     let mut children = BTreeMap::new();
+    let mut directory_has_more = false;
     for child in std::fs::read_dir(directory)
         .map_err(|_| PcFileSearchError::Unavailable)?
         .filter_map(Result::ok)
@@ -98,10 +99,16 @@ fn visit(
         let name = child.file_name();
         if children.len() < remaining {
             children.insert(name, child);
-        } else if let Some((largest, _)) = children.last_key_value() {
-            if name < *largest {
-                children.pop_last();
-                children.insert(name, child);
+        } else {
+            // Remember overflow even when this entry replaces a later
+            // retained name. The selected set stays bounded and sorted,
+            // while the result still accurately reports omitted entries.
+            directory_has_more = true;
+            if let Some((largest, _)) = children.last_key_value() {
+                if name < *largest {
+                    children.pop_last();
+                    children.insert(name, child);
+                }
             }
         }
     }
@@ -144,6 +151,9 @@ fn visit(
         if is_directory && depth < MAX_DEPTH && !*truncated {
             visit(root, &canonical, depth + 1, query, entries, scanned, truncated)?;
         }
+    }
+    if directory_has_more {
+        *truncated = true;
     }
     Ok(())
 }

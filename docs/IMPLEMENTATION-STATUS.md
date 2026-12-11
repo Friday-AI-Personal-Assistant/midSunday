@@ -542,3 +542,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Filename discovery no longer materializes every child of a selected directory before applying its 500-entry global scan cap. It retains only the lexicographically earliest entries that fit the remaining allowance, preserving deterministic results with bounded entry-retention memory.
 - Regression coverage exercises a 600-file directory and verifies the 500-entry cap, truncation indicator, and deterministic first/last returned names.
 - This limits retained directory-entry memory, not filesystem enumeration time; physical large-directory validation remains outstanding.
+
+
+### Batch #879 follow-up — truncation overflow reporting
+- Preserve a per-directory overflow flag when entries exceed the remaining scan allowance, including when a later lexicographically earlier entry replaces a retained entry.
+- Apply the truncation flag after processing the bounded retained set so selected directories are still handled and the global scan limit remains enforced.
+- Restore accurate truncation reporting for both the existing hard-limit test and the large-directory regression test.

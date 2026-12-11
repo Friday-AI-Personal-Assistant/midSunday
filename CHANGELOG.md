@@ -1581,3 +1581,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Keep filename-search directory enumeration memory bounded by retaining only the lexicographically earliest entries that fit the remaining 500-entry scan allowance.
 - Preserve deterministic result ordering and add regression coverage for directories larger than the scan cap.
 - Clarify that the entry-retention cap does not guarantee a time limit for enumerating extremely large directories.
+
+
+### Batch #879 follow-up — truncation overflow reporting
+- Preserve a per-directory overflow flag when entries exceed the remaining scan allowance, including when a later lexicographically earlier entry replaces a retained entry.
+- Apply the truncation flag after processing the bounded retained set so selected directories are still handled and the global scan limit remains enforced.
+- Restore accurate truncation reporting for both the existing hard-limit test and the large-directory regression test.

@@ -254,3 +254,10 @@ A native `PcApplicationCatalog` now performs bounded, user-triggered discovery o
 - A bounded ordered map preserves the same lexicographically earliest results without first collecting every directory entry into an unbounded vector.
 - The existing global 500-entry scan cap, depth cap, relative-path output, and symlink/special-file exclusions remain in force.
 - This bounds per-directory entry-retention memory; it does not impose a wall-clock or filesystem-iterator time limit on very large directories.
+
+
+## 21. Filename discovery overflow reporting correction (2026-12-11)
+
+- Directory enumeration now records whether any child exceeded the remaining global entry allowance, even if that child replaces a later retained name in the bounded ordered set.
+- The truncation result is applied after processing the retained set, preserving deterministic results and allowing the existing depth-first scan to finish within the global cap.
+- This corrects result metadata only; the 500-entry retention bound and symlink exclusions remain unchanged.
