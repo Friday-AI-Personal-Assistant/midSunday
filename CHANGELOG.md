@@ -1,3 +1,11 @@
+## 2026-12-11 — #897 cap filename-discovery iterator work
+
+- Add a global 4,096-entry directory-iterator inspection cap across the selected-folder traversal, alongside the existing 500-entry retained/processed result cap.
+- Stop traversal and report truncation when the iterator-work budget is exhausted; retain the bounded sorted subset already collected.
+- Add a regression test that inspects the internal enumeration count, verifies the 4,096 cap and 500-result cap, and confirms truncation is reported.
+- This bounds the number of iterator entries processed while the #896 permission lease is held; it does not guarantee wall-clock latency for an individual filesystem operation.
+- Physical filesystem and network-mounted-folder responsiveness still require real-device validation.
+
 ## 2026-12-11 — #896 serialize file operations with permission revocation
 
 - Make the PC-control settings store cheaply cloneable through one shared in-memory settings lock, allowing bounded background operations to hold a permission lease.

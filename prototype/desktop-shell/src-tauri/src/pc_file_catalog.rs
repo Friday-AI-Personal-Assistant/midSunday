@@ -12,6 +12,9 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 500;
+// Bound directory-iterator work as well as retained entries. This caps the
+// amount of scanning performed while a permission lease is held.
+const MAX_ENUMERATED_ENTRIES: usize = 4096;
 const MAX_QUERY_BYTES: usize = 256;
 const MAX_RELATIVE_PATH_BYTES: usize = 2048;
 const MAX_TEXT_PREVIEW_BYTES: usize = 64 * 1024;
@@ -95,6 +98,7 @@ fn visit(
     query: &str,
     entries: &mut Vec<PcFileEntry>,
     scanned: &mut usize,
+    enumerated: &mut usize,
     truncated: &mut bool,
 ) -> Result<(), PcFileSearchError> {
     if depth > MAX_DEPTH || *truncated { return Ok(()); }
@@ -110,6 +114,11 @@ fn visit(
     let mut children = BTreeMap::new();
     let mut directory_has_more = false;
     for child in directory.read_dir(".").map_err(|_| PcFileSearchError::Unavailable)? {
+        if *enumerated >= MAX_ENUMERATED_ENTRIES {
+            directory_has_more = true;
+            break;
+        }
+        *enumerated += 1;
         // Do not silently turn an iterator I/O failure into a successful,
         // apparently complete search result. A partial listing must fail
         // closed rather than hide entries without setting a trustworthy
@@ -160,9 +169,9 @@ fn visit(
                 size_bytes: if is_file { Some(metadata.len()) } else { None },
             });
         }
-        if is_directory && depth < MAX_DEPTH && !*truncated {
+        if is_directory && depth < MAX_DEPTH && !*truncated && !directory_has_more {
             if let Some(child_directory) = optional_directory(directory.open_dir_nofollow(name.as_os_str()))? {
-                visit(&child_directory, &relative_path, depth + 1, query, entries, scanned, truncated)?;
+                visit(&child_directory, &relative_path, depth + 1, query, entries, scanned, enumerated, truncated)?;
             }
         }
     }
@@ -180,8 +189,9 @@ pub fn search_names_in_directory(root: &Dir, query: &str) -> Result<PcFileSearch
     }
     let mut entries = Vec::new();
     let mut scanned = 0;
+    let mut enumerated = 0;
     let mut truncated = false;
-    visit(root, Path::new(""), 0, &query.to_lowercase(), &mut entries, &mut scanned, &mut truncated)?;
+    visit(root, Path::new(""), 0, &query.to_lowercase(), &mut entries, &mut scanned, &mut enumerated, &mut truncated)?;
     Ok(PcFileSearchResult { entries, truncated, scanned_entries: scanned })
 }
 
@@ -335,6 +345,34 @@ mod tests {
         assert_eq!(result.entries[0].relative_path, "notes/Plan.TXT");
         assert_eq!(result.entries[0].kind, PcFileEntryKind::File);
         assert!(!result.entries[0].relative_path.starts_with('/'));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn directory_iterator_work_is_capped_while_permission_is_held() {
+        let root = temp_dir();
+        for index in 0..(MAX_ENUMERATED_ENTRIES + 100) {
+            std::fs::write(root.join(format!("entry-{index:05}.txt")), b"x").unwrap();
+        }
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+        let mut entries = Vec::new();
+        let mut scanned = 0;
+        let mut enumerated = 0;
+        let mut truncated = false;
+        visit(
+            &directory,
+            Path::new(""),
+            0,
+            "entry-",
+            &mut entries,
+            &mut scanned,
+            &mut enumerated,
+            &mut truncated,
+        ).unwrap();
+        assert_eq!(enumerated, MAX_ENUMERATED_ENTRIES);
+        assert_eq!(scanned, MAX_ENTRIES);
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        assert!(truncated);
         let _ = std::fs::remove_dir_all(root);
     }
 
