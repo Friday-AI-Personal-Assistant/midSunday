@@ -453,3 +453,38 @@ test("a failed PC-control read or share releases only its own operation slot", a
   assert.equal(preview.current, false);
   releaseExclusiveOperation(search);
 });
+
+
+test("panel teardown invalidates every outstanding request even when IDs match", () => {
+  const requests = [[4, 4], [7, 7], [3, 3], [9, 9], [2, 2], [5, 5], [6, 6]];
+  for (const [requested, active] of requests) {
+    assert.equal(isCurrentAsyncRequest(requested, active, false), false);
+    assert.equal(isCurrentAsyncRequest(requested, active, true), true);
+  }
+});
+
+test("late prepared approvals are cancelled instead of published after teardown", async () => {
+  let mounted = true;
+  let visibleApproval = null;
+  const cancelled = [];
+  const prepared = { approvalId: "d".repeat(64) };
+  const completion = Promise.resolve().then(() => {
+    if (!isCurrentAsyncRequest(1, 1, mounted)) cancelled.push(prepared.approvalId);
+    else visibleApproval = prepared;
+  });
+  mounted = false;
+  await completion;
+  assert.equal(visibleApproval, null);
+  assert.deepEqual(cancelled, [prepared.approvalId]);
+});
+
+test("unmounted preview sharing never invokes the chat-draft callback", async () => {
+  let mounted = true;
+  let shared = false;
+  const completion = Promise.resolve({ enabled: true, filePreviewEnabled: true }).then(() => {
+    if (isCurrentAsyncRequest(1, 1, mounted)) shared = true;
+  });
+  mounted = false;
+  await completion;
+  assert.equal(shared, false);
+});

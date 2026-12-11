@@ -1771,3 +1771,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Preserve a per-directory overflow flag when entries exceed the remaining scan allowance, including when a later lexicographically earlier entry replaces a retained entry.
 - Apply the truncation flag after processing the bounded retained set so selected directories are still handled and the global scan limit remains enforced.
 - Restore accurate truncation reporting for both the existing hard-limit test and the large-directory regression test.
+
+
+## [Unreleased] — Batch #921: serialize overlapping PC Control operations
+- Added synchronous per-operation guards for selected-folder search, text preview, preview sharing, application catalog refresh, and application selection.
+- Preserved independent operation concurrency while rejecting duplicate work within each operation family.
+- Added regression coverage for independent slots and isolated failure-path release; workflow #921 passed Windows, Linux, macOS, and Gitleaks.

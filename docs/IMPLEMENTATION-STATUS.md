@@ -612,3 +612,14 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 ## Launch-readiness security scanning (planned)
 
 Two independent CI workflows are required before public launch: (1) Gitleaks credential scanning across complete Git history/all fetched refs, and (2) a separate personal-data history scan for email addresses and international phone numbers in added repository-file content, excluding commit metadata and redacting findings. These are roadmap requirements, not yet verified implementation at this audit point. The scanner coverage is not a universal PII detector; address detection and other patterns require separately reviewed rules and tests. A real credential finding requires immediate revocation/rotation; history rewriting alone is insufficient.
+
+
+## PC Control panel teardown and asynchronous lifecycle guard
+
+The PC Control panel now invalidates outstanding folder-picker, approval, filename-search, text-preview, preview-sharing, application-catalog, and application-selection request identities when it unmounts. Late responses cannot update state or invoke the chat-draft sharing callback after teardown. A prepared one-use approval that arrives after teardown is cancelled immediately; an approval already visible at teardown receives best-effort native cancellation. An approval explicitly being consumed is not reported as cancelled if native execution has already progressed. The panel also clears its in-memory active folder-scope identity on teardown. These UI lifecycle guards do not cancel native filesystem work already executing, and hosted CI does not replace physical platform validation.
+
+### Batch #921 — serialize overlapping PC Control operations
+- Added separate synchronous operation slots for folder search, text preview, preview-to-chat sharing, application catalog refresh, and application selection.
+- Kept unrelated operation families independent and retained existing request-ID and folder-scope stale-response checks.
+- Added regression tests for simultaneous independent slots and isolated failure cleanup.
+- Workflow #921 passed Windows, Linux, macOS, and Gitleaks.

@@ -48,8 +48,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const [notice, setNotice] = useState("Website, application, and user-selected folder actions each require their individual PC Control permission.");
   const [completedPreview, setCompletedPreview] = useState<PcActionPreview | null>(null);
   const pendingRef = useRef<PendingApproval | null>(null);
+  const panelMountedRef = useRef(true);
   const activeFolderScopeIdRef = useRef<string | null>(null);
   const folderPickerRequestIdRef = useRef(0);
+  const pcActionRequestIdRef = useRef(0);
   const fileSearchRequestIdRef = useRef(0);
   const filePreviewRequestIdRef = useRef(0);
   const applicationCatalogRequestIdRef = useRef(0);
@@ -58,31 +60,56 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const fileSearchOperationRef = useRef(false);
   const filePreviewOperationRef = useRef(false);
   const previewShareOperationRef = useRef(false);
+  const previewShareRequestIdRef = useRef(0);
   const applicationCatalogOperationRef = useRef(false);
   const applicationSelectionOperationRef = useRef(false);
 
   useEffect(() => { pendingRef.current = pending; }, [pending]);
-  useEffect(() => () => {
-    const current = pendingRef.current;
-    if (current) void invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
+  const isCurrentPanelRequest = (requestId: number, activeId: number) =>
+    isCurrentAsyncRequest(requestId, activeId, panelMountedRef.current);
+
+  useEffect(() => {
+    panelMountedRef.current = true;
+    return () => {
+      // Invalidate outstanding UI work before best-effort native approval cleanup.
+      panelMountedRef.current = false;
+      folderPickerRequestIdRef.current += 1;
+      pcActionRequestIdRef.current += 1;
+      fileSearchRequestIdRef.current += 1;
+      filePreviewRequestIdRef.current += 1;
+      previewShareRequestIdRef.current += 1;
+      applicationCatalogRequestIdRef.current += 1;
+      applicationSelectionRequestIdRef.current += 1;
+      activeFolderScopeIdRef.current = null;
+      const current = pendingRef.current;
+      pendingRef.current = null;
+      if (current) void invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
+    };
   }, []);
 
   async function prepareRequest(requestJson: string, expectedAction: PcActionKind) {
-    if (busy || pending || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
+    if (!panelMountedRef.current || busy || pending || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
+    const requestId = ++pcActionRequestIdRef.current;
     setBusy(true);
     setCompletedPreview(null);
     setNotice("Checking the request against your saved native permissions…");
     try {
       const prepared = await invoke<unknown>("prepare_pc_action", { requestJson });
+      if (!isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) {
+        if (isValidPreparedPcAction(prepared, expectedAction)) void invoke("cancel_pc_action", { approvalId: prepared.approvalId }).catch(() => undefined);
+        return;
+      }
       if (!isValidPreparedPcAction(prepared, expectedAction)) {
         throw new Error("The native approval service returned an invalid preview.");
       }
-      setPending({ ...prepared, requestJson });
+      const nextPending = { ...prepared, requestJson };
+      pendingRef.current = nextPending;
+      setPending(nextPending);
       setNotice(`Review this exact target. The preview expires in about ${prepared.expiresInSeconds} seconds.`);
     } catch (error) {
-      setNotice(`Could not prepare this request: ${errorMessage(error)}`);
+      if (isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) setNotice(`Could not prepare this request: ${errorMessage(error)}`);
     } finally {
-      setBusy(false);
+      if (isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) setBusy(false);
       releaseExclusiveOperation(pcActionOperationRef);
     }
   }
@@ -94,14 +121,14 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   }
 
   async function chooseFolder() {
-    if (busy || pending || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
+    if (!panelMountedRef.current || busy || pending || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     // Native folder dialogs can overlap before React has a chance to disable the
     // button. Only the most recently opened picker may register or publish a scope.
     const requestId = ++folderPickerRequestIdRef.current;
     setNotice("Waiting for the folder selected in the operating-system picker…");
     try {
       const selected = await open({ directory: true, multiple: false, title: "Choose a folder to open" });
-      if (!isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) return;
+      if (!isCurrentPanelRequest(requestId, folderPickerRequestIdRef.current)) return;
       if (typeof selected !== "string") return;
       // Invalidate the previous capability as soon as replacement begins. In-flight
       // search, preview, and share operations must not outlive the user's new choice.
@@ -118,7 +145,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setBusy(true);
       setNotice("Registering the exact folder selected in the native picker…");
       const registered = await invoke<unknown>("register_pc_folder_scope", { selectedPath: selected });
-      if (!isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) return;
+      if (!isCurrentPanelRequest(requestId, folderPickerRequestIdRef.current)) return;
       if (!isValidRegisteredFolderScope(registered)) {
         activeFolderScopeIdRef.current = null;
         setFolderScope(null);
@@ -134,11 +161,11 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setFileSearchNotice("Folder selected. Search is available only if File discovery is enabled in PC Control permissions.");
       setNotice("Folder selected for this app session only. It will need to be selected again after restarting midSunday.");
     } catch (error) {
-      if (isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) {
+      if (isCurrentPanelRequest(requestId, folderPickerRequestIdRef.current)) {
         setNotice(`The folder was not selected: ${errorMessage(error)}`);
       }
     } finally {
-      if (isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) setBusy(false);
+      if (isCurrentPanelRequest(requestId, folderPickerRequestIdRef.current)) setBusy(false);
       releaseExclusiveOperation(pcActionOperationRef);
     }
   }
@@ -146,7 +173,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   async function searchSelectedFolder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const query = fileSearchQuery.trim();
-    if (!folderScope || !query || fileSearchBusy || busy || pending || !tryAcquireExclusiveOperation(fileSearchOperationRef)) return;
+    if (!panelMountedRef.current || !folderScope || !query || fileSearchBusy || busy || pending || !tryAcquireExclusiveOperation(fileSearchOperationRef)) return;
     const requestedScopeId = folderScope.scopeId;
     const requestId = ++fileSearchRequestIdRef.current;
     setFileSearchBusy(true);
@@ -155,7 +182,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setFileSearchNotice("Searching names inside the selected folder…");
     try {
       const result = await invoke<unknown>("search_pc_files", { scopeId: requestedScopeId, query });
-      if (!isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current) ||
+      if (!isCurrentPanelRequest(requestId, fileSearchRequestIdRef.current) ||
           !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       if (!isValidPcFileSearchResult(result)) {
         throw new Error("The native file-discovery service returned invalid results.");
@@ -165,18 +192,18 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         ? "Found " + result.entries.length + " matching names after scanning " + result.scannedEntries + " entries." + (result.truncated ? " Results are limited; refine your search." : "")
         : "No matching file or folder names were found.");
     } catch (error) {
-      if (!isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current) ||
+      if (!isCurrentPanelRequest(requestId, fileSearchRequestIdRef.current) ||
           !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       setFileSearchNotice("File discovery did not run: " + errorMessage(error));
     } finally {
-      if (isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current)) setFileSearchBusy(false);
+      if (isCurrentPanelRequest(requestId, fileSearchRequestIdRef.current)) setFileSearchBusy(false);
       releaseExclusiveOperation(fileSearchOperationRef);
     }
   }
 
 
   async function previewSelectedFile(relativePath: string) {
-    if (!folderScope || filePreviewBusyPath || busy || pending || !tryAcquireExclusiveOperation(filePreviewOperationRef)) return;
+    if (!panelMountedRef.current || !folderScope || filePreviewBusyPath || busy || pending || !tryAcquireExclusiveOperation(filePreviewOperationRef)) return;
     const requestedScopeId = folderScope.scopeId;
     const requestId = ++filePreviewRequestIdRef.current;
     setFilePreviewBusyPath(relativePath);
@@ -187,7 +214,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         scopeId: requestedScopeId,
         relativePath,
       });
-      if (!isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current) ||
+      if (!isCurrentPanelRequest(requestId, filePreviewRequestIdRef.current) ||
           !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       if (!isValidPcFilePreviewResult(result, relativePath)) {
         throw new Error("The native file-preview service returned invalid or over-limit data.");
@@ -197,26 +224,29 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         result.sessionBytesUsed.toLocaleString() + " of " + result.sessionBytesLimit.toLocaleString() + " session bytes used; " +
         result.previewRequestsUsed.toLocaleString() + " of " + result.previewRequestsLimit.toLocaleString() + " preview requests used.");
     } catch (error) {
-      if (!isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current) ||
+      if (!isCurrentPanelRequest(requestId, filePreviewRequestIdRef.current) ||
           !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       setFilePreviewNotice("File preview did not run: " + errorMessage(error));
     } finally {
-      if (isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current)) setFilePreviewBusyPath(null);
+      if (isCurrentPanelRequest(requestId, filePreviewRequestIdRef.current)) setFilePreviewBusyPath(null);
       releaseExclusiveOperation(filePreviewOperationRef);
     }
   }
 
   async function sharePreviewWithChat() {
-    if (!filePreview || !folderScope || sharingPreview || busy || pending || !tryAcquireExclusiveOperation(previewShareOperationRef)) return;
+    if (!panelMountedRef.current || !filePreview || !folderScope || sharingPreview || busy || pending || !tryAcquireExclusiveOperation(previewShareOperationRef)) return;
+    const requestId = ++previewShareRequestIdRef.current;
     const preview = filePreview;
     const requestedScopeId = folderScope.scopeId;
     if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) {
       setFilePreviewNotice("The selected folder changed. Select it again and reopen the preview before sharing.");
+      releaseExclusiveOperation(previewShareOperationRef);
       return;
     }
     setSharingPreview(true);
     try {
       const settings = await invoke<unknown>("get_pc_control_settings");
+      if (!isCurrentPanelRequest(requestId, previewShareRequestIdRef.current)) return;
       if (!isValidPcControlSettings(settings)) {
         throw new Error("PC Control settings could not be verified.");
       }
@@ -226,21 +256,22 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) {
         throw new Error("The selected folder changed while permission was being checked. Select it again and reopen the preview.");
       }
+      if (!isCurrentPanelRequest(requestId, previewShareRequestIdRef.current)) return;
       const added = onSharePreview(preview.path, preview.result.content);
       if (!added) {
         throw new Error("The excerpt could not be added. Check the chat notice and available prompt space, then try again.");
       }
       setFilePreviewNotice("The excerpt was added to the chat draft. Review it there; it will not reach the AI until you press Send.");
     } catch (error) {
-      setFilePreviewNotice("The excerpt was not shared: " + errorMessage(error));
+      if (isCurrentPanelRequest(requestId, previewShareRequestIdRef.current)) setFilePreviewNotice("The excerpt was not shared: " + errorMessage(error));
     } finally {
-      setSharingPreview(false);
+      if (isCurrentPanelRequest(requestId, previewShareRequestIdRef.current)) setSharingPreview(false);
       releaseExclusiveOperation(previewShareOperationRef);
     }
   }
 
   async function refreshApplications() {
-    if (applicationsBusy || !tryAcquireExclusiveOperation(applicationCatalogOperationRef)) return;
+    if (!panelMountedRef.current || applicationsBusy || !tryAcquireExclusiveOperation(applicationCatalogOperationRef)) return;
     const requestId = ++applicationCatalogRequestIdRef.current;
     applicationSelectionRequestIdRef.current += 1;
     setApplicationsBusy(true);
@@ -248,7 +279,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setApplicationsNotice("Checking the operating-system application menu…");
     try {
       const found = await invoke<unknown>("refresh_pc_application_catalog");
-      if (!isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) return;
+      if (!isCurrentPanelRequest(requestId, applicationCatalogRequestIdRef.current)) return;
       if (!isValidDiscoveredApplications(found)) {
         throw new Error("The native application catalog returned invalid data.");
       }
@@ -257,24 +288,24 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         ? `Found ${found.length} application entries. Select one to prepare an exact launch preview.`
         : "No supported application entries were found on this platform.");
     } catch (error) {
-      if (!isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) return;
+      if (!isCurrentPanelRequest(requestId, applicationCatalogRequestIdRef.current)) return;
       setApplicationsNotice(`Application discovery failed: ${errorMessage(error)}`);
     } finally {
-      if (isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) setApplicationsBusy(false);
+      if (isCurrentPanelRequest(requestId, applicationCatalogRequestIdRef.current)) setApplicationsBusy(false);
       releaseExclusiveOperation(applicationCatalogOperationRef);
     }
   }
 
   async function selectApplication(application: DiscoveredApplication) {
-    if (applicationsBusy || busy || pending || !tryAcquireExclusiveOperation(applicationSelectionOperationRef)) return;
+    if (!panelMountedRef.current || applicationsBusy || busy || pending || !tryAcquireExclusiveOperation(applicationSelectionOperationRef)) return;
     const catalogRequestId = applicationCatalogRequestIdRef.current;
     const selectionRequestId = ++applicationSelectionRequestIdRef.current;
     setSelectedApplication(null);
     setApplicationsNotice(`Verifying "${application.name}" against the current native catalog…`);
     try {
       const resolved = await invoke<unknown>("resolve_pc_application", { applicationId: application.id });
-      if (!isCurrentAsyncRequest(catalogRequestId, applicationCatalogRequestIdRef.current) ||
-          !isCurrentAsyncRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
+      if (!isCurrentPanelRequest(catalogRequestId, applicationCatalogRequestIdRef.current) ||
+          !isCurrentPanelRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
       if (!isValidDiscoveredApplication(resolved) || resolved.id !== application.id ||
           resolved.name !== application.name || resolved.source !== application.source) {
         throw new Error("The native resolver returned a different application entry.");
@@ -282,8 +313,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setSelectedApplication(resolved);
       setApplicationsNotice(`Selected ${resolved.name}. Preparing a launch still requires the Open applications permission and a separate one-time confirmation.`);
     } catch (error) {
-      if (!isCurrentAsyncRequest(catalogRequestId, applicationCatalogRequestIdRef.current) ||
-          !isCurrentAsyncRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
+      if (!isCurrentPanelRequest(catalogRequestId, applicationCatalogRequestIdRef.current) ||
+          !isCurrentPanelRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
       setSelectedApplication(null);
       setApplicationsNotice(`Selection was rejected: ${errorMessage(error)} Refresh the list and try again.`);
     } finally {
@@ -305,22 +336,26 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   }
 
   async function approvePreview() {
-    if (!pending || busy || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
+    if (!panelMountedRef.current || !pending || busy || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     const current = pending;
+    const requestId = ++pcActionRequestIdRef.current;
     setBusy(true);
     setNotice("Recording your confirmation and rechecking the exact request…");
     try {
       const approvalAcknowledgement = await invoke<unknown>("approve_pc_action", { approvalId: current.approvalId });
+      if (!isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) return;
       if (!isValidPcActionApprovalAcknowledgement(approvalAcknowledgement)) {
         throw new Error("The native approval service returned an invalid confirmation acknowledgement.");
       }
       const consumed = await invoke<unknown>("execute_approved_pc_action", {
         approvalId: current.approvalId, requestJson: current.requestJson,
       });
+      if (!isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) return;
       if (!isSamePcActionPreview(consumed, current.preview)) {
         throw new Error("The native confirmation result did not match the displayed preview.");
       }
       setCompletedPreview({ ...consumed, target: current.preview.target });
+      pendingRef.current = null;
       setPending(null);
       setNotice(consumed.action === "openFolder"
         ? "Approved! The selected folder was handed to your operating-system file manager."
@@ -329,20 +364,24 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
           : "Approved! The website was handed to your operating-system default browser.");
     } catch (error) {
       await invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
+      if (!isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) return;
+      pendingRef.current = null;
       setPending(null);
       setNotice(`The request was not completed: ${errorMessage(error)}. No desktop action was confirmed as launched.`);
     } finally {
-      setBusy(false);
+      if (isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) setBusy(false);
       releaseExclusiveOperation(pcActionOperationRef);
     }
   }
 
   async function cancelPreview() {
-    if (!pending || busy || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
+    if (!panelMountedRef.current || !pending || busy || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     const current = pending;
+    const requestId = ++pcActionRequestIdRef.current;
     setBusy(true);
     try {
       const cancelled = await invoke<unknown>("cancel_pc_action", { approvalId: current.approvalId });
+      if (!isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) return;
       if (!isValidPcActionCancellationResult(cancelled)) {
         throw new Error("The native cancellation service returned an invalid result.");
       }
@@ -350,10 +389,13 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         ? "The pending PC-action preview was cancelled."
         : "The preview was already expired, consumed, or cleared; no pending approval remained to cancel.");
     } catch (error) {
-      setNotice(`The preview could not be confirmed as cancelled: ${errorMessage(error)}. It will expire automatically.`);
+      if (isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) setNotice(`The preview could not be confirmed as cancelled: ${errorMessage(error)}. It will expire automatically.`);
     } finally {
-      setPending(null);
-      setBusy(false);
+      if (isCurrentPanelRequest(requestId, pcActionRequestIdRef.current)) {
+        pendingRef.current = null;
+        setPending(null);
+        setBusy(false);
+      }
       releaseExclusiveOperation(pcActionOperationRef);
     }
   }
