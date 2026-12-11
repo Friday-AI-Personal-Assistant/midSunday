@@ -5265,13 +5265,19 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 **Evidence boundary:** Legacy rows remain available as historical references only. No measurements are reconstructed, and these rows cannot be used to produce same-model or cross-model comparisons.
 
 
-## Launch-readiness security scanning — two independent CI workflows
+## Launch-readiness security scanning — deferred until product completion
 
-Before public launch, keep two separate GitHub Actions security checks, each triggered independently on pushes to `main`, pull requests targeting `main`, and manual dispatch:
+**Timing decision:** Do not run these two standalone scans during routine feature development or after every implementation batch. Revisit this work only after the midSunday product implementation is complete and immediately before public launch, as one dedicated launch-readiness security-hardening task. This avoids repeatedly interrupting feature work while the repository is still changing.
+
+At that final security pass, create and validate two independent GitHub Actions workflows, separate from the cross-platform build workflow:
 
 1. **Credential and secret history scan (Gitleaks):** scan the complete fetched Git history and all fetched refs, not only the current working tree or latest commit. Use a full-history checkout and Gitleaks Git mode with `--log-opts="--all"`. Detect supported API keys, access tokens, passwords, private keys, connection strings, and other credential patterns. Keep reports redacted; never print matched secret values in CI logs.
 2. **Personal-data history scan:** separately inspect added file-content lines across Git history for exposed email addresses and international phone numbers. Do not treat Git author/committer metadata as repository-file leaks. Redact matched values in CI output. Keep placeholder/example domains explicitly exempt and maintain tests for false-positive boundaries. Expand carefully with reviewed patterns for additional personal data; address detection is not claimed until a reliable, tested rule exists.
 
-These workflows are independent of the cross-platform build workflow so a security scan can fail and be triaged without conflating it with packaging. A finding is a release blocker until reviewed. If a real credential was committed, revoke/rotate it immediately; rewriting Git history does not make an exposed credential safe. Scanning is detection, not prevention: enable available GitHub secret-scanning/push-protection features and local pre-commit checks where the repository/account plan supports them. A clean scan is not proof that every possible secret or personal detail is absent; document scanner coverage and false-positive/false-negative limitations.
+These launch-readiness workflows must be independent of the cross-platform build workflow so security findings can be triaged separately from packaging. Run the full scans once as part of the final audit, investigate every finding, remediate genuine exposures, document false-positive decisions and scanner limitations, and require clean/approved results before release. If a real credential was committed, revoke/rotate it immediately; rewriting Git history does not make an exposed credential safe. A clean scan is not proof that every possible secret or personal detail is absent.
 
-**Status:** Planned launch-readiness control. Implementation and workflow validation must be recorded in the implementation audit only after their dedicated CI runs pass.
+**Until that final pass:** retain the existing Gitleaks job in the cross-platform build workflow. Do not add the standalone secret-history or personal-data-history workflows to routine CI, and do not repeat the full sensitive-data history scan after each main development batch.
+
+**Outstanding follow-up:** A previous experimental personal-data scan reported one possible international phone-number match in historical added content at `prototype/desktop-shell/src-tauri/src/conversation_store.rs` (commit `31c08464e066`). This has not been confirmed as real personal data or a false positive. Revisit the original historical context during the final security audit; keep the matched value redacted in all notes and logs.
+
+**Status:** Deferred launch-readiness requirement — not implemented or validated as a release gate.
