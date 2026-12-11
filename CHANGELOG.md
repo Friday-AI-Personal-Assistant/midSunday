@@ -1,3 +1,7 @@
+## 2026-12-11 — #887 test assertion follow-up
+
+- Align the directory-iterator regression assertion with the shared discovery error wording, which now also covers root and per-entry metadata access failures.
+
 ## 2026-12-11 — Batch #887: fail closed on application discovery access errors
 
 - Skip only genuinely missing optional application-menu roots; report permission, I/O, and path-type failures instead of treating them as empty directories.

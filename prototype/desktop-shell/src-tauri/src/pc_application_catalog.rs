@@ -365,7 +365,7 @@ mod tests {
         ];
         let mut checked = super::checked_directory_entries(entries.into_iter());
         assert_eq!(checked.next().unwrap().unwrap(), 1);
-        assert!(checked.next().unwrap().unwrap_err().contains("directory could not be read"));
+        assert!(checked.next().unwrap().unwrap_err().contains("could not be read"));
     }
 
     #[test]
