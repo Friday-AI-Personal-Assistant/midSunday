@@ -559,4 +559,14 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 ### Batch #882 — bounded application-menu metadata reads
 - Linux desktop-entry discovery and current-entry revalidation use a capped UTF-8 reader; no more than 64 KiB plus one detection byte is consumed regardless of earlier file metadata.
 - Reject oversized metadata and invalid UTF-8; add tests for the exact accepted boundary and rejection cases.
-- The existing application count cap and non-execution of desktop-entry command lines are unchanged. Cross-platform workflow #882 is pending; physical desktop validation remains separate.
+- The existing application count cap and non-execution of desktop-entry command lines are unchanged. Workflow #882 passed Windows, Linux, macOS, and Gitleaks; physical desktop validation remains separate.
+
+### Batch #883 — founder-only licensing administration plan
+- Record founder-only Admin dashboard access at launch, with owner-controlled addition and revocation of future authorized administrators.
+- Specify least-privilege roles, strong administrator authentication, audit logging, separation from the desktop client, and a secure ownership-transfer process.
+- This is planning only; the licensing service, dashboard, and sales infrastructure are not implemented.
+
+### Batch #884 — bounded macOS application-bundle metadata reads
+- Apply the existing 64 KiB plus one-byte detection limit to binary Info.plist fingerprint reads; do not trust a prior metadata-size check as the read bound.
+- Share a bounded byte reader between binary bundle metadata and UTF-8 launcher metadata, and test exact-limit and oversized binary inputs.
+- Preserve the existing application discovery and launch trust boundaries; physical macOS bundle validation remains outstanding.

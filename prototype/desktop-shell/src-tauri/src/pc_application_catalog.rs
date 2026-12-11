@@ -9,9 +9,9 @@ use std::sync::Mutex;
 const MAX_APPLICATIONS: usize = 300;
 const MAX_METADATA_BYTES: u64 = 64 * 1024;
 
-// Read UTF-8 launcher metadata with a hard byte cap. The extra byte detects
+// Read launcher metadata with a hard byte cap. The extra byte detects
 // oversized or concurrently-grown files without trusting an earlier stat.
-fn read_bounded_utf8(reader: impl Read) -> Option<String> {
+fn read_bounded_bytes(reader: impl Read) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(MAX_METADATA_BYTES as usize + 1).ok()?;
     reader
@@ -21,7 +21,11 @@ fn read_bounded_utf8(reader: impl Read) -> Option<String> {
     if bytes.len() as u64 > MAX_METADATA_BYTES {
         return None;
     }
-    String::from_utf8(bytes).ok()
+    Some(bytes)
+}
+
+fn read_bounded_utf8(reader: impl Read) -> Option<String> {
+    String::from_utf8(read_bounded_bytes(reader)?).ok()
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -167,7 +171,8 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
             return None;
         }
-        std::fs::read(info_path).ok()?
+        let file = std::fs::File::open(info_path).ok()?;
+        read_bounded_bytes(file)?
     };
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
@@ -319,7 +324,7 @@ fn scan_windows_shortcuts(root: &Path, depth: usize, found: &mut Vec<Application
 
 #[cfg(test)]
 mod tests {
-    use super::read_bounded_utf8;
+    use super::{read_bounded_bytes, read_bounded_utf8};
     use std::io::Cursor;
 
     #[test]
@@ -330,6 +335,15 @@ mod tests {
         let oversized = vec![b'a'; super::MAX_METADATA_BYTES as usize + 1];
         assert!(read_bounded_utf8(Cursor::new(oversized)).is_none());
         assert!(read_bounded_utf8(Cursor::new(vec![0xff])).is_none());
+    }
+
+    #[test]
+    fn bounded_binary_metadata_reader_preserves_bytes_and_rejects_growth_past_limit() {
+        let exact = vec![0xff; super::MAX_METADATA_BYTES as usize];
+        assert_eq!(read_bounded_bytes(Cursor::new(exact.clone())).unwrap(), exact);
+
+        let oversized = vec![0x00; super::MAX_METADATA_BYTES as usize + 1];
+        assert!(read_bounded_bytes(Cursor::new(oversized)).is_none());
     }
 
     #[cfg(target_os = "linux")]

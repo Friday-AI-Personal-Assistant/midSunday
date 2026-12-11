@@ -1,3 +1,9 @@
+## 2026-12-11 — Batch #884: bound macOS application-bundle metadata reads
+
+- Apply the 64 KiB plus one-byte detection limit to binary macOS Info.plist fingerprint reads, preventing concurrent file growth from bypassing the intended memory bound.
+- Share one bounded byte reader with the existing UTF-8 desktop-entry reader.
+- Add exact-limit and oversized binary-metadata regression coverage; no application launch behavior or trust claims are expanded.
+
 ## 2026-12-11 — Batch #882: bound application-menu metadata reads
 
 - Replace unbounded Linux desktop-entry text reads with a capped UTF-8 reader that consumes at most 64 KiB plus one detection byte.
