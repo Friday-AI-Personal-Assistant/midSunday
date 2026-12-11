@@ -236,3 +236,12 @@ A native `PcApplicationCatalog` now performs bounded, user-triggered discovery o
 **Security boundary:** This milestone is discovery only. The current native executor still rejects `OpenApplication`. No executable, shortcut target, shell, command line, or application argument is launched. Platform-specific launch handling must resolve an exact current catalog ID, show the resolved application in the preview, bind it to the one-use approval, and revalidate it immediately before dispatch. Physical OS validation remains required.
 
 **Additional registry check:** A selected entry is rechecked against its platform-specific launcher type before it is accepted. Linux `.desktop` files must remain bounded, visible application entries with the same display name; Windows entries must remain regular `.lnk` files; macOS entries must remain `.app` directories containing `Contents/Info.plist`. This is still a discovery/selection check, not a launch implementation or a substitute for validating the launcher target at dispatch time.
+
+
+## 19. Bounded native approval lifecycle (2026-12-11)
+
+- The native PC-action approval broker retains at most 128 pending approvals.
+- Preparing a new approval first removes every expired record, so abandoned previews cannot accumulate indefinitely.
+- When all 128 slots contain unexpired previews, preparation fails with a clear capacity message; users can cancel an existing preview or wait for expiry.
+- The existing 60-second expiry, exact-action matching, explicit approval, permission rechecks, and one-use consumption rules are unchanged.
+- This is lifecycle hardening only; it does not add new action types or expand execution permissions.

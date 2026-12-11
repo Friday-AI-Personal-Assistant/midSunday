@@ -282,6 +282,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const APPROVAL_LIFETIME: Duration = Duration::from_secs(60);
+const MAX_PENDING_APPROVALS: usize = 128;
 
 /// In-memory permissions supplied by the native settings layer. Persistence and
 /// frontend wiring are intentionally separate milestones.
@@ -316,6 +317,7 @@ pub enum PcApprovalError {
     ApprovalNotGranted,
     AlreadyApproved,
     ActionMismatch,
+    CapacityReached,
     BrokerUnavailable,
 }
 
@@ -356,6 +358,11 @@ impl PcApprovalBroker {
         let approval_id = id_bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         let expires_at = Instant::now() + APPROVAL_LIFETIME;
         let mut state = self.state.lock().map_err(|_| PcApprovalError::BrokerUnavailable)?;
+        let now = Instant::now();
+        state.pending.retain(|_, record| now < record.expires_at);
+        if state.pending.len() >= MAX_PENDING_APPROVALS {
+            return Err(PcApprovalError::CapacityReached);
+        }
         if state.pending.contains_key(&approval_id) {
             return Err(PcApprovalError::BrokerUnavailable);
         }
@@ -742,6 +749,30 @@ mod tests {
         assert_eq!(broker.invalidate_all().unwrap(), 1);
         assert_eq!(broker.pending_count(), 0);
         assert_eq!(broker.approve(&second.approval_id).unwrap_err(), PcApprovalError::ApprovalNotFound);
+    }
+
+    #[test]
+    fn pending_approval_capacity_is_bounded_and_expired_entries_are_reclaimed() {
+        let broker = PcApprovalBroker::default();
+        let action = website_action("https://example.com");
+        let permissions = website_permissions();
+
+        for _ in 0..MAX_PENDING_APPROVALS {
+            broker.prepare(action.clone(), &permissions).unwrap();
+        }
+        assert_eq!(broker.pending_count(), MAX_PENDING_APPROVALS);
+        assert_eq!(broker.prepare(action.clone(), &permissions).unwrap_err(), PcApprovalError::CapacityReached);
+        assert_eq!(broker.pending_count(), MAX_PENDING_APPROVALS);
+
+        {
+            let mut state = broker.state.lock().unwrap();
+            for record in state.pending.values_mut() {
+                record.expires_at = Instant::now() - Duration::from_secs(1);
+            }
+        }
+        let fresh = broker.prepare(action, &permissions).unwrap();
+        assert_eq!(broker.pending_count(), 1);
+        assert_eq!(broker.approve(&fresh.approval_id), Ok(()));
     }
 
     #[test]

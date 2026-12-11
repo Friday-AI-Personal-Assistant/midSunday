@@ -1569,3 +1569,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Bound the bytes actually read from benchmark-history imports to 1 MiB, even if a file changes size after its initial metadata check.
 - Add exact-limit and over-limit regression coverage for the bounded reader.
 - Preserve the existing import format, validation rules, and stored history.
+
+## [Unreleased] — Batch #878: bound native PC-action approvals
+- Cap pending native PC-action approvals at 128 and reclaim expired entries before preparing a new preview.
+- Return a clear capacity error when all slots contain unexpired approvals.
+- Add regression coverage for the cap and automatic expiry cleanup; preserve explicit consent and one-use semantics.

@@ -1154,6 +1154,7 @@ fn pc_approval_error_message(error: PcApprovalError) -> &'static str {
         PcApprovalError::ApprovalNotGranted => "The PC action has not been explicitly approved.",
         PcApprovalError::AlreadyApproved => "This PC-action preview has already been approved.",
         PcApprovalError::ActionMismatch => "The requested action differs from the approved preview.",
+        PcApprovalError::CapacityReached => "Too many PC-action previews are pending. Wait for an existing preview to expire or cancel it, then try again.",
         PcApprovalError::BrokerUnavailable => "The native PC-action approval service is unavailable.",
     }
 }

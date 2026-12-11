@@ -528,3 +528,10 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Enforce the 1 MiB limit against the bytes actually read from the opened import file, not only its earlier metadata size.
 - Add exact-limit and over-limit regression tests for the bounded reader.
 - Keep the accepted JSON format and history semantics unchanged.
+
+
+### Batch #878 — bounded PC-action approval lifecycle
+- Limit the in-memory native approval broker to 128 unexpired pending previews.
+- Reclaim expired approvals before accepting a new preview so abandoned entries cannot accumulate without bound.
+- Surface a clear capacity message and test full-capacity rejection plus successful reuse after expiry.
+- No new PC-control action or permission was added.
