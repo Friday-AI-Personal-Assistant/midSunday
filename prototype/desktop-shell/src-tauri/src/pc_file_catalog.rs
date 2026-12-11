@@ -312,9 +312,20 @@ pub fn validate_relative_path(value: &str) -> Result<PathBuf, PcFileSearchError>
     }
     let path = Path::new(value);
     let mut output = PathBuf::new();
+    let mut component_count = 0usize;
     for component in path.components() {
         match component {
-            Component::Normal(part) if !part.is_empty() && !part.to_string_lossy().contains(':') => output.push(part),
+            Component::Normal(part) if !part.is_empty() && !part.to_string_lossy().contains(':') => {
+                component_count += 1;
+                // Search descends at most MAX_DEPTH directories. A preview path
+                // may therefore contain those parent directories plus one file.
+                // Enforce the same boundary here because the Tauri command accepts
+                // UI-supplied paths independently of the search-result list.
+                if component_count > MAX_DEPTH + 1 {
+                    return Err(PcFileSearchError::InvalidRelativePath);
+                }
+                output.push(part);
+            }
             _ => return Err(PcFileSearchError::InvalidRelativePath),
         }
     }
@@ -458,6 +469,34 @@ mod tests {
             assert!(validate_relative_path(value).is_err(), "accepted {value}");
         }
         assert_eq!(validate_relative_path("notes/today.txt").unwrap(), PathBuf::from("notes/today.txt"));
+    }
+
+    #[test]
+    fn preview_path_depth_matches_the_maximum_search_depth() {
+        let root = temp_dir();
+        let deepest = root.join("a/b/c/d");
+        std::fs::create_dir_all(&deepest).unwrap();
+        std::fs::write(deepest.join("deepest.txt"), b"within search depth").unwrap();
+        let beyond = root.join("a/b/c/d/e");
+        std::fs::create_dir_all(&beyond).unwrap();
+        std::fs::write(beyond.join("too-deep.txt"), b"must not be reachable").unwrap();
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+
+        let search = search_names_in_directory(&directory, "deepest").unwrap();
+        assert_eq!(search.entries.len(), 1);
+        assert_eq!(search.entries[0].relative_path, "a/b/c/d/deepest.txt");
+        let preview = read_text_preview_nofollow(&directory, &search.entries[0].relative_path).unwrap();
+        assert_eq!(preview.content, "within search depth");
+
+        assert_eq!(
+            validate_relative_path("a/b/c/d/e/too-deep.txt").unwrap_err(),
+            PcFileSearchError::InvalidRelativePath
+        );
+        assert_eq!(
+            read_text_preview_nofollow(&directory, "a/b/c/d/e/too-deep.txt").unwrap_err(),
+            PcFileSearchError::InvalidRelativePath
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
