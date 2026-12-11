@@ -1,3 +1,8 @@
+## 2026-12-11 — #891 regression-fixture correction
+
+- Make the new query regression fixture contain an actual NUL character rather than the two printable characters backslash and zero.
+- Production NUL validation remains unchanged.
+
 ## 2026-12-11 — #890 source-review correction
 
 - Correct the Rust NUL-character literal in the new capability-bound search entry point and add explicit NUL-query regression coverage.

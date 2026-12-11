@@ -450,7 +450,7 @@ mod tests {
         let root = temp_dir();
         assert_eq!(search_names(&root.join("missing"), "x").unwrap_err(), PcFileSearchError::InvalidRoot);
         assert_eq!(search_names(&root, &"x".repeat(MAX_QUERY_BYTES + 1)).unwrap_err(), PcFileSearchError::InvalidQuery);
-        assert_eq!(search_names(&root, "bad\\0query").unwrap_err(), PcFileSearchError::InvalidQuery);
+        assert_eq!(search_names(&root, "bad\0query").unwrap_err(), PcFileSearchError::InvalidQuery);
         let _ = std::fs::remove_dir_all(root);
     }
 
