@@ -5,6 +5,13 @@ use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
 pub const MAX_SESSION_PREVIEW_BYTES: usize = 256 * 1024;
+pub const MAX_SESSION_PREVIEW_REQUESTS: usize = 128;
+
+#[derive(Default)]
+struct PreviewBudgetState {
+    bytes_used: usize,
+    requests_used: usize,
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -14,11 +21,13 @@ pub struct PcFilePreviewResult {
     pub truncated: bool,
     pub session_bytes_used: usize,
     pub session_bytes_limit: usize,
+    pub preview_requests_used: usize,
+    pub preview_requests_limit: usize,
 }
 
 #[derive(Clone, Default)]
 pub struct PcFilePreviewBudget {
-    used: Arc<Mutex<usize>>,
+    state: Arc<Mutex<PreviewBudgetState>>,
 }
 
 impl PcFilePreviewBudget {
@@ -30,26 +39,34 @@ impl PcFilePreviewBudget {
         directory: &Dir,
         relative_path: &str,
     ) -> Result<PcFilePreviewResult, PcFileSearchError> {
-        let mut used = self.used.lock().map_err(|_| PcFileSearchError::Unavailable)?;
-        let remaining = MAX_SESSION_PREVIEW_BYTES.saturating_sub(*used);
-        if remaining == 0 {
+        let mut state = self.state.lock().map_err(|_| PcFileSearchError::Unavailable)?;
+        let remaining = MAX_SESSION_PREVIEW_BYTES.saturating_sub(state.bytes_used);
+        if remaining == 0 || state.requests_used >= MAX_SESSION_PREVIEW_REQUESTS {
             return Err(PcFileSearchError::Unavailable);
         }
+        state.requests_used += 1;
         let preview: PcFileTextPreview =
             pc_file_catalog::read_text_preview_nofollow_limited(directory, relative_path, remaining)?;
-        *used = used.saturating_add(preview.bytes_read);
+        state.bytes_used = state.bytes_used.saturating_add(preview.bytes_read);
         Ok(PcFilePreviewResult {
             content: preview.content,
             bytes_read: preview.bytes_read,
             truncated: preview.truncated,
-            session_bytes_used: *used,
+            session_bytes_used: state.bytes_used,
             session_bytes_limit: MAX_SESSION_PREVIEW_BYTES,
+            preview_requests_used: state.requests_used,
+            preview_requests_limit: MAX_SESSION_PREVIEW_REQUESTS,
         })
     }
 
     #[cfg(test)]
     fn used(&self) -> usize {
-        *self.used.lock().unwrap()
+        self.state.lock().unwrap().bytes_used
+    }
+
+    #[cfg(test)]
+    fn requests_used(&self) -> usize {
+        self.state.lock().unwrap().requests_used
     }
 }
 
@@ -141,6 +158,38 @@ mod tests {
         }
         assert_eq!(budget.used(), MAX_SESSION_PREVIEW_BYTES);
         assert!(budget.preview(&directory, "a.txt").is_err());
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn empty_previews_cannot_bypass_the_process_session_request_limit() {
+        let path = temp_dir();
+        for index in 0..=MAX_SESSION_PREVIEW_REQUESTS {
+            std::fs::write(path.join(format!("empty-{index}.txt")), b"").unwrap();
+        }
+        let directory = Dir::open_ambient_dir(&path, cap_std::ambient_authority()).unwrap();
+        let budget = PcFilePreviewBudget::default();
+        for index in 0..MAX_SESSION_PREVIEW_REQUESTS {
+            let result = budget.preview(&directory, &format!("empty-{index}.txt")).unwrap();
+            assert_eq!(result.bytes_read, 0);
+            assert_eq!(result.preview_requests_used, index + 1);
+            assert_eq!(result.preview_requests_limit, MAX_SESSION_PREVIEW_REQUESTS);
+        }
+        assert!(budget.preview(&directory, &format!("empty-{}.txt", MAX_SESSION_PREVIEW_REQUESTS)).is_err());
+        assert_eq!(budget.used(), 0);
+        assert_eq!(budget.requests_used(), MAX_SESSION_PREVIEW_REQUESTS);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn failed_preview_attempts_consume_a_request_slot_without_consuming_bytes() {
+        let path = temp_dir();
+        std::fs::write(path.join("not-text.bin"), b"data").unwrap();
+        let directory = Dir::open_ambient_dir(&path, cap_std::ambient_authority()).unwrap();
+        let budget = PcFilePreviewBudget::default();
+        assert!(budget.preview(&directory, "not-text.bin").is_err());
+        assert_eq!(budget.requests_used(), 1);
+        assert_eq!(budget.used(), 0);
         let _ = std::fs::remove_dir_all(path);
     }
 

@@ -17,7 +17,7 @@ type PendingApproval = PreparedPcAction & { requestJson: string };
 type RegisteredFolderScope = { scopeId: string; path: string; displayName: string };
 type PcFileEntry = { relativePath: string; name: string; kind: "file" | "folder"; sizeBytes: number | null };
 type PcFileSearchResult = { entries: PcFileEntry[]; truncated: boolean; scannedEntries: number };
-type PcFilePreviewResult = { content: string; bytesRead: number; truncated: boolean; sessionBytesUsed: number; sessionBytesLimit: number };
+type PcFilePreviewResult = { content: string; bytesRead: number; truncated: boolean; sessionBytesUsed: number; sessionBytesLimit: number; previewRequestsUsed: number; previewRequestsLimit: number };
 type DiscoveredApplication = { id: string; name: string; source: string };
 
 function errorMessage(error: unknown): string {
@@ -144,14 +144,18 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       });
       if (!result || typeof result.content !== "string" || typeof result.bytesRead !== "number" ||
           typeof result.truncated !== "boolean" || typeof result.sessionBytesUsed !== "number" ||
-          typeof result.sessionBytesLimit !== "number" || result.bytesRead !== new TextEncoder().encode(result.content).length ||
+          typeof result.sessionBytesLimit !== "number" || typeof result.previewRequestsUsed !== "number" ||
+          typeof result.previewRequestsLimit !== "number" || result.bytesRead !== new TextEncoder().encode(result.content).length ||
           result.bytesRead > 64 * 1024 || result.sessionBytesUsed > result.sessionBytesLimit ||
-          result.sessionBytesLimit !== 256 * 1024) {
+          result.sessionBytesLimit !== 256 * 1024 || !Number.isInteger(result.previewRequestsUsed) ||
+          result.previewRequestsUsed < 1 || result.previewRequestsUsed > result.previewRequestsLimit ||
+          result.previewRequestsLimit !== 128) {
         throw new Error("The native file-preview service returned invalid or over-limit data.");
       }
       setFilePreview({ path: relativePath, result });
       setFilePreviewNotice("Preview loaded. " + result.bytesRead.toLocaleString() + " bytes displayed; " +
-        result.sessionBytesUsed.toLocaleString() + " of " + result.sessionBytesLimit.toLocaleString() + " session bytes used.");
+        result.sessionBytesUsed.toLocaleString() + " of " + result.sessionBytesLimit.toLocaleString() + " session bytes used; " +
+        result.previewRequestsUsed.toLocaleString() + " of " + result.previewRequestsLimit.toLocaleString() + " preview requests used.");
     } catch (error) {
       setFilePreviewNotice("File preview did not run: " + errorMessage(error));
     } finally {

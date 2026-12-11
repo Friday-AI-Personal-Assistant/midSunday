@@ -1,3 +1,11 @@
+## 2026-12-11 — #898 cap process-session text-preview requests
+
+- Add a 128-request process-session limit alongside the existing 256 KiB aggregate preview-byte budget.
+- Count each permitted attempt before filesystem access, including invalid paths and failed reads, so repeated failures cannot evade the operation cap.
+- Prevent empty and tiny files from bypassing the byte-only budget through unlimited preview requests.
+- Return request usage and limit with each successful preview; validate and display both counters in the desktop UI.
+- Add regression tests for empty-file exhaustion and failed-attempt accounting. The budget still resets only when the application process exits.
+
 ## 2026-12-11 — #897 cap filename-discovery iterator work
 
 - Add a global 4,096-entry directory-iterator inspection cap across the selected-folder traversal, alongside the existing 500-entry retained/processed result cap.
