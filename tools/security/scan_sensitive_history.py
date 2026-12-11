@@ -35,7 +35,7 @@ def is_placeholder_domain(domain: str) -> bool:
 
 
 def is_reserved_test_phone(value: str) -> bool:
-    digits = re.sub(r"\\D", "", value)
+    digits = "".join(character for character in value if character.isdigit())
     # NANP 555-0100 through 555-0199 are reserved fictional numbers.
     return len(digits) == 11 and digits.startswith("1") and digits[4:7] == "555" and 100 <= int(digits[7:]) <= 199
 
