@@ -245,3 +245,12 @@ A native `PcApplicationCatalog` now performs bounded, user-triggered discovery o
 - When all 128 slots contain unexpired previews, preparation fails with a clear capacity message; users can cancel an existing preview or wait for expiry.
 - The existing 60-second expiry, exact-action matching, explicit approval, permission rechecks, and one-use consumption rules are unchanged.
 - This is lifecycle hardening only; it does not add new action types or expand execution permissions.
+
+
+
+## 20. Bounded filename discovery allocation (2026-12-11)
+
+- Filename discovery now retains at most the remaining global scan allowance (never more than 500 directory entries) while enumerating a selected directory.
+- A bounded ordered map preserves the same lexicographically earliest results without first collecting every directory entry into an unbounded vector.
+- The existing global 500-entry scan cap, depth cap, relative-path output, and symlink/special-file exclusions remain in force.
+- This bounds per-directory entry-retention memory; it does not impose a wall-clock or filesystem-iterator time limit on very large directories.

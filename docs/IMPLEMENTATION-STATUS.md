@@ -535,3 +535,10 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Reclaim expired approvals before accepting a new preview so abandoned entries cannot accumulate without bound.
 - Surface a clear capacity message and test full-capacity rejection plus successful reuse after expiry.
 - No new PC-control action or permission was added.
+
+
+
+### Batch #879 — filename discovery memory bound
+- Filename discovery no longer materializes every child of a selected directory before applying its 500-entry global scan cap. It retains only the lexicographically earliest entries that fit the remaining allowance, preserving deterministic results with bounded entry-retention memory.
+- Regression coverage exercises a 600-file directory and verifies the 500-entry cap, truncation indicator, and deterministic first/last returned names.
+- This limits retained directory-entry memory, not filesystem enumeration time; physical large-directory validation remains outstanding.

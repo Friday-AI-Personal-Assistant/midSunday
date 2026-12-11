@@ -1574,3 +1574,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Cap pending native PC-action approvals at 128 and reclaim expired entries before preparing a new preview.
 - Return a clear capacity error when all slots contain unexpired approvals.
 - Add regression coverage for the cap and automatic expiry cleanup; preserve explicit consent and one-use semantics.
+
+
+
+### Batch #879 — bounded filename discovery allocation
+- Keep filename-search directory enumeration memory bounded by retaining only the lexicographically earliest entries that fit the remaining 500-entry scan allowance.
+- Preserve deterministic result ordering and add regression coverage for directories larger than the scan cap.
+- Clarify that the entry-retention cap does not guarantee a time limit for enumerating extremely large directories.

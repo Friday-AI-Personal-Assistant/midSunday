@@ -7,6 +7,7 @@
 use serde::Serialize;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -80,13 +81,32 @@ fn visit(
     truncated: &mut bool,
 ) -> Result<(), PcFileSearchError> {
     if depth > MAX_DEPTH || *truncated { return Ok(()); }
-    let mut children = std::fs::read_dir(directory)
+    // Keep only the lexicographically earliest entries that can still fit
+    // within the global scan limit. A directory may contain millions of
+    // children, so collecting the complete iterator before applying the cap
+    // would make the nominally bounded search allocate unbounded memory.
+    let remaining = MAX_ENTRIES.saturating_sub(*scanned);
+    if remaining == 0 {
+        *truncated = true;
+        return Ok(());
+    }
+    let mut children = BTreeMap::new();
+    for child in std::fs::read_dir(directory)
         .map_err(|_| PcFileSearchError::Unavailable)?
         .filter_map(Result::ok)
-        .collect::<Vec<_>>();
-    children.sort_by_key(|entry| entry.file_name());
+    {
+        let name = child.file_name();
+        if children.len() < remaining {
+            children.insert(name, child);
+        } else if let Some((largest, _)) = children.last_key_value() {
+            if name < *largest {
+                children.pop_last();
+                children.insert(name, child);
+            }
+        }
+    }
 
-    for child in children {
+    for child in children.into_values() {
         if *scanned >= MAX_ENTRIES {
             *truncated = true;
             break;
@@ -283,6 +303,21 @@ mod tests {
         assert_eq!(result.entries[0].relative_path, "notes/Plan.TXT");
         assert_eq!(result.entries[0].kind, PcFileEntryKind::File);
         assert!(!result.entries[0].relative_path.starts_with('/'));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn large_directory_search_keeps_only_bounded_sorted_entries() {
+        let root = temp_dir();
+        for index in 0..600 {
+            std::fs::write(root.join(format!("item-{index:04}.txt")), b"x").unwrap();
+        }
+        let result = search_names(&root, "item-").unwrap();
+        assert_eq!(result.scanned_entries, MAX_ENTRIES);
+        assert_eq!(result.entries.len(), MAX_ENTRIES);
+        assert!(result.truncated);
+        assert_eq!(result.entries.first().unwrap().name, "item-0000.txt");
+        assert_eq!(result.entries.last().unwrap().name, "item-0499.txt");
         let _ = std::fs::remove_dir_all(root);
     }
 
