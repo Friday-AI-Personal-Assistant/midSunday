@@ -249,7 +249,7 @@ fn discover_linux() -> Result<Vec<ApplicationRecord>, String> {
             if let Some(name) = parse_linux_desktop_entry(&contents) {
                 if let Some(record) = make_record(path, name, "Linux application menu") { found.push(record); }
             }
-            if found.len() >= MAX_APPLICATIONS { return found; }
+            if found.len() >= MAX_APPLICATIONS { return Ok(found); }
         }
     }
     Ok(found)
@@ -297,7 +297,7 @@ fn discover_macos() -> Result<Vec<ApplicationRecord>, String> {
             if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) { continue; }
             let name = path.file_stem().and_then(|value| value.to_str()).unwrap_or_default().to_owned();
             if let Some(record) = make_record(path, name, "macOS Applications") { found.push(record); }
-            if found.len() >= MAX_APPLICATIONS { return found; }
+            if found.len() >= MAX_APPLICATIONS { return Ok(found); }
         }
     }
     Ok(found)

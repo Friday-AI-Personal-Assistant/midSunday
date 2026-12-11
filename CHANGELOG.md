@@ -1,3 +1,8 @@
+## 2026-12-11 — #885 follow-up: correct platform discovery early returns
+
+- Update Linux and macOS maximum-application early exits to return the fallible discovery result type introduced in #885.
+- Preserve the existing application-count cap and early-stop behavior.
+
 ## 2026-12-11 — Batch #885: fail closed on application discovery I/O errors
 
 - Propagate directory-entry iterator failures through Linux, macOS, and Windows application discovery rather than presenting a partial catalog as complete.

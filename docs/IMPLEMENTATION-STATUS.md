@@ -578,3 +578,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Preserve the existing behavior for unavailable optional roots and per-entry metadata that cannot be safely inspected.
 - Add a regression test proving an iterator error is surfaced rather than skipped.
 - Physical desktop discovery validation remains outstanding.
+
+
+### Batch #885 follow-up — preserve fallible discovery return types
+- Correct the Linux and macOS maximum-application early exits to return the new `Result` type introduced by #885.
+- Keep the 300-application cap and early-stop behavior unchanged.
+- This is a compile-correctness follow-up; no discovery policy changed.
