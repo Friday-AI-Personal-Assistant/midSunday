@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isCurrentFolderScopeRequest } from "./fileScopeRequestGuard.ts";
+import { isCurrentAsyncRequest } from "./asyncRequestGuard.ts";
 import { isValidPcFilePreviewResult, isValidPcFileSearchResult, type PcFilePreviewResult, type PcFileSearchResult } from "./fileScopeResponseValidation.ts";
 import {
   isSamePcActionPreview,
@@ -47,6 +48,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const [completedPreview, setCompletedPreview] = useState<PcActionPreview | null>(null);
   const pendingRef = useRef<PendingApproval | null>(null);
   const activeFolderScopeIdRef = useRef<string | null>(null);
+  const fileSearchRequestIdRef = useRef(0);
+  const filePreviewRequestIdRef = useRef(0);
+  const applicationCatalogRequestIdRef = useRef(0);
+  const applicationSelectionRequestIdRef = useRef(0);
 
   useEffect(() => { pendingRef.current = pending; }, [pending]);
   useEffect(() => () => {
@@ -87,6 +92,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       // Invalidate the previous capability as soon as replacement begins. In-flight
       // search, preview, and share operations must not outlive the user's new choice.
       activeFolderScopeIdRef.current = null;
+      fileSearchRequestIdRef.current += 1;
+      filePreviewRequestIdRef.current += 1;
+      setFileSearchBusy(false);
+      setFilePreviewBusyPath(null);
       setFolderScope(null);
       setFileSearchResult(null);
       setFilePreview(null);
@@ -121,13 +130,15 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     const query = fileSearchQuery.trim();
     if (!folderScope || !query || fileSearchBusy || busy || pending) return;
     const requestedScopeId = folderScope.scopeId;
+    const requestId = ++fileSearchRequestIdRef.current;
     setFileSearchBusy(true);
     setFileSearchResult(null);
     setFilePreview(null);
     setFileSearchNotice("Searching names inside the selected folder…");
     try {
       const result = await invoke<unknown>("search_pc_files", { scopeId: requestedScopeId, query });
-      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
+      if (!isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current) ||
+          !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       if (!isValidPcFileSearchResult(result)) {
         throw new Error("The native file-discovery service returned invalid results.");
       }
@@ -136,10 +147,11 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         ? "Found " + result.entries.length + " matching names after scanning " + result.scannedEntries + " entries." + (result.truncated ? " Results are limited; refine your search." : "")
         : "No matching file or folder names were found.");
     } catch (error) {
-      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
+      if (!isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current) ||
+          !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       setFileSearchNotice("File discovery did not run: " + errorMessage(error));
     } finally {
-      setFileSearchBusy(false);
+      if (isCurrentAsyncRequest(requestId, fileSearchRequestIdRef.current)) setFileSearchBusy(false);
     }
   }
 
@@ -147,6 +159,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   async function previewSelectedFile(relativePath: string) {
     if (!folderScope || filePreviewBusyPath || busy || pending) return;
     const requestedScopeId = folderScope.scopeId;
+    const requestId = ++filePreviewRequestIdRef.current;
     setFilePreviewBusyPath(relativePath);
     setFilePreview(null);
     setFilePreviewNotice("Reading a bounded text preview through the selected folder's read-only capability…");
@@ -155,7 +168,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         scopeId: requestedScopeId,
         relativePath,
       });
-      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
+      if (!isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current) ||
+          !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       if (!isValidPcFilePreviewResult(result, relativePath)) {
         throw new Error("The native file-preview service returned invalid or over-limit data.");
       }
@@ -164,10 +178,11 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         result.sessionBytesUsed.toLocaleString() + " of " + result.sessionBytesLimit.toLocaleString() + " session bytes used; " +
         result.previewRequestsUsed.toLocaleString() + " of " + result.previewRequestsLimit.toLocaleString() + " preview requests used.");
     } catch (error) {
-      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
+      if (!isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current) ||
+          !isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       setFilePreviewNotice("File preview did not run: " + errorMessage(error));
     } finally {
-      setFilePreviewBusyPath(null);
+      if (isCurrentAsyncRequest(requestId, filePreviewRequestIdRef.current)) setFilePreviewBusyPath(null);
     }
   }
 
@@ -205,30 +220,39 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
 
   async function refreshApplications() {
     if (applicationsBusy) return;
+    const requestId = ++applicationCatalogRequestIdRef.current;
+    applicationSelectionRequestIdRef.current += 1;
     setApplicationsBusy(true);
+    setSelectedApplication(null);
     setApplicationsNotice("Checking the operating-system application menu…");
     try {
       const found = await invoke<unknown>("refresh_pc_application_catalog");
+      if (!isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) return;
       if (!isValidDiscoveredApplications(found)) {
         throw new Error("The native application catalog returned invalid data.");
       }
       setApplications(found);
-      setSelectedApplication(null);
       setApplicationsNotice(found.length
         ? `Found ${found.length} application entries. Select one to prepare an exact launch preview.`
         : "No supported application entries were found on this platform.");
     } catch (error) {
+      if (!isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) return;
       setApplicationsNotice(`Application discovery failed: ${errorMessage(error)}`);
     } finally {
-      setApplicationsBusy(false);
+      if (isCurrentAsyncRequest(requestId, applicationCatalogRequestIdRef.current)) setApplicationsBusy(false);
     }
   }
 
   async function selectApplication(application: DiscoveredApplication) {
     if (applicationsBusy || busy || pending) return;
+    const catalogRequestId = applicationCatalogRequestIdRef.current;
+    const selectionRequestId = ++applicationSelectionRequestIdRef.current;
+    setSelectedApplication(null);
     setApplicationsNotice(`Verifying "${application.name}" against the current native catalog…`);
     try {
       const resolved = await invoke<unknown>("resolve_pc_application", { applicationId: application.id });
+      if (!isCurrentAsyncRequest(catalogRequestId, applicationCatalogRequestIdRef.current) ||
+          !isCurrentAsyncRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
       if (!isValidDiscoveredApplication(resolved) || resolved.id !== application.id ||
           resolved.name !== application.name || resolved.source !== application.source) {
         throw new Error("The native resolver returned a different application entry.");
@@ -236,6 +260,8 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setSelectedApplication(resolved);
       setApplicationsNotice(`Selected ${resolved.name}. Preparing a launch still requires the Open applications permission and a separate one-time confirmation.`);
     } catch (error) {
+      if (!isCurrentAsyncRequest(catalogRequestId, applicationCatalogRequestIdRef.current) ||
+          !isCurrentAsyncRequest(selectionRequestId, applicationSelectionRequestIdRef.current)) return;
       setSelectedApplication(null);
       setApplicationsNotice(`Selection was rejected: ${errorMessage(error)} Refresh the list and try again.`);
     }

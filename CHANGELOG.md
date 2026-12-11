@@ -1,3 +1,10 @@
+## 2026-12-11 — #910 prevent stale folder preview sharing during scope replacement
+
+- Invalidate the active folder capability and clear its visible results as soon as a replacement folder is chosen, before native registration completes.
+- Recheck the exact active folder scope after the asynchronous permission read and immediately before adding preview content to the chat draft.
+- Disable closing the preview while its share operation is in progress and add regression coverage for replaced folder scopes.
+- Workflow #910 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #909 complete strict PC-control IPC response handling
 
 - Validate saved PC-control settings as untrusted IPC data and require save responses to exactly match the user's submitted permission set, including action ordering.

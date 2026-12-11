@@ -15,6 +15,7 @@ import {
 
 import { appendFilePreviewToDraft } from "../src/filePreviewSharing.ts";
 import { isCurrentFolderScopeRequest } from "../src/fileScopeRequestGuard.ts";
+import { isCurrentAsyncRequest } from "../src/asyncRequestGuard.ts";
 
 const encoder = new TextEncoder();
 const byteLength = (value) => encoder.encode(value).byteLength;
@@ -77,6 +78,43 @@ test("rejects invalid arguments without producing a draft", () => {
   assert.equal(appendFilePreviewToDraft("", "file.txt", "content", 0), null);
   assert.equal(appendFilePreviewToDraft("", "file.txt", "content", 1.5), null);
   assert.equal(appendFilePreviewToDraft(null, "file.txt", "content", 100), null);
+});
+
+test("only the newest asynchronous request may update UI state", async () => {
+  let activeRequestId = 0;
+  let visibleResult = null;
+  let busy = false;
+  const pending = [];
+  const start = (value) => {
+    const requestId = ++activeRequestId;
+    busy = true;
+    return new Promise((resolve) => pending.push(() => {
+      if (isCurrentAsyncRequest(requestId, activeRequestId)) {
+        visibleResult = value;
+        busy = false;
+      }
+      resolve();
+    }));
+  };
+  const older = start("older result");
+  const newer = start("newer result");
+  pending[1]();
+  await newer;
+  assert.equal(visibleResult, "newer result");
+  assert.equal(busy, false);
+  pending[0]();
+  await older;
+  assert.equal(visibleResult, "newer result");
+  assert.equal(busy, false);
+});
+
+test("request identity rejects invalid IDs and superseded catalog selections", () => {
+  assert.equal(isCurrentAsyncRequest(3, 3), true);
+  assert.equal(isCurrentAsyncRequest(2, 3), false);
+  assert.equal(isCurrentAsyncRequest(0, 0), false);
+  assert.equal(isCurrentAsyncRequest(-1, -1), false);
+  assert.equal(isCurrentAsyncRequest(Number.NaN, 1), false);
+  assert.equal(isCurrentAsyncRequest(1.5, 1.5), false);
 });
 
 test("folder replacement invalidates an in-flight preview share before a new scope is registered", () => {
