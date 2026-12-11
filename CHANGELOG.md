@@ -1,3 +1,8 @@
+## 2026-12-11 — #925 harden PC Control approval broker concurrency guarantees
+- Add barrier-synchronised native race coverage for global invalidation against approval and token consumption.
+- Verify a poisoned broker mutex fails closed for preparation, approval, consumption, cancellation, and global invalidation.
+- Workflow #925 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #924 test concurrent PC Control approval lifecycle races
 - Add barrier-synchronised native tests proving concurrent approval attempts, token consumption, and cancellation have atomic one-use outcomes.
 - Verify global invalidation racing approval or consumption cannot leave pending consent behind.

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::net::Ipv6Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
 const MAX_WEBSITE_URL_BYTES: usize = 2 * 1024;
@@ -198,18 +198,17 @@ fn validate_website_url(url: &str) -> Result<String, PcActionValidationError> {
         }
         format!("[{address}]")
     } else {
-        let (host, suffix) = match authority.rsplit_once(':') {
+        let host = match authority.rsplit_once(':') {
             Some((host, port)) => {
                 if host.contains(':') {
                     return Err(PcActionValidationError::InvalidWebsiteUrl);
                 }
                 validate_port(port)?;
-                (host, true)
+                host
             }
-            None => (authority, false),
+            None => authority,
         };
-        let _ = suffix;
-        validate_dns_host(host)?;
+        validate_website_host(host)?;
         host.to_ascii_lowercase()
     };
 
@@ -231,6 +230,35 @@ fn validate_port(port: &str) -> Result<(), PcActionValidationError> {
         return Err(PcActionValidationError::InvalidWebsiteUrl);
     }
     Ok(())
+}
+
+fn validate_website_host(host: &str) -> Result<(), PcActionValidationError> {
+    let numeric_dotted = host
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b'.');
+    if numeric_dotted {
+        let address = host
+            .parse::<Ipv4Addr>()
+            .map_err(|_| PcActionValidationError::InvalidWebsiteUrl)?;
+        if address.to_string() != host {
+            return Err(PcActionValidationError::InvalidWebsiteUrl);
+        }
+        return Ok(());
+    }
+
+    // Browsers may reinterpret a numeric final label (including 0x-prefixed
+    // forms) as a legacy IPv4 address rather than resolving it as DNS.
+    let final_label = host.rsplit('.').next().unwrap_or_default();
+    let lower_label = final_label.to_ascii_lowercase();
+    let legacy_numeric = lower_label.bytes().all(|byte| byte.is_ascii_digit())
+        || lower_label
+            .strip_prefix("0x")
+            .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if legacy_numeric {
+        return Err(PcActionValidationError::InvalidWebsiteUrl);
+    }
+
+    validate_dns_host(host)
 }
 
 fn validate_dns_host(host: &str) -> Result<(), PcActionValidationError> {
@@ -604,6 +632,35 @@ mod tests {
             assert_eq!(
                 validate_request_json(&raw).unwrap_err(),
                 PcActionValidationError::InvalidApplicationId
+            );
+        }
+    }
+
+    #[test]
+    fn validates_canonical_ipv4_hosts_and_rejects_ambiguous_numeric_hosts() {
+        for url in [
+            "https://192.0.2.1/",
+            "http://203.0.113.7:1/path",
+            "https://198.51.100.42:65535/",
+        ] {
+            assert!(validate_request_json(&request("openWebsite", &format!(r#"{{"url":"{url}"}}"#))).is_ok());
+        }
+
+        for url in [
+            "https://999.1.1.1/",
+            "https://256.1.1.1/",
+            "https://1.2.3/",
+            "https://1.2.3.4.5/",
+            "https://01.2.3.4/",
+            "https://123/",
+            "https://example.123/",
+            "https://example.0x7f/",
+            "https://example.0X10/",
+        ] {
+            assert_eq!(
+                validate_request_json(&request("openWebsite", &format!(r#"{{"url":"{url}"}}"#))).unwrap_err(),
+                PcActionValidationError::InvalidWebsiteUrl,
+                "unexpectedly accepted ambiguous numeric host: {url}"
             );
         }
     }
