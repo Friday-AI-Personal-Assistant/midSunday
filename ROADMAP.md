@@ -1,3 +1,5 @@
+> **2026-12-11 roadmap reconciliation:** The repository is verified through Batch #882 (workflow #882 passed). The internal licensing plan now records the approved founder-only Admin dashboard at launch, with a controlled path to add authorized administrators later. This is a planning decision; the licensing service and Admin dashboard are not implemented yet.
+
 > **2026-12-10 engineering note:** Batch #863 makes the benchmark baseline selector offer only reports that the comparison engine confirms are actually comparable. Same-model and cross-model candidates must pass the complete runtime, machine/GPU inventory, context, CPU-thread, repetition, and evidence gates; incompatible reports remain in history with their measurements but are no longer misleading selector choices. No benchmark measurements or stored data are changed.
 
 > **2026-12-10 engineering note:** Batch #862 makes the frontend benchmark comparison gate verify the exact six supported case IDs, not merely a summary count. Duplicate, unknown, or missing case identities remain visible in history but cannot be used as either the current report or a comparison candidate. This mirrors the Rust history validator and adds defense-in-depth regression coverage; no measurement or comparison metric behavior changes.
@@ -101,9 +103,9 @@
 > **Product:** midSunday  
 > **Descriptor:** AI Personal Companion  
 > **Roadmap version:** 0.1  
-> **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for the verified 2026-11-29 baseline  
+> **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for implementation evidence and validation boundaries; roadmap reconciled through verified workflow #882  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
-> **Last updated:** 2026-12-09  
+> **Last updated:** 2026-12-11  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
 
 This document is the long-term project map and recovery reference for midSunday. It is deliberately comprehensive so development can continue even if a ChatGPT conversation is lost, corrupted, or moved. Update this file whenever scope, decisions, priorities, or completion status change.
@@ -677,7 +679,12 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 
 **Goal:** Ensure the product can legally be distributed and potentially sold.
 
-- [ ] Decide the product's own licence and distribution model.
+- [x] Record the initial commercial model as a planning decision: US$20 one-time lifetime use of the purchased version, six months of included updates, then separately purchased updates/upgrades; one active computer per licence. Final public terms, pricing, and legal review remain open.
+- [x] Decide that licensing is managed by an independent server-side service and private Admin dashboard, separate from the desktop application.
+- [x] Decide that the Admin dashboard is founder-only at launch, with a secure owner-controlled ability to add or revoke authorized administrators later.
+- [ ] Decide and document the final product software licence and distribution model, including the exact customer-facing legal terms.
+- [ ] Design and implement the separate licensing API, database, and private Admin dashboard with server-side authorization, audit logging, MFA, role separation, and ownership-transfer support.
+- [ ] Implement the desktop licensing client using only the public licensing API and public entitlement-verification key; keep all administrator credentials and private signing material server-side.
 - [ ] Maintain a software bill of materials (SBOM) or equivalent dependency inventory.
 - [ ] Maintain a third-party notices file.
 - [ ] Record licence, version, source, attribution, modification, and redistribution conditions for every dependency.
@@ -1332,6 +1339,20 @@ Conversation-derived Awareness must not outlive the conversation messages that s
 - Support batch issuance only for controlled testing or approved promotions.
 - Record purchase references, licence status, entitlement dates, activation events, and administrative actions with minimal necessary metadata.
 - Protect administration with strong authentication, least privilege, and audit records. Never embed an administrative master key in the desktop application.
+
+### 3.1 Private Admin dashboard — founder-only at launch
+
+- Provide a private web-based Admin dashboard that is deployed and operated separately from the midSunday desktop application. The dashboard, licensing API, and licensing database form an independent licensing system; none is bundled into the desktop installer.
+- **Initial access decision:** only the founder (the product owner) may access the Admin dashboard at launch. Do not offer public administrator registration or self-service admin invitations.
+- Preserve the ability for the founder to add, change, suspend, and revoke additional authorized administrators later, if the project grows or ownership/business arrangements change. Adding administrators is an explicit, authenticated owner action; it is not enabled by default.
+- Design for least-privilege roles before additional administrators are introduced. For example, a future support/operator role may handle approved customer and licence tasks without access to owner/security settings, signing keys, or administrator management.
+- Require strong authentication for every administrator; prefer phishing-resistant MFA/passkeys where supported, short-lived protected sessions, rate limits, and re-authentication for sensitive actions. Keep recovery and emergency-access procedures documented and tightly controlled.
+- Provide a focused dashboard for licence creation/issuance (including founder and test licences), customer/purchase lookup, licence status and entitlement dates, activation/deactivation records, device-transfer support, recovery, replacement, suspension/revocation, update entitlements, and security/audit logs.
+- Record who performed each privileged action, what changed, when it happened, and the minimum necessary context. Make audit records tamper-resistant to ordinary dashboard users; do not expose secrets in logs.
+- Keep the Admin dashboard's privileged API routes server-side and separately authorized. The desktop application must never contain administrator credentials, admin tokens, database credentials, or private signing keys. The desktop client communicates only with the limited public licensing API and verifies server-signed entitlements using a public verification key.
+- The dashboard and licensing backend must have no access to conversations, memories, Awareness data, prompts, local models, files, microphone data, or backups. Admin access is for licence operations only.
+- If midSunday is later sold or transferred, provide a documented ownership-transfer process: verify the transaction, transfer the owner role securely, rotate relevant credentials/signing keys as appropriate, review administrators, and revoke the former owner's access. Do not assume a sale automatically transfers account access.
+- This dashboard and its server-side controls are not implemented yet. Treat them as a licensing milestone, not as an existing feature.
 
 ## 4. Official website purchase and licence delivery
 
