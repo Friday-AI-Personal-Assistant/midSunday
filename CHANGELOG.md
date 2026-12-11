@@ -1,3 +1,9 @@
+## 2026-12-11 — #924 test concurrent PC Control approval lifecycle races
+- Add barrier-synchronised native tests proving concurrent approval attempts, token consumption, and cancellation have atomic one-use outcomes.
+- Verify global invalidation racing approval or consumption cannot leave pending consent behind.
+- Verify a poisoned approval-broker mutex fails closed for preparation, approval, consumption, cancellation, and global invalidation.
+- Workflow #924 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #922 guard PC Control panel teardown lifecycle
 - Invalidate outstanding folder-picker, approval, file-search, file-preview, preview-sharing, and application-catalog request identities when the panel unmounts.
 - Prevent late responses from updating panel state or invoking the chat-draft callback; best-effort cancel one-use approvals that are still pending at teardown.

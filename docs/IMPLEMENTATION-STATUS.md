@@ -1,3 +1,7 @@
+## Native PC Control approval broker concurrency and failure handling (2026-12-11)
+
+The native approval broker's mutex-serialized lifecycle now has concurrency regression coverage for simultaneous approval, token consumption, per-token cancellation, and global invalidation. Race tests assert only valid atomic outcomes and confirm no pending consent remains after invalidation/consumption races. A poisoned broker mutex is explicitly verified to fail closed across preparation, approval, consumption, cancellation, and invalidation. Workflow #924 passed Windows, Linux, macOS, and Gitleaks. These hosted tests do not replace physical-device validation of the surrounding OS actions or consent experience.
+
 
 
 ## PC-control approval lifecycle serialization (2026-12-11)
@@ -12,9 +16,9 @@ Batch #912 prevents stale overlapping operating-system folder-picker registratio
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (reconciled after workflow #920)  
+**Audit date:** 2026-12-11 (reconciled after workflow #924)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #920 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
+**Latest verified cross-platform workflow:** Run #924 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.

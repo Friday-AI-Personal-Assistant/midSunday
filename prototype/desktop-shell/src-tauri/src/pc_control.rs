@@ -894,4 +894,108 @@ mod tests {
         assert_eq!(broker.pending_count(), 0);
     }
 
+    #[test]
+    fn global_invalidation_racing_approval_removes_the_pending_record() {
+        use std::sync::{Arc, Barrier};
+
+        let broker = Arc::new(PcApprovalBroker::default());
+        let prepared = broker.prepare(website_action("https://example.com"), &website_permissions()).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+
+        let approval_broker = Arc::clone(&broker);
+        let approval_barrier = Arc::clone(&barrier);
+        let approval_id = prepared.approval_id.clone();
+        let approver = std::thread::spawn(move || {
+            approval_barrier.wait();
+            approval_broker.approve(&approval_id)
+        });
+
+        let invalidation_broker = Arc::clone(&broker);
+        let invalidation_barrier = Arc::clone(&barrier);
+        let invalidator = std::thread::spawn(move || {
+            invalidation_barrier.wait();
+            invalidation_broker.invalidate_all()
+        });
+
+        barrier.wait();
+        let approval = approver.join().unwrap();
+        let invalidated = invalidator.join().unwrap().unwrap();
+        assert!(approval.is_ok() || approval == Err(PcApprovalError::ApprovalNotFound));
+        assert_eq!(invalidated, 1);
+        assert_eq!(broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn global_invalidation_racing_consumption_has_one_atomic_winner() {
+        use std::sync::{Arc, Barrier};
+
+        let broker = Arc::new(PcApprovalBroker::default());
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+
+        let consume_broker = Arc::clone(&broker);
+        let consume_barrier = Arc::clone(&barrier);
+        let approval_id = prepared.approval_id.clone();
+        let consume_action = action.clone();
+        let consumer = std::thread::spawn(move || {
+            consume_barrier.wait();
+            consume_broker.consume(&approval_id, &consume_action, &website_permissions())
+        });
+
+        let invalidation_broker = Arc::clone(&broker);
+        let invalidation_barrier = Arc::clone(&barrier);
+        let invalidator = std::thread::spawn(move || {
+            invalidation_barrier.wait();
+            invalidation_broker.invalidate_all()
+        });
+
+        barrier.wait();
+        let consumed = consumer.join().unwrap();
+        let invalidated = invalidator.join().unwrap().unwrap();
+        assert!(
+            (consumed.is_ok() && invalidated == 0)
+                || (matches!(consumed, Err(PcApprovalError::ApprovalNotFound)) && invalidated == 1)
+        );
+        assert_eq!(broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn poisoned_broker_lock_fails_closed_for_every_lifecycle_operation() {
+        use std::sync::Arc;
+
+        let broker = Arc::new(PcApprovalBroker::default());
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+
+        let poisoner = Arc::clone(&broker);
+        let poisoned_thread = std::thread::spawn(move || {
+            let _guard = poisoner.state.lock().unwrap();
+            panic!("poison the approval broker mutex for its fail-closed contract test");
+        });
+        assert!(poisoned_thread.join().is_err());
+
+        assert_eq!(
+            broker.prepare(action.clone(), &website_permissions()).unwrap_err(),
+            PcApprovalError::BrokerUnavailable
+        );
+        assert_eq!(
+            broker.approve(&prepared.approval_id).unwrap_err(),
+            PcApprovalError::BrokerUnavailable
+        );
+        assert_eq!(
+            broker.consume(&prepared.approval_id, &action, &website_permissions()).unwrap_err(),
+            PcApprovalError::BrokerUnavailable
+        );
+        assert_eq!(
+            broker.cancel(&prepared.approval_id).unwrap_err(),
+            PcApprovalError::BrokerUnavailable
+        );
+        assert_eq!(
+            broker.invalidate_all().unwrap_err(),
+            PcApprovalError::BrokerUnavailable
+        );
+    }
+
 }
