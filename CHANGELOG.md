@@ -1,3 +1,11 @@
+## 2026-12-11 — #899 discard stale selected-folder responses
+
+- Bind each asynchronous filename-search and text-preview request to the exact session folder-scope ID captured when the operation starts.
+- Discard late success and error responses if the user has since selected a different folder, preventing old-folder results or previews from appearing under the new selection.
+- Clear the previous folder's visible search and preview state when a replacement folder is registered.
+- Add regression coverage for matching, replaced, missing, and malformed scope identities.
+- Confirm #898 passed Windows, Linux, macOS, and Gitleaks; physical filesystem and end-to-end consent behaviour still require real-device validation.
+
 ## 2026-12-11 — #898 cap process-session text-preview requests
 
 - Add a 128-request process-session limit alongside the existing 256 KiB aggregate preview-byte budget.

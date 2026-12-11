@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { appendFilePreviewToDraft } from "../src/filePreviewSharing.ts";
+import { isCurrentFolderScopeRequest } from "../src/fileScopeRequestGuard.ts";
 
 const encoder = new TextEncoder();
 const byteLength = (value) => encoder.encode(value).byteLength;
@@ -63,4 +64,14 @@ test("rejects invalid arguments without producing a draft", () => {
   assert.equal(appendFilePreviewToDraft("", "file.txt", "content", 0), null);
   assert.equal(appendFilePreviewToDraft("", "file.txt", "content", 1.5), null);
   assert.equal(appendFilePreviewToDraft(null, "file.txt", "content", 100), null);
+});
+
+test("folder search and preview results are accepted only for the currently selected scope", () => {
+  const originalScope = "a".repeat(64);
+  const replacementScope = "b".repeat(64);
+  assert.equal(isCurrentFolderScopeRequest(originalScope, originalScope), true);
+  assert.equal(isCurrentFolderScopeRequest(originalScope, replacementScope), false);
+  assert.equal(isCurrentFolderScopeRequest(originalScope, null), false);
+  assert.equal(isCurrentFolderScopeRequest("", originalScope), false);
+  assert.equal(isCurrentFolderScopeRequest("short", "short"), false);
 });

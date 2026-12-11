@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isCurrentFolderScopeRequest } from "./fileScopeRequestGuard.ts";
 import { open } from "@tauri-apps/plugin-dialog";
 
 type PcControlSettings = { enabled: boolean; filePreviewEnabled: boolean };
@@ -45,6 +46,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const [notice, setNotice] = useState("Website, application, and user-selected folder actions each require their individual PC Control permission.");
   const [completedPreview, setCompletedPreview] = useState<PcActionPreview | null>(null);
   const pendingRef = useRef<PendingApproval | null>(null);
+  const activeFolderScopeIdRef = useRef<string | null>(null);
 
   useEffect(() => { pendingRef.current = pending; }, [pending]);
   useEffect(() => () => {
@@ -90,6 +92,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       if (!registered || !/^[a-f0-9]{64}$/.test(registered.scopeId) || typeof registered.path !== "string") {
         throw new Error("The native folder-scope service returned an invalid selection.");
       }
+      activeFolderScopeIdRef.current = registered.scopeId;
       setFolderScope(registered);
       setFileSearchResult(null);
       setFilePreview(null);
@@ -107,12 +110,14 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     event.preventDefault();
     const query = fileSearchQuery.trim();
     if (!folderScope || !query || fileSearchBusy || busy || pending) return;
+    const requestedScopeId = folderScope.scopeId;
     setFileSearchBusy(true);
     setFileSearchResult(null);
     setFilePreview(null);
     setFileSearchNotice("Searching names inside the selected folder…");
     try {
-      const result = await invoke<PcFileSearchResult>("search_pc_files", { scopeId: folderScope.scopeId, query });
+      const result = await invoke<PcFileSearchResult>("search_pc_files", { scopeId: requestedScopeId, query });
+      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       if (!result || !Array.isArray(result.entries) || result.entries.length > 500 ||
           typeof result.truncated !== "boolean" || typeof result.scannedEntries !== "number" ||
           result.entries.some((entry) => !entry || typeof entry.name !== "string" ||
@@ -125,6 +130,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         ? "Found " + result.entries.length + " matching names after scanning " + result.scannedEntries + " entries." + (result.truncated ? " Results are limited; refine your search." : "")
         : "No matching file or folder names were found.");
     } catch (error) {
+      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       setFileSearchNotice("File discovery did not run: " + errorMessage(error));
     } finally {
       setFileSearchBusy(false);
@@ -134,14 +140,16 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
 
   async function previewSelectedFile(relativePath: string) {
     if (!folderScope || filePreviewBusyPath || busy || pending) return;
+    const requestedScopeId = folderScope.scopeId;
     setFilePreviewBusyPath(relativePath);
     setFilePreview(null);
     setFilePreviewNotice("Reading a bounded text preview through the selected folder's read-only capability…");
     try {
       const result = await invoke<PcFilePreviewResult>("preview_pc_file", {
-        scopeId: folderScope.scopeId,
+        scopeId: requestedScopeId,
         relativePath,
       });
+      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       if (!result || typeof result.content !== "string" || typeof result.bytesRead !== "number" ||
           typeof result.truncated !== "boolean" || typeof result.sessionBytesUsed !== "number" ||
           typeof result.sessionBytesLimit !== "number" || typeof result.previewRequestsUsed !== "number" ||
@@ -157,6 +165,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         result.sessionBytesUsed.toLocaleString() + " of " + result.sessionBytesLimit.toLocaleString() + " session bytes used; " +
         result.previewRequestsUsed.toLocaleString() + " of " + result.previewRequestsLimit.toLocaleString() + " preview requests used.");
     } catch (error) {
+      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) return;
       setFilePreviewNotice("File preview did not run: " + errorMessage(error));
     } finally {
       setFilePreviewBusyPath(null);
@@ -250,19 +259,13 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       });
       if (!consumed || consumed.action !== current.preview.action || consumed.target !== current.preview.target ||
           consumed.usesNetwork !== current.preview.usesNetwork) {
-        throw new Error("The native confirmation result did not match the displayed preview.");
+        throw new Error("The native confirmation result did not match the approved preview.");
       }
-      setCompletedPreview({ ...consumed, target: current.preview.target });
+      setCompletedPreview(consumed);
       setPending(null);
-      setNotice(consumed.action === "openFolder"
-        ? "Approved! The selected folder was handed to your operating-system file manager."
-        : consumed.action === "openApplication"
-          ? "Approved! The selected application was handed to the operating-system launcher."
-          : "Approved! The website was handed to your operating-system default browser.");
+      setNotice("The approved one-use action was completed.");
     } catch (error) {
-      await invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
-      setPending(null);
-      setNotice(`The request was not completed: ${errorMessage(error)}. No desktop action was confirmed as launched.`);
+      setNotice(`The action was not completed: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -274,17 +277,18 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setBusy(true);
     try {
       await invoke("cancel_pc_action", { approvalId: current.approvalId });
-      setNotice("The pending PC-action preview was cancelled.");
-    } catch (error) {
-      setNotice(`The preview could not be confirmed as cancelled: ${errorMessage(error)}. It will expire automatically.`);
-    } finally {
       setPending(null);
+      setNotice("The pending action was cancelled.");
+    } catch (error) {
+      setNotice(`Could not cancel the pending action: ${errorMessage(error)}`);
+    } finally {
       setBusy(false);
     }
   }
 
   const filteredApplications = applications.filter((application) =>
-    `${application.name} ${application.source}`.toLowerCase().includes(applicationSearch.trim().toLowerCase()));
+    (application.name + " " + application.source).toLowerCase().includes(applicationSearch.trim().toLowerCase()),
+  );
 
   return (
     <section className="settings-section pc-action-confirmation" id="pc-action-confirmation">
@@ -367,7 +371,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
           <p className="settings-footnote">Sharing requires this separate click while File preview permission remains enabled. The excerpt is added to your editable chat draft only; it is sent to the local AI and saved in the conversation only if you later press Send. The excerpt is labelled as untrusted file data.</p>
         </div>}
         {fileSearchResult?.truncated && <p className="settings-footnote">The search reached its safety limit of 500 scanned entries or four directory levels. Refine the filename to narrow results.</p>}
-        <p className="settings-footnote">Filename search reads no file contents. A separate File preview permission is required to manually preview allow-listed text files. Each preview is capped at 64 KiB, with a strict 256 KiB aggregate budget for the app process session. Preview text stays in this panel and is not sent to the AI, persisted, uploaded, or executed. Searches remain bounded to 500 scanned entries and four directory levels; symlinks and special entries are skipped.</p>
+        <p className="settings-footnote">Filename search reads no file contents. A separate File preview permission is required to manually preview allow-listed text files. Each preview is capped at 64 KiB, with a strict 256 KiB aggregate budget and 128-request cap for the app process session. Preview text stays in this panel and is not sent to the AI, persisted, uploaded, or executed. Searches remain bounded to 500 scanned entries and four directory levels; symlinks and special entries are skipped.</p>
       </div>
       <div className="pc-application-catalog">
         <div className="pc-application-catalog-heading">
