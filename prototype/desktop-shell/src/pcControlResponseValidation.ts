@@ -131,3 +131,22 @@ export function isSamePcActionPreview(left: unknown, right: PcActionPreview): le
     left.riskTier === right.riskTier &&
     left.usesNetwork === right.usesNetwork;
 }
+
+
+export function isSamePcControlSettings(value: unknown, expected: PcControlSettings): value is PcControlSettings {
+  return isValidPcControlSettings(value) &&
+    value.schemaVersion === expected.schemaVersion &&
+    value.enabled === expected.enabled &&
+    value.fileDiscoveryEnabled === expected.fileDiscoveryEnabled &&
+    value.filePreviewEnabled === expected.filePreviewEnabled &&
+    value.allowedActions.length === expected.allowedActions.length &&
+    value.allowedActions.every((action, index) => action === expected.allowedActions[index]);
+}
+
+export function isValidPcActionApprovalAcknowledgement(value: unknown): value is null {
+  return value === null;
+}
+
+export function isValidPcActionCancellationResult(value: unknown): value is boolean {
+  return typeof value === "boolean";
+}

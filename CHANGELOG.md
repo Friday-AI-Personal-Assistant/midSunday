@@ -1,3 +1,24 @@
+## 2026-12-11 — #907 complete PC-control IPC response validation (verified by #908)
+
+- Add runtime guards for native folder-registration responses, application catalog entries and lists, saved PC-control settings, prepared approvals, and executed action previews.
+- Reject malformed identifiers, oversized text, duplicate catalog identities or permissions, unsupported settings versions, and action previews whose title, risk tier, or network classification conflicts with the selected action.
+- Compare the complete execution response with the exact preview shown to the user before reporting an action as completed.
+- Add regression coverage for malformed and inconsistent native response payloads.
+- Workflow #907 exposed unused imports; #908 removed them and passed Windows, Linux, macOS, and Gitleaks. The implementation is verified by #908.
+
+## 2026-12-11 — #904 align selected-folder search counter validation
+
+- Correct the frontend validator to match the native scannedEntries contract: it reports at most 500 processed entries, while the separate 4,096-entry cap is internal iterator inspection work and is not returned over IPC.
+- Add regression coverage for the actual public counter boundary and reject impossible values.
+- Workflow #904 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #903 harden selected-folder IPC response validation
+
+- Treat native selected-folder search and text-preview results as untrusted IPC payloads instead of relying on TypeScript generic annotations.
+- Validate exact response shapes, relative paths, entry metadata, UTF-8 byte counts, per-preview limits, session budgets, request counters, and binary-control restrictions before displaying results.
+- Add malformed-payload and boundary regression coverage.
+- Workflow #903 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #902 bound selected-folder preview path depth
 - Enforce the same maximum of four parent directories plus one file component in the native preview path validator that filename discovery already applies during traversal.
 - Reject over-depth paths at the native IPC boundary even when a caller bypasses the search-result list and supplies a path directly.

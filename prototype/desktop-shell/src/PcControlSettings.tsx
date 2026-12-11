@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-
-type PcActionKind = "openWebsite" | "openApplication" | "openFolder";
-type PcControlSettings = {
-  schemaVersion: number;
-  enabled: boolean;
-  allowedActions: PcActionKind[];
-  fileDiscoveryEnabled: boolean;
-  filePreviewEnabled: boolean;
-};
+import {
+  isSamePcControlSettings,
+  isValidPcControlSettings,
+  type PcActionKind,
+  type PcControlSettings,
+} from "./pcControlResponseValidation.ts";
 
 const DEFAULT_SETTINGS: PcControlSettings = {
   schemaVersion: 1,
@@ -44,20 +41,6 @@ const ACTIONS: {
   },
 ];
 
-function normalizeSettings(value: PcControlSettings): PcControlSettings {
-  if (!value || typeof value !== "object" || value.schemaVersion !== 1 ||
-      typeof value.enabled !== "boolean" || !Array.isArray(value.allowedActions) ||
-      (value.fileDiscoveryEnabled !== undefined && typeof value.fileDiscoveryEnabled !== "boolean") ||
-      (value.filePreviewEnabled !== undefined && typeof value.filePreviewEnabled !== "boolean")) {
-    throw new Error("The saved PC Control settings have an unsupported format.");
-  }
-  const allowed = new Set<PcActionKind>(["openWebsite", "openApplication", "openFolder"]);
-  const actions = value.allowedActions.filter(
-    (action): action is PcActionKind => typeof action === "string" && allowed.has(action as PcActionKind),
-  );
-  return { schemaVersion: 1, enabled: value.enabled, allowedActions: [...new Set(actions)], fileDiscoveryEnabled: value.fileDiscoveryEnabled === true, filePreviewEnabled: value.filePreviewEnabled === true };
-}
-
 export function PcControlSettingsPanel() {
   const [settings, setSettings] = useState<PcControlSettings>(DEFAULT_SETTINGS);
   const [savedSnapshot, setSavedSnapshot] = useState(JSON.stringify(DEFAULT_SETTINGS));
@@ -72,12 +55,14 @@ export function PcControlSettingsPanel() {
     setLoading(true);
     setLoadFailed(false);
     setNotice("Loading your device-local PC Control permissions…");
-    invoke<PcControlSettings>("get_pc_control_settings")
+    invoke<unknown>("get_pc_control_settings")
       .then((value) => {
-        const normalized = normalizeSettings(value);
+        if (!isValidPcControlSettings(value)) {
+          throw new Error("The native PC Control service returned an invalid settings payload.");
+        }
         if (!active) return;
-        setSettings(normalized);
-        setSavedSnapshot(JSON.stringify(normalized));
+        setSettings(value);
+        setSavedSnapshot(JSON.stringify(value));
         setNotice("Permissions loaded from this device.");
       })
       .catch((error: unknown) => {
@@ -98,7 +83,11 @@ export function PcControlSettingsPanel() {
     setSaving(true);
     setNotice("Saving PC Control permissions…");
     try {
-      const saved = normalizeSettings(await invoke<PcControlSettings>("save_pc_control_settings", { value: settings }));
+      const response = await invoke<unknown>("save_pc_control_settings", { value: settings });
+      if (!isSamePcControlSettings(response, settings)) {
+        throw new Error("The native PC Control service returned settings that do not match the saved choices.");
+      }
+      const saved = response;
       setSettings(saved);
       setSavedSnapshot(JSON.stringify(saved));
       setNotice("PC Control permissions saved on this device. Pending approvals have been invalidated.");

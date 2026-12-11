@@ -4,6 +4,8 @@ import { isCurrentFolderScopeRequest } from "./fileScopeRequestGuard.ts";
 import { isValidPcFilePreviewResult, isValidPcFileSearchResult, type PcFilePreviewResult, type PcFileSearchResult } from "./fileScopeResponseValidation.ts";
 import {
   isSamePcActionPreview,
+  isValidPcActionApprovalAcknowledgement,
+  isValidPcActionCancellationResult,
   isValidDiscoveredApplication,
   isValidDiscoveredApplications,
   isValidPcControlSettings,
@@ -241,7 +243,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setBusy(true);
     setNotice("Recording your confirmation and rechecking the exact request…");
     try {
-      await invoke("approve_pc_action", { approvalId: current.approvalId });
+      const approvalAcknowledgement = await invoke<unknown>("approve_pc_action", { approvalId: current.approvalId });
+      if (!isValidPcActionApprovalAcknowledgement(approvalAcknowledgement)) {
+        throw new Error("The native approval service returned an invalid confirmation acknowledgement.");
+      }
       const consumed = await invoke<unknown>("execute_approved_pc_action", {
         approvalId: current.approvalId, requestJson: current.requestJson,
       });
@@ -269,8 +274,13 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     const current = pending;
     setBusy(true);
     try {
-      await invoke("cancel_pc_action", { approvalId: current.approvalId });
-      setNotice("The pending PC-action preview was cancelled.");
+      const cancelled = await invoke<unknown>("cancel_pc_action", { approvalId: current.approvalId });
+      if (!isValidPcActionCancellationResult(cancelled)) {
+        throw new Error("The native cancellation service returned an invalid result.");
+      }
+      setNotice(cancelled
+        ? "The pending PC-action preview was cancelled."
+        : "The preview was already expired, consumed, or cleared; no pending approval remained to cancel.");
     } catch (error) {
       setNotice(`The preview could not be confirmed as cancelled: ${errorMessage(error)}. It will expire automatically.`);
     } finally {

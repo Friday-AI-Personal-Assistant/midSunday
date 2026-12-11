@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   isSamePcActionPreview,
+  isSamePcControlSettings,
+  isValidPcActionApprovalAcknowledgement,
+  isValidPcActionCancellationResult,
   isValidDiscoveredApplication,
   isValidDiscoveredApplications,
   isValidPcActionPreview,
@@ -274,4 +277,26 @@ test("validates prepared approvals and compares the entire executed preview", ()
   assert.equal(isSamePcActionPreview(validActionPreview(), validActionPreview()), true);
   assert.equal(isSamePcActionPreview({ ...validActionPreview(), riskTier: "t2" }, validActionPreview()), false);
   assert.equal(isSamePcActionPreview({ ...validActionPreview(), title: "Different" }, validActionPreview()), false);
+});
+
+
+test("requires exact settings response shape and an unchanged saved permission set", () => {
+  const expected = validPcSettings();
+  assert.equal(isSamePcControlSettings(expected, expected), true);
+  assert.equal(isValidPcControlSettings({ ...expected, fileDiscoveryEnabled: undefined }), false);
+  assert.equal(isValidPcControlSettings({ ...expected, extraPermission: true }), false);
+  assert.equal(isSamePcControlSettings({ ...expected, enabled: false }, expected), false);
+  assert.equal(isSamePcControlSettings({ ...expected, allowedActions: ["openApplication", "openFolder"] }, expected), false);
+  assert.equal(isSamePcControlSettings({ ...expected, allowedActions: ["openFolder"] }, expected), false);
+});
+
+test("validates unit approval acknowledgements and boolean cancellation results", () => {
+  assert.equal(isValidPcActionApprovalAcknowledgement(null), true);
+  assert.equal(isValidPcActionApprovalAcknowledgement(undefined), false);
+  assert.equal(isValidPcActionApprovalAcknowledgement(true), false);
+  assert.equal(isValidPcActionApprovalAcknowledgement({ approved: true }), false);
+  assert.equal(isValidPcActionCancellationResult(true), true);
+  assert.equal(isValidPcActionCancellationResult(false), true);
+  assert.equal(isValidPcActionCancellationResult(null), false);
+  assert.equal(isValidPcActionCancellationResult(1), false);
 });
