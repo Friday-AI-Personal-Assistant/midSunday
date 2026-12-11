@@ -1,9 +1,8 @@
-//! Bounded, read-only filename discovery inside one explicitly selected folder.
-//!
-//! This first layer intentionally returns names and metadata only. It does not
-//! read file contents, follow symbolic links, execute files, or persist paths.
-//! A future content-reading layer requires a separate review of platform-safe
-//! no-follow file opening and race resistance.
+//! Bounded, read-only filename discovery and text preview inside one explicitly
+//! selected folder. Traversal and preview reads stay within the session-pinned
+//! directory capability, refuse symbolic links, and never modify or execute files.
+//! Preview is restricted to allow-listed text files with strict per-file and
+//! process-session byte limits; it is exposed only through separate user consent.
 use serde::Serialize;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
@@ -296,7 +295,7 @@ pub fn read_text_preview_nofollow_limited(
 }
 
 /// Validate a UI-supplied relative path without resolving it against a root.
-/// This is intended for a later separately reviewed read operation.
+/// The current bounded preview path uses this before capability-relative opening.
 pub fn validate_relative_path(value: &str) -> Result<PathBuf, PcFileSearchError> {
     if value.is_empty() || value.len() > MAX_RELATIVE_PATH_BYTES || value.contains('\0') || value.contains('\\') {
         return Err(PcFileSearchError::InvalidRelativePath);
@@ -421,6 +420,91 @@ mod tests {
             assert!(validate_relative_path(value).is_err(), "accepted {value}");
         }
         assert_eq!(validate_relative_path("notes/today.txt").unwrap(), PathBuf::from("notes/today.txt"));
+    }
+
+    #[test]
+    fn previews_exact_limit_and_truncates_oversized_text() {
+        let root = temp_dir();
+        std::fs::write(root.join("exact.txt"), vec![b'x'; MAX_TEXT_PREVIEW_BYTES]).unwrap();
+        std::fs::write(root.join("large.txt"), vec![b'y'; MAX_TEXT_PREVIEW_BYTES + 1]).unwrap();
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+
+        let exact = read_text_preview_nofollow(&directory, "exact.txt").unwrap();
+        assert_eq!(exact.bytes_read, MAX_TEXT_PREVIEW_BYTES);
+        assert!(!exact.truncated);
+        assert_eq!(exact.content.len(), MAX_TEXT_PREVIEW_BYTES);
+
+        let large = read_text_preview_nofollow(&directory, "large.txt").unwrap();
+        assert_eq!(large.bytes_read, MAX_TEXT_PREVIEW_BYTES);
+        assert!(large.truncated);
+        assert_eq!(large.content.len(), MAX_TEXT_PREVIEW_BYTES);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn preview_trims_only_incomplete_utf8_at_the_limit() {
+        let root = temp_dir();
+        let mut bytes = vec![b'a'; MAX_TEXT_PREVIEW_BYTES - 1];
+        bytes.extend_from_slice("💖".as_bytes());
+        std::fs::write(root.join("boundary.txt"), bytes).unwrap();
+        std::fs::write(root.join("invalid.txt"), b"valid-prefix\xff-invalid").unwrap();
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+
+        let boundary = read_text_preview_nofollow_limited(
+            &directory,
+            "boundary.txt",
+            MAX_TEXT_PREVIEW_BYTES,
+        ).unwrap();
+        assert!(boundary.truncated);
+        assert_eq!(boundary.bytes_read, MAX_TEXT_PREVIEW_BYTES - 1);
+        assert!(boundary.content.ends_with('a'));
+        assert!(read_text_preview_nofollow(&directory, "invalid.txt").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn preview_rejects_binary_controls_and_unapproved_extensions() {
+        let root = temp_dir();
+        std::fs::write(root.join("nul.txt"), b"hello\0world").unwrap();
+        std::fs::write(root.join("del.txt"), b"hello\x7fworld").unwrap();
+        std::fs::write(root.join("program.exe"), b"not text").unwrap();
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+
+        assert!(read_text_preview_nofollow(&directory, "nul.txt").is_err());
+        assert!(read_text_preview_nofollow(&directory, "del.txt").is_err());
+        assert_eq!(
+            read_text_preview_nofollow(&directory, "program.exe").unwrap_err(),
+            PcFileSearchError::InvalidRelativePath
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn preview_obeys_smaller_caller_limit_and_rejects_zero_limit() {
+        let root = temp_dir();
+        std::fs::write(root.join("short.txt"), b"0123456789abcdef").unwrap();
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+
+        let preview = read_text_preview_nofollow_limited(&directory, "short.txt", 8).unwrap();
+        assert_eq!(preview.content, "01234567");
+        assert_eq!(preview.bytes_read, 8);
+        assert!(preview.truncated);
+        assert!(read_text_preview_nofollow_limited(&directory, "short.txt", 0).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preview_refuses_a_final_symlink() {
+        let root = temp_dir();
+        let outside = temp_dir();
+        std::fs::write(outside.join("secret.txt"), b"outside").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("linked.txt")).unwrap();
+        let directory = Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap();
+
+        assert!(read_text_preview_nofollow(&directory, "linked.txt").is_err());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
     }
 
     #[test]

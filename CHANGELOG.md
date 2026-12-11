@@ -1,3 +1,11 @@
+## 2026-12-11 — #895 strengthen scoped text-preview safety regression coverage
+
+- Add native regression tests for exact and oversized per-file limits, smaller caller-supplied limits, incomplete UTF-8 at the byte boundary, invalid UTF-8 before the boundary, NUL/DEL binary controls, unapproved extensions, and final-component symlink refusal.
+- Verify that failed preview requests do not consume the process-session aggregate budget and that the budget remains shared when the selected folder changes.
+- Exercise simultaneous preview requests against one shared budget; only four 64 KiB reads may succeed under the 256 KiB process-session ceiling.
+- Correct stale module and relative-path comments to describe the currently implemented, permission-gated preview path.
+- Reconcile the implementation audit and roadmap with the confirmed #894 cross-platform pass; physical-device validation remains outstanding.
+
 ## 2026-12-11 — #894 resolve generic metadata test inference
 
 - Specify the metadata type in the two error-only regression cases for the generic optional-entry helper, allowing Rust to infer the helper's result type consistently on Windows, Linux, and macOS.

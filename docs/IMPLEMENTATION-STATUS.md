@@ -1,14 +1,14 @@
-## Selected-folder capability-bound discovery (2026-12-11)
+## Selected-folder capability-bound discovery and preview (2026-12-11)
 
-Filename discovery now runs through the already-open directory capability retained by the session-only folder scope. It does not re-resolve the original selected path during a search. Child directories are enumerated and opened relative to the pinned capability with symlink following disabled. A regression test replaces the original path with a symlink to a different directory and verifies that discovery still sees only the originally selected folder. The path-based helper remains for isolated callers/tests; the production Tauri command uses the pinned-capability entry point.
+Filename discovery and text preview run through the in-memory directory capability retained by the active session folder scope. Discovery does not re-resolve the original selected path; child directories are opened relative to the pinned capability without following symlinks. Preview opens every path component without following symlinks, accepts only allow-listed text extensions, rejects invalid UTF-8 and binary control bytes, and limits each preview to 64 KiB. A separate process-session budget caps exposed preview text at 256 KiB across files and folder changes. Preview requires its own default-off permission and a manual per-file action; sharing an excerpt into chat requires a separate user action and a second Send action.
 
-**Verification boundary:** Runs #890–#893 failed during Rust test compilation due to ambiguous generic test-case types. Batch #894 supplies explicit types; the corrected cross-platform workflow is pending. Hosted CI will validate compilation and automated tests; physical filesystem race and permission behaviour still require real-device validation.
+Batch #894 passed Windows, Linux, macOS, and Gitleaks, resolving the shared generic metadata test-inference regression from #890–#893. Batch #895 adds regression coverage for preview size limits, malformed/binary content, UTF-8 boundaries, symlink refusal, failed-read accounting, and concurrent budget enforcement. Physical filesystem race, permission, and end-to-end consent behaviour still require real-device validation.
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (application and selected-folder discovery access-error handling)  
+**Audit date:** 2026-12-11 (selected-folder discovery and bounded preview security coverage)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #889 — Windows, Linux, macOS, and Gitleaks passed. Runs #890–#893 failed during Rust test compilation because a generic helper's error-only test cases lacked explicit metadata types; #894 corrects the inference issue, pending CI.  
+**Latest verified cross-platform workflow:** Run #894 — Windows, Linux, macOS, and Gitleaks passed. Batch #895 adds further preview regression coverage and must pass its own workflow before it is considered verified.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.

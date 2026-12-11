@@ -73,6 +73,59 @@ mod tests {
     }
 
     #[test]
+    fn failed_preview_does_not_consume_budget_and_budget_survives_folder_changes() {
+        let first_path = temp_dir();
+        let second_path = temp_dir();
+        std::fs::write(first_path.join("not-text.bin"), b"data").unwrap();
+        std::fs::write(second_path.join("valid.txt"), b"valid text").unwrap();
+        let first = Dir::open_ambient_dir(&first_path, cap_std::ambient_authority()).unwrap();
+        let second = Dir::open_ambient_dir(&second_path, cap_std::ambient_authority()).unwrap();
+        let budget = PcFilePreviewBudget::default();
+
+        assert!(budget.preview(&first, "not-text.bin").is_err());
+        assert_eq!(budget.used(), 0);
+        let result = budget.preview(&second, "valid.txt").unwrap();
+        assert_eq!(result.content, "valid text");
+        assert_eq!(result.session_bytes_used, b"valid text".len());
+        assert_eq!(budget.used(), b"valid text".len());
+
+        let _ = std::fs::remove_dir_all(first_path);
+        let _ = std::fs::remove_dir_all(second_path);
+    }
+
+    #[test]
+    fn concurrent_previews_cannot_exceed_the_process_session_budget() {
+        let path = temp_dir();
+        for index in 0..8 {
+            std::fs::write(
+                path.join(format!("file-{index}.txt")),
+                vec![b'a' + index as u8; 64 * 1024],
+            ).unwrap();
+        }
+        let directory = Dir::open_ambient_dir(&path, cap_std::ambient_authority()).unwrap();
+        let budget = PcFilePreviewBudget::default();
+        let mut workers = Vec::new();
+
+        for index in 0..8 {
+            let worker_budget = budget.clone();
+            let worker_directory = directory.try_clone().unwrap();
+            workers.push(std::thread::spawn(move || {
+                worker_budget.preview(&worker_directory, &format!("file-{index}.txt"))
+            }));
+        }
+
+        let mut successful = 0;
+        for worker in workers {
+            if worker.join().unwrap().is_ok() {
+                successful += 1;
+            }
+        }
+        assert_eq!(successful, 4);
+        assert_eq!(budget.used(), MAX_SESSION_PREVIEW_BYTES);
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
     fn aggregate_budget_is_shared_across_files_and_stops_at_limit() {
         let path = temp_dir();
         std::fs::write(path.join("a.txt"), vec![b'a'; 64 * 1024]).unwrap();
