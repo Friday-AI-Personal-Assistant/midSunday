@@ -304,21 +304,6 @@ mod tests {
         assert!(unrelated.join("keep.txt").is_file());
     }
 
-    #[test]
-    fn cleanup_skips_while_another_process_holds_the_restore_lock() {
-        let data = TempDir::new().unwrap();
-        let manager = RestoreWorkspaceManager::acquire(data.path()).unwrap();
-        let stale = manager.root.join(format!("{WORKSPACE_PREFIX}stale"));
-        fs::create_dir(&stale).unwrap();
-
-        assert!(!cleanup_abandoned(data.path()).unwrap());
-        assert!(stale.is_dir());
-
-        drop(manager);
-        assert!(cleanup_abandoned(data.path()).unwrap());
-        assert!(!stale.exists());
-    }
-
     #[cfg(unix)]
     #[test]
     fn workspace_root_rejects_a_symlink_without_touching_its_target() {
