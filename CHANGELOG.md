@@ -1,3 +1,8 @@
+## 2026-12-11 — #919 remove a platform-dependent redundant restore-lock test
+- Removed a same-process file-lock test whose lock semantics differed on macOS; it did not exercise the cross-process condition named by the test.
+- Retained the independent-process regression that proves cleanup is blocked while another process holds the restore lock and can proceed after that process exits.
+- Workflow #919 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #912 prevent stale overlapping folder-picker registrations
 
 - Give each operating-system folder-picker invocation a request identity and allow only the latest picker to publish a selected folder scope.

@@ -16,6 +16,7 @@ import {
 import { appendFilePreviewToDraft } from "../src/filePreviewSharing.ts";
 import { isCurrentFolderScopeRequest } from "../src/fileScopeRequestGuard.ts";
 import { isCurrentAsyncRequest } from "../src/asyncRequestGuard.ts";
+import { releaseExclusiveOperation, tryAcquireExclusiveOperation } from "../src/exclusiveAsyncOperation.ts";
 
 const encoder = new TextEncoder();
 const byteLength = (value) => encoder.encode(value).byteLength;
@@ -392,4 +393,32 @@ test("validates unit approval acknowledgements and boolean cancellation results"
   assert.equal(isValidPcActionCancellationResult(false), true);
   assert.equal(isValidPcActionCancellationResult(null), false);
   assert.equal(isValidPcActionCancellationResult(1), false);
+});
+
+
+test("PC-action lifecycle synchronously excludes overlapping prepare, approve and cancel operations", () => {
+  const slot = { current: false };
+  assert.equal(tryAcquireExclusiveOperation(slot), true);
+  assert.equal(tryAcquireExclusiveOperation(slot), false);
+  assert.equal(slot.current, true);
+  releaseExclusiveOperation(slot);
+  assert.equal(slot.current, false);
+  assert.equal(tryAcquireExclusiveOperation(slot), true);
+  releaseExclusiveOperation(slot);
+});
+
+test("PC-action lifecycle releases its operation slot after failed asynchronous work", async () => {
+  const slot = { current: false };
+  const run = async () => {
+    if (!tryAcquireExclusiveOperation(slot)) return "skipped";
+    try {
+      throw new Error("simulated native failure");
+    } finally {
+      releaseExclusiveOperation(slot);
+    }
+  };
+  await assert.rejects(run(), /simulated native failure/);
+  assert.equal(slot.current, false);
+  assert.equal(tryAcquireExclusiveOperation(slot), true);
+  releaseExclusiveOperation(slot);
 });

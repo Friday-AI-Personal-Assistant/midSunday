@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isCurrentFolderScopeRequest } from "./fileScopeRequestGuard.ts";
 import { isCurrentAsyncRequest } from "./asyncRequestGuard.ts";
+import { releaseExclusiveOperation, tryAcquireExclusiveOperation } from "./exclusiveAsyncOperation.ts";
 import { isValidPcFilePreviewResult, isValidPcFileSearchResult, type PcFilePreviewResult, type PcFileSearchResult } from "./fileScopeResponseValidation.ts";
 import {
   isSamePcActionPreview,
@@ -53,6 +54,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const filePreviewRequestIdRef = useRef(0);
   const applicationCatalogRequestIdRef = useRef(0);
   const applicationSelectionRequestIdRef = useRef(0);
+  const pcActionOperationRef = useRef(false);
 
   useEffect(() => { pendingRef.current = pending; }, [pending]);
   useEffect(() => () => {
@@ -61,7 +63,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   }, []);
 
   async function prepareRequest(requestJson: string, expectedAction: PcActionKind) {
-    if (busy || pending) return;
+    if (busy || pending || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     setBusy(true);
     setCompletedPreview(null);
     setNotice("Checking the request against your saved native permissions…");
@@ -76,6 +78,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setNotice(`Could not prepare this request: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
+      releaseExclusiveOperation(pcActionOperationRef);
     }
   }
 
@@ -86,7 +89,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   }
 
   async function chooseFolder() {
-    if (busy || pending) return;
+    if (busy || pending || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     // Native folder dialogs can overlap before React has a chance to disable the
     // button. Only the most recently opened picker may register or publish a scope.
     const requestId = ++folderPickerRequestIdRef.current;
@@ -131,6 +134,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       }
     } finally {
       if (isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) setBusy(false);
+      releaseExclusiveOperation(pcActionOperationRef);
     }
   }
 
@@ -290,7 +294,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   }
 
   async function approvePreview() {
-    if (!pending || busy) return;
+    if (!pending || busy || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     const current = pending;
     setBusy(true);
     setNotice("Recording your confirmation and rechecking the exact request…");
@@ -318,11 +322,12 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setNotice(`The request was not completed: ${errorMessage(error)}. No desktop action was confirmed as launched.`);
     } finally {
       setBusy(false);
+      releaseExclusiveOperation(pcActionOperationRef);
     }
   }
 
   async function cancelPreview() {
-    if (!pending || busy) return;
+    if (!pending || busy || !tryAcquireExclusiveOperation(pcActionOperationRef)) return;
     const current = pending;
     setBusy(true);
     try {
@@ -338,6 +343,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     } finally {
       setPending(null);
       setBusy(false);
+      releaseExclusiveOperation(pcActionOperationRef);
     }
   }
 
