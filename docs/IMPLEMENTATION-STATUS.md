@@ -623,3 +623,12 @@ The PC Control panel now invalidates outstanding folder-picker, approval, filena
 - Kept unrelated operation families independent and retained existing request-ID and folder-scope stale-response checks.
 - Added regression tests for simultaneous independent slots and isolated failure cleanup.
 - Workflow #921 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## PC Control panel teardown lifecycle guard (2026-12-11)
+
+The PC Control panel invalidates outstanding folder-picker, action-approval, file-search, file-preview, preview-sharing, application-catalog, and application-selection request identities when it unmounts. Late responses cannot update panel state or invoke the chat-draft callback. A prepared one-use approval that arrives after teardown is cancelled; a visible pending approval receives best-effort native cancellation. Native filesystem work already executing is not guaranteed to stop when the UI unmounts. The lifecycle change was verified in workflow #923, which passed Windows, Linux, macOS, and Gitleaks.
+
+## Windows disposable-service cleanup verification (2026-12-11)
+
+The Windows service probe now closes a successfully opened query handle and retries while the Service Control Manager propagates delete-pending state. Verification remains bounded to ten seconds and still fails if the service cannot be confirmed absent. Workflow #923 passed Windows, Linux, macOS, and Gitleaks.

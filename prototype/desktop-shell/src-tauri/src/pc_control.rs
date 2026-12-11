@@ -795,4 +795,103 @@ mod tests {
         assert_eq!(broker.consume(&second.approval_id, &action, &website_permissions()).unwrap_err(), PcApprovalError::ApprovalExpired);
     }
 
+
+    #[test]
+    fn concurrent_approval_attempts_allow_exactly_one_confirmation() {
+        use std::sync::{Arc, Barrier};
+
+        let broker = Arc::new(PcApprovalBroker::default());
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action, &website_permissions()).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+        let mut workers = Vec::new();
+
+        for _ in 0..2 {
+            let broker = Arc::clone(&broker);
+            let barrier = Arc::clone(&barrier);
+            let approval_id = prepared.approval_id.clone();
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                broker.approve(&approval_id)
+            }));
+        }
+        barrier.wait();
+
+        let results: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results.iter().filter(|result| matches!(result, Err(PcApprovalError::AlreadyApproved))).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn concurrent_consumption_can_burn_an_approved_token_only_once() {
+        use std::sync::{Arc, Barrier};
+
+        let broker = Arc::new(PcApprovalBroker::default());
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+        let mut workers = Vec::new();
+
+        for _ in 0..2 {
+            let broker = Arc::clone(&broker);
+            let barrier = Arc::clone(&barrier);
+            let approval_id = prepared.approval_id.clone();
+            let action = action.clone();
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                broker.consume(&approval_id, &action, &website_permissions())
+            }));
+        }
+        barrier.wait();
+
+        let results: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results.iter().filter(|result| matches!(result, Err(PcApprovalError::ApprovalNotFound))).count(),
+            1
+        );
+        assert_eq!(broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn concurrent_cancellation_and_consumption_have_one_atomic_winner() {
+        use std::sync::{Arc, Barrier};
+
+        let broker = Arc::new(PcApprovalBroker::default());
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        broker.approve(&prepared.approval_id).unwrap();
+        let barrier = Arc::new(Barrier::new(3));
+
+        let consume_broker = Arc::clone(&broker);
+        let consume_barrier = Arc::clone(&barrier);
+        let approval_id = prepared.approval_id.clone();
+        let consume_action = action.clone();
+        let consumer = std::thread::spawn(move || {
+            consume_barrier.wait();
+            consume_broker.consume(&approval_id, &consume_action, &website_permissions())
+        });
+
+        let cancel_broker = Arc::clone(&broker);
+        let cancel_barrier = Arc::clone(&barrier);
+        let approval_id = prepared.approval_id.clone();
+        let canceller = std::thread::spawn(move || {
+            cancel_barrier.wait();
+            cancel_broker.cancel(&approval_id)
+        });
+
+        barrier.wait();
+        let consumed = consumer.join().unwrap();
+        let cancelled = canceller.join().unwrap().unwrap();
+        assert!(
+            (consumed.is_ok() && !cancelled) ||
+            (matches!(consumed, Err(PcApprovalError::ApprovalNotFound)) && cancelled)
+        );
+        assert_eq!(broker.pending_count(), 0);
+    }
+
 }

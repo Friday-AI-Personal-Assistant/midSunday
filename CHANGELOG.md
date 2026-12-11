@@ -1,3 +1,14 @@
+## 2026-12-11 — #922 guard PC Control panel teardown lifecycle
+- Invalidate outstanding folder-picker, approval, file-search, file-preview, preview-sharing, and application-catalog request identities when the panel unmounts.
+- Prevent late responses from updating panel state or invoking the chat-draft callback; best-effort cancel one-use approvals that are still pending at teardown.
+- Document that already-running native filesystem work cannot be reliably aborted by the UI lifecycle guard.
+- The #922 code was verified by workflow #923 after a separate Windows-only cleanup-probe retry fix.
+
+## 2026-12-11 — #923 retry transient Windows service deletion visibility
+- Treat a temporarily queryable service during SCM delete-pending propagation as transient: close the query handle and retry within the existing ten-second bound.
+- Preserve fail-closed verification; a service that remains present after the bound still fails cleanup.
+- Workflow #923 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #920 serialize PC-control approval lifecycle operations
 - Add a synchronous operation guard so rapid repeated events cannot overlap folder registration, action preparation, approval execution, or cancellation before React busy-state updates render.
 - Release the guard on success and failure; preserve the native one-use approval, exact preview comparison, and explicit user confirmation.
