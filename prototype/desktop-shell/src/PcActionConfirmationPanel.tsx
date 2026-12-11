@@ -84,6 +84,14 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     try {
       const selected = await open({ directory: true, multiple: false, title: "Choose a folder to open" });
       if (typeof selected !== "string") return;
+      // Invalidate the previous capability as soon as replacement begins. In-flight
+      // search, preview, and share operations must not outlive the user's new choice.
+      activeFolderScopeIdRef.current = null;
+      setFolderScope(null);
+      setFileSearchResult(null);
+      setFilePreview(null);
+      setFileSearchNotice("A new folder was selected; choose it again before searching.");
+      setFilePreviewNotice("A new folder was selected; reopen a file preview before sharing.");
       setBusy(true);
       setNotice("Registering the exact folder selected in the native picker…");
       const registered = await invoke<unknown>("register_pc_folder_scope", { selectedPath: selected });
@@ -164,7 +172,13 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   }
 
   async function sharePreviewWithChat() {
-    if (!filePreview || sharingPreview || busy || pending) return;
+    if (!filePreview || !folderScope || sharingPreview || busy || pending) return;
+    const preview = filePreview;
+    const requestedScopeId = folderScope.scopeId;
+    if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) {
+      setFilePreviewNotice("The selected folder changed. Select it again and reopen the preview before sharing.");
+      return;
+    }
     setSharingPreview(true);
     try {
       const settings = await invoke<unknown>("get_pc_control_settings");
@@ -174,7 +188,10 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       if (!settings.enabled || !settings.filePreviewEnabled) {
         throw new Error("Enable the PC Control master switch and File preview permission again before sharing this excerpt.");
       }
-      const added = onSharePreview(filePreview.path, filePreview.result.content);
+      if (!isCurrentFolderScopeRequest(requestedScopeId, activeFolderScopeIdRef.current)) {
+        throw new Error("The selected folder changed while permission was being checked. Select it again and reopen the preview.");
+      }
+      const added = onSharePreview(preview.path, preview.result.content);
       if (!added) {
         throw new Error("The excerpt could not be added. Check the chat notice and available prompt space, then try again.");
       }
@@ -359,7 +376,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
         {filePreview && <div className="pc-file-preview" aria-label="Selected file text preview">
           <div className="pc-application-catalog-heading">
             <strong>Preview: {filePreview.path}</strong>
-            <button type="button" className="secondary-action" onClick={() => setFilePreview(null)}>Close preview</button>
+            <button type="button" className="secondary-action" disabled={sharingPreview} onClick={() => setFilePreview(null)}>Close preview</button>
           </div>
           <pre>{filePreview.result.content}</pre>
           {filePreview.result.truncated && <p className="settings-footnote">This preview was truncated at the applicable byte limit.</p>}

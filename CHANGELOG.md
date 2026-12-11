@@ -1,3 +1,11 @@
+## 2026-12-11 — #909 complete strict PC-control IPC response handling
+
+- Validate saved PC-control settings as untrusted IPC data and require save responses to exactly match the user's submitted permission set, including action ordering.
+- Require the native approval command's unit acknowledgement to be exactly `null`; validate cancellation responses as booleans and distinguish a confirmed cancellation from an already expired or consumed approval.
+- Add regression coverage for exact settings equality, permission changes, approval acknowledgements, and cancellation response types.
+- Reconcile the implementation audit for the already verified #903, #904, and #907 work; #909 itself is documented only after its successful four-job workflow.
+- Workflow #909 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #907 complete PC-control IPC response validation (verified by #908)
 
 - Add runtime guards for native folder-registration responses, application catalog entries and lists, saved PC-control settings, prepared approvals, and executed action previews.

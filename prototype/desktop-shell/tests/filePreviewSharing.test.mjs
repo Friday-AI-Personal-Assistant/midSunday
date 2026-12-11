@@ -79,6 +79,16 @@ test("rejects invalid arguments without producing a draft", () => {
   assert.equal(appendFilePreviewToDraft(null, "file.txt", "content", 100), null);
 });
 
+test("folder replacement invalidates an in-flight preview share before a new scope is registered", () => {
+  const previousScope = "a".repeat(64);
+  const replacementScope = "b".repeat(64);
+  // The active scope is cleared immediately after the user chooses a replacement,
+  // then becomes the new ID only after native registration succeeds.
+  assert.equal(isCurrentFolderScopeRequest(previousScope, null), false);
+  assert.equal(isCurrentFolderScopeRequest(previousScope, replacementScope), false);
+  assert.equal(isCurrentFolderScopeRequest(replacementScope, replacementScope), true);
+});
+
 test("folder search and preview results are accepted only for the currently selected scope", () => {
   const originalScope = "a".repeat(64);
   const replacementScope = "b".repeat(64);
