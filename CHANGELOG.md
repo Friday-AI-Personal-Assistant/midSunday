@@ -1,3 +1,10 @@
+## 2026-12-11 — Batch #887: fail closed on application discovery access errors
+
+- Skip only genuinely missing optional application-menu roots; report permission, I/O, and path-type failures instead of treating them as empty directories.
+- Propagate per-entry metadata and file-type lookup failures across Linux, macOS, and Windows discovery.
+- Preserve streaming enumeration, the 300-application cap, and optional-root support.
+- Add regression coverage for missing roots, non-directory roots, and injected metadata failures. Discovery remains read-only and does not establish application trust.
+
 ## 2026-12-11 — #885 follow-up: correct platform discovery early returns
 
 - Update Linux and macOS maximum-application early exits to return the fallible discovery result type introduced in #885.

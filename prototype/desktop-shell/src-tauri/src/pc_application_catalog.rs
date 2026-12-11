@@ -209,12 +209,27 @@ fn make_record(locator: PathBuf, name: String, source: &str) -> Option<Applicati
 
 // Preserve bounded streaming discovery while refusing to report a partial catalog
 // when a directory iterator fails after yielding some entries.
+const DISCOVERY_IO_ERROR: &str =
+    "Application discovery stopped because a directory or its metadata could not be read.";
+
+// A genuinely absent optional root is normal (for example, no per-user menu).
+// Permission, I/O, and path-type failures must not look like an empty catalog.
+fn optional_directory_entries(path: &Path) -> Result<Option<std::fs::ReadDir>, String> {
+    match std::fs::read_dir(path) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(DISCOVERY_IO_ERROR.to_owned()),
+    }
+}
+
 fn checked_directory_entries<T>(
     entries: impl Iterator<Item = std::io::Result<T>>,
 ) -> impl Iterator<Item = Result<T, String>> {
-    entries.map(|entry| {
-        entry.map_err(|_| "Application discovery stopped because a directory could not be read.".to_owned())
-    })
+    entries.map(|entry| entry.map_err(|_| DISCOVERY_IO_ERROR.to_owned()))
+}
+
+fn checked_entry_metadata<T>(result: std::io::Result<T>) -> Result<T, String> {
+    result.map_err(|_| DISCOVERY_IO_ERROR.to_owned())
 }
 
 fn discover_applications() -> Result<Vec<ApplicationRecord>, String> {
@@ -238,12 +253,12 @@ fn discover_linux() -> Result<Vec<ApplicationRecord>, String> {
     }
     let mut found = Vec::new();
     for root in roots {
-        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        let Some(entries) = optional_directory_entries(&root)? else { continue };
         for entry in checked_directory_entries(entries) {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|value| value.to_str()) != Some("desktop") { continue; }
-            let Ok(metadata) = entry.metadata() else { continue };
+            let metadata = checked_entry_metadata(entry.metadata())?;
             if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES { continue; }
             let Some(contents) = std::fs::File::open(&path).ok().and_then(read_bounded_utf8) else { continue };
             if let Some(name) = parse_linux_desktop_entry(&contents) {
@@ -289,12 +304,12 @@ fn discover_macos() -> Result<Vec<ApplicationRecord>, String> {
     if let Some(home) = std::env::var_os("HOME") { roots.push(PathBuf::from(home).join("Applications")); }
     let mut found = Vec::new();
     for root in roots {
-        let Ok(entries) = std::fs::read_dir(root) else { continue };
+        let Some(entries) = optional_directory_entries(&root)? else { continue };
         for entry in checked_directory_entries(entries) {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|value| value.to_str()) != Some("app") { continue; }
-            if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) { continue; }
+            if !checked_entry_metadata(entry.file_type())?.is_dir() { continue; }
             let name = path.file_stem().and_then(|value| value.to_str()).unwrap_or_default().to_owned();
             if let Some(record) = make_record(path, name, "macOS Applications") { found.push(record); }
             if found.len() >= MAX_APPLICATIONS { return Ok(found); }
@@ -320,11 +335,11 @@ fn discover_windows() -> Result<Vec<ApplicationRecord>, String> {
 #[cfg(target_os = "windows")]
 fn scan_windows_shortcuts(root: &Path, depth: usize, found: &mut Vec<ApplicationRecord>) -> Result<(), String> {
     if depth > 3 || found.len() >= MAX_APPLICATIONS { return Ok(()); }
-    let Ok(entries) = std::fs::read_dir(root) else { return Ok(()) };
+    let Some(entries) = optional_directory_entries(root)? else { return Ok(()) };
     for entry in checked_directory_entries(entries) {
         let entry = entry?;
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
+        let kind = checked_entry_metadata(entry.file_type())?;
         if kind.is_dir() {
             scan_windows_shortcuts(&path, depth + 1, found)?;
         } else if kind.is_file() && path.extension().and_then(|value| value.to_str()).map(|ext| ext.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
@@ -351,6 +366,32 @@ mod tests {
         let mut checked = super::checked_directory_entries(entries.into_iter());
         assert_eq!(checked.next().unwrap().unwrap(), 1);
         assert!(checked.next().unwrap().unwrap_err().contains("directory could not be read"));
+    }
+
+    #[test]
+    fn optional_discovery_roots_skip_only_missing_paths() {
+        let missing = std::env::temp_dir().join(format!(
+            "midsunday-missing-app-root-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&missing);
+        assert!(super::optional_directory_entries(&missing).unwrap().is_none());
+
+        let file = std::env::temp_dir().join(format!(
+            "midsunday-file-as-app-root-{}",
+            std::process::id()
+        ));
+        std::fs::write(&file, "not a directory").unwrap();
+        assert!(super::optional_directory_entries(&file).is_err());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn per_entry_metadata_errors_are_not_silently_skipped() {
+        let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "injected metadata failure");
+        assert!(super::checked_entry_metadata::<()>(Err(error))
+            .unwrap_err()
+            .contains("metadata could not be read"));
     }
 
     #[test]
