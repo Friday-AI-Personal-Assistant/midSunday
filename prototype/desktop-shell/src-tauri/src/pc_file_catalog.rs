@@ -428,9 +428,9 @@ mod tests {
         let metadata = std::fs::metadata(std::env::temp_dir()).unwrap();
         assert!(optional_entry_metadata(Ok(metadata)).unwrap().is_some());
         let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "vanished");
-        assert!(optional_entry_metadata(Err(missing)).unwrap().is_none());
+        assert!(optional_entry_metadata::<std::fs::Metadata>(Err(missing)).unwrap().is_none());
         let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
-        assert_eq!(optional_entry_metadata(Err(denied)).unwrap_err(), PcFileSearchError::Unavailable);
+        assert_eq!(optional_entry_metadata::<std::fs::Metadata>(Err(denied)).unwrap_err(), PcFileSearchError::Unavailable);
     }
 
     #[test]

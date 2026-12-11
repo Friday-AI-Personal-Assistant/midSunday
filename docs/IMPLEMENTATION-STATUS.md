@@ -2,13 +2,13 @@
 
 Filename discovery now runs through the already-open directory capability retained by the session-only folder scope. It does not re-resolve the original selected path during a search. Child directories are enumerated and opened relative to the pinned capability with symlink following disabled. A regression test replaces the original path with a symlink to a different directory and verifies that discovery still sees only the originally selected folder. The path-based helper remains for isolated callers/tests; the production Tauri command uses the pinned-capability entry point.
 
-**Verification boundary:** Workflow #890 is pending. Hosted CI will validate compilation and automated tests; physical filesystem race and permission behaviour still require real-device validation.
+**Verification boundary:** Runs #890–#893 failed during Rust test compilation due to ambiguous generic test-case types. Batch #894 supplies explicit types; the corrected cross-platform workflow is pending. Hosted CI will validate compilation and automated tests; physical filesystem race and permission behaviour still require real-device validation.
 
 # midSunday — Implementation Status Audit
 
 **Audit date:** 2026-12-11 (application and selected-folder discovery access-error handling)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #889 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #889 — Windows, Linux, macOS, and Gitleaks passed. Runs #890–#893 failed during Rust test compilation because a generic helper's error-only test cases lacked explicit metadata types; #894 corrects the inference issue, pending CI.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.

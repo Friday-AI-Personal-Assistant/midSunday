@@ -1,3 +1,9 @@
+## 2026-12-11 — #894 resolve generic metadata test inference
+
+- Specify the metadata type in the two error-only regression cases for the generic optional-entry helper, allowing Rust to infer the helper's result type consistently on Windows, Linux, and macOS.
+- The helper remains generic for standard and capability-backed metadata; production error handling and capability boundaries are unchanged.
+- Correct implementation-status and roadmap verification notes: #889 is the latest fully verified cross-platform baseline while the selected-folder capability change awaits a passing CI run.
+
 ## 2026-12-11 — #892 capability-metadata type correction
 
 - Make the shared optional-entry metadata helper generic so it accepts both standard filesystem metadata and capability-filesystem metadata.
