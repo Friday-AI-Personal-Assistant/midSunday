@@ -25,5 +25,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test the personal-data history scanner
+        run: python3 -m unittest discover -s tools/security -p 'test_*.py'
+
       - name: Scan historical additions for email addresses and international phone numbers
         run: python3 tools/security/scan_sensitive_history.py

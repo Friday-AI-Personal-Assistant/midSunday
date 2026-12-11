@@ -27,6 +27,19 @@ INTERNATIONAL_PHONE_RE = re.compile(
 PLACEHOLDER_DOMAINS = {"example.com", "example.org", "example.net", "example.test", "example.invalid"}
 
 
+def is_placeholder_domain(domain: str) -> bool:
+    normalized = domain.lower().rstrip(".")
+    return normalized in PLACEHOLDER_DOMAINS or any(
+        normalized.endswith("." + reserved) for reserved in PLACEHOLDER_DOMAINS
+    ) or normalized.split(".", 1)[0] == "example"
+
+
+def is_reserved_test_phone(value: str) -> bool:
+    digits = re.sub(r"\\D", "", value)
+    # NANP 555-0100 through 555-0199 are reserved fictional numbers.
+    return len(digits) == 11 and digits.startswith("1") and digits[4:7] == "555" and 100 <= int(digits[7:]) <= 199
+
+
 @dataclass(frozen=True)
 class Finding:
     commit: str
@@ -58,10 +71,11 @@ def scan_added_patch(patch: str) -> list[Finding]:
             for match in EMAIL_RE.finditer(content):
                 address = match.group(0)
                 domain = address.rsplit("@", 1)[1].lower()
-                if domain not in PLACEHOLDER_DOMAINS:
+                if not is_placeholder_domain(domain):
                     findings.append(Finding(commit, path, "email address", new_line))
                     break
-            if INTERNATIONAL_PHONE_RE.search(content):
+            phone_match = INTERNATIONAL_PHONE_RE.search(content)
+            if phone_match and not is_reserved_test_phone(phone_match.group(0)):
                 findings.append(Finding(commit, path, "international phone number", new_line))
             new_line += 1
         elif line.startswith(" ") or line == "":
