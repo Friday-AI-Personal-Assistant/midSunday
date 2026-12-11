@@ -48,6 +48,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
   const [completedPreview, setCompletedPreview] = useState<PcActionPreview | null>(null);
   const pendingRef = useRef<PendingApproval | null>(null);
   const activeFolderScopeIdRef = useRef<string | null>(null);
+  const folderPickerRequestIdRef = useRef(0);
   const fileSearchRequestIdRef = useRef(0);
   const filePreviewRequestIdRef = useRef(0);
   const applicationCatalogRequestIdRef = useRef(0);
@@ -86,8 +87,13 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
 
   async function chooseFolder() {
     if (busy || pending) return;
+    // Native folder dialogs can overlap before React has a chance to disable the
+    // button. Only the most recently opened picker may register or publish a scope.
+    const requestId = ++folderPickerRequestIdRef.current;
+    setNotice("Waiting for the folder selected in the operating-system picker…");
     try {
       const selected = await open({ directory: true, multiple: false, title: "Choose a folder to open" });
+      if (!isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) return;
       if (typeof selected !== "string") return;
       // Invalidate the previous capability as soon as replacement begins. In-flight
       // search, preview, and share operations must not outlive the user's new choice.
@@ -104,6 +110,7 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setBusy(true);
       setNotice("Registering the exact folder selected in the native picker…");
       const registered = await invoke<unknown>("register_pc_folder_scope", { selectedPath: selected });
+      if (!isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) return;
       if (!isValidRegisteredFolderScope(registered)) {
         activeFolderScopeIdRef.current = null;
         setFolderScope(null);
@@ -119,9 +126,11 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       setFileSearchNotice("Folder selected. Search is available only if File discovery is enabled in PC Control permissions.");
       setNotice("Folder selected for this app session only. It will need to be selected again after restarting midSunday.");
     } catch (error) {
-      setNotice(`The folder was not selected: ${errorMessage(error)}`);
+      if (isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) {
+        setNotice(`The folder was not selected: ${errorMessage(error)}`);
+      }
     } finally {
-      setBusy(false);
+      if (isCurrentAsyncRequest(requestId, folderPickerRequestIdRef.current)) setBusy(false);
     }
   }
 

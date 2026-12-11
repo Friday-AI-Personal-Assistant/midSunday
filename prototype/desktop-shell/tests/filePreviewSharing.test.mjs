@@ -117,6 +117,51 @@ test("request identity rejects invalid IDs and superseded catalog selections", (
   assert.equal(isCurrentAsyncRequest(1.5, 1.5), false);
 });
 
+test("only the latest overlapping folder picker may publish its registered scope", async () => {
+  let activePickerRequestId = 0;
+  let visibleScope = null;
+  const pickerCompletions = [];
+  const startPicker = (scope) => {
+    const requestId = ++activePickerRequestId;
+    return new Promise((resolve) => pickerCompletions.push(() => {
+      if (isCurrentAsyncRequest(requestId, activePickerRequestId)) visibleScope = scope;
+      resolve();
+    }));
+  };
+
+  const olderPicker = startPicker("older-folder");
+  const newerPicker = startPicker("newer-folder");
+  pickerCompletions[1]();
+  await newerPicker;
+  assert.equal(visibleScope, "newer-folder");
+  pickerCompletions[0]();
+  await olderPicker;
+  assert.equal(visibleScope, "newer-folder");
+});
+
+test("a cancelled latest folder picker still prevents an older dialog from replacing the scope", async () => {
+  let activePickerRequestId = 0;
+  let visibleScope = "existing-folder";
+  const pickerCompletions = [];
+  const startPicker = (selectedScope) => {
+    const requestId = ++activePickerRequestId;
+    return new Promise((resolve) => pickerCompletions.push(() => {
+      if (selectedScope !== null && isCurrentAsyncRequest(requestId, activePickerRequestId)) {
+        visibleScope = selectedScope;
+      }
+      resolve();
+    }));
+  };
+
+  const olderPicker = startPicker("stale-folder");
+  const newerPicker = startPicker(null);
+  pickerCompletions[1]();
+  await newerPicker;
+  pickerCompletions[0]();
+  await olderPicker;
+  assert.equal(visibleScope, "existing-folder");
+});
+
 test("folder replacement invalidates an in-flight preview share before a new scope is registered", () => {
   const previousScope = "a".repeat(64);
   const replacementScope = "b".repeat(64);
