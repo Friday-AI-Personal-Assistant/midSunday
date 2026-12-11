@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-10 (benchmark baseline eligibility alignment)  
+**Audit date:** 2026-12-11 (filename discovery iterator error handling)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #868 — Windows, Linux, macOS, and Gitleaks passed  
+**Latest verified cross-platform workflow:** Run #880 — Windows, Linux, macOS, and Gitleaks passed  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
@@ -548,3 +548,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Preserve a per-directory overflow flag when entries exceed the remaining scan allowance, including when a later lexicographically earlier entry replaces a retained entry.
 - Apply the truncation flag after processing the bounded retained set so selected directories are still handled and the global scan limit remains enforced.
 - Restore accurate truncation reporting for both the existing hard-limit test and the large-directory regression test.
+
+
+### Batch #881 — fail-closed filename discovery I/O
+- Propagate errors raised while iterating directory entries as an unavailable search result; do not silently omit entries and return a potentially misleading partial listing.
+- Keep the existing bounded ordered retention, deterministic ordering, 500-entry/depth limits, and symlink/special-file exclusions.
+- Automated cross-platform validation is pending workflow #881; hosted CI does not replace physical filesystem testing.

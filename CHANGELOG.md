@@ -1,3 +1,9 @@
+## 2026-12-11 — Batch #881: fail closed on filename discovery I/O errors
+
+- Propagate directory-entry iterator failures as an unavailable search result instead of silently skipping entries.
+- Prevent incomplete filesystem listings from being presented as successful, potentially complete results.
+- Preserve bounded ordered retention, deterministic results, and the existing global scan/depth limits.
+
 ## 2026-12-10 — #872/#873 follow-up: correct Date-boundary test fixture
 
 - Fix the valid-boundary report fixture: the shared helper sets completion to start + 1, so the prior test unintentionally made its completion timestamp exceed the Date limit.

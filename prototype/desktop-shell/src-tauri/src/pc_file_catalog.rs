@@ -94,8 +94,12 @@ fn visit(
     let mut directory_has_more = false;
     for child in std::fs::read_dir(directory)
         .map_err(|_| PcFileSearchError::Unavailable)?
-        .filter_map(Result::ok)
     {
+        // Do not silently turn an iterator I/O failure into a successful,
+        // apparently complete search result. A partial listing must fail
+        // closed rather than hide entries without setting a trustworthy
+        // truncation state.
+        let child = child.map_err(|_| PcFileSearchError::Unavailable)?;
         let name = child.file_name();
         if children.len() < remaining {
             children.insert(name, child);

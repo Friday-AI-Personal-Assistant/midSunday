@@ -261,3 +261,10 @@ A native `PcApplicationCatalog` now performs bounded, user-triggered discovery o
 - Directory enumeration now records whether any child exceeded the remaining global entry allowance, even if that child replaces a later retained name in the bounded ordered set.
 - The truncation result is applied after processing the retained set, preserving deterministic results and allowing the existing depth-first scan to finish within the global cap.
 - This corrects result metadata only; the 500-entry retention bound and symlink exclusions remain unchanged.
+
+
+## 22. Filename discovery iterator error handling (2026-12-11)
+
+- Directory-entry iterator errors now fail the search with an unavailable result instead of silently dropping the affected entry.
+- This avoids presenting an I/O-interrupted partial listing as a complete result or relying on an inaccurate truncation flag.
+- The bounded ordered retention, deterministic ordering, depth/entry caps, and symlink exclusions are unchanged.
