@@ -2872,8 +2872,15 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
                 SetLastError(ERROR_SUCCESS);
                 ScopedServiceHandle remaining;
                 remaining.value = OpenServiceW(cleanup.manager, cleanup.service_name.c_str(), SERVICE_QUERY_STATUS);
-                if (remaining.value)
-                    throw std::runtime_error("service remains open after DeleteService");
+                if (remaining.value) {
+                    // SCM may briefly allow a fresh query handle while it
+                    // propagates the delete-pending state. Close that handle
+                    // and keep polling; a leaked handle still causes the
+                    // bounded verification below to fail.
+                    remaining.CloseChecked("CloseServiceHandle(service deletion poll)");
+                    Sleep(100);
+                    continue;
+                }
                 const DWORD error = GetLastError();
                 if (error == ERROR_SERVICE_DOES_NOT_EXIST) { deleted = true; break; }
                 if (error != ERROR_SERVICE_MARKED_FOR_DELETE)
