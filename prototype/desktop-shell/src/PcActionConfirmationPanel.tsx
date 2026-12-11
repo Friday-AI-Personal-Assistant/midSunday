@@ -259,13 +259,19 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
       });
       if (!consumed || consumed.action !== current.preview.action || consumed.target !== current.preview.target ||
           consumed.usesNetwork !== current.preview.usesNetwork) {
-        throw new Error("The native confirmation result did not match the approved preview.");
+        throw new Error("The native confirmation result did not match the displayed preview.");
       }
-      setCompletedPreview(consumed);
+      setCompletedPreview({ ...consumed, target: current.preview.target });
       setPending(null);
-      setNotice("The approved one-use action was completed.");
+      setNotice(consumed.action === "openFolder"
+        ? "Approved! The selected folder was handed to your operating-system file manager."
+        : consumed.action === "openApplication"
+          ? "Approved! The selected application was handed to the operating-system launcher."
+          : "Approved! The website was handed to your operating-system default browser.");
     } catch (error) {
-      setNotice(`The action was not completed: ${errorMessage(error)}`);
+      await invoke("cancel_pc_action", { approvalId: current.approvalId }).catch(() => undefined);
+      setPending(null);
+      setNotice(`The request was not completed: ${errorMessage(error)}. No desktop action was confirmed as launched.`);
     } finally {
       setBusy(false);
     }
@@ -277,18 +283,17 @@ export function PcActionConfirmationPanel({ onSharePreview }: { onSharePreview: 
     setBusy(true);
     try {
       await invoke("cancel_pc_action", { approvalId: current.approvalId });
-      setPending(null);
-      setNotice("The pending action was cancelled.");
+      setNotice("The pending PC-action preview was cancelled.");
     } catch (error) {
-      setNotice(`Could not cancel the pending action: ${errorMessage(error)}`);
+      setNotice(`The preview could not be confirmed as cancelled: ${errorMessage(error)}. It will expire automatically.`);
     } finally {
+      setPending(null);
       setBusy(false);
     }
   }
 
   const filteredApplications = applications.filter((application) =>
-    (application.name + " " + application.source).toLowerCase().includes(applicationSearch.trim().toLowerCase()),
-  );
+    `${application.name} ${application.source}`.toLowerCase().includes(applicationSearch.trim().toLowerCase()));
 
   return (
     <section className="settings-section pc-action-confirmation" id="pc-action-confirmation">
