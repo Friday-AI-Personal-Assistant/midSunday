@@ -6,9 +6,9 @@ Batches #894–#899 established the capability-bound, permission-serialized, bou
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (reconciled after workflow #902; #903 validation pending)  
+**Audit date:** 2026-12-11 (reconciled after workflow #902; #903/#904 validation pending)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #902 — Windows, Linux, macOS, and Gitleaks passed. Runs #899 and #900 also passed all four jobs and verified the selected-folder stale-response guard and complete audit reconciliation. Workflow #903 is the validation target for strict frontend IPC response guards.  
+**Latest verified cross-platform workflow:** Run #902 — Windows, Linux, macOS, and Gitleaks passed. Runs #899 and #900 also passed all four jobs and verified the selected-folder stale-response guard and complete audit reconciliation. Workflows #903 and #904 are the validation targets for strict frontend IPC response guards and the reported-counter boundary correction.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.
@@ -604,7 +604,14 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 
 ### Batch #903 — strict selected-folder IPC response validation
 - Add shared frontend runtime guards for native search and preview payloads; invoke results are treated as untrusted data until validated.
-- Search validation enforces result and scan caps, safe integer counters, bounded relative paths/depth, basename consistency, exact entry kinds, and coherent file/folder size metadata.
+- Search validation enforces the 500-result/processed-entry cap, safe integer counters, bounded relative paths/depth, basename consistency, exact entry kinds, and coherent file/folder size metadata. The separate 4,096 directory-iterator work cap remains native-internal and is not exposed in the IPC result.
 - Preview validation enforces safe integer byte/request counters, UTF-8 byte equality, the per-file and process-session budgets, fixed protocol limits, valid relative paths, and binary-control rejection.
 - Regression tests cover malformed payloads, traversal and depth boundaries, metadata mismatches, and impossible budget/counter states.
 - Workflow #903 is pending at the time of this audit commit; hosted CI does not replace physical filesystem or end-to-end permission testing.
+
+
+### Batch #904 — align reported search counter validation
+- Correct the frontend search-response guard to cap the reported `scannedEntries` field at 500, matching the native processed-entry counter.
+- Keep the separate 4,096 directory-iterator inspection cap distinct; it is enforced natively but is not exposed in the IPC response.
+- Correct the regression boundary and documentation to match the actual native result contract.
+- Workflow #904 is pending at the time of this audit commit.

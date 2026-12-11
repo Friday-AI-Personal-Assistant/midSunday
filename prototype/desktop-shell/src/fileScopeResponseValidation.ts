@@ -22,7 +22,7 @@ export type PcFilePreviewResult = {
 };
 
 const MAX_SEARCH_RESULTS = 500;
-const MAX_SCANNED_ENTRIES = 4096;
+const MAX_REPORTED_SCANNED_ENTRIES = 500;
 const MAX_RELATIVE_PATH_BYTES = 2048;
 const MAX_RELATIVE_PATH_COMPONENTS = 5;
 const MAX_PREVIEW_BYTES = 64 * 1024;
@@ -76,7 +76,7 @@ export function isValidPcFileSearchResult(value: unknown): value is PcFileSearch
     return false;
   }
   return value.scannedEntries >= value.entries.length &&
-    value.scannedEntries <= MAX_SCANNED_ENTRIES &&
+    value.scannedEntries <= MAX_REPORTED_SCANNED_ENTRIES &&
     value.entries.every(isValidSearchEntry);
 }
 
