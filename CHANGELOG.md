@@ -4,7 +4,7 @@
 - Discard late success and error responses if the user has since selected a different folder, preventing old-folder results or previews from appearing under the new selection.
 - Clear the previous folder's visible search and preview state when a replacement folder is registered.
 - Add regression coverage for matching, replaced, missing, and malformed scope identities.
-- Confirm #898 passed Windows, Linux, macOS, and Gitleaks; physical filesystem and end-to-end consent behaviour still require real-device validation.
+- Confirm #899 and documentation follow-up workflow #900 passed Windows, Linux, macOS, and Gitleaks; physical filesystem and end-to-end consent behaviour still require real-device validation.
 
 ## 2026-12-11 — #898 cap process-session text-preview requests
 
