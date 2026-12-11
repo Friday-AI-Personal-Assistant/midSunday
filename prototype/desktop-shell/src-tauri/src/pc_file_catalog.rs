@@ -71,7 +71,7 @@ fn relative_string(path: &Path) -> Option<String> {
     if joined.is_empty() || joined.len() > MAX_RELATIVE_PATH_BYTES { None } else { Some(joined) }
 }
 
-fn optional_entry_metadata(result: std::io::Result<std::fs::Metadata>) -> Result<Option<std::fs::Metadata>, PcFileSearchError> {
+fn optional_entry_metadata<T>(result: std::io::Result<T>) -> Result<Option<T>, PcFileSearchError> {
     match result {
         Ok(metadata) => Ok(Some(metadata)),
         // Entries may legitimately disappear while a live directory is scanned.

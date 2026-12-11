@@ -1,3 +1,8 @@
+## 2026-12-11 — #892 capability-metadata type correction
+
+- Make the shared optional-entry metadata helper generic so it accepts both standard filesystem metadata and capability-filesystem metadata.
+- This resolves the Rust type mismatch found by the first Linux CI compile; fail-closed and vanished-entry handling are unchanged.
+
 ## 2026-12-11 — #891 regression-fixture correction
 
 - Make the new query regression fixture contain an actual NUL character rather than the two printable characters backslash and zero.
