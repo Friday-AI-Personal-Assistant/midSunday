@@ -294,7 +294,7 @@ fn parse_linux_desktop_entry(contents: &str) -> Option<String> {
                 "Type" => is_application = value.trim() == "Application",
                 "Hidden" => hidden = value.trim().eq_ignore_ascii_case("true"),
                 "NoDisplay" => no_display = value.trim().eq_ignore_ascii_case("true"),
-                "Name" => name = Some(value.trim().replace("\\s", " ").replace("\\n", " ")),
+                "Name" => name = Some(value.trim().replace("\\s", " ").replace("\n", " ")),
                 _ => {}
             }
         }
@@ -506,7 +506,7 @@ mod tests {
             std::fs::write(path.join("Contents/Info.plist"), b"original bundle metadata").unwrap();
         }
         #[cfg(target_os = "linux")]
-        std::fs::write(&path, b"[Desktop Entry]\\nType=Application\\nName=Example App\\nExec=first-command\\n").unwrap();
+        std::fs::write(&path, b"[Desktop Entry]\nType=Application\nName=Example App\nExec=first-command\n").unwrap();
         #[cfg(target_os = "windows")]
         std::fs::write(&path, b"original shortcut metadata").unwrap();
 
@@ -515,7 +515,7 @@ mod tests {
         #[cfg(target_os = "macos")]
         std::fs::write(path.join("Contents/Info.plist"), b"replacement bundle metadata").unwrap();
         #[cfg(target_os = "linux")]
-        std::fs::write(&path, b"[Desktop Entry]\\nType=Application\\nName=Example App\\nExec=second-command\\n").unwrap();
+        std::fs::write(&path, b"[Desktop Entry]\nType=Application\nName=Example App\nExec=second-command\n").unwrap();
         #[cfg(target_os = "windows")]
         std::fs::write(&path, b"replacement shortcut metadata").unwrap();
 
