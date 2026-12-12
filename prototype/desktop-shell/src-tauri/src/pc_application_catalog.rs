@@ -526,7 +526,16 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
             return None;
         }
         let mut combined = Vec::new();
-        combined.try_reserve(info.bytes.len().checked_add(executable_snapshot.bytes.len())?.checked_add(8)?).ok()?;
+        combined.try_reserve(
+            info.bytes
+                .len()
+                .checked_add(executable_snapshot.bytes.len())?
+                .checked_add(84)?,
+        )
+        .ok()?;
+        // Bind the catalog identity to the exact Info.plist descriptor's
+        // complete metadata snapshot as well as its bounded contents.
+        append_macos_metadata_fingerprint(&mut combined, &info.metadata)?;
         combined.extend_from_slice(&(info.bytes.len() as u64).to_le_bytes());
         combined.extend_from_slice(&info.bytes);
         combined.extend_from_slice(&(executable_snapshot.bytes.len() as u64).to_le_bytes());
@@ -1105,6 +1114,43 @@ mod tests {
         assert!(
             !super::macos_metadata_snapshot_matches(&before, &after),
             "same-size in-place Info.plist mutation must invalidate the read snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_application_fingerprint_binds_info_plist_metadata_only_changes() {
+        use std::fs::{File, FileTimes};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-info-metadata-fingerprint-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        let info_path = root.join("Contents/Info.plist");
+        std::fs::write(&info_path, b"unchanged bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"stable executable").unwrap();
+
+        let before = super::fingerprint_application_entry(&root).unwrap();
+        let info_file = File::options().read(true).write(true).open(&info_path).unwrap();
+        let original_bytes = std::fs::read(&info_path).unwrap();
+        let changed_time = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        info_file
+            .set_times(FileTimes::new().set_modified(changed_time))
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read(&info_path).unwrap(),
+            original_bytes,
+            "the regression must change metadata without changing Info.plist contents"
+        );
+        let after = super::fingerprint_application_entry(&root).unwrap();
+        assert_ne!(
+            before, after,
+            "Info.plist metadata-only changes must alter the application fingerprint"
         );
 
         std::fs::remove_dir_all(root).unwrap();
