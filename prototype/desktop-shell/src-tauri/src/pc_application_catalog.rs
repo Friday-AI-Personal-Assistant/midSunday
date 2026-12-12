@@ -2386,7 +2386,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_bundle_root_walk_rejects_symlinked_ancestor_components() {
-        use std::os::unix::fs::symlink;
+        use std::os::unix::fs::{symlink, MetadataExt};
 
         let parent = std::env::temp_dir();
         let container = parent.join(format!(
