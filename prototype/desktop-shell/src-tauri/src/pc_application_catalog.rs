@@ -228,6 +228,23 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
+fn macos_directory_metadata_matches(
+    before: &std::fs::Metadata,
+    after: &std::fs::Metadata,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    before.dev() == after.dev()
+        && before.ino() == after.ino()
+        && before.mode() == after.mode()
+        && before.size() == after.size()
+        && before.mtime() == after.mtime()
+        && before.mtime_nsec() == after.mtime_nsec()
+        && before.ctime() == after.ctime()
+        && before.ctime_nsec() == after.ctime_nsec()
+}
+
+#[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata_from_contents(
     bundle_root: &Path,
     root: &std::fs::File,
@@ -357,6 +374,13 @@ fn macos_bundle_executable_metadata_from_contents(
         record.extend_from_slice(&metadata.ctime().to_le_bytes());
         record.extend_from_slice(&metadata.ctime_nsec().to_le_bytes());
         records.push(record);
+    }
+
+    // Reject a mixed directory snapshot if entries changed while the
+    // descriptor-anchored enumeration was in progress.
+    let final_directory_metadata = directory_handle.metadata().ok()?;
+    if !macos_directory_metadata_matches(&macos_directory_metadata, &final_directory_metadata) {
+        return None;
     }
 
     if records.is_empty() {
@@ -960,6 +984,34 @@ mod tests {
 
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(held_contents).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_directory_metadata_detects_entry_mutation_during_enumeration() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-dir-mutation-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("First"), b"first").unwrap();
+        let directory = std::fs::File::open(&root).unwrap();
+
+        let before = directory.metadata().unwrap();
+        assert!(super::macos_directory_metadata_matches(&before, &directory.metadata().unwrap()));
+
+        // A directory entry mutation changes its descriptor-derived snapshot.
+        std::fs::write(root.join("Second"), b"second").unwrap();
+        let after = directory.metadata().unwrap();
+        assert_ne!(before.ino(), after.ino());
+        assert!(
+            !super::macos_directory_metadata_matches(&before, &after),
+            "adding an entry during enumeration must invalidate the directory snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(target_os = "macos")]

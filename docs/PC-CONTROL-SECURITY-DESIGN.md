@@ -343,4 +343,4 @@ The bundle fingerprinting path opens the bundle root once, opens Contents relati
 
 ## macOS executable-directory identity
 
-Batch #951 adds the opened Contents/MacOS directory's device and inode to the executable metadata fingerprint. This closes a directory-replacement blind spot where the same executable file inode and bytes could be moved into a replacement directory at the same pathname. The regression test preserves the executable inode while replacing its parent directory. This is a filesystem freshness signal only, not code-signature validation or a malware assessment. CI verification is pending.
+Batch #951 adds the opened Contents/MacOS directory's device and inode to the executable metadata fingerprint. This closes a directory-replacement blind spot where the same executable file inode and bytes could be moved into a replacement directory at the same pathname. The regression test preserves the executable inode while replacing its parent directory. This is a filesystem freshness signal only, not code-signature validation or a malware assessment. Workflow #951 passed Windows, Linux, macOS, and Gitleaks.

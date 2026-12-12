@@ -5294,6 +5294,6 @@ These launch-readiness workflows must be independent of the cross-platform build
 ### 2026-12-12 — Batch #951: bind macOS executable-directory identity
 - [x] Include the opened Contents/MacOS directory's device and inode in the application metadata fingerprint.
 - [x] Add a regression test that replaces the MacOS directory while preserving and moving the original executable file into the replacement directory.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI — workflow #951 passed all four checks.
 
 **Security boundary:** This adds another filesystem freshness signal; it does not establish executable authenticity or trust.
