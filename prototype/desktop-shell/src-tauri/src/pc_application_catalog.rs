@@ -525,13 +525,6 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         let info = macos_bundle_info_plist_snapshot_from_contents(&contents)?;
         let executable_snapshot =
             macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)?;
-        if !info.is_stable()
-            || !executable_snapshot.is_stable()
-            || !macos_metadata_snapshot_matches(&contents_metadata, &contents.metadata().ok()?)
-            || !macos_metadata_snapshot_matches(&root_metadata, &root.metadata().ok()?)
-        {
-            return None;
-        }
         let mut combined = Vec::new();
         combined.try_reserve(
             info.bytes
@@ -547,6 +540,17 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         combined.extend_from_slice(&info.bytes);
         combined.extend_from_slice(&(executable_snapshot.bytes.len() as u64).to_le_bytes());
         combined.extend_from_slice(&executable_snapshot.bytes);
+
+        // Revalidate every retained descriptor after serialization, not before
+        // it. This narrows the interval in which concurrent filesystem changes
+        // could otherwise produce a fingerprint from a stale mixed snapshot.
+        if !info.is_stable()
+            || !executable_snapshot.is_stable()
+            || !macos_metadata_snapshot_matches(&contents_metadata, &contents.metadata().ok()?)
+            || !macos_metadata_snapshot_matches(&root_metadata, &root.metadata().ok()?)
+        {
+            return None;
+        }
         combined
     };
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -1214,6 +1218,74 @@ mod tests {
             "executable filesystem-flag changes must alter the application fingerprint"
         );
         assert_eq!(unsafe { libc::chflags(executable_path_c.as_ptr(), 0) }, 0);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_info_plist_snapshot_detects_file_flag_change_after_read() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-info-late-flags-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        let info_path = root.join("Contents/Info.plist");
+        let info_bytes = b"stable bundle metadata";
+        std::fs::write(&info_path, info_bytes).unwrap();
+        let contents = std::fs::File::open(root.join("Contents")).unwrap();
+        let snapshot = super::macos_bundle_info_plist_snapshot_from_contents(&contents).unwrap();
+        let path_c = CString::new(info_path.as_os_str().as_bytes()).unwrap();
+
+        assert_eq!(unsafe { libc::chflags(path_c.as_ptr(), libc::UF_HIDDEN) }, 0);
+        assert_eq!(snapshot.bytes, info_bytes);
+        assert!(
+            !snapshot.is_stable(),
+            "Info.plist flag changes after reading must invalidate the retained descriptor snapshot"
+        );
+        assert_eq!(unsafe { libc::chflags(path_c.as_ptr(), 0) }, 0);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_executable_snapshot_detects_file_flag_change_after_enumeration() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-executable-late-flags-{}",
+            std::process::id()
+        ));
+        let executable_path = root.join("Contents/MacOS/Example");
+        std::fs::create_dir_all(executable_path.parent().unwrap()).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        let executable_bytes = b"stable executable bytes";
+        std::fs::write(&executable_path, executable_bytes).unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root,
+            &opened_root,
+            &opened_contents,
+        )
+        .unwrap();
+        let path_c = CString::new(executable_path.as_os_str().as_bytes()).unwrap();
+
+        assert!(snapshot.is_stable());
+        assert_eq!(unsafe { libc::chflags(path_c.as_ptr(), libc::UF_HIDDEN) }, 0);
+        assert_eq!(std::fs::read(&executable_path).unwrap(), executable_bytes);
+        assert!(
+            !snapshot.is_stable(),
+            "executable flag changes after enumeration must invalidate the retained descriptor snapshot"
+        );
+        assert_eq!(unsafe { libc::chflags(path_c.as_ptr(), 0) }, 0);
 
         std::fs::remove_dir_all(root).unwrap();
     }
