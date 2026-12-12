@@ -270,6 +270,9 @@ fn macos_metadata_snapshot_matches(
         && before.uid() == after.uid()
         && before.gid() == after.gid()
         && before.nlink() == after.nlink()
+        && before.flags() == after.flags()
+        && before.birthtime() == after.birthtime()
+        && before.birthtime_nsec() == after.birthtime_nsec()
         && before.size() == after.size()
         && before.mtime() == after.mtime()
         && before.mtime_nsec() == after.mtime_nsec()
@@ -284,16 +287,18 @@ fn append_macos_metadata_fingerprint(
 ) -> Option<()> {
     use std::os::unix::fs::MetadataExt;
 
-    // Serialize the complete identity/ownership/change snapshot used by the
-    // descriptor recheck, not only device and inode. This binds catalog IDs
-    // to permission, ownership, link-count, size, and timestamp changes too.
-    output.try_reserve(76).ok()?;
+    // Serialize the descriptor snapshot, including filesystem flags and
+    // creation time as well as identity, ownership, size, and change times.
+    output.try_reserve(96).ok()?;
     output.extend_from_slice(&metadata.dev().to_le_bytes());
     output.extend_from_slice(&metadata.ino().to_le_bytes());
     output.extend_from_slice(&metadata.mode().to_le_bytes());
     output.extend_from_slice(&metadata.uid().to_le_bytes());
     output.extend_from_slice(&metadata.gid().to_le_bytes());
     output.extend_from_slice(&metadata.nlink().to_le_bytes());
+    output.extend_from_slice(&metadata.flags().to_le_bytes());
+    output.extend_from_slice(&metadata.birthtime().to_le_bytes());
+    output.extend_from_slice(&metadata.birthtime_nsec().to_le_bytes());
     output.extend_from_slice(&metadata.size().to_le_bytes());
     output.extend_from_slice(&metadata.mtime().to_le_bytes());
     output.extend_from_slice(&metadata.mtime_nsec().to_le_bytes());
@@ -530,7 +535,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
             info.bytes
                 .len()
                 .checked_add(executable_snapshot.bytes.len())?
-                .checked_add(84)?,
+                .checked_add(104)?,
         )
         .ok()?;
         // Bind the catalog identity to the exact Info.plist descriptor's
@@ -550,7 +555,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
 
     let mut hasher = Sha256::new();
     #[cfg(target_os = "macos")]
-    hasher.update(b"midsunday-app-bundle-metadata-v3\0");
+    hasher.update(b"midsunday-app-bundle-metadata-v4\0");
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     hasher.update(b"midsunday-launcher-file-v1\0");
     hasher.update(&bytes);
@@ -1271,6 +1276,43 @@ mod tests {
             "a changed hard-link count must invalidate the retained metadata snapshot"
         );
 
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_metadata_snapshot_detects_file_flag_changes() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-file-flags-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("Example");
+        std::fs::write(&path, b"stable file contents").unwrap();
+
+        let file = std::fs::File::open(&path).unwrap();
+        let before = file.metadata().unwrap();
+        let path_c = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(
+            unsafe { libc::chflags(path_c.as_ptr(), libc::UF_HIDDEN) },
+            0,
+            "the test filesystem must support changing the hidden file flag"
+        );
+
+        let after = file.metadata().unwrap();
+        assert_eq!(before.dev(), after.dev());
+        assert_eq!(before.ino(), after.ino());
+        assert_eq!(before.size(), after.size());
+        assert_ne!(before.flags(), after.flags());
+        assert!(
+            !super::macos_metadata_snapshot_matches(&before, &after),
+            "a filesystem flag change must invalidate the retained metadata snapshot"
+        );
+
+        assert_eq!(unsafe { libc::chflags(path_c.as_ptr(), 0) }, 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 
