@@ -654,3 +654,8 @@ The shared native action gate now serializes settings saves, request preparation
 ## PC application catalog identity binding (2026-12-12)
 
 Opaque application IDs now bind both the canonical launcher location and its bounded metadata fingerprint. If a launcher changes and the catalog is refreshed, the replacement receives a different ID, so an earlier application ID cannot silently resolve to the changed entry. The regression fixture was corrected in #930 after #929 exposed literal newline characters in the Linux desktop-entry fixture. #930 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS application bundle fixture correction (2026-12-12)
+
+The macOS selection-validation test fixture now creates a regular file under Contents/MacOS so it satisfies the same structural requirements as a discoverable application bundle. This corrects the fixture-only failure observed in #931 without relaxing executable fingerprinting. Workflow #932 passed Windows, Linux, macOS, and Gitleaks.

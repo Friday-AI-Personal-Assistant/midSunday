@@ -155,8 +155,15 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     const MAX_DIRECTORY_ENTRIES: usize = 256;
     const MAX_EXECUTABLE_PATH_BYTES: usize = 4096;
 
+    let bundle_root = std::fs::canonicalize(path).ok()?;
     let directory = path.join("Contents").join("MacOS");
-    let entries = std::fs::read_dir(directory).ok()?;
+    let canonical_directory = std::fs::canonicalize(&directory).ok()?;
+    // Do not allow a bundle's executable directory to redirect discovery outside
+    // the canonical application bundle through a directory symlink.
+    if !canonical_directory.starts_with(&bundle_root) {
+        return None;
+    }
+    let entries = std::fs::read_dir(&canonical_directory).ok()?;
     let mut records = Vec::new();
 
     for (index, entry) in entries.enumerate() {
@@ -168,15 +175,23 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
         if name.as_bytes().is_empty() || name.as_bytes().len() > 255 {
             return None;
         }
+        // Executable entries must be actual regular files, not symlinks or
+        // directories that could redirect the fingerprint outside the bundle.
+        if !entry.file_type().ok()?.is_file() {
+            return None;
+        }
         let entry_path = entry.path();
-        let metadata = std::fs::metadata(&entry_path).ok()?;
+        let canonical = std::fs::canonicalize(&entry_path).ok()?;
+        if !canonical.starts_with(&canonical_directory) {
+            return None;
+        }
+        let metadata = std::fs::metadata(&canonical).ok()?;
         if !metadata.is_file() {
-            continue;
+            return None;
         }
         if records.len() >= MAX_EXECUTABLE_ENTRIES {
             return None;
         }
-        let canonical = std::fs::canonicalize(&entry_path).ok()?;
         let canonical_bytes = canonical.as_os_str().as_bytes();
         if canonical_bytes.is_empty() || canonical_bytes.len() > MAX_EXECUTABLE_PATH_BYTES {
             return None;
@@ -565,6 +580,54 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(catalog.resolve_current(&public.id).is_err());
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_rejects_symlinked_executable_entries() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-symlink-entry-{}",
+            std::process::id()
+        ));
+        let outside = std::env::temp_dir().join(format!(
+            "midsunday-app-symlink-target-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"regular executable").unwrap();
+        std::fs::write(&outside, b"outside executable").unwrap();
+        symlink(&outside, root.join("Contents/MacOS/Alias")).unwrap();
+
+        assert!(super::macos_bundle_executable_metadata(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(outside).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_rejects_executable_directory_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-symlink-dir-{}",
+            std::process::id()
+        ));
+        let outside = std::env::temp_dir().join(format!(
+            "midsunday-app-symlink-dir-target-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("Example"), b"outside executable").unwrap();
+        symlink(&outside, root.join("Contents/MacOS")).unwrap();
+
+        assert!(super::macos_bundle_executable_metadata(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_application_identity_changes_when_bundle_executable_changes() {

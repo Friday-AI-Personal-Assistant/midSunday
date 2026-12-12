@@ -1,3 +1,8 @@
+## 2026-12-12 — #932 complete macOS bundle test fixtures
+- Correct the macOS application-selection regression fixture to include a regular file under Contents/MacOS, matching the bundle structure required by executable fingerprinting.
+- Preserve the macOS executable-fingerprint checks; #931's macOS failure was caused by the incomplete test fixture, not by weakening or removing the protection.
+- Workflow #932 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #929/#930 bind application IDs to launcher metadata
 - Include the bounded launcher-metadata fingerprint in the opaque application catalog ID, so a refreshed entry with changed contents receives a different identity.
 - Add cross-platform regression coverage for stale IDs after launcher replacement; #929 exposed a Linux fixture newline mistake, corrected in #930.
