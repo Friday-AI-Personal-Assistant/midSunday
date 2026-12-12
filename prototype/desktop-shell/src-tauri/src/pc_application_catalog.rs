@@ -918,9 +918,10 @@ mod tests {
         std::fs::write(root.join("Contents/Info.plist"), b"original bundle metadata").unwrap();
         std::fs::write(root.join("Contents/MacOS/Example"), b"original executable").unwrap();
 
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
         let expected_info = super::macos_bundle_info_plist_bytes(&root).unwrap();
         let expected_executables = super::macos_bundle_executable_metadata(&root).unwrap();
-        let opened_root = std::fs::File::open(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
 
         // Replace the pathname while retaining the original directory through
         // its descriptor. Both collectors must continue reading that bundle.
@@ -929,9 +930,10 @@ mod tests {
         std::fs::write(root.join("Contents/Info.plist"), b"replacement bundle metadata").unwrap();
         std::fs::write(root.join("Contents/MacOS/Example"), b"replacement executable").unwrap();
 
-        let shared_info = super::macos_bundle_info_plist_bytes_from_root(&root, &opened_root).unwrap();
+        let shared_info =
+            super::macos_bundle_info_plist_bytes_from_root(&canonical_root, &opened_root).unwrap();
         let shared_executables =
-            super::macos_bundle_executable_metadata_from_root(&root, &opened_root).unwrap();
+            super::macos_bundle_executable_metadata_from_root(&canonical_root, &opened_root).unwrap();
         assert_eq!(shared_info, expected_info);
         assert_eq!(shared_executables, expected_executables);
         assert_ne!(shared_info, super::macos_bundle_info_plist_bytes(&root).unwrap());
