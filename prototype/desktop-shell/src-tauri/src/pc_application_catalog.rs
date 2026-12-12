@@ -777,6 +777,32 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_bundle_fingerprint_rejects_fifo_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-fifo-entry-{}",
+            std::process::id()
+        ));
+        let pipe = root.join("Contents/MacOS/WaitingPipe");
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"regular executable").unwrap();
+
+        let pipe_path = CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe_path.as_ptr(), 0o600) }, 0);
+
+        // The collector opens candidates with O_NONBLOCK and then rejects
+        // anything whose opened descriptor is not a regular file. A FIFO
+        // must therefore fail closed without waiting for a reader or writer.
+        assert!(super::macos_bundle_executable_metadata(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_bundle_fingerprint_rejects_executable_directory_symlink_escape() {
         use std::os::unix::fs::symlink;
 

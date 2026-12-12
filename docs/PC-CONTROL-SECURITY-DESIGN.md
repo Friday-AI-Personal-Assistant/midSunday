@@ -305,3 +305,8 @@ The application catalog opens the canonical bundle root, Contents, and Contents/
 ## Descriptor-anchored executable directory enumeration
 
 The catalog enumerates the opened Contents/MacOS directory itself through fdopendir/readdir, not by reopening its pathname. It then opens each returned single-component name relative to the same directory descriptor using openat with O_NOFOLLOW, and reads file metadata from that handle. Enumeration errors fail closed. This keeps name discovery and child opening anchored to the same directory object and avoids path replacement redirecting enumeration to a different directory. The existing bounded entry and output limits remain in force. This is a containment/freshness control, not code-signature, notarization, malware, or trust validation.
+
+
+## Descriptor-anchored executable directory enumeration
+
+The catalog enumerates the opened Contents/MacOS directory through fdopendir/readdir and opens each discovered single-component name relative to that same descriptor using openat with O_NOFOLLOW. Directory iteration errors fail closed, avoiding partial fingerprints. This closes a path-replacement gap between directory enumeration and child opening. These controls provide containment and freshness signals only; they do not establish code-signature validity, notarization, malware status, or application trustworthiness. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.

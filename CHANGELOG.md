@@ -1840,3 +1840,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 
 - Anchored macOS executable-directory enumeration to the already-open Contents/MacOS directory descriptor using fdopendir/readdir. Every discovered child name is opened with openat relative to that same descriptor and O_NOFOLLOW; iterator errors fail closed instead of returning a partial fingerprint. Existing entry-count, executable-count, filename, path-length, and regular-file bounds remain enforced.
+
+
+## [Unreleased] — Batch #937: descriptor-anchored macOS executable enumeration
+- Enumerate Contents/MacOS through fdopendir/readdir on a duplicate of the already-open directory descriptor.
+- Open each discovered child relative to that same descriptor with openat and O_NOFOLLOW; fail closed on iterator errors.
+- Preserve bounded entry, executable, filename, and path limits. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.

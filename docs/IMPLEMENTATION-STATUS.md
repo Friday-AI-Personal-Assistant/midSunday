@@ -679,3 +679,8 @@ Executable fingerprint collection opens the canonical bundle root, Contents, and
 ## macOS executable-directory descriptor-anchored enumeration (2026-12-12)
 
 The executable metadata collector now enumerates Contents/MacOS through fdopendir/readdir on a duplicate of the already-open directory descriptor. Each discovered child is opened relative to that same stable descriptor with openat and O_NOFOLLOW, and metadata is read from the resulting file handle. Directory iteration errors fail closed rather than producing a partial fingerprint. Existing bounds on directory entries, executable files, filename bytes, and recorded path length remain enforced. Workflow #936 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS executable-directory descriptor-anchored enumeration (2026-12-12)
+
+The catalog enumerates Contents/MacOS using fdopendir/readdir on a duplicate of its already-open directory descriptor. Each discovered child is opened relative to that descriptor using openat with O_NOFOLLOW, and metadata is read from the opened handle. Directory iteration errors fail closed instead of producing a partial fingerprint. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.
