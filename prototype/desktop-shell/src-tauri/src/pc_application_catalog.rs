@@ -274,11 +274,36 @@ fn macos_metadata_snapshot_matches(
 }
 
 #[cfg(target_os = "macos")]
+struct MacOsExecutableMetadataSnapshot {
+    directory: std::fs::File,
+    directory_metadata: std::fs::Metadata,
+    files: Vec<(std::fs::File, std::fs::Metadata)>,
+    bytes: Vec<u8>,
+}
+
+#[cfg(target_os = "macos")]
+impl MacOsExecutableMetadataSnapshot {
+    fn is_stable(&self) -> bool {
+        let directory_is_stable = self.directory
+            .metadata()
+            .ok()
+            .map(|current| macos_metadata_snapshot_matches(&self.directory_metadata, &current))
+            .unwrap_or(false);
+        directory_is_stable && self.files.iter().all(|(file, before)| {
+            file.metadata()
+                .ok()
+                .map(|current| macos_metadata_snapshot_matches(before, &current))
+                .unwrap_or(false)
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata_from_contents(
     bundle_root: &Path,
     root: &std::fs::File,
     contents: &std::fs::File,
-) -> Option<Vec<u8>> {
+) -> Option<MacOsExecutableMetadataSnapshot> {
     use std::ffi::{CStr, CString};
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -337,6 +362,8 @@ fn macos_bundle_executable_metadata_from_contents(
 
     let canonical_directory = bundle_root.join("Contents").join("MacOS");
     let mut records = Vec::new();
+    let mut opened_executables = Vec::new();
+    opened_executables.try_reserve_exact(MAX_EXECUTABLE_ENTRIES).ok()?;
     let mut directory_entries = 0usize;
 
     loop {
@@ -403,6 +430,9 @@ fn macos_bundle_executable_metadata_from_contents(
         record.extend_from_slice(&metadata.ctime().to_le_bytes());
         record.extend_from_slice(&metadata.ctime_nsec().to_le_bytes());
         records.push(record);
+        // Keep each opened executable descriptor alive until the complete
+        // bundle fingerprint has been assembled and its final checks run.
+        opened_executables.push((executable, metadata));
     }
 
     // Reject a mixed directory snapshot if entries changed while the
@@ -429,7 +459,12 @@ fn macos_bundle_executable_metadata_from_contents(
         combined.extend_from_slice(&(record.len() as u64).to_le_bytes());
         combined.extend_from_slice(&record);
     }
-    Some(combined)
+    Some(MacOsExecutableMetadataSnapshot {
+        directory: directory_handle,
+        directory_metadata: macos_directory_metadata,
+        files: opened_executables,
+        bytes: combined,
+    })
 }
 
 /// Fingerprints bounded native launcher metadata. This detects stale or replaced
@@ -470,20 +505,21 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         // Keep the Info.plist descriptor open until executable enumeration is
         // complete, so a later rewrite cannot invalidate an earlier read.
         let info = macos_bundle_info_plist_snapshot_from_contents(&contents)?;
-        let executable_metadata =
+        let executable_snapshot =
             macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)?;
         if !info.is_stable()
+            || !executable_snapshot.is_stable()
             || !macos_metadata_snapshot_matches(&contents_metadata, &contents.metadata().ok()?)
             || !macos_metadata_snapshot_matches(&root_metadata, &root.metadata().ok()?)
         {
             return None;
         }
         let mut combined = Vec::new();
-        combined.try_reserve(info.bytes.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
+        combined.try_reserve(info.bytes.len().checked_add(executable_snapshot.bytes.len())?.checked_add(8)?).ok()?;
         combined.extend_from_slice(&(info.bytes.len() as u64).to_le_bytes());
         combined.extend_from_slice(&info.bytes);
-        combined.extend_from_slice(&(executable_metadata.len() as u64).to_le_bytes());
-        combined.extend_from_slice(&executable_metadata);
+        combined.extend_from_slice(&(executable_snapshot.bytes.len() as u64).to_le_bytes());
+        combined.extend_from_slice(&executable_snapshot.bytes);
         combined
     };
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
@@ -1017,7 +1053,7 @@ mod tests {
             super::macos_bundle_executable_metadata_from_contents(&canonical_root, &opened_root, &opened_contents)
                 .unwrap();
         assert_eq!(shared_info, expected_info);
-        assert_eq!(shared_executables, expected_executables);
+        assert_eq!(shared_executables.bytes, expected_executables);
         assert_ne!(shared_info, super::macos_bundle_info_plist_bytes(&root).unwrap());
         assert_ne!(shared_executables, super::macos_bundle_executable_metadata(&root).unwrap());
 
@@ -1076,6 +1112,40 @@ mod tests {
         assert!(
             !snapshot.is_stable(),
             "Info.plist mutation after its read must invalidate the full bundle snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_executable_snapshot_detects_mutation_after_enumeration() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-executable-late-mutation-{}",
+            std::process::id()
+        ));
+        let executable_path = root.join("Contents/MacOS/Example");
+        std::fs::create_dir_all(executable_path.parent().unwrap()).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(&executable_path, b"original executable").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root,
+            &opened_root,
+            &opened_contents,
+        ).unwrap();
+        assert!(snapshot.is_stable());
+
+        // The enumeration is complete, but the enclosing bundle fingerprint
+        // has not finished. A same-size rewrite must invalidate the retained
+        // executable descriptor snapshot.
+        std::fs::write(&executable_path, b"revised executable!").unwrap();
+        assert!(
+            !snapshot.is_stable(),
+            "executable mutation after enumeration must invalidate the bundle snapshot"
         );
 
         std::fs::remove_dir_all(root).unwrap();
