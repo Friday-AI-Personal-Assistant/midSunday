@@ -1,3 +1,19 @@
+## 2026-12-12 — #960 retain macOS executable descriptors through final snapshot validation
+- Keep the opened Contents/MacOS directory descriptor and each opened regular executable descriptor, with their initial metadata, alive until the complete bundle fingerprint has been assembled.
+- Recheck the retained directory and executable descriptors after enumeration; reject observable mutation rather than accepting a mixed executable metadata snapshot.
+- Add a regression test that rewrites an executable with same-size content after enumeration and verifies the retained snapshot becomes unstable.
+- Workflow #960 passed Windows, Linux, macOS, and Gitleaks. Intermediate #959 failed macOS because the changed snapshot return type was not adapted at the compatibility wrapper and an existing test still compared snapshot and byte-vector types; #960 corrected both.
+
+## 2026-12-12 — #956 retain stable macOS Info.plist snapshot through bundle fingerprinting
+- Keep the opened Info.plist descriptor and initial metadata snapshot alive through executable enumeration; recheck the same descriptor and bundle/Contents directory snapshots before accepting the combined fingerprint.
+- Add regression coverage for a same-size Info.plist rewrite after the bounded read.
+- Workflow #956 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #957/#958 documentation audit chronology
+- Workflow #957 passed all four checks and reconciled documentation through #955, but did not yet record the already-passed #956 feature batch.
+- Workflow #958 passed all four checks, added the standalone #943 bundle-root identity mapping, and recorded the #942–#955 tally; it also did not yet reconcile #956 or #957.
+- This chronology is now explicitly repaired in the current documentation update. These were documentation-only commits; neither changed product behavior.
+
 ## 2026-12-12 — #953 stable macOS bundle metadata snapshots
 - Keep the opened Info.plist descriptor and its initial metadata snapshot alive through executable-directory enumeration; recheck it before accepting the combined fingerprint.
 - Recheck the already-open bundle-root and Contents directory metadata snapshots after collection, failing closed on observable changes.
