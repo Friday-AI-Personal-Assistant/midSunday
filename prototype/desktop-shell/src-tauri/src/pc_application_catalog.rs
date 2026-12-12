@@ -149,25 +149,26 @@ fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expecte
 #[cfg(target_os = "macos")]
 fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
     use std::ffi::CString;
-    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::fd::FromRawFd;
     use std::os::unix::ffi::OsStrExt;
 
-    // Anchor each lookup to an already-open directory descriptor. O_NOFOLLOW
-    // makes the final component of every open atomic with respect to symlink
-    // replacement, unlike a metadata/canonicalize check followed by File::open.
     let bundle_root = std::fs::canonicalize(path).ok()?;
     let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
     let root_fd = unsafe {
-        libc::open(
-            root_path.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
+        libc::open(root_path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
     };
-    if root_fd < 0 {
-        return None;
-    }
+    if root_fd < 0 { return None; }
     let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+    macos_bundle_info_plist_bytes_from_root(&bundle_root, &root)
+}
 
+#[cfg(target_os = "macos")]
+fn macos_bundle_info_plist_bytes_from_root(bundle_root: &Path, root: &std::fs::File) -> Option<Vec<u8>> {
+    use std::ffi::CString;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    // Resolve Info.plist relative to the shared open bundle-root descriptor.
     let contents_name = CString::new("Contents").ok()?;
     let contents_fd = unsafe {
         libc::openat(
@@ -202,8 +203,24 @@ fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
 
 #[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
+    use std::ffi::CString;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let bundle_root = std::fs::canonicalize(path).ok()?;
+    let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
+    let root_fd = unsafe {
+        libc::open(root_path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+    };
+    if root_fd < 0 { return None; }
+    let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+    macos_bundle_executable_metadata_from_root(&bundle_root, &root)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_bundle_executable_metadata_from_root(bundle_root: &Path, root: &std::fs::File) -> Option<Vec<u8>> {
     use std::ffi::{CStr, CString};
-    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::fd::AsRawFd;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::MetadataExt;
 
@@ -211,21 +228,7 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     const MAX_DIRECTORY_ENTRIES: usize = 256;
     const MAX_EXECUTABLE_PATH_BYTES: usize = 4096;
 
-    // Open the bundle hierarchy one component at a time. Every child lookup is
-    // relative to a stable directory descriptor and refuses a symlink at the
-    // final component.
-    let bundle_root = std::fs::canonicalize(path).ok()?;
-    let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
-    let root_fd = unsafe {
-        libc::open(
-            root_path.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
-    };
-    if root_fd < 0 {
-        return None;
-    }
-    let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+    // The caller shares this stable root descriptor with the Info.plist collector.
     // Include the opened bundle directory identity in the fingerprint. This
     // detects replacement of the bundle root even when its Contents subtree
     // is moved intact into a new directory at the same pathname.
@@ -384,8 +387,20 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
     };
     #[cfg(target_os = "macos")]
     let bytes = {
-        let info = macos_bundle_info_plist_bytes(path)?;
-        let executable_metadata = macos_bundle_executable_metadata(path)?;
+        use std::ffi::CString;
+        use std::os::fd::FromRawFd;
+        use std::os::unix::ffi::OsStrExt;
+
+        // Open once, then anchor both metadata reads to this exact directory.
+        let bundle_root = std::fs::canonicalize(path).ok()?;
+        let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
+        let root_fd = unsafe {
+            libc::open(root_path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        };
+        if root_fd < 0 { return None; }
+        let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+        let info = macos_bundle_info_plist_bytes_from_root(&bundle_root, &root)?;
+        let executable_metadata = macos_bundle_executable_metadata_from_root(&bundle_root, &root)?;
         let mut combined = Vec::new();
         combined.try_reserve(info.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
         combined.extend_from_slice(&(info.len() as u64).to_le_bytes());
@@ -891,6 +906,39 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_reads_metadata_from_one_open_root() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-shared-root-{}", std::process::id()));
+        let old_root = parent.join(format!("midsunday-app-shared-root-old-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"original bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"original executable").unwrap();
+
+        let expected_info = super::macos_bundle_info_plist_bytes(&root).unwrap();
+        let expected_executables = super::macos_bundle_executable_metadata(&root).unwrap();
+        let opened_root = std::fs::File::open(&root).unwrap();
+
+        // Replace the pathname while retaining the original directory through
+        // its descriptor. Both collectors must continue reading that bundle.
+        std::fs::rename(&root, &old_root).unwrap();
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"replacement bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"replacement executable").unwrap();
+
+        let shared_info = super::macos_bundle_info_plist_bytes_from_root(&root, &opened_root).unwrap();
+        let shared_executables =
+            super::macos_bundle_executable_metadata_from_root(&root, &opened_root).unwrap();
+        assert_eq!(shared_info, expected_info);
+        assert_eq!(shared_executables, expected_executables);
+        assert_ne!(shared_info, super::macos_bundle_info_plist_bytes(&root).unwrap());
+        assert_ne!(shared_executables, super::macos_bundle_executable_metadata(&root).unwrap());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(old_root).unwrap();
     }
 
     #[cfg(target_os = "macos")]

@@ -1,4 +1,8 @@
 ## 2026-12-12 — #934 reject macOS bundle metadata symlink escapes
+## macOS bundle fingerprint hardening
+
+- Verified #943: executable metadata fingerprints now include the opened bundle-root device/inode, detecting root replacement even when its `Contents` subtree is moved intact.
+
 - Canonicalize and contain the bundle's Contents directory; reject symlinked Info.plist metadata instead of following it outside the application bundle.
 - Add macOS regression coverage for an external Info.plist symlink and an external Contents directory symlink.
 - Workflow #934 passed Windows, Linux, macOS, and Gitleaks.

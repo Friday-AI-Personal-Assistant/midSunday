@@ -1,4 +1,8 @@
 # midSunday — Safe PC Control Security Design
+## macOS bundle-root identity
+
+- The executable metadata fingerprint includes the opened bundle root's device and inode. This detects replacement of the root directory at the same pathname even if its existing `Contents` subtree is moved intact. Verified by the #943 regression test.
+
 
 **Status:** Design baseline for implementation; no desktop action is enabled by this document.
 **Scope:** Local, allow-listed desktop actions initiated by the user or proposed by the local assistant.

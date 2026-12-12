@@ -1,4 +1,8 @@
 ## PC Control action-gate serialization (2026-12-12)
+## Latest verified macOS bundle fingerprint work
+
+- #943 passed Windows, Linux, macOS, and Gitleaks. The executable metadata fingerprint includes the opened bundle-root device/inode, with a regression test for root replacement while preserving the `Contents` tree.
+
 
 A shared native action gate serializes settings saves, PC-action preparation, and final approved execution, preventing a request prepared with stale permissions from being inserted after a permission-change invalidation. The gate fails closed if its mutex is poisoned. Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
 
