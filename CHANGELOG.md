@@ -2018,3 +2018,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #987: reject symlink substitutions during final bundle validation
 - Add macOS regressions that replace the retained Info.plist, Contents/MacOS directory, and executable pathname with symlinks to byte-identical targets after descriptors are opened.
 - Verify final descriptor-relative path validation rejects each substitution through no-follow opens.
+
+## [Unreleased] — Batch #988: reject bundle-root and Contents symlink substitutions
+- Add macOS regressions that replace the bundle-root and Contents directory paths with symlinks to separate, byte-identical bundle fixtures after the original descriptors are opened.
+- Verify canonical-root validation and descriptor-relative no-follow traversal reject both substitutions.
+- Reconcile #986 documentation and #987 implementation verification: both workflows passed Windows, Linux, macOS, and Gitleaks.
