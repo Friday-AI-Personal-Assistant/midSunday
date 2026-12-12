@@ -674,3 +674,8 @@ The application catalog rejects an external Contents directory and symlinked Inf
 ## macOS application-bundle executable metadata descriptor anchoring (2026-12-12)
 
 Executable fingerprint collection opens the canonical bundle root, Contents, and Contents/MacOS through a descriptor-relative chain using no-follow directory opens. Candidate executable names are opened relative to the already-open MacOS directory with no-follow semantics; file type and identity/change metadata are read from the opened file descriptor rather than a separately resolved path. Existing bounds on directory entries, executable entries, filename bytes, and recorded path length remain enforced. This protects executable metadata collection against symlink and path-replacement redirection; it is still a freshness/containment control, not code-signature, notarization, malware, or trust validation. Workflow #935 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS executable-directory descriptor-anchored enumeration (2026-12-12)
+
+The executable metadata collector now enumerates Contents/MacOS through fdopendir/readdir on a duplicate of the already-open directory descriptor. Each discovered child is opened relative to that same stable descriptor with openat and O_NOFOLLOW, and metadata is read from the resulting file handle. Directory iteration errors fail closed rather than producing a partial fingerprint. Existing bounds on directory entries, executable files, filename bytes, and recorded path length remain enforced. Workflow #936 passed Windows, Linux, macOS, and Gitleaks.

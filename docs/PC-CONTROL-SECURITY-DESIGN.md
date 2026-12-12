@@ -300,3 +300,8 @@ Bundle metadata collection verifies that Contents is the bundle's direct child a
 ## macOS executable metadata descriptor anchoring
 
 The application catalog opens the canonical bundle root, Contents, and Contents/MacOS through stable directory file descriptors with no-follow semantics. It opens each enumerated executable candidate relative to the anchored MacOS directory and obtains regular-file status plus filesystem identity/change metadata from that open handle. This avoids trusting path-based metadata after a separate symlink check and prevents a replaced child path from redirecting the fingerprint read. Enumeration and output remain bounded. These checks provide path containment and freshness signals only; they do not establish code-signature validity, notarization, malware status, or application trustworthiness.
+
+
+## Descriptor-anchored executable directory enumeration
+
+The catalog enumerates the opened Contents/MacOS directory itself through fdopendir/readdir, not by reopening its pathname. It then opens each returned single-component name relative to the same directory descriptor using openat with O_NOFOLLOW, and reads file metadata from that handle. Enumeration errors fail closed. This keeps name discovery and child opening anchored to the same directory object and avoids path replacement redirecting enumeration to a different directory. The existing bounded entry and output limits remain in force. This is a containment/freshness control, not code-signature, notarization, malware, or trust validation.

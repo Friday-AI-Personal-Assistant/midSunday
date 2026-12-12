@@ -1837,3 +1837,6 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 
 - Hardened macOS application executable metadata collection: bundle root, Contents, and MacOS are opened through stable directory descriptors with no-follow semantics, and each executable candidate is opened relative to the anchored MacOS descriptor before its metadata is read. Existing entry-count, filename, path-length, regular-file, and deterministic-order bounds remain enforced. This closes the path-replacement gap in executable fingerprint collection; it remains a freshness/containment check, not a code-signature or malware assessment.
+
+
+- Anchored macOS executable-directory enumeration to the already-open Contents/MacOS directory descriptor using fdopendir/readdir. Every discovered child name is opened with openat relative to that same descriptor and O_NOFOLLOW; iterator errors fail closed instead of returning a partial fingerprint. Existing entry-count, executable-count, filename, path-length, and regular-file bounds remain enforced.

@@ -202,9 +202,9 @@ fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
 
 #[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
-    use std::ffi::CString;
+    use std::ffi::{CStr, CString};
     use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::MetadataExt;
 
     const MAX_EXECUTABLE_ENTRIES: usize = 32;
@@ -213,7 +213,7 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
 
     // Open the bundle hierarchy one component at a time. Every child lookup is
     // relative to a stable directory descriptor and refuses a symlink at the
-    // final component, so path replacement cannot redirect the metadata read.
+    // final component.
     let bundle_root = std::fs::canonicalize(path).ok()?;
     let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
     let root_fd = unsafe {
@@ -253,20 +253,47 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     }
     let directory_handle = unsafe { std::fs::File::from_raw_fd(directory_fd) };
 
-    // read_dir supplies bounded candidate names only. Each candidate is then
-    // opened relative to directory_handle below; no metadata is trusted from
-    // the path-based DirEntry and no symlink target is followed.
-    let canonical_directory = bundle_root.join("Contents").join("MacOS");
-    let entries = std::fs::read_dir(&canonical_directory).ok()?;
-    let mut records = Vec::new();
+    // Enumerate the already-open directory itself. fdopendir owns a duplicate
+    // descriptor, while directory_handle remains available for openat calls.
+    let enumeration_fd = unsafe { libc::dup(directory_handle.as_raw_fd()) };
+    if enumeration_fd < 0 {
+        return None;
+    }
+    let directory_stream = unsafe { libc::fdopendir(enumeration_fd) };
+    if directory_stream.is_null() {
+        unsafe { libc::close(enumeration_fd); }
+        return None;
+    }
+    struct DirectoryStream(*mut libc::DIR);
+    impl Drop for DirectoryStream {
+        fn drop(&mut self) {
+            unsafe { libc::closedir(self.0); }
+        }
+    }
+    let directory_stream = DirectoryStream(directory_stream);
 
-    for (index, entry) in entries.enumerate() {
-        if index >= MAX_DIRECTORY_ENTRIES {
+    let canonical_directory = bundle_root.join("Contents").join("MacOS");
+    let mut records = Vec::new();
+    let mut directory_entries = 0usize;
+
+    loop {
+        unsafe { *libc::__error() = 0; }
+        let entry = unsafe { libc::readdir(directory_stream.0) };
+        if entry.is_null() {
+            if unsafe { *libc::__error() } != 0 {
+                return None;
+            }
+            break;
+        }
+
+        let name_bytes = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if name_bytes == b"." || name_bytes == b".." {
+            continue;
+        }
+        directory_entries += 1;
+        if directory_entries > MAX_DIRECTORY_ENTRIES {
             return None;
         }
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        let name_bytes = name.as_bytes();
         if name_bytes.is_empty() || name_bytes.len() > 255 {
             return None;
         }
@@ -290,15 +317,15 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
             return None;
         }
 
-        // The canonical bundle root and fixed child components form this
-        // lexical location; the opened descriptor supplies the authoritative
-        // file identity and change metadata.
+        let name = std::ffi::OsString::from_vec(name_bytes.to_vec());
         let canonical = canonical_directory.join(&name);
         let canonical_bytes = canonical.as_os_str().as_bytes();
         if canonical_bytes.is_empty() || canonical_bytes.len() > MAX_EXECUTABLE_PATH_BYTES {
             return None;
         }
 
+        // File identity and high-resolution change metadata come from the
+        // opened descriptor, never a separately resolved path.
         let mut record = Vec::new();
         record.extend_from_slice(&(name_bytes.len() as u64).to_le_bytes());
         record.extend_from_slice(name_bytes);
