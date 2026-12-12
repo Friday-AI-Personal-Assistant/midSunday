@@ -166,6 +166,55 @@ fn macos_bundle_contents_directory(root: &std::fs::File) -> Option<std::fs::File
 }
 
 #[cfg(target_os = "macos")]
+fn macos_bundle_paths_match_descriptors(
+    bundle_root: &Path,
+    root_metadata: &std::fs::Metadata,
+    contents_metadata: &std::fs::Metadata,
+) -> bool {
+    use std::ffi::CString;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    // The descriptors used to build the fingerprint pin the objects, but the
+    // pathname must still resolve to those same objects before the result is
+    // accepted. Reopen the canonical bundle root and Contents from that root.
+    if std::fs::canonicalize(bundle_root).ok().as_deref() != Some(bundle_root) {
+        return false;
+    }
+    let root_path = match CString::new(bundle_root.as_os_str().as_bytes()) {
+        Ok(path) => path,
+        Err(_) => return false,
+    };
+    let root_fd = unsafe {
+        libc::open(
+            root_path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if root_fd < 0 {
+        return false;
+    }
+    let reopened_root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+    let current_root_metadata = match reopened_root.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    if !macos_metadata_snapshot_matches(root_metadata, &current_root_metadata) {
+        return false;
+    }
+
+    let reopened_contents = match macos_bundle_contents_directory(&reopened_root) {
+        Some(contents) => contents,
+        None => return false,
+    };
+    let current_contents_metadata = match reopened_contents.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    macos_metadata_snapshot_matches(contents_metadata, &current_contents_metadata)
+}
+
+#[cfg(target_os = "macos")]
 fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
     use std::ffi::CString;
     use std::os::fd::FromRawFd;
@@ -548,6 +597,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
             || !executable_snapshot.is_stable()
             || !macos_metadata_snapshot_matches(&contents_metadata, &contents.metadata().ok()?)
             || !macos_metadata_snapshot_matches(&root_metadata, &root.metadata().ok()?)
+            || !macos_bundle_paths_match_descriptors(&bundle_root, &root_metadata, &contents_metadata)
         {
             return None;
         }
@@ -1220,6 +1270,87 @@ mod tests {
         assert_eq!(unsafe { libc::chflags(executable_path_c.as_ptr(), 0) }, 0);
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_root_path_must_still_match_open_descriptor() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!(
+            "midsunday-app-root-path-binding-{}",
+            std::process::id()
+        ));
+        let held_root = parent.join(format!(
+            "midsunday-app-root-path-binding-held-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let root_metadata = opened_root.metadata().unwrap();
+        let contents_metadata = opened_contents.metadata().unwrap();
+
+        assert!(super::macos_bundle_paths_match_descriptors(
+            &canonical_root,
+            &root_metadata,
+            &contents_metadata,
+        ));
+
+        // Keep the original root alive so its identity cannot be recycled.
+        std::fs::rename(&root, &held_root).unwrap();
+        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root,
+                &root_metadata,
+                &contents_metadata,
+            ),
+            "a replacement bundle root must not satisfy the retained descriptor identity"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(held_root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_contents_path_must_still_match_open_descriptor() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!(
+            "midsunday-app-contents-path-binding-{}",
+            std::process::id()
+        ));
+        let held_contents = parent.join(format!(
+            "midsunday-app-contents-path-binding-held-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let root_metadata = opened_root.metadata().unwrap();
+        let contents_metadata = opened_contents.metadata().unwrap();
+
+        assert!(super::macos_bundle_paths_match_descriptors(
+            &canonical_root,
+            &root_metadata,
+            &contents_metadata,
+        ));
+
+        std::fs::rename(root.join("Contents"), &held_contents).unwrap();
+        std::fs::create_dir(root.join("Contents")).unwrap();
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root,
+                &root_metadata,
+                &contents_metadata,
+            ),
+            "a replacement Contents directory must not satisfy the retained descriptor identity"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(held_contents).unwrap();
     }
 
     #[cfg(target_os = "macos")]
