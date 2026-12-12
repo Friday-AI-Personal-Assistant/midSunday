@@ -2055,3 +2055,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Dispatch saved-memory listing, search, create/update/delete, import/export, clearing, and memory-enable settings through the same helper.
 - Preserve the existing SQLite operations and serialized store access while keeping database work off async/UI execution threads.
 - Workflow #994 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batches #995–#996: background Awareness and profile database work
+- Move Awareness history, suppressions, suggestions, items, settings, user-profile operations, and conversation-analysis database access into Tauri blocking workers.
+- Correct a redundant `Result` flattening in the diagnostics database-health fallback that caused #995's Rust core tests to fail on all three platforms; #996 passed Windows, Linux, macOS, and Gitleaks.

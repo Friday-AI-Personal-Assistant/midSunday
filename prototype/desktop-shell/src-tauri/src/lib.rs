@@ -315,6 +315,19 @@ fn get_audio_capture_status(
 }
 
 
+async fn run_blocking_operation<T, F>(
+    operation: F,
+    operation_name: &'static str,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(operation)
+        .await
+        .map_err(|_| background_worker_failure(operation_name))?
+}
+
 async fn run_store_operation<T, F>(
     store: State<'_, ConversationStore>,
     operation: F,
@@ -325,9 +338,7 @@ where
     F: FnOnce(ConversationStore) -> Result<T, String> + Send + 'static,
 {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || operation(store))
-        .await
-        .map_err(|_| background_worker_failure(operation_name))?
+    run_blocking_operation(move || operation(store), operation_name).await
 }
 
 #[tauri::command]
@@ -1427,12 +1438,52 @@ async fn run_local_benchmark(
 fn cancel_local_benchmark(manager: State<'_, RuntimeManager>) -> Result<bool, String> {
     manager.cancel_benchmark()
 }
-#[tauri::command] fn get_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>)->Result<Vec<BenchmarkHistoryEntry>,String>{history.list()}
-#[tauri::command] fn save_local_benchmark_report(history:State<'_,BenchmarkHistoryStore>,report:benchmark::BenchmarkRunReport)->Result<BenchmarkHistoryEntry,String>{history.save(&report)}
-#[tauri::command] fn delete_local_benchmark_report(history:State<'_,BenchmarkHistoryStore>,id:i64)->Result<bool,String>{history.delete(id)}
-#[tauri::command] fn clear_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>)->Result<usize,String>{history.clear()}
-#[tauri::command] fn export_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>,file_path:String)->Result<usize,String>{history.export_json(std::path::Path::new(&file_path))}
-#[tauri::command] fn import_local_benchmark_history(history:State<'_,BenchmarkHistoryStore>,file_path:String)->Result<usize,String>{history.import_json(std::path::Path::new(&file_path))}
+#[tauri::command]
+async fn get_local_benchmark_history(history: State<'_, BenchmarkHistoryStore>) -> Result<Vec<BenchmarkHistoryEntry>, String> {
+    let history = history.inner().clone();
+    run_blocking_operation(move || history.list(), "Benchmark history listing").await
+}
+
+#[tauri::command]
+async fn save_local_benchmark_report(
+    history: State<'_, BenchmarkHistoryStore>,
+    report: benchmark::BenchmarkRunReport,
+) -> Result<BenchmarkHistoryEntry, String> {
+    let history = history.inner().clone();
+    run_blocking_operation(move || history.save(&report), "Benchmark report saving").await
+}
+
+#[tauri::command]
+async fn delete_local_benchmark_report(history: State<'_, BenchmarkHistoryStore>, id: i64) -> Result<bool, String> {
+    let history = history.inner().clone();
+    run_blocking_operation(move || history.delete(id), "Benchmark report deletion").await
+}
+
+#[tauri::command]
+async fn clear_local_benchmark_history(history: State<'_, BenchmarkHistoryStore>) -> Result<usize, String> {
+    let history = history.inner().clone();
+    run_blocking_operation(move || history.clear(), "Benchmark history clearing").await
+}
+
+#[tauri::command]
+async fn export_local_benchmark_history(
+    history: State<'_, BenchmarkHistoryStore>,
+    file_path: String,
+) -> Result<usize, String> {
+    let history = history.inner().clone();
+    let destination = std::path::PathBuf::from(file_path);
+    run_blocking_operation(move || history.export_json(&destination), "Benchmark history export").await
+}
+
+#[tauri::command]
+async fn import_local_benchmark_history(
+    history: State<'_, BenchmarkHistoryStore>,
+    file_path: String,
+) -> Result<usize, String> {
+    let history = history.inner().clone();
+    let source = std::path::PathBuf::from(file_path);
+    run_blocking_operation(move || history.import_json(&source), "Benchmark history import").await
+}
 
 #[tauri::command]
 async fn start_local_runtime(

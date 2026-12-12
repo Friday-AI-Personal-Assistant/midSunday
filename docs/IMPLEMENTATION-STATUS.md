@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-12  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #994 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #996 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: background database and model-file operations
 
@@ -13,6 +13,7 @@
 - #992 moves local model registration, verification, and removal into Tauri blocking workers, preventing multi-gigabyte hashing and catalogue persistence from occupying async/UI execution threads. Windows, Linux, macOS, and Gitleaks all passed.
 - #993 moves legacy local database backup creation and backup-file verification into Tauri blocking workers. Windows, Linux, macOS, and Gitleaks all passed.
 - #994 moves conversation and saved-memory database operations through the shared Tauri blocking-worker helper, preserving serialized SQLite access while keeping the work off async/UI execution threads. Windows, Linux, macOS, and Gitleaks all passed.
+- #995 moves Awareness history, suggestions, items, settings, user-profile operations, and conversation-analysis database reads/writes through blocking workers. Its first CI attempt exposed a redundant `Result` flattening in diagnostics health handling; #996 removes it and passes Windows, Linux, macOS, and Gitleaks.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
@@ -780,3 +781,10 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Dispatch conversation and saved-memory database commands through the shared Tauri blocking-worker helper.
 - [x] Preserve the existing SQLite operations and serialized store access.
 - [x] Workflow #994 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-12 — Batches #995–#996: complete background execution for Awareness and profile database operations
+- [x] Dispatch Awareness history, suppression, suggestion, item, and settings operations through the shared blocking-worker helper.
+- [x] Dispatch user-profile reads and writes through the same helper.
+- [x] Move conversation-analysis database reads and learned-item writes off async execution threads.
+- [x] Correct the diagnostics health-check result handling after #995 exposed a redundant `Result` flattening; workflow #996 passed Windows, Linux, macOS, and Gitleaks.

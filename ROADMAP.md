@@ -5312,3 +5312,40 @@ These launch-readiness workflows must be independent of the cross-platform build
 - [x] Compare opened Info.plist metadata before and after the bounded read; fail closed if file identity, size, mode, or high-resolution modification/change timestamps differ.
 - [x] Add regression coverage for a same-size in-place Info.plist rewrite while preserving the original file inode.
 - [x] Verify Windows, Linux, macOS, and Gitleaks CI — corrected final commit workflow #955 passed all four checks; intermediate workflow #954 failed macOS before the test-import correction.
+
+
+## Whole-codebase review, architecture health, and pre-launch audit
+
+midSunday must be reviewed as one connected product, not only as the files touched by the latest implementation batch. The purpose is to prevent duplicated logic, conflicting responsibilities, hidden cross-module assumptions, and late discovery of security, reliability, or platform gaps. Reviews must protect working behaviour and must not become broad refactors for style alone.
+
+### Ongoing module reviews
+- Revisit related modules periodically, approximately every 5–8 substantial implementation batches, and sooner after major architectural changes or repeated failures.
+- Check whether new work duplicates an existing helper, validator, permission boundary, persistence operation, or platform abstraction before adding another implementation.
+- Review module responsibility, dependency direction, shared state, lock ownership, error mapping, resource bounds, cancellation, and test coverage.
+- Record confirmed defects separately from maintainability concerns and optional improvements. Do not treat large file size, repeated-looking code, or a stylistic preference as proof of a defect.
+
+### Dedicated whole-codebase audit during development
+Perform a read-only audit across the complete tracked repository before committing to another major direction, and repeat it when architecture changes materially. Include:
+- Frontend components, application state, asynchronous request lifecycles, theme/accessibility behaviour, IPC payload validation, and user-visible error handling.
+- Rust/Tauri command boundaries, module responsibilities, blocking versus asynchronous work, worker lifecycle, cancellation, synchronization, and error propagation.
+- SQLite stores, schema migrations, data retention, imports/exports, backup/restore, crash recovery, and database access from command handlers.
+- Local model inventory, GGUF parsing/fingerprinting, inference process lifecycle, runtime networking restrictions, resource estimates, and model leases.
+- Microphone privacy gates, Awareness, Push-to-Talk, Voice Conversation, audio callback constraints, speech-model lifecycle, transcription, and speech output.
+- Hardware inventory, adaptive capability assessments, live monitoring, GPU platform support, and unsupported/unavailable evidence states.
+- PC Control permissions, approval/consumption lifecycle, selected-folder capabilities, application discovery/launching, filesystem race resistance, and operating-system-specific integrations.
+- Tauri capabilities, IPC command registration, build scripts, dependency versions, package configuration, CI workflows, tests, documentation, and release configuration.
+- Cross-module interactions, including permission revocation during work, concurrent operations, shutdown, application restart, malformed persisted data, and partial failures.
+
+For each finding, record the affected paths and concrete evidence. Classify it as a confirmed defect, a reliability/security risk, a maintainability concern, an optional improvement, intentional duplication with a reason, or an area reviewed with no change needed. Prioritize by user impact, privacy/security, data integrity, reliability, and platform reach. Preserve existing public behaviour unless a deliberate product change is approved.
+
+### Audit-to-remediation workflow
+- Keep the audit read-only; do not mix speculative changes into the inspection itself.
+- Fix confirmed and sufficiently important findings through ordinary substantial source implementation batches, with focused regression tests and the existing Windows, Linux, macOS, and Gitleaks checks.
+- Do not create an audit-only implementation commit or a separate documentation-only workflow.
+- Reuse existing helpers and abstractions when their contracts fit. Introduce a new abstraction only when it removes a real responsibility or safety gap.
+- Keep implementation status and changelog limited to completed, CI-verified work. Keep audit plans and future review requirements in this Roadmap.
+
+### Comprehensive pre-launch review
+Before a public release, repeat the whole-codebase audit with release-specific checks for security and privacy boundaries, local/offline behaviour, data lifecycle and deletion, dependency and licence obligations, installation/update/uninstallation, backup/restore, crash recovery, model and speech asset management, OS-specific permissions, and release packaging. Include physical-device validation for supported Windows, Linux, and macOS environments, including representative low-memory hardware, audio devices, and available GPU configurations. Run the separately deferred full Git-history secret scan and personal-data review as part of the pre-launch gate; ordinary per-batch CI is not a substitute for that final review.
+
+**Evidence boundary:** A source audit and hosted CI do not certify physical hardware compatibility, installer behaviour, real microphone/GPU operation, or production readiness. Record those validations only after they have actually been performed.
