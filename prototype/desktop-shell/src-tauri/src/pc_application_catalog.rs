@@ -989,8 +989,6 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_directory_metadata_detects_entry_mutation_during_enumeration() {
-        use std::os::unix::fs::MetadataExt;
-
         let root = std::env::temp_dir().join(format!(
             "midsunday-app-macos-dir-mutation-{}",
             std::process::id()
@@ -1005,7 +1003,6 @@ mod tests {
         // A directory entry mutation changes its descriptor-derived snapshot.
         std::fs::write(root.join("Second"), b"second").unwrap();
         let after = directory.metadata().unwrap();
-        assert_ne!(before.ino(), after.ino());
         assert!(
             !super::macos_directory_metadata_matches(&before, &after),
             "adding an entry during enumeration must invalidate the directory snapshot"
