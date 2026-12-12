@@ -1568,6 +1568,13 @@ mod tests {
         // individual child pathname rather than failing on parent metadata.
         executable_snapshot.directory_metadata =
             executable_snapshot.directory.metadata().unwrap();
+        // Renaming the original entry can update its change time even though
+        // the open descriptor still refers to the same file. Refresh every
+        // retained descriptor snapshot so the following assertion isolates
+        // the replacement pathname's identity rather than rename metadata.
+        for (_, file, metadata) in &mut executable_snapshot.files {
+            *metadata = file.metadata().unwrap();
+        }
         assert!(executable_snapshot.is_stable());
         assert!(
             !super::macos_bundle_paths_match_descriptors(
