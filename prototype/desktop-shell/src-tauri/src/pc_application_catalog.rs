@@ -868,7 +868,7 @@ mod tests {
 
         // Keep the replacement the same length so detection depends on the
         // opened file's filesystem identity, not a size difference.
-        std::fs::write(&replacement, b"replacement executable").unwrap();
+        std::fs::write(&replacement, b"replaced executable").unwrap();
         assert_eq!(
             std::fs::metadata(&executable).unwrap().len(),
             std::fs::metadata(&replacement).unwrap().len()
