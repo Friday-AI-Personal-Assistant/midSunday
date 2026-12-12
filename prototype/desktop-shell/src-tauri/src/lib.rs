@@ -627,16 +627,29 @@ async fn remove_speech_model(manager: State<'_, SpeechModelManager>, id: String,
 fn list_local_models(catalog: State<'_, ModelCatalog>) -> Result<Vec<LocalModel>, String> { catalog.list() }
 
 #[tauri::command]
-fn register_local_model(catalog: State<'_, ModelCatalog>, file_path: String, display_name: String, source: String, license: String) -> Result<LocalModel, String> {
-    catalog.register(&file_path, &display_name, &source, &license)
+async fn register_local_model(catalog: State<'_, ModelCatalog>, file_path: String, display_name: String, source: String, license: String) -> Result<LocalModel, String> {
+    let catalog = catalog.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        catalog.register(&file_path, &display_name, &source, &license)
+    })
+    .await
+    .map_err(|_| background_worker_failure("Model registration"))?
 }
 
 #[tauri::command]
-fn remove_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<bool, String> { catalog.remove(&id) }
+async fn remove_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<bool, String> {
+    let catalog = catalog.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || catalog.remove(&id))
+        .await
+        .map_err(|_| background_worker_failure("Model removal"))?
+}
 
 #[tauri::command]
-fn verify_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<ModelVerification, String> {
-    catalog.verify(&id)
+async fn verify_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<ModelVerification, String> {
+    let catalog = catalog.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || catalog.verify(&id))
+        .await
+        .map_err(|_| background_worker_failure("Model verification"))?
 }
 
 #[tauri::command]

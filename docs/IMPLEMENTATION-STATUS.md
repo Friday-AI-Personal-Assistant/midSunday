@@ -2,13 +2,14 @@
 
 **Audit date:** 2026-12-12  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #990 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #991 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: macOS application-bundle path identity
+## Latest implementation: GGUF file-descriptor integrity
 
 - #987 verifies that replacing Info.plist, Contents/MacOS, and executable paths with symlinks to byte-identical targets is rejected.
 - #988 verifies that replacing the bundle root and Contents directory with symlinks to separate, byte-identical fixtures is rejected. Its Windows, Linux, macOS, and Gitleaks checks all passed.
 - #989 added a no-follow descriptor walk for canonical bundle-root ancestors; its macOS test initially failed because of a missing trait import. #990 corrected the import and passed all four checks.
+- #991 binds GGUF header validation and SHA-256 calculation to one opened file descriptor, checks file metadata before and after hashing, and rejects detected changes during fingerprinting. Its Windows, Linux, macOS, and Gitleaks checks all passed.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
@@ -751,3 +752,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Walk each absolute path component from the filesystem root with descriptor-relative opens and `O_NOFOLLOW`, retaining each opened parent while resolving the next component.
 - [x] Add macOS regression coverage proving a symlink substituted into an ancestor component cannot redirect the walk.
 - [x] #989 exposed a missing macOS test-trait import; #990 corrected it and passed Windows, Linux, macOS, and Gitleaks.
+
+### 2026-12-12 — Batch #991: bind GGUF verification to an opened file
+- [x] Read the GGUF header and calculate the SHA-256 fingerprint through the same opened file descriptor.
+- [x] Compare metadata before and after fingerprinting and fail closed when the file changes during the read.
+- [x] Add regression coverage proving pathname replacement after opening cannot redirect the fingerprint to a different file.
+- [x] Workflow #991 passed Windows, Linux, macOS, and Gitleaks.

@@ -2032,7 +2032,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add regression coverage proving an ancestor replaced by a symlink cannot redirect the descriptor walk.
 - Workflow #989 exposed a missing macOS test-trait import; #990 corrected the import and passed Windows, Linux, macOS, and Gitleaks.
 
-## [Unreleased] — Next implementation: bind GGUF verification to an opened file
+## [Unreleased] — Batch #991: bind GGUF verification to an opened file
 - Read the GGUF header and calculate the SHA-256 fingerprint through the same opened file descriptor, rather than reopening the model pathname between validation steps.
 - Compare file metadata before and after fingerprinting and fail closed when the file changes during the read.
 - Add regression coverage proving pathname replacement after opening cannot redirect the fingerprint to a different file.
+- Workflow #991 passed Windows, Linux, macOS, and Gitleaks.
