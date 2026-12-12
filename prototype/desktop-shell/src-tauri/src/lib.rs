@@ -315,103 +315,118 @@ fn get_audio_capture_status(
 }
 
 
-#[tauri::command]
-fn list_conversations(store: State<'_, ConversationStore>) -> Result<Vec<ConversationSummary>, String> {
-    store.list()
+async fn run_store_operation<T, F>(
+    store: State<'_, ConversationStore>,
+    operation: F,
+    operation_name: &'static str,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(ConversationStore) -> Result<T, String> + Send + 'static,
+{
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || operation(store))
+        .await
+        .map_err(|_| background_worker_failure(operation_name))?
 }
 
 #[tauri::command]
-fn create_conversation(store: State<'_, ConversationStore>, title: String) -> Result<ConversationSummary, String> {
-    store.create(&title)
+async fn list_conversations(store: State<'_, ConversationStore>) -> Result<Vec<ConversationSummary>, String> {
+    run_store_operation(store, |store| store.list(), "Conversation listing").await
 }
 
 #[tauri::command]
-fn get_conversation_messages(store: State<'_, ConversationStore>, conversation_id: i64) -> Result<Vec<StoredMessage>, String> {
-    store.messages(conversation_id)
+async fn create_conversation(store: State<'_, ConversationStore>, title: String) -> Result<ConversationSummary, String> {
+    run_store_operation(store, move |store| store.create(&title), "Conversation creation").await
 }
 
 #[tauri::command]
-fn append_conversation_message(
+async fn get_conversation_messages(store: State<'_, ConversationStore>, conversation_id: i64) -> Result<Vec<StoredMessage>, String> {
+    run_store_operation(store, move |store| store.messages(conversation_id), "Conversation history").await
+}
+
+#[tauri::command]
+async fn append_conversation_message(
     store: State<'_, ConversationStore>, conversation_id: i64, role: String, content: String,
 ) -> Result<(), String> {
-    store.append(conversation_id, &role, &content)
+    run_store_operation(store, move |store| store.append(conversation_id, &role, &content), "Message storage").await
 }
 
 #[tauri::command]
-fn rename_conversation(
+async fn rename_conversation(
     store: State<'_, ConversationStore>, conversation_id: i64, title: String,
 ) -> Result<(), String> {
-    store.rename(conversation_id, &title)
+    run_store_operation(store, move |store| store.rename(conversation_id, &title), "Conversation rename").await
 }
 
 #[tauri::command]
-fn delete_conversation(store: State<'_, ConversationStore>, conversation_id: i64) -> Result<(), String> {
-    store.delete(conversation_id)
+async fn delete_conversation(store: State<'_, ConversationStore>, conversation_id: i64) -> Result<(), String> {
+    run_store_operation(store, move |store| store.delete(conversation_id), "Conversation deletion").await
 }
 
 #[tauri::command]
-fn export_conversations(store: State<'_, ConversationStore>) -> Result<String, String> {
-    store.export_json()
+async fn export_conversations(store: State<'_, ConversationStore>) -> Result<String, String> {
+    run_store_operation(store, |store| store.export_json(), "Conversation export").await
 }
 
 #[tauri::command]
-fn import_conversations(store: State<'_, ConversationStore>, json: String) -> Result<ImportResult, String> {
-    store.import_json(&json)
+async fn import_conversations(store: State<'_, ConversationStore>, json: String) -> Result<ImportResult, String> {
+    run_store_operation(store, move |store| store.import_json(&json), "Conversation import").await
 }
 
 #[tauri::command]
-fn clear_conversations(store: State<'_, ConversationStore>) -> Result<usize, String> {
-    store.clear_all()
+async fn clear_conversations(store: State<'_, ConversationStore>) -> Result<usize, String> {
+    run_store_operation(store, |store| store.clear_all(), "Conversation clearing").await
 }
 
 #[tauri::command]
-fn list_saved_memories(store: State<'_, ConversationStore>) -> Result<Vec<SavedMemory>, String> {
-    store.list_memories()
+async fn list_saved_memories(store: State<'_, ConversationStore>) -> Result<Vec<SavedMemory>, String> {
+    run_store_operation(store, |store| store.list_memories(), "Memory listing").await
 }
 
 #[tauri::command]
-fn search_saved_memories(store: State<'_, ConversationStore>, query: String, offset: usize) -> Result<MemorySearchPage, String> {
-    store.search_memories(&query, offset)
+async fn search_saved_memories(store: State<'_, ConversationStore>, query: String, offset: usize) -> Result<MemorySearchPage, String> {
+    run_store_operation(store, move |store| store.search_memories(&query, offset), "Memory search").await
 }
 
 #[tauri::command]
-fn create_saved_memory(store: State<'_, ConversationStore>, content: String) -> Result<SavedMemory, String> {
-    store.create_memory(&content)
+async fn create_saved_memory(store: State<'_, ConversationStore>, content: String) -> Result<SavedMemory, String> {
+    run_store_operation(store, move |store| store.create_memory(&content), "Memory creation").await
 }
 
 #[tauri::command]
-fn update_saved_memory(store: State<'_, ConversationStore>, id: i64, content: String) -> Result<(), String> {
-    store.update_memory(id, &content)
+async fn update_saved_memory(store: State<'_, ConversationStore>, id: i64, content: String) -> Result<(), String> {
+    run_store_operation(store, move |store| store.update_memory(id, &content), "Memory update").await
 }
 
 #[tauri::command]
-fn delete_saved_memory(store: State<'_, ConversationStore>, id: i64) -> Result<(), String> {
-    store.delete_memory(id)
+async fn delete_saved_memory(store: State<'_, ConversationStore>, id: i64) -> Result<(), String> {
+    run_store_operation(store, move |store| store.delete_memory(id), "Memory deletion").await
 }
 
 #[tauri::command]
-fn clear_saved_memories(store: State<'_, ConversationStore>) -> Result<usize, String> {
-    store.clear_memories()
+async fn clear_saved_memories(store: State<'_, ConversationStore>) -> Result<usize, String> {
+    run_store_operation(store, |store| store.clear_memories(), "Memory clearing").await
 }
 
 #[tauri::command]
-fn get_memory_enabled(store: State<'_, ConversationStore>) -> Result<bool, String> {
-    store.memory_enabled()
+async fn get_memory_enabled(store: State<'_, ConversationStore>) -> Result<bool, String> {
+    run_store_operation(store, |store| store.memory_enabled(), "Memory settings").await
 }
 
 #[tauri::command]
-fn set_memory_enabled(store: State<'_, ConversationStore>, enabled: bool) -> Result<bool, String> {
-    store.set_memory_enabled(enabled)
+async fn set_memory_enabled(store: State<'_, ConversationStore>, enabled: bool) -> Result<bool, String> {
+    run_store_operation(store, move |store| store.set_memory_enabled(enabled), "Memory settings update").await
 }
 
 #[tauri::command]
-fn export_saved_memories(store: State<'_, ConversationStore>) -> Result<String, String> {
-    store.export_memories()
+async fn export_saved_memories(store: State<'_, ConversationStore>) -> Result<String, String> {
+    run_store_operation(store, |store| store.export_memories(), "Memory export").await
 }
 
 #[tauri::command]
-fn import_saved_memories(store: State<'_, ConversationStore>, json: String) -> Result<MemoryImportResult, String> {
-    store.import_memories(&json)
+async fn import_saved_memories(store: State<'_, ConversationStore>, json: String) -> Result<MemoryImportResult, String> {
+    run_store_operation(store, move |store| store.import_memories(&json), "Memory import").await
 }
 
 #[tauri::command]

@@ -2047,4 +2047,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #993: run legacy database backup I/O in background workers
 - Move local database backup creation and backup-file verification into Tauri blocking workers so SQLite snapshot copying and integrity checks do not occupy async/UI execution threads.
 - Clone the shared conversation-store handle before dispatch; preserve existing backup semantics and error reporting.
-- Add no claim of encrypted-backup behaviour change; encrypted backup and restore commands already use background workers.
+- Encrypted backup and restore commands already use background workers; this batch covers the legacy plaintext database backup and verification commands only.
+- Workflow #993 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #994: run conversation and saved-memory database operations in background workers
+- Dispatch conversation listing, history reads, create/update/delete, import/export, and clearing through a shared Tauri blocking-worker helper.
+- Dispatch saved-memory listing, search, create/update/delete, import/export, clearing, and memory-enable settings through the same helper.
+- Preserve the existing SQLite operations and serialized store access while keeping database work off async/UI execution threads.
