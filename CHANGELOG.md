@@ -2054,3 +2054,4 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Dispatch conversation listing, history reads, create/update/delete, import/export, and clearing through a shared Tauri blocking-worker helper.
 - Dispatch saved-memory listing, search, create/update/delete, import/export, clearing, and memory-enable settings through the same helper.
 - Preserve the existing SQLite operations and serialized store access while keeping database work off async/UI execution threads.
+- Workflow #994 passed Windows, Linux, macOS, and Gitleaks.

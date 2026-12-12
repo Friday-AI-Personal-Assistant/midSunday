@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-12  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #993 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #994 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: background database and model-file operations
 
@@ -12,6 +12,7 @@
 - #991 binds GGUF header validation and SHA-256 calculation to one opened file descriptor, checks file metadata before and after hashing, and rejects detected changes during fingerprinting. Its Windows, Linux, macOS, and Gitleaks checks all passed.
 - #992 moves local model registration, verification, and removal into Tauri blocking workers, preventing multi-gigabyte hashing and catalogue persistence from occupying async/UI execution threads. Windows, Linux, macOS, and Gitleaks all passed.
 - #993 moves legacy local database backup creation and backup-file verification into Tauri blocking workers. Windows, Linux, macOS, and Gitleaks all passed.
+- #994 moves conversation and saved-memory database operations through the shared Tauri blocking-worker helper, preserving serialized SQLite access while keeping the work off async/UI execution threads. Windows, Linux, macOS, and Gitleaks all passed.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
@@ -771,9 +772,11 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Run local database backup creation in a Tauri blocking worker using a cloned shared store handle.
 - [x] Run backup-file integrity verification in a Tauri blocking worker.
 - [x] Preserve existing backup formats, validation, and user-facing error mapping.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Workflow #993 passed Windows, Linux, macOS, and Gitleaks.
 
 
-## Conversation and saved-memory database responsiveness (2026-12-12)
+### 2026-12-12 — Batch #994: conversation and saved-memory database responsiveness
 
-Conversation listing/history, create/update/delete, import/export, and clearing operations now execute through a shared Tauri blocking-worker helper. Saved-memory listing, search, create/update/delete, import/export, clearing, and memory-enable settings use the same helper. The helper clones the shared store handle, preserves the existing serialized SQLite access, and maps worker-join failures through the established background-worker error handling. This moves database work off async/UI execution threads without changing the underlying storage operations. Workflow #994 verification is pending; this batch is not yet recorded as complete.
+- [x] Dispatch conversation and saved-memory database commands through the shared Tauri blocking-worker helper.
+- [x] Preserve the existing SQLite operations and serialized store access.
+- [x] Workflow #994 passed Windows, Linux, macOS, and Gitleaks.

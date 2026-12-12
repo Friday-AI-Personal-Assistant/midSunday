@@ -430,91 +430,75 @@ async fn import_saved_memories(store: State<'_, ConversationStore>, json: String
 }
 
 #[tauri::command]
-fn list_awareness_history(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessHistoryEntry>, String> {
-    store.list_awareness_history()
+async fn list_awareness_history(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessHistoryEntry>, String> {
+    run_store_operation(store, |store| store.list_awareness_history(), "Awareness history listing").await
 }
-
 #[tauri::command]
-fn clear_awareness_history(store: State<'_, ConversationStore>) -> Result<usize, String> {
-    store.clear_awareness_history()
+async fn clear_awareness_history(store: State<'_, ConversationStore>) -> Result<usize, String> {
+    run_store_operation(store, |store| store.clear_awareness_history(), "Awareness history clearing").await
 }
-
 #[tauri::command]
-fn list_awareness_suppressions(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessSuppression>, String> {
-    store.list_awareness_suppressions()
+async fn list_awareness_suppressions(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessSuppression>, String> {
+    run_store_operation(store, |store| store.list_awareness_suppressions(), "Awareness suppression listing").await
 }
-
 #[tauri::command]
-fn clear_awareness_suppressions(store: State<'_, ConversationStore>) -> Result<usize, String> {
-    store.clear_awareness_suppressions()
+async fn clear_awareness_suppressions(store: State<'_, ConversationStore>) -> Result<usize, String> {
+    run_store_operation(store, |store| store.clear_awareness_suppressions(), "Awareness suppression clearing").await
 }
-
 #[tauri::command]
-fn get_awareness_source_message(store: State<'_, ConversationStore>, message_id: i64) -> Result<StoredMessage, String> {
-    store.awareness_source_message(message_id)
+async fn get_awareness_source_message(store: State<'_, ConversationStore>, message_id: i64) -> Result<StoredMessage, String> {
+    run_store_operation(store, move |store| store.awareness_source_message(message_id), "Awareness source-message lookup").await
 }
-
 #[tauri::command]
-fn list_awareness_suggestions(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessSuggestion>, String> {
-    store.list_awareness_suggestions()
+async fn list_awareness_suggestions(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessSuggestion>, String> {
+    run_store_operation(store, |store| store.list_awareness_suggestions(), "Awareness suggestion listing").await
 }
-
 #[tauri::command]
-fn approve_awareness_suggestion(store: State<'_, ConversationStore>, id: i64) -> Result<AwarenessItem, String> {
-    store.approve_awareness_suggestion(id)
+async fn approve_awareness_suggestion(store: State<'_, ConversationStore>, id: i64) -> Result<AwarenessItem, String> {
+    run_store_operation(store, move |store| store.approve_awareness_suggestion(id), "Awareness suggestion approval").await
 }
-
 #[tauri::command]
-fn reject_awareness_suggestion(store: State<'_, ConversationStore>, id: i64) -> Result<(), String> {
-    store.reject_awareness_suggestion(id)
+async fn reject_awareness_suggestion(store: State<'_, ConversationStore>, id: i64) -> Result<(), String> {
+    run_store_operation(store, move |store| store.reject_awareness_suggestion(id), "Awareness suggestion rejection").await
 }
-
 #[tauri::command]
-fn list_awareness_items(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessItem>, String> {
-    store.list_awareness_items()
+async fn list_awareness_items(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessItem>, String> {
+    run_store_operation(store, |store| store.list_awareness_items(), "Awareness item listing").await
 }
-
 #[tauri::command]
-fn get_relevant_awareness_context(store: State<'_, ConversationStore>, query: String) -> Result<String, String> {
-    store.relevant_awareness_context(&query)
+async fn get_relevant_awareness_context(store: State<'_, ConversationStore>, query: String) -> Result<String, String> {
+    run_store_operation(store, move |store| store.relevant_awareness_context(&query), "Awareness context lookup").await
 }
-
 #[tauri::command]
-fn create_awareness_item(store: State<'_, ConversationStore>, content: String, category: String) -> Result<AwarenessItem, String> {
-    store.create_awareness_item(&content, &category)
+async fn create_awareness_item(store: State<'_, ConversationStore>, content: String, category: String) -> Result<AwarenessItem, String> {
+    run_store_operation(store, move |store| store.create_awareness_item(&content, &category), "Awareness item creation").await
 }
-
 #[tauri::command]
-fn update_awareness_item(store: State<'_, ConversationStore>, id: i64, content: String, category: String) -> Result<(), String> {
-    store.update_awareness_item(id, &content, &category)
+async fn update_awareness_item(store: State<'_, ConversationStore>, id: i64, content: String, category: String) -> Result<(), String> {
+    run_store_operation(store, move |store| store.update_awareness_item(id, &content, &category), "Awareness item update").await
 }
-
 #[tauri::command]
-fn delete_awareness_item(store: State<'_, ConversationStore>, id: i64) -> Result<(), String> {
-    store.delete_awareness_item(id)
+async fn delete_awareness_item(store: State<'_, ConversationStore>, id: i64) -> Result<(), String> {
+    run_store_operation(store, move |store| store.delete_awareness_item(id), "Awareness item deletion").await
 }
-
 #[tauri::command]
-fn delete_awareness_item_for_source(
+async fn delete_awareness_item_for_source(
     store: State<'_, ConversationStore>,
     id: i64,
     source_message_id: i64,
 ) -> Result<(), String> {
-    store.delete_awareness_item_for_source(id, source_message_id)
+    run_store_operation(store, move |store| store.delete_awareness_item_for_source(id, source_message_id), "Source-linked Awareness item deletion").await
 }
-
 #[tauri::command]
-fn clear_awareness_items(store: State<'_, ConversationStore>) -> Result<usize, String> {
-    store.clear_awareness_items()
+async fn clear_awareness_items(store: State<'_, ConversationStore>) -> Result<usize, String> {
+    run_store_operation(store, |store| store.clear_awareness_items(), "Awareness item clearing").await
 }
-
 #[tauri::command]
-fn export_awareness_items(store: State<'_, ConversationStore>) -> Result<String, String> {
-    store.export_awareness_items()
+async fn export_awareness_items(store: State<'_, ConversationStore>) -> Result<String, String> {
+    run_store_operation(store, |store| store.export_awareness_items(), "Awareness item export").await
 }
-
 #[tauri::command]
-fn record_learned_awareness_item(
+async fn record_learned_awareness_item(
     store: State<'_, ConversationStore>,
     content: String,
     category: String,
@@ -523,34 +507,31 @@ fn record_learned_awareness_item(
     knowledge_type: String,
     confidence: f64,
 ) -> Result<Option<AwarenessItem>, String> {
-    store.record_learned_awareness_item(
-        &content, &category, &source_type, source_record_id, &knowledge_type, confidence,
-    )
+    run_store_operation(store, move |store| {
+        store.record_learned_awareness_item(
+            &content, &category, &source_type, source_record_id, &knowledge_type, confidence,
+        )
+    }, "Learned Awareness item storage").await
 }
-
 #[tauri::command]
-fn get_awareness_settings(store: State<'_, ConversationStore>) -> Result<AwarenessSettings, String> {
-    store.get_awareness_settings()
+async fn get_awareness_settings(store: State<'_, ConversationStore>) -> Result<AwarenessSettings, String> {
+    run_store_operation(store, |store| store.get_awareness_settings(), "Awareness settings read").await
 }
-
 #[tauri::command]
-fn save_awareness_settings(
+async fn save_awareness_settings(
     store: State<'_, ConversationStore>,
     settings: AwarenessSettings,
 ) -> Result<AwarenessSettings, String> {
-    store.save_awareness_settings(settings)
+    run_store_operation(store, move |store| store.save_awareness_settings(settings), "Awareness settings save").await
 }
-
 #[tauri::command]
-fn get_user_profile(store: State<'_, ConversationStore>) -> Result<UserProfile, String> {
-    store.get_user_profile()
+async fn get_user_profile(store: State<'_, ConversationStore>) -> Result<UserProfile, String> {
+    run_store_operation(store, |store| store.get_user_profile(), "User profile read").await
 }
-
 #[tauri::command]
-fn save_user_profile(store: State<'_, ConversationStore>, profile: UserProfile) -> Result<UserProfile, String> {
-    store.save_user_profile(profile)
+async fn save_user_profile(store: State<'_, ConversationStore>, profile: UserProfile) -> Result<UserProfile, String> {
+    run_store_operation(store, move |store| store.save_user_profile(profile), "User profile save").await
 }
-
 #[tauri::command]
 async fn inspect_gguf_metadata(file_path: String) -> Result<GgufMetadata, String> {
     tauri::async_runtime::spawn_blocking(move || gguf_metadata::inspect(&file_path)).await
@@ -769,7 +750,10 @@ async fn get_diagnostics_snapshot(
     settings: State<'_, EngineSettingsStore>,
     manager: State<'_, RuntimeManager>,
 ) -> Result<DiagnosticsSnapshot, String> {
-    let database = store.health_check().unwrap_or_else(|_| DatabaseHealth {
+    let database = run_store_operation(store, |store| store.health_check(), "Database health check")
+        .await
+        .and_then(|result| result)
+        .unwrap_or_else(|_| DatabaseHealth {
         status: "unavailable".to_owned(),
         schema_version: 0,
         detail: "The local database integrity check could not complete. Check disk space and file permissions; preserve the database before attempting recovery.".to_owned(),
@@ -1510,10 +1494,16 @@ async fn generate_local_response(
 
 #[tauri::command]
 async fn analyze_conversation_for_awareness(manager: State<'_, RuntimeManager>, store: State<'_, ConversationStore>, conversation_id: i64) -> Result<usize, String> {
-    let settings = store.get_awareness_settings()?;
+    let store = store.inner().clone();
+    let read_store = store.clone();
+    let (settings, messages) = tauri::async_runtime::spawn_blocking(move || {
+        let settings = read_store.get_awareness_settings()?;
+        let messages = read_store.messages(conversation_id)?;
+        Ok::<_, String>((settings, messages))
+    }).await.map_err(|_| background_worker_failure("Awareness conversation read"))??;
+
     if !settings.enabled || !settings.learn_conversations { return Err("Enable Awareness and conversation learning before analysing a conversation.".to_owned()); }
     if manager.snapshot()?.status != "ready" { return Err("Start the local model before analysing a conversation.".to_owned()); }
-    let messages = store.messages(conversation_id)?;
     if messages.is_empty() { return Err("This conversation has no messages to analyse.".to_owned()); }
     let mut transcript = Vec::new();
     let mut source_message_ids = Vec::new();
@@ -1541,23 +1531,25 @@ async fn analyze_conversation_for_awareness(manager: State<'_, RuntimeManager>, 
     let manager = manager.inner().clone();
     let response = tauri::async_runtime::spawn_blocking(move || manager.generate(request)).await.map_err(|_| background_worker_failure("Local Awareness analysis"))??;
     let candidates = parse_awareness_analysis_response(&response)?;
-    let mut created = 0usize;
-    for candidate in candidates.into_iter().take(10) {
-        if !source_message_ids.contains(&candidate.source_message_id) { continue; }
-        if candidate.content.trim().is_empty() || candidate.content.chars().count() > 2_000 || candidate.content.len() > 4_096
-            || !["interests", "preferences", "communication", "projects", "goals", "other"].contains(&candidate.category.as_str())
-            || !["observed", "inferred"].contains(&candidate.knowledge_type.as_str())
-            || !candidate.confidence.is_finite() || !(0.0..=1.0).contains(&candidate.confidence) { continue; }
-        match store.create_awareness_suggestion(&candidate.content, &candidate.category, "conversation", Some(candidate.source_message_id), &candidate.knowledge_type, candidate.confidence) {
-            Ok(Some(_)) => created += 1,
-            Ok(None) => {},
-            Err(error) if error.starts_with("Could not") || error.contains("database") => return Err(error),
-            Err(_) => {},
+    let created = tauri::async_runtime::spawn_blocking(move || {
+        let mut created = 0usize;
+        for candidate in candidates.into_iter().take(10) {
+            if !source_message_ids.contains(&candidate.source_message_id) { continue; }
+            if candidate.content.trim().is_empty() || candidate.content.chars().count() > 2_000 || candidate.content.len() > 4_096
+                || !["interests", "preferences", "communication", "projects", "goals", "other"].contains(&candidate.category.as_str())
+                || !["observed", "inferred"].contains(&candidate.knowledge_type.as_str())
+                || !candidate.confidence.is_finite() || !(0.0..=1.0).contains(&candidate.confidence) { continue; }
+            match store.create_awareness_suggestion(&candidate.content, &candidate.category, "conversation", Some(candidate.source_message_id), &candidate.knowledge_type, candidate.confidence) {
+                Ok(Some(_)) => created += 1,
+                Ok(None) => {},
+                Err(error) if error.starts_with("Could not") || error.contains("database") => return Err(error),
+                Err(_) => {},
+            }
         }
-    }
+        Ok::<_, String>(created)
+    }).await.map_err(|_| background_worker_failure("Awareness suggestion storage"))??;
     Ok(created)
 }
-
 #[tauri::command]
 fn cancel_local_generation(manager: State<'_, RuntimeManager>) -> Result<bool, String> {
     manager.cancel_generation()
