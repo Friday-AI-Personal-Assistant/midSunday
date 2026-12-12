@@ -1,3 +1,9 @@
+## 2026-12-12 — #953 stable macOS bundle metadata snapshots
+- Keep the opened Info.plist descriptor and its initial metadata snapshot alive through executable-directory enumeration; recheck it before accepting the combined fingerprint.
+- Recheck the already-open bundle-root and Contents directory metadata snapshots after collection, failing closed on observable changes.
+- Add regression coverage for a same-size Info.plist rewrite occurring after its bounded read.
+- Workflow #955 passed Windows, Linux, macOS, and Gitleaks. Intermediate #954 failed macOS because the test was missing a metadata extension import; the corrected final commit passed.
+
 ## 2026-12-12 — #934 reject macOS bundle metadata symlink escapes
 ## macOS bundle fingerprint hardening
 
@@ -1875,7 +1881,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 
 ## [Unreleased] — Batch #946/#949: share pinned macOS bundle descriptors
 - Record the verified bundle-root identity binding and the shared open Contents descriptor used by both Info.plist and executable metadata collection.
-- The #949 regression test replaces Contents at the same pathname while retaining its original descriptor and verifies both collectors continue reading the same original directory. Workflow #946 and workflow #949 each passed Windows, Linux, macOS, and Gitleaks.
+- The #949 regression test replaces Contents at the same pathname while retaining its original descriptor and verifies both collectors continue reading the same original directory. Intermediate workflows #944 and #945 failed macOS and were corrected in #946; intermediate #947 and #948 also failed before the corrected #949 commit. Workflows #946 and #949 each passed Windows, Linux, macOS, and Gitleaks.
 
 ## [Unreleased] — Batch #950: fingerprint macOS Contents directory identity
 - Include the opened Contents directory's device and inode in the bounded executable metadata fingerprint.

@@ -1,7 +1,8 @@
 ## PC Control action-gate serialization (2026-12-12)
 ## Latest verified macOS bundle fingerprint work
 
-- #943 passed Windows, Linux, macOS, and Gitleaks. The executable metadata fingerprint includes the opened bundle-root device/inode, with a regression test for root replacement while preserving the `Contents` tree.
+- Through workflow #955, the verified macOS catalog hardening includes bundle-root, Contents, and Contents/MacOS directory identity; descriptor-anchored Info.plist and executable collection; bounded/nonblocking metadata reads; and before/after metadata consistency checks. Workflow #955 passed Windows, Linux, macOS, and Gitleaks for the stable Info.plist snapshot work.
+- Workflow #942 is counted as a successful verification of the corrected equal-size atomic executable-replacement regression. Workflow #943 is also counted as a successful verification of bundle-root identity. Intermediate failed attempts #944, #945, #947, #948, #952, and #954 are not counted as passed; their corrected final commits were verified by #946, #949, #953, and #955 respectively.
 
 
 A shared native action gate serializes settings saves, PC-action preparation, and final approved execution, preventing a request prepared with stale permissions from being inserted after a permission-change invalidation. The gate fails closed if its mutex is poisoned. Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
@@ -28,9 +29,9 @@ Batch #912 prevents stale overlapping operating-system folder-picker registratio
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-12 (reconciled after workflow #927)  
+**Audit date:** 2026-12-12 (reconciled after workflow #955)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #927 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
+**Latest verified cross-platform workflow:** Run #955 — Windows, Linux, macOS, and Gitleaks passed. The corrected macOS catalog consistency work in #953 was verified by #955; earlier successful catalog checkpoints include #942, #943, #946, #949, #950, and #951. Failed intermediate runs are recorded as failures, not successful checkpoints.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.
