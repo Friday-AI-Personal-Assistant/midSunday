@@ -1,3 +1,10 @@
+## 2026-12-12 — #976/#977 final macOS descriptor-stability verification
+
+- #976 reconciles the documentation through #975, including the exact workflow tally and the separate #974 and #975 entries. Workflow #976 passed Windows, Linux, macOS, and Gitleaks.
+- #977 moves the final stability checks until after the complete macOS bundle fingerprint has been serialized. It rechecks the retained Info.plist descriptor, executable descriptors, Contents directory, and bundle-root directory immediately before accepting the fingerprint.
+- #977 adds regressions that change filesystem flags after the Info.plist read and after executable enumeration. Both tests verify that the retained descriptor snapshots become unstable while file contents remain unchanged. Workflow #977 passed all four checks.
+- Across workflow runs #942–#977 inclusive: 25 passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
 ## 2026-12-12 — #974/#975 final macOS file-flag fingerprint verification
 
 - #974 reconciles the #969–#973 macOS metadata work, records the #971/#972 macOS failures and #973 correction, and updates the implementation audit. Workflow #974 passed Windows, Linux, macOS, and Gitleaks.
