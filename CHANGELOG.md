@@ -4,6 +4,11 @@
 - Add regression coverage for a same-size Info.plist rewrite occurring after its bounded read.
 - Workflow #955 passed Windows, Linux, macOS, and Gitleaks. Intermediate #954 failed macOS because the test was missing a metadata extension import; the corrected final commit passed.
 
+## 2026-12-12 — #943 bind macOS bundle-root identity
+- Include the opened bundle-root directory's device and inode in the executable metadata fingerprint.
+- Add regression coverage that replaces the bundle root at the same pathname while preserving its Contents subtree; the fingerprint must change.
+- Workflow #943 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #934 reject macOS bundle metadata symlink escapes
 ## macOS bundle fingerprint hardening
 

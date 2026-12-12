@@ -3,6 +3,7 @@
 
 - Through workflow #955, the verified macOS catalog hardening includes bundle-root, Contents, and Contents/MacOS directory identity; descriptor-anchored Info.plist and executable collection; bounded/nonblocking metadata reads; and before/after metadata consistency checks. Workflow #955 passed Windows, Linux, macOS, and Gitleaks for the stable Info.plist snapshot work.
 - Workflow #942 is counted as a successful verification of the corrected equal-size atomic executable-replacement regression. Workflow #943 is also counted as a successful verification of bundle-root identity. Intermediate failed attempts #944, #945, #947, #948, #952, and #954 are not counted as passed; their corrected final commits were verified by #946, #949, #953, and #955 respectively.
+- Across workflow runs #942–#955 inclusive, 8 runs passed and 6 intermediate attempts failed. The passed runs are #942, #943, #946, #949, #950, #951, #953, and #955; this is a workflow-run count, not a count of 14 distinct completed feature batches.
 
 
 A shared native action gate serializes settings saves, PC-action preparation, and final approved execution, preventing a request prepared with stale permissions from being inserted after a permission-change invalidation. The gate fails closed if its mutex is poisoned. Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
