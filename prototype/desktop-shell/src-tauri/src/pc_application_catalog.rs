@@ -1165,6 +1165,61 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_application_fingerprint_binds_info_plist_and_executable_file_flags() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-file-flags-fingerprint-{}",
+            std::process::id()
+        ));
+        let contents = root.join("Contents");
+        let macos_dir = contents.join("MacOS");
+        std::fs::create_dir_all(&macos_dir).unwrap();
+        let info_path = contents.join("Info.plist");
+        let executable_path = macos_dir.join("Example");
+        let info_bytes = b"stable bundle metadata";
+        let executable_bytes = b"stable executable bytes";
+        std::fs::write(&info_path, info_bytes).unwrap();
+        std::fs::write(&executable_path, executable_bytes).unwrap();
+
+        let info_path_c = CString::new(info_path.as_os_str().as_bytes()).unwrap();
+        let before_info_flag_change = super::fingerprint_application_entry(&root).unwrap();
+        assert_eq!(
+            unsafe { libc::chflags(info_path_c.as_ptr(), libc::UF_HIDDEN) },
+            0,
+            "the test filesystem must support changing the Info.plist hidden flag"
+        );
+        assert_eq!(std::fs::read(&info_path).unwrap(), info_bytes);
+        let after_info_flag_change = super::fingerprint_application_entry(&root).unwrap();
+        assert_ne!(
+            before_info_flag_change, after_info_flag_change,
+            "Info.plist filesystem-flag changes must alter the application fingerprint"
+        );
+        assert_eq!(unsafe { libc::chflags(info_path_c.as_ptr(), 0) }, 0);
+
+        let executable_path_c = CString::new(executable_path.as_os_str().as_bytes()).unwrap();
+        let before_executable_flag_change =
+            super::fingerprint_application_entry(&root).unwrap();
+        assert_eq!(
+            unsafe { libc::chflags(executable_path_c.as_ptr(), libc::UF_HIDDEN) },
+            0,
+            "the test filesystem must support changing the executable hidden flag"
+        );
+        assert_eq!(std::fs::read(&executable_path).unwrap(), executable_bytes);
+        let after_executable_flag_change =
+            super::fingerprint_application_entry(&root).unwrap();
+        assert_ne!(
+            before_executable_flag_change, after_executable_flag_change,
+            "executable filesystem-flag changes must alter the application fingerprint"
+        );
+        assert_eq!(unsafe { libc::chflags(executable_path_c.as_ptr(), 0) }, 0);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_info_plist_snapshot_detects_mutation_after_bounded_read() {
         let root = std::env::temp_dir().join(format!(
             "midsunday-app-macos-info-late-mutation-{}",
