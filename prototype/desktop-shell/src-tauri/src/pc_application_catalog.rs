@@ -165,7 +165,7 @@ fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
 #[cfg(target_os = "macos")]
 fn macos_bundle_info_plist_bytes_from_root(bundle_root: &Path, root: &std::fs::File) -> Option<Vec<u8>> {
     use std::ffi::CString;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
 
     // Resolve Info.plist relative to the shared open bundle-root descriptor.
@@ -220,7 +220,7 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
 #[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata_from_root(bundle_root: &Path, root: &std::fs::File) -> Option<Vec<u8>> {
     use std::ffi::{CStr, CString};
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::MetadataExt;
 
