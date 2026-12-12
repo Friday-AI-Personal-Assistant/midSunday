@@ -550,7 +550,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
 
     let mut hasher = Sha256::new();
     #[cfg(target_os = "macos")]
-    hasher.update(b"midsunday-app-bundle-metadata-v2\0");
+    hasher.update(b"midsunday-app-bundle-metadata-v3\0");
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     hasher.update(b"midsunday-launcher-file-v1\0");
     hasher.update(&bytes);
