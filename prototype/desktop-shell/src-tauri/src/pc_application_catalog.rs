@@ -278,6 +278,31 @@ fn macos_metadata_snapshot_matches(
 }
 
 #[cfg(target_os = "macos")]
+fn append_macos_metadata_fingerprint(
+    output: &mut Vec<u8>,
+    metadata: &std::fs::Metadata,
+) -> Option<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    // Serialize the complete identity/ownership/change snapshot used by the
+    // descriptor recheck, not only device and inode. This binds catalog IDs
+    // to permission, ownership, link-count, size, and timestamp changes too.
+    output.try_reserve(76).ok()?;
+    output.extend_from_slice(&metadata.dev().to_le_bytes());
+    output.extend_from_slice(&metadata.ino().to_le_bytes());
+    output.extend_from_slice(&metadata.mode().to_le_bytes());
+    output.extend_from_slice(&metadata.uid().to_le_bytes());
+    output.extend_from_slice(&metadata.gid().to_le_bytes());
+    output.extend_from_slice(&metadata.nlink().to_le_bytes());
+    output.extend_from_slice(&metadata.size().to_le_bytes());
+    output.extend_from_slice(&metadata.mtime().to_le_bytes());
+    output.extend_from_slice(&metadata.mtime_nsec().to_le_bytes());
+    output.extend_from_slice(&metadata.ctime().to_le_bytes());
+    output.extend_from_slice(&metadata.ctime_nsec().to_le_bytes());
+    Some(())
+}
+
+#[cfg(target_os = "macos")]
 struct MacOsExecutableMetadataSnapshot {
     directory: std::fs::File,
     directory_metadata: std::fs::Metadata,
@@ -320,11 +345,7 @@ fn macos_bundle_executable_metadata_from_contents(
     // The caller shares both descriptors with the Info.plist collector. Keep
     // root identity descriptor-based rather than resolving its pathname again.
     let root_metadata = root.metadata().ok()?;
-    let root_device = root_metadata.dev();
-    let root_inode = root_metadata.ino();
     let contents_metadata = contents.metadata().ok()?;
-    let contents_device = contents_metadata.dev();
-    let contents_inode = contents_metadata.ino();
 
     let macos_name = CString::new("MacOS").ok()?;
     let directory_fd = unsafe {
@@ -342,8 +363,6 @@ fn macos_bundle_executable_metadata_from_contents(
     // This detects replacing the directory while moving the same executables
     // back into the new directory at the original paths.
     let macos_directory_metadata = directory_handle.metadata().ok()?;
-    let macos_device = macos_directory_metadata.dev();
-    let macos_inode = macos_directory_metadata.ino();
 
     // Enumerate the already-open directory itself. fdopendir owns a duplicate
     // descriptor, while directory_handle remains available for openat calls.
@@ -425,14 +444,7 @@ fn macos_bundle_executable_metadata_from_contents(
         record.extend_from_slice(name_bytes);
         record.extend_from_slice(&(canonical_bytes.len() as u64).to_le_bytes());
         record.extend_from_slice(canonical_bytes);
-        record.extend_from_slice(&metadata.dev().to_le_bytes());
-        record.extend_from_slice(&metadata.ino().to_le_bytes());
-        record.extend_from_slice(&metadata.mode().to_le_bytes());
-        record.extend_from_slice(&metadata.size().to_le_bytes());
-        record.extend_from_slice(&metadata.mtime().to_le_bytes());
-        record.extend_from_slice(&metadata.mtime_nsec().to_le_bytes());
-        record.extend_from_slice(&metadata.ctime().to_le_bytes());
-        record.extend_from_slice(&metadata.ctime_nsec().to_le_bytes());
+        append_macos_metadata_fingerprint(&mut record, &metadata)?;
         records.push(record);
         // Keep each opened executable descriptor alive until the complete
         // bundle fingerprint has been assembled and its final checks run.
@@ -451,13 +463,9 @@ fn macos_bundle_executable_metadata_from_contents(
     }
     records.sort();
     let mut combined = Vec::new();
-    combined.try_reserve(16).ok()?;
-    combined.extend_from_slice(&root_device.to_le_bytes());
-    combined.extend_from_slice(&root_inode.to_le_bytes());
-    combined.extend_from_slice(&contents_device.to_le_bytes());
-    combined.extend_from_slice(&contents_inode.to_le_bytes());
-    combined.extend_from_slice(&macos_device.to_le_bytes());
-    combined.extend_from_slice(&macos_inode.to_le_bytes());
+    append_macos_metadata_fingerprint(&mut combined, &root_metadata)?;
+    append_macos_metadata_fingerprint(&mut combined, &contents_metadata)?;
+    append_macos_metadata_fingerprint(&mut combined, &macos_directory_metadata)?;
     for record in records {
         combined.try_reserve(record.len().checked_add(8)?).ok()?;
         combined.extend_from_slice(&(record.len() as u64).to_le_bytes());
@@ -534,7 +542,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
 
     let mut hasher = Sha256::new();
     #[cfg(target_os = "macos")]
-    hasher.update(b"midsunday-app-bundle-metadata-v1\0");
+    hasher.update(b"midsunday-app-bundle-metadata-v2\0");
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     hasher.update(b"midsunday-launcher-file-v1\0");
     hasher.update(&bytes);
@@ -1208,6 +1216,37 @@ mod tests {
         assert!(
             !super::macos_metadata_snapshot_matches(&before, &after),
             "a changed hard-link count must invalidate the retained metadata snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_binds_directory_metadata() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-dir-metadata-{}",
+            std::process::id()
+        ));
+        let macos_dir = root.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos_dir).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"stable bundle metadata").unwrap();
+        std::fs::write(macos_dir.join("Example"), b"stable executable bytes").unwrap();
+
+        let before = super::macos_bundle_executable_metadata(&root).unwrap();
+        let mut permissions = std::fs::metadata(&macos_dir).unwrap().permissions();
+        let original_mode = permissions.mode();
+        permissions.set_mode(original_mode ^ 0o100);
+        std::fs::set_permissions(&macos_dir, permissions).unwrap();
+
+        // The directory inode and children are unchanged. Its mode is part of
+        // the serialized descriptor snapshot and must therefore change the ID.
+        let after = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_ne!(
+            before, after,
+            "changing MacOS directory permissions must change the bundle fingerprint"
         );
 
         std::fs::remove_dir_all(root).unwrap();
