@@ -1253,7 +1253,47 @@ mod tests {
         let after = super::macos_bundle_executable_metadata(&root).unwrap();
         assert_ne!(
             before, after,
-            "changing MacOS directory permissions must change the bundle fingerprint"
+            "changing MacOS directory metadata must change the bundle fingerprint"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_binds_bundle_root_and_contents_metadata() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-root-contents-metadata-{}",
+            std::process::id()
+        ));
+        let contents = root.join("Contents");
+        let macos_dir = contents.join("MacOS");
+        std::fs::create_dir_all(&macos_dir).unwrap();
+        std::fs::write(contents.join("Info.plist"), b"stable bundle metadata").unwrap();
+        std::fs::write(macos_dir.join("Example"), b"stable executable bytes").unwrap();
+
+        let before = super::macos_bundle_executable_metadata(&root).unwrap();
+
+        // Mutate only the bundle-root directory metadata, leaving Contents
+        // and all fingerprinted child files intact.
+        let root_entry = root.join("RootMetadataMutation");
+        std::fs::write(&root_entry, b"temporary").unwrap();
+        std::fs::remove_file(&root_entry).unwrap();
+        let after_root_mutation = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_ne!(
+            before, after_root_mutation,
+            "changing bundle-root directory metadata must change the fingerprint"
+        );
+
+        // Now mutate only the Contents directory metadata. The temporary
+        // entry is removed before collection, so no extra file is fingerprinted.
+        let contents_entry = contents.join("ContentsMetadataMutation");
+        std::fs::write(&contents_entry, b"temporary").unwrap();
+        std::fs::remove_file(&contents_entry).unwrap();
+        let after_contents_mutation = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_ne!(
+            after_root_mutation, after_contents_mutation,
+            "changing Contents directory metadata must change the fingerprint"
         );
 
         std::fs::remove_dir_all(root).unwrap();
