@@ -1,3 +1,8 @@
+## 2026-12-12 — #929/#930 bind application IDs to launcher metadata
+- Include the bounded launcher-metadata fingerprint in the opaque application catalog ID, so a refreshed entry with changed contents receives a different identity.
+- Add cross-platform regression coverage for stale IDs after launcher replacement; #929 exposed a Linux fixture newline mistake, corrected in #930.
+- #930 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #928 serialize the complete PC Control approval lifecycle
 - Extend the shared native action gate to explicit approval, one-use consumption, and cancellation as well as settings saves, preparation, and final execution.
 - Keep permission changes and every approval lifecycle transition in one consistent serialized order.

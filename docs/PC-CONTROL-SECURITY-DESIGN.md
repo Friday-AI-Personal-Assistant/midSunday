@@ -275,3 +275,8 @@ A native `PcApplicationCatalog` now performs bounded, user-triggered discovery o
 - Linux desktop-entry discovery and launch-time metadata revalidation read UTF-8 metadata through a capped reader that consumes at most 64 KiB plus one detection byte.
 - The byte limit is enforced while reading, not only through a prior filesystem metadata check, so a file that grows or is replaced during discovery cannot cause an unbounded read.
 - Oversized or invalid UTF-8 metadata is rejected; the existing 300-application catalog cap and rule against reading or executing launcher command lines remain unchanged.
+
+
+## Application catalog identity and stale-entry checks (2026-12-12)
+
+Application catalog IDs are derived from the canonical launcher path plus a SHA-256 fingerprint of bounded launcher metadata. Linux desktop-entry and Windows shortcut contents are read under the existing 64 KiB cap. On macOS, the bounded Info.plist bytes are combined with bounded metadata for regular files directly inside Contents/MacOS (maximum 32 executable files and 256 directory entries), including canonical path and filesystem identity/change metadata. This detects ordinary launcher replacement and executable changes without loading potentially large application binaries into memory. These fingerprints are freshness checks, not a signature, malware scan, or proof that an application is trustworthy; platform-native dispatch and physical OS testing remain separate requirements.

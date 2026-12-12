@@ -146,6 +146,74 @@ fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expecte
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    const MAX_EXECUTABLE_ENTRIES: usize = 32;
+    const MAX_DIRECTORY_ENTRIES: usize = 256;
+    const MAX_EXECUTABLE_PATH_BYTES: usize = 4096;
+
+    let directory = path.join("Contents").join("MacOS");
+    let entries = std::fs::read_dir(directory).ok()?;
+    let mut records = Vec::new();
+
+    for (index, entry) in entries.enumerate() {
+        if index >= MAX_DIRECTORY_ENTRIES {
+            return None;
+        }
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if name.as_bytes().is_empty() || name.as_bytes().len() > 255 {
+            return None;
+        }
+        let entry_path = entry.path();
+        let metadata = std::fs::metadata(&entry_path).ok()?;
+        if !metadata.is_file() {
+            continue;
+        }
+        if records.len() >= MAX_EXECUTABLE_ENTRIES {
+            return None;
+        }
+        let canonical = std::fs::canonicalize(&entry_path).ok()?;
+        let canonical_bytes = canonical.as_os_str().as_bytes();
+        if canonical_bytes.is_empty() || canonical_bytes.len() > MAX_EXECUTABLE_PATH_BYTES {
+            return None;
+        }
+
+        // File identity and high-resolution change metadata detect ordinary
+        // executable replacement or in-place modification without reading an
+        // application's potentially very large binary into memory.
+        let mut record = Vec::new();
+        record.extend_from_slice(&(name.as_bytes().len() as u64).to_le_bytes());
+        record.extend_from_slice(name.as_bytes());
+        record.extend_from_slice(&(canonical_bytes.len() as u64).to_le_bytes());
+        record.extend_from_slice(canonical_bytes);
+        record.extend_from_slice(&metadata.dev().to_le_bytes());
+        record.extend_from_slice(&metadata.ino().to_le_bytes());
+        record.extend_from_slice(&metadata.mode().to_le_bytes());
+        record.extend_from_slice(&metadata.size().to_le_bytes());
+        record.extend_from_slice(&metadata.mtime().to_le_bytes());
+        record.extend_from_slice(&metadata.mtime_nsec().to_le_bytes());
+        record.extend_from_slice(&metadata.ctime().to_le_bytes());
+        record.extend_from_slice(&metadata.ctime_nsec().to_le_bytes());
+        records.push(record);
+    }
+
+    if records.is_empty() {
+        return None;
+    }
+    records.sort();
+    let mut combined = Vec::new();
+    for record in records {
+        combined.try_reserve(record.len().checked_add(8)?).ok()?;
+        combined.extend_from_slice(&(record.len() as u64).to_le_bytes());
+        combined.extend_from_slice(&record);
+    }
+    Some(combined)
+}
+
 /// Fingerprints bounded native launcher metadata. This detects stale or replaced
 /// entries; it does not prove that an application's executable is trustworthy.
 fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
@@ -172,7 +240,15 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
             return None;
         }
         let file = std::fs::File::open(info_path).ok()?;
-        read_bounded_bytes(file)?
+        let info = read_bounded_bytes(file)?;
+        let executable_metadata = macos_bundle_executable_metadata(path)?;
+        let mut combined = Vec::new();
+        combined.try_reserve(info.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
+        combined.extend_from_slice(&(info.len() as u64).to_le_bytes());
+        combined.extend_from_slice(&info);
+        combined.extend_from_slice(&(executable_metadata.len() as u64).to_le_bytes());
+        combined.extend_from_slice(&executable_metadata);
+        combined
     };
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
@@ -488,6 +564,29 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(catalog.resolve_current(&public.id).is_err());
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_application_identity_changes_when_bundle_executable_changes() {
+        use super::make_record;
+
+        let path = std::env::temp_dir().join(format!(
+            "midsunday-app-executable-{}-change.app",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(path.join("Contents/MacOS")).unwrap();
+        std::fs::write(path.join("Contents/Info.plist"), b"stable bundle metadata").unwrap();
+        let executable = path.join("Contents/MacOS/Example");
+        std::fs::write(&executable, b"first executable contents").unwrap();
+
+        let first = make_record(path.clone(), "Example".to_owned(), "Test catalog").unwrap();
+        std::fs::write(&executable, b"replacement executable contents with a different size").unwrap();
+        let replacement = make_record(path.clone(), "Example".to_owned(), "Test catalog").unwrap();
+
+        assert_ne!(first.public.id, replacement.public.id);
+        assert_ne!(first.fingerprint, replacement.fingerprint);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
     #[test]
     fn application_identity_changes_when_launcher_metadata_changes() {
         use super::{make_record, PcApplicationCatalog};
@@ -502,8 +601,9 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         {
-            std::fs::create_dir_all(path.join("Contents")).unwrap();
+            std::fs::create_dir_all(path.join("Contents/MacOS")).unwrap();
             std::fs::write(path.join("Contents/Info.plist"), b"original bundle metadata").unwrap();
+            std::fs::write(path.join("Contents/MacOS/Example"), b"original executable").unwrap();
         }
         #[cfg(target_os = "linux")]
         std::fs::write(&path, b"[Desktop Entry]\nType=Application\nName=Example App\nExec=first-command\n").unwrap();

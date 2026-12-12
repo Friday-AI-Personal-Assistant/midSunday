@@ -649,3 +649,8 @@ The Windows service probe now closes a successfully opened query handle and retr
 ## PC Control approval lifecycle serialization (2026-12-12)
 
 The shared native action gate now serializes settings saves, request preparation, explicit approval, one-use consumption, cancellation, and final OS dispatch. This prevents those lifecycle transitions from interleaving with permission changes or each other. The gate fails closed if its mutex is poisoned. Workflow #928 passed Windows, Linux, macOS, and Gitleaks. This is a synchronization guarantee, not proof of physical desktop integration behaviour.
+
+
+## PC application catalog identity binding (2026-12-12)
+
+Opaque application IDs now bind both the canonical launcher location and its bounded metadata fingerprint. If a launcher changes and the catalog is refreshed, the replacement receives a different ID, so an earlier application ID cannot silently resolve to the changed entry. The regression fixture was corrected in #930 after #929 exposed literal newline characters in the Linux desktop-entry fixture. #930 passed Windows, Linux, macOS, and Gitleaks.
