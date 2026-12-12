@@ -336,7 +336,6 @@ fn macos_bundle_executable_metadata_from_contents(
     use std::ffi::{CStr, CString};
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
-    use std::os::unix::fs::MetadataExt;
 
     const MAX_EXECUTABLE_ENTRIES: usize = 32;
     const MAX_DIRECTORY_ENTRIES: usize = 256;
@@ -1238,7 +1237,7 @@ mod tests {
         let before = super::macos_bundle_executable_metadata(&root).unwrap();
         let mut permissions = std::fs::metadata(&macos_dir).unwrap().permissions();
         let original_mode = permissions.mode();
-        permissions.set_mode(original_mode ^ 0o100);
+        permissions.set_mode(original_mode ^ 0o1000);
         std::fs::set_permissions(&macos_dir, permissions).unwrap();
 
         // The directory inode and children are unchanged. Its mode is part of
