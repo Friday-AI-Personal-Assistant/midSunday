@@ -1,3 +1,11 @@
+## Latest verified macOS file-flag fingerprint work (2026-12-12)
+
+- Workflow #974 reconciled the preceding #969–#973 metadata history and passed Windows, Linux, macOS, and Gitleaks.
+- Workflow #975 adds end-to-end coverage that filesystem-flag-only changes on both Info.plist and a bundle executable alter the complete application fingerprint without changing file contents. The macOS regression passed along with Windows, Linux, and Gitleaks.
+- The #971/#972 macOS metadata-trait failures remain recorded as failed intermediate runs; #973 corrected the imports and passed all four checks.
+- Across workflow runs #942–#975 inclusive, 24 passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975. Eleven failed: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972. This is a workflow-run count, not a count of distinct feature batches.
+- Physical-device validation remains outstanding; hosted CI does not establish behaviour on physical macOS installations.
+
 ## Latest verified macOS application-bundle metadata fingerprint work (2026-12-12)
 
 - Workflow #973 passed Windows, Linux, macOS, and Gitleaks. It resolves the macOS compilation failure from #971 and #972 by importing `std::os::macos::fs::MetadataExt` for filesystem flags and birth-time metadata while retaining the Unix metadata extension trait for the other serialized fields.
@@ -40,9 +48,9 @@ Batch #912 prevents stale overlapping operating-system folder-picker registratio
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-12 (reconciled after workflow #973)  
+**Audit date:** 2026-12-12 (reconciled after workflow #975)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #973 — Windows, Linux, macOS, and Gitleaks passed. The latest macOS bundle metadata work (#969–#973) is verified; #971 and #972 failed on macOS and #973 corrected the platform-specific metadata trait imports. Failed intermediate runs are recorded as failures, not successful checkpoints.  
+**Latest verified cross-platform workflow:** Run #975 — Windows, Linux, macOS, and Gitleaks passed. The latest macOS metadata work (#969–#975) includes end-to-end fingerprint coverage for filesystem-flag-only changes to Info.plist and executable files. Failed intermediate runs #971 and #972 are recorded as failures; #973 corrected the platform-specific metadata trait imports.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.

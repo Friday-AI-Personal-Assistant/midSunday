@@ -1,3 +1,9 @@
+## 2026-12-12 — #974/#975 final macOS file-flag fingerprint verification
+
+- #974 reconciles the #969–#973 macOS metadata work, records the #971/#972 macOS failures and #973 correction, and updates the implementation audit. Workflow #974 passed Windows, Linux, macOS, and Gitleaks.
+- #975 adds an end-to-end macOS application fingerprint regression for filesystem-flag-only changes to both Info.plist and a Contents/MacOS executable. The test confirms the file contents remain unchanged while each flag change produces a different application fingerprint, then restores the flags. Workflow #975 passed all four checks.
+- Across workflow runs #942–#975 inclusive: 24 passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
 ## 2026-12-12 — #969–#973 macOS application-bundle metadata fingerprint completeness
 
 - #969 retains the Info.plist descriptor's complete metadata snapshot in the combined fingerprint and adds a regression for metadata-only changes. Workflow #969 passed Windows, Linux, macOS, and Gitleaks.
