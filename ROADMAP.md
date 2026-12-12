@@ -5281,3 +5281,11 @@ These launch-readiness workflows must be independent of the cross-platform build
 **Outstanding follow-up:** A previous experimental personal-data scan reported one possible international phone-number match in historical added content at `prototype/desktop-shell/src-tauri/src/conversation_store.rs` (commit `31c08464e066`). This has not been confirmed as real personal data or a false positive. Revisit the original historical context during the final security audit; keep the matched value redacted in all notes and logs.
 
 **Status:** Deferred launch-readiness requirement — not implemented or validated as a release gate.
+
+### 2026-12-12 — Batch #950: bind macOS bundle fingerprints to Contents identity
+- [x] Include the opened Contents directory's device and inode in the executable metadata fingerprint, alongside the already descriptor-derived bundle-root identity.
+- [x] Add a regression test proving replacement of Contents at the same pathname changes the fingerprint even when Info.plist and executable contents are identical.
+- [x] Record the verified shared-Contents-descriptor behavior from #949 and the preceding root-identity verification from #946.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Security boundary:** Directory identity is a freshness signal for the catalog's bounded metadata fingerprint. It is not code-signature validation, notarization verification, malware detection, or proof of application trustworthiness.

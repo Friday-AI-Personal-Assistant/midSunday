@@ -247,6 +247,9 @@ fn macos_bundle_executable_metadata_from_contents(
     let root_metadata = root.metadata().ok()?;
     let root_device = root_metadata.dev();
     let root_inode = root_metadata.ino();
+    let contents_metadata = contents.metadata().ok()?;
+    let contents_device = contents_metadata.dev();
+    let contents_inode = contents_metadata.ino();
 
     let macos_name = CString::new("MacOS").ok()?;
     let directory_fd = unsafe {
@@ -358,6 +361,8 @@ fn macos_bundle_executable_metadata_from_contents(
     combined.try_reserve(16).ok()?;
     combined.extend_from_slice(&root_device.to_le_bytes());
     combined.extend_from_slice(&root_inode.to_le_bytes());
+    combined.extend_from_slice(&contents_device.to_le_bytes());
+    combined.extend_from_slice(&contents_inode.to_le_bytes());
     for record in records {
         combined.try_reserve(record.len().checked_add(8)?).ok()?;
         combined.extend_from_slice(&(record.len() as u64).to_le_bytes());
@@ -944,6 +949,33 @@ mod tests {
         assert_eq!(shared_executables, expected_executables);
         assert_ne!(shared_info, super::macos_bundle_info_plist_bytes(&root).unwrap());
         assert_ne!(shared_executables, super::macos_bundle_executable_metadata(&root).unwrap());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(held_contents).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_executable_metadata_detects_contents_directory_replacement() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-contents-replace-{}", std::process::id()));
+        let held_contents =
+            parent.join(format!("midsunday-app-contents-replace-held-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"identical bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"identical executable").unwrap();
+
+        let before = super::macos_bundle_executable_metadata(&root).unwrap();
+
+        // Keep the original directory alive so its inode cannot be recycled,
+        // then create an identical replacement at the same pathname.
+        std::fs::rename(root.join("Contents"), &held_contents).unwrap();
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"identical bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"identical executable").unwrap();
+
+        let after = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_ne!(before, after, "replacing Contents must change the fingerprint even when child files are identical");
 
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(held_contents).unwrap();

@@ -708,3 +708,12 @@ Regression coverage verifies the exact 64 KiB Info.plist boundary and rejects la
 ## macOS same-path executable replacement regression (2026-12-12)
 
 The application-catalog regression test now atomically replaces an executable at the same pathname with a different, equal-sized file and verifies that descriptor-derived filesystem identity/change metadata changes. The initial fixture had unequal file lengths and failed in #941; the fixture was corrected in #942 without changing product behavior. Workflow #942 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS shared bundle-directory identity (2026-12-12)
+
+The verified #946 change binds bundle-root identity to the opened root descriptor. Workflow #949 then changed fingerprinting so Info.plist and Contents/MacOS executable metadata are both collected relative to one shared open Contents directory descriptor; its regression test replaces Contents at the same pathname and confirms both collectors remain anchored to the original directory. Both workflows passed Windows, Linux, macOS, and Gitleaks.
+
+## macOS Contents directory identity fingerprint (Batch #950)
+
+The pending change adds the opened Contents directory's device and inode to the executable metadata fingerprint and tests same-path replacement with identical child-file contents. This is a filesystem freshness signal only. CI verification is pending.

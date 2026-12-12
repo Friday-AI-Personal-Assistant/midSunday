@@ -334,3 +334,8 @@ The bundle metadata reader opens Info.plist relative to the already-open Content
 ## macOS same-path executable replacement test
 
 A regression test atomically replaces a bundle executable at the same pathname with a different file of exactly the same length. The resulting metadata fingerprint must change, demonstrating that the check relies on opened-file identity/change metadata rather than size alone. The test fixture was corrected after #941 and passed in #942 on Windows, Linux, macOS, and Gitleaks. This is a freshness signal, not a code-signature or malware assessment.
+
+
+## macOS shared Contents descriptor and directory identity
+
+The bundle fingerprinting path opens the bundle root once, opens Contents relative to that root, and passes the same open Contents descriptor to both the Info.plist reader and executable-directory collector. This prevents the two collectors from independently resolving a replaceable Contents pathname and mixing metadata from different directory objects. The #949 regression test replaces Contents at the same path while retaining the original descriptor and verifies both readers remain attached to the original directory. Batch #950 additionally binds the fingerprint to the opened Contents directory's device and inode, detecting replacement at the same path even if the replacement contains identical child files. These are descriptor-containment and freshness controls only; they do not validate code signatures, notarization, malware status, or application trustworthiness. #946 and #949 passed Windows, Linux, macOS, and Gitleaks; #950 CI verification is pending.

@@ -1871,3 +1871,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #941/#942: detect macOS application-bundle replacement
 - Add a regression test for atomic replacement of an executable at the same pathname using an equal-sized replacement file.
 - Correct the test fixture after #941 exposed an unequal-length fixture; workflow #942 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #946/#949: share pinned macOS bundle descriptors
+- Record the verified bundle-root identity binding and the shared open Contents descriptor used by both Info.plist and executable metadata collection.
+- The #949 regression test replaces Contents at the same pathname while retaining its original descriptor and verifies both collectors continue reading the same original directory. Workflow #946 and workflow #949 each passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #950: fingerprint macOS Contents directory identity
+- Include the opened Contents directory's device and inode in the bounded executable metadata fingerprint.
+- Add regression coverage proving an identical replacement Contents tree at the same pathname changes the fingerprint.
+- Preserve descriptor-relative reads and existing metadata bounds; CI verification pending.
