@@ -344,3 +344,8 @@ The bundle fingerprinting path opens the bundle root once, opens Contents relati
 ## macOS executable-directory identity
 
 Batch #951 adds the opened Contents/MacOS directory's device and inode to the executable metadata fingerprint. This closes a directory-replacement blind spot where the same executable file inode and bytes could be moved into a replacement directory at the same pathname. The regression test preserves the executable inode while replacing its parent directory. This is a filesystem freshness signal only, not code-signature validation or a malware assessment. Workflow #951 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS directory mutation during enumeration
+
+The application catalog records metadata from the already-open Contents/MacOS directory descriptor before enumeration and checks it again after enumeration. A difference in device, inode, mode, size, or high-resolution modification/change timestamps causes the collector to fail closed. Regression coverage verifies that adding a directory entry invalidates the metadata snapshot. This is a best-effort freshness check, not a transactional snapshot against every filesystem race and not executable trust validation. The corrected final commit passed workflow #953 on Windows, Linux, macOS, and Gitleaks.

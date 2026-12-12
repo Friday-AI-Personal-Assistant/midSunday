@@ -5297,3 +5297,16 @@ These launch-readiness workflows must be independent of the cross-platform build
 - [x] Verify Windows, Linux, macOS, and Gitleaks CI — workflow #951 passed all four checks.
 
 **Security boundary:** This adds another filesystem freshness signal; it does not establish executable authenticity or trust.
+
+
+### 2026-12-12 — Batch #952: reject macOS catalog metadata mutation during collection
+- [x] Compare descriptor-derived Contents/MacOS directory metadata before and after enumeration; reject the snapshot if its identity, mode, size, or high-resolution change timestamps differ.
+- [x] Add regression coverage for a directory entry added after the initial metadata snapshot.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI — the corrected final commit in workflow #953 passed all four checks. The intermediate workflow #952 macOS failure was corrected before #953.
+ 
+**Security boundary:** This detects observable filesystem metadata changes during collection; it is not a transactional filesystem snapshot or application trust validation.
+
+### 2026-12-12 — Batch #953: stable macOS Info.plist reads
+- [x] Compare opened Info.plist metadata before and after the bounded read; fail closed if file identity, size, mode, or high-resolution modification/change timestamps differ.
+- [x] Add regression coverage for a same-size in-place Info.plist rewrite while preserving the original file inode.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.

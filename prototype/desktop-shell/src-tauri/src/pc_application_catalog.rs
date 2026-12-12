@@ -207,7 +207,12 @@ fn macos_bundle_info_plist_bytes_from_contents(
     if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
         return None;
     }
-    read_bounded_bytes(info)
+    let bytes = read_bounded_bytes(&info)?;
+    let final_metadata = info.metadata().ok()?;
+    if !macos_metadata_snapshot_matches(&metadata, &final_metadata) {
+        return None;
+    }
+    Some(bytes)
 }
 
 #[cfg(target_os = "macos")]
@@ -228,7 +233,7 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_directory_metadata_matches(
+fn macos_metadata_snapshot_matches(
     before: &std::fs::Metadata,
     after: &std::fs::Metadata,
 ) -> bool {
@@ -379,7 +384,7 @@ fn macos_bundle_executable_metadata_from_contents(
     // Reject a mixed directory snapshot if entries changed while the
     // descriptor-anchored enumeration was in progress.
     let final_directory_metadata = directory_handle.metadata().ok()?;
-    if !macos_directory_metadata_matches(&macos_directory_metadata, &final_directory_metadata) {
+    if !macos_metadata_snapshot_matches(&macos_directory_metadata, &final_directory_metadata) {
         return None;
     }
 
@@ -988,6 +993,34 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_metadata_snapshot_detects_same_size_info_plist_rewrite() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-info-mutation-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let info_path = root.join("Info.plist");
+        std::fs::write(&info_path, b"original metadata").unwrap();
+        let opened = std::fs::File::open(&info_path).unwrap();
+
+        let before = opened.metadata().unwrap();
+        assert!(super::macos_metadata_snapshot_matches(&before, &opened.metadata().unwrap()));
+
+        // Preserve file length and inode while changing contents in place.
+        std::fs::write(&info_path, b"revised! metadata").unwrap();
+        let after = opened.metadata().unwrap();
+        assert_eq!(before.ino(), after.ino());
+        assert_eq!(before.len(), after.len());
+        assert!(
+            !super::macos_metadata_snapshot_matches(&before, &after),
+            "same-size in-place Info.plist mutation must invalidate the read snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_directory_metadata_detects_entry_mutation_during_enumeration() {
         let root = std::env::temp_dir().join(format!(
             "midsunday-app-macos-dir-mutation-{}",
@@ -998,13 +1031,13 @@ mod tests {
         let directory = std::fs::File::open(&root).unwrap();
 
         let before = directory.metadata().unwrap();
-        assert!(super::macos_directory_metadata_matches(&before, &directory.metadata().unwrap()));
+        assert!(super::macos_metadata_snapshot_matches(&before, &directory.metadata().unwrap()));
 
         // A directory entry mutation changes its descriptor-derived snapshot.
         std::fs::write(root.join("Second"), b"second").unwrap();
         let after = directory.metadata().unwrap();
         assert!(
-            !super::macos_directory_metadata_matches(&before, &after),
+            !super::macos_metadata_snapshot_matches(&before, &after),
             "adding an entry during enumeration must invalidate the directory snapshot"
         );
 
