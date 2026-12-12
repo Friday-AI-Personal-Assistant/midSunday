@@ -1450,6 +1450,125 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_info_plist_path_must_still_match_open_descriptor() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-info-path-binding-{}", std::process::id()));
+        let held = parent.join(format!("midsunday-app-info-path-held-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root, &opened_root, &opened_contents,
+        ).unwrap();
+        let root_metadata = opened_root.metadata().unwrap();
+        let contents_metadata = opened_contents.metadata().unwrap();
+        assert!(super::macos_bundle_paths_match_descriptors(
+            &canonical_root, &root_metadata, &contents_metadata,
+            &info.metadata, &executable_snapshot,
+        ));
+
+        std::fs::rename(root.join("Contents/Info.plist"), &held).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        let current_contents_metadata = opened_contents.metadata().unwrap();
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root, &root_metadata, &current_contents_metadata,
+                &info.metadata, &executable_snapshot,
+            ),
+            "a replacement Info.plist must not satisfy the retained file descriptor identity"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(held).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_executable_directory_path_must_still_match_open_descriptor() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-macos-path-binding-{}", std::process::id()));
+        let held = parent.join(format!("midsunday-app-macos-path-held-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root, &opened_root, &opened_contents,
+        ).unwrap();
+        let root_metadata = opened_root.metadata().unwrap();
+        let contents_metadata = opened_contents.metadata().unwrap();
+        assert!(super::macos_bundle_paths_match_descriptors(
+            &canonical_root, &root_metadata, &contents_metadata,
+            &info.metadata, &executable_snapshot,
+        ));
+
+        std::fs::rename(root.join("Contents/MacOS"), &held).unwrap();
+        std::fs::create_dir(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        let current_contents_metadata = opened_contents.metadata().unwrap();
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root, &root_metadata, &current_contents_metadata,
+                &info.metadata, &executable_snapshot,
+            ),
+            "a replacement MacOS directory must not satisfy the retained directory descriptor identity"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(held).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_executable_path_must_still_match_open_descriptor() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-executable-path-binding-{}", std::process::id()));
+        let held = parent.join(format!("midsunday-app-executable-path-held-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let mut executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root, &opened_root, &opened_contents,
+        ).unwrap();
+        let root_metadata = opened_root.metadata().unwrap();
+        let contents_metadata = opened_contents.metadata().unwrap();
+        assert!(super::macos_bundle_paths_match_descriptors(
+            &canonical_root, &root_metadata, &contents_metadata,
+            &info.metadata, &executable_snapshot,
+        ));
+
+        std::fs::rename(root.join("Contents/MacOS/Example"), &held).unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        // Refresh only the directory snapshot so the check reaches the
+        // individual child pathname rather than failing on parent metadata.
+        executable_snapshot.directory_metadata =
+            executable_snapshot.directory.metadata().unwrap();
+        assert!(executable_snapshot.is_stable());
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root, &root_metadata, &contents_metadata,
+                &info.metadata, &executable_snapshot,
+            ),
+            "a replacement executable must not satisfy the retained file descriptor identity"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(held).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_info_plist_snapshot_detects_file_flag_change_after_read() {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
