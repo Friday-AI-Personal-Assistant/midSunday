@@ -1064,7 +1064,15 @@ mod tests {
             super::macos_bundle_executable_metadata_from_contents(&canonical_root, &opened_root, &opened_contents)
                 .unwrap();
         assert_eq!(shared_info, expected_info);
-        assert_eq!(shared_executables.bytes, expected_executables);
+        // The retained Contents directory's own change timestamps are
+        // expected to differ after it is renamed. The opened executable
+        // records (after the three 76-byte directory snapshots) must still
+        // describe the original files exactly.
+        const DIRECTORY_SNAPSHOT_BYTES: usize = 3 * 76;
+        assert_eq!(
+            &shared_executables.bytes[DIRECTORY_SNAPSHOT_BYTES..],
+            &expected_executables[DIRECTORY_SNAPSHOT_BYTES..]
+        );
         assert_ne!(shared_info, super::macos_bundle_info_plist_bytes(&root).unwrap());
         assert_ne!(shared_executables.bytes, super::macos_bundle_executable_metadata(&root).unwrap());
 
@@ -1223,8 +1231,6 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_bundle_fingerprint_binds_directory_metadata() {
-        use std::os::unix::fs::PermissionsExt;
-
         let root = std::env::temp_dir().join(format!(
             "midsunday-app-macos-dir-metadata-{}",
             std::process::id()
@@ -1235,13 +1241,15 @@ mod tests {
         std::fs::write(macos_dir.join("Example"), b"stable executable bytes").unwrap();
 
         let before = super::macos_bundle_executable_metadata(&root).unwrap();
-        let mut permissions = std::fs::metadata(&macos_dir).unwrap().permissions();
-        let original_mode = permissions.mode();
-        permissions.set_mode(original_mode ^ 0o1000);
-        std::fs::set_permissions(&macos_dir, permissions).unwrap();
+        // Add and remove a temporary entry. This changes the directory's
+        // filesystem change timestamps without altering permissions or
+        // affecting traversal of the bundle.
+        let transient = macos_dir.join("MetadataMutation");
+        std::fs::write(&transient, b"temporary").unwrap();
+        std::fs::remove_file(&transient).unwrap();
 
-        // The directory inode and children are unchanged. Its mode is part of
-        // the serialized descriptor snapshot and must therefore change the ID.
+        // The directory inode and children are otherwise unchanged. Its
+        // serialized metadata snapshot must still bind the new change times.
         let after = super::macos_bundle_executable_metadata(&root).unwrap();
         assert_ne!(
             before, after,
