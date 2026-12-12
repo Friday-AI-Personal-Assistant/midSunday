@@ -1,0 +1,312 @@
+use midsunday_restore_worker_protocol::{
+    exchange_with_worker, exchange_with_worker_cancellable, exchange_with_worker_timeout,
+    Operation, Request, ResultCode, Response, TransportError, WorkerCancellation,
+};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn worker() -> &'static std::path::Path {
+    std::path::Path::new(env!("CARGO_BIN_EXE_restore-worker"))
+}
+
+fn request(operation: Operation) -> Request {
+    let mut request = Request::new_ping().expect("OS randomness should be available");
+    request.operation = operation;
+    request
+}
+
+#[test]
+fn real_child_process_answers_ping_and_correlates_response() {
+    let request = request(Operation::Ping);
+    let response = exchange_with_worker(worker(), &request).expect("worker should answer ping");
+    assert_eq!(response, Response::for_request(&request, ResultCode::Pong));
+}
+
+#[test]
+fn real_child_process_accepts_one_shot_shutdown() {
+    let request = request(Operation::Shutdown);
+    let response = exchange_with_worker(worker(), &request).expect("worker should accept shutdown");
+    assert_eq!(
+        response,
+        Response::for_request(&request, ResultCode::ShuttingDown)
+    );
+}
+
+#[test]
+fn malformed_and_oversized_input_fails_closed_without_protocol_output() {
+    for payload in [
+        b"{not-json}".to_vec(),
+        vec![b' '; midsunday_restore_worker_protocol::MAX_MESSAGE_BYTES + 1],
+    ] {
+        let mut child = Command::new(worker())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker process should start");
+        child
+            .stdin
+            .take()
+            .expect("worker stdin should be piped")
+            .write_all(&payload)
+            .expect("test payload should be sent");
+        let output = child.wait_with_output().expect("worker should exit");
+        assert!(!output.status.success(), "invalid input must fail closed");
+        assert!(output.stdout.is_empty(), "invalid input must not emit a response");
+    }
+}
+
+#[test]
+fn response_from_unrelated_request_is_rejected_by_client_validation() {
+    let request = request(Operation::Ping);
+    let mut response = Response::for_request(&request, ResultCode::Pong);
+    response.nonce[0] ^= 0x80;
+    assert!(matches!(
+        response.validate_for(&request),
+        Err(midsunday_restore_worker_protocol::ProtocolError::ResponseMismatch)
+    ));
+}
+
+#[test]
+fn missing_worker_executable_is_reported_without_fallback() {
+    let request = request(Operation::Ping);
+    let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");
+    assert!(matches!(
+        exchange_with_worker(missing, &request),
+        Err(TransportError::Spawn(_))
+    ));
+}
+
+
+#[test]
+#[ignore = "launched as a child-process fixture by the timeout regression test"]
+fn worker_timeout_fixture() {
+    std::thread::sleep(std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn unrepresentable_deadline_is_rejected_before_spawning() {
+    use std::time::Duration;
+
+    let error = exchange_with_worker_timeout(
+        worker(),
+        &[],
+        &request(Operation::Ping),
+        Duration::MAX,
+    )
+    .expect_err("an unrepresentable deadline must fail before spawning");
+    assert!(matches!(error, TransportError::InvalidTimeout));
+}
+
+#[test]
+fn caller_cancellation_kills_and_reaps_the_direct_child() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+
+    let executable = std::env::current_exe().expect("test executable path should exist");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_timeout_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let cancellation = WorkerCancellation::new();
+    let signal = cancellation.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        signal.cancel();
+    });
+    let started = Instant::now();
+    let error = exchange_with_worker_cancellable(
+        &executable,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_secs(10),
+        &cancellation,
+    )
+    .expect_err("caller cancellation must stop a hung worker");
+    canceller.join().expect("cancellation thread should finish");
+    assert!(matches!(error, TransportError::Cancelled));
+    assert!(started.elapsed() < Duration::from_secs(5), "cancellation should be prompt");
+}
+
+#[test]
+fn hung_child_is_killed_and_reaped_at_the_deadline() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+
+    let executable = std::env::current_exe().expect("test executable path should exist");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_timeout_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(
+        &executable,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_millis(250),
+    )
+    .expect_err("hung child must hit the deadline");
+    assert!(matches!(error, TransportError::Timeout));
+    assert!(started.elapsed() < Duration::from_secs(5), "timeout should be enforced promptly");
+}
+
+
+#[test]
+fn pre_cancelled_exchange_returns_cancelled_without_trying_to_spawn() {
+    use std::time::Duration;
+
+    let cancellation = WorkerCancellation::new();
+    cancellation.cancel();
+    let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");
+    let error = exchange_with_worker_cancellable(
+        missing,
+        &[],
+        &request(Operation::Ping),
+        Duration::MAX,
+        &cancellation,
+    )
+    .expect_err("pre-cancelled exchange must stop before deadline or spawn checks");
+    assert!(matches!(error, TransportError::Cancelled));
+}
+
+
+// Consume the transport request before exiting. Otherwise the parent
+// transport's writer can race this short-lived fixture and report BrokenPipe
+// instead of reaching the descendant-held-stdout deadline being tested.
+fn consume_fixture_request() {
+    use std::io::Read;
+    let mut stdin = std::io::stdin();
+    let mut payload = Vec::new();
+    stdin.read_to_end(&mut payload).expect("fixture request should be readable");
+    assert!(!payload.is_empty(), "transport should send a request to the fixture");
+}
+
+#[test]
+#[ignore = "launched by descendant deadline regression"]
+fn worker_descendant_pipe_holder_fixture() {
+    consume_fixture_request();
+    let exe = std::env::current_exe().expect("test executable path");
+    let _grandchild = Command::new(exe)
+        .args(["--exact", "worker_grandchild_sleep_fixture", "--ignored", "--nocapture"])
+        .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::null())
+        .spawn().expect("grandchild starts");
+}
+
+#[test]
+#[ignore = "launched by worker_descendant_pipe_holder_fixture"]
+fn worker_grandchild_sleep_fixture() {
+    std::thread::sleep(std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn deadline_covers_descendant_inheriting_worker_stdout() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [OsStr::new("--exact"), OsStr::new("worker_descendant_pipe_holder_fixture"), OsStr::new("--ignored"), OsStr::new("--nocapture")];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(&exe, &args, &request(Operation::Ping), Duration::from_millis(400))
+        .expect_err("descendant-held stdout must not outlive deadline");
+    assert!(matches!(error, TransportError::Timeout));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+
+/// The grandchild deliberately leaves the worker's process group on Unix.
+/// On Windows it remains in the Job Object, which should still contain it.
+#[test]
+#[ignore = "launched by escaped-descendant deadline regression"]
+fn worker_escaped_descendant_pipe_holder_fixture() {
+    consume_fixture_request();
+    let exe = std::env::current_exe().expect("test executable path");
+    let mut grandchild = Command::new(exe);
+    grandchild
+        .args(["--exact", "worker_escaped_grandchild_sleep_fixture", "--ignored", "--nocapture"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A new process group in the same session is enough to escape the
+        // parent's kill(-pgid, ...) operation.
+        grandchild.process_group(0);
+    }
+    let _grandchild = grandchild.spawn().expect("grandchild fixture should start");
+}
+
+#[test]
+#[ignore = "launched by worker_escaped_descendant_pipe_holder_fixture"]
+fn worker_escaped_grandchild_sleep_fixture() {
+    // Keep the escaped pipe open long enough to exercise bounded cleanup,
+    // but do not leave a long-lived orphan in CI.
+    std::thread::sleep(std::time::Duration::from_millis(5000));
+}
+
+#[test]
+fn escaped_descendant_cannot_hold_parent_past_bounded_cleanup() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_escaped_descendant_pipe_holder_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(
+        &exe,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_millis(400),
+    )
+    .expect_err("the descendant keeps stdout open beyond the worker deadline");
+    #[cfg(unix)]
+    assert!(
+        matches!(error, TransportError::ContainmentCleanupFailed),
+        "an escaped Unix descendant must be reported as incomplete containment; got {error:?}"
+    );
+    #[cfg(windows)]
+    assert!(
+        matches!(error, TransportError::Timeout),
+        "a descendant retained in the Windows Job Object should be terminated; got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(7),
+        "escaped descendants must not make the parent wait indefinitely"
+    );
+}
+
+
+#[test]
+fn worker_rejects_deterministic_malformed_input_corpus_without_stdout() {
+    let mut corpus = vec![
+        b"null".to_vec(),
+        b"[]".to_vec(),
+        b"{}".to_vec(),
+        b"{not-json}".to_vec(),
+        br#"{"version":1,"version":1}"#.to_vec(),
+        br#"{"version":1,"request_id":[],"nonce":[],"operation":"run_shell"}"#.to_vec(),
+        vec![0xff, 0xfe, 0xfd],
+        vec![b' '; midsunday_restore_worker_protocol::MAX_MESSAGE_BYTES + 1],
+    ];
+
+    for payload in corpus.drain(..) {
+        let mut child = Command::new(worker())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("worker process should start");
+        child.stdin.take().expect("worker stdin should be piped")
+            .write_all(&payload).expect("malformed corpus item should be delivered");
+        let output = child.wait_with_output().expect("worker should exit");
+        assert!(!output.status.success(), "malformed input must fail closed");
+        assert!(output.stdout.is_empty(), "malformed input must never emit protocol output");
+    }
+}

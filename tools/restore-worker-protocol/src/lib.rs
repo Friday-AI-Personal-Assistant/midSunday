@@ -1,0 +1,609 @@
+//! Minimal, bounded, versioned protocol types for the Restore Worker prototype.
+//!
+//! This crate deliberately carries no filesystem paths, passwords, archive data,
+//! database contents, shell commands, or arbitrary diagnostic strings. It is a
+//! protocol contract only; it does not create IPC or an OS isolation boundary.
+
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+pub const PROTOCOL_VERSION: u16 = 1;
+pub const MAX_MESSAGE_BYTES: usize = 4 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    Ping,
+    Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultCode {
+    Pong,
+    ShuttingDown,
+    UnsupportedVersion,
+    InvalidRequest,
+    IsolationUnavailable,
+    InternalFailure,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub version: u16,
+    pub request_id: [u8; 16],
+    pub nonce: [u8; 32],
+    pub operation: Operation,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Response {
+    pub version: u16,
+    pub request_id: [u8; 16],
+    pub nonce: [u8; 32],
+    pub result: ResultCode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtocolError {
+    RandomUnavailable,
+    MessageTooLarge,
+    MalformedMessage,
+    UnsupportedVersion,
+    EmptyRequestId,
+    EmptyNonce,
+    ResponseMismatch,
+}
+
+impl fmt::Display for ProtocolError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = match self {
+            Self::RandomUnavailable => "secure random generation is unavailable",
+            Self::MessageTooLarge => "protocol message exceeds the configured limit",
+            Self::MalformedMessage => "protocol message is malformed or contains unknown fields",
+            Self::UnsupportedVersion => "protocol version is unsupported",
+            Self::EmptyRequestId => "request identifier must not be all zeroes",
+            Self::EmptyNonce => "request nonce must not be all zeroes",
+            Self::ResponseMismatch => "response does not match the active request",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+impl Request {
+    /// Create a Phase-A ping using OS-backed randomness for both correlation values.
+    pub fn new_ping() -> Result<Self, ProtocolError> {
+        let mut request_id = [0_u8; 16];
+        let mut nonce = [0_u8; 32];
+        let mut random = rand::rngs::OsRng;
+        random
+            .try_fill_bytes(&mut request_id)
+            .map_err(|_| ProtocolError::RandomUnavailable)?;
+        random
+            .try_fill_bytes(&mut nonce)
+            .map_err(|_| ProtocolError::RandomUnavailable)?;
+
+        let request = Self {
+            version: PROTOCOL_VERSION,
+            request_id,
+            nonce,
+            operation: Operation::Ping,
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        if self.version != PROTOCOL_VERSION {
+            return Err(ProtocolError::UnsupportedVersion);
+        }
+        if self.request_id.iter().all(|byte| *byte == 0) {
+            return Err(ProtocolError::EmptyRequestId);
+        }
+        if self.nonce.iter().all(|byte| *byte == 0) {
+            return Err(ProtocolError::EmptyNonce);
+        }
+        Ok(())
+    }
+}
+
+impl Response {
+    pub fn for_request(request: &Request, result: ResultCode) -> Self {
+        Self {
+            version: request.version,
+            request_id: request.request_id,
+            nonce: request.nonce,
+            result,
+        }
+    }
+
+    /// Correlate a response to exactly one outstanding request.
+    pub fn validate_for(&self, request: &Request) -> Result<(), ProtocolError> {
+        if self.version != PROTOCOL_VERSION {
+            return Err(ProtocolError::UnsupportedVersion);
+        }
+        if self.request_id != request.request_id || self.nonce != request.nonce {
+            return Err(ProtocolError::ResponseMismatch);
+        }
+        Ok(())
+    }
+}
+
+pub fn encode_request(request: &Request) -> Result<Vec<u8>, ProtocolError> {
+    request.validate()?;
+    encode_bounded(request)
+}
+
+pub fn decode_request(bytes: &[u8]) -> Result<Request, ProtocolError> {
+    let request: Request = decode_bounded(bytes)?;
+    request.validate()?;
+    Ok(request)
+}
+
+pub fn encode_response(response: &Response) -> Result<Vec<u8>, ProtocolError> {
+    if response.version != PROTOCOL_VERSION {
+        return Err(ProtocolError::UnsupportedVersion);
+    }
+    encode_bounded(response)
+}
+
+pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
+    let response: Response = decode_bounded(bytes)?;
+    if response.version != PROTOCOL_VERSION {
+        return Err(ProtocolError::UnsupportedVersion);
+    }
+    Ok(response)
+}
+
+/// Best-effort cleanup for every parent-side failure after spawn. Always reap
+/// the direct child before joining the stdout reader so the reader can observe
+/// EOF and release its thread.
+fn terminate_group_bounded(
+    group: &mut command_group::GroupChild,
+    output_rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    output_reader: std::thread::JoinHandle<()>,
+    request_writer: std::thread::JoinHandle<()>,
+    leader_already_reaped: bool,
+) -> bool {
+    use std::time::{Duration, Instant};
+    // Kill the whole process group even when its leader has already exited:
+    // a descendant may still hold the worker's stdout pipe open.
+    let _ = group.kill();
+    let until = Instant::now() + Duration::from_millis(500);
+    let mut group_exited = leader_already_reaped;
+    while !group_exited && Instant::now() < until {
+        match group.try_wait() {
+            Ok(Some(_)) => { group_exited = true; break; }
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            // ECHILD is expected when the main loop already collected the leader.
+            Err(_) => break,
+        }
+    }
+    while !request_writer.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let writer_done = request_writer.is_finished();
+    if writer_done { let _ = request_writer.join(); }
+    let reader_done = output_rx.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok();
+    if reader_done { let _ = output_reader.join(); }
+    group_exited && writer_done && reader_done
+}
+
+fn encode_bounded<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
+    let bytes = serde_json::to_vec(value).map_err(|_| ProtocolError::MalformedMessage)?;
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(ProtocolError::MessageTooLarge);
+    }
+    Ok(bytes)
+}
+
+fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, ProtocolError> {
+    if bytes.len() > MAX_MESSAGE_BYTES {
+        return Err(ProtocolError::MessageTooLarge);
+    }
+    serde_json::from_slice(bytes).map_err(|_| ProtocolError::MalformedMessage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ping_round_trips_with_fresh_nonzero_correlation_values() {
+        let request = Request::new_ping().expect("OS randomness should be available");
+        assert!(request.request_id.iter().any(|byte| *byte != 0));
+        assert!(request.nonce.iter().any(|byte| *byte != 0));
+        let encoded = encode_request(&request).unwrap();
+        assert!(encoded.len() <= MAX_MESSAGE_BYTES);
+        assert_eq!(decode_request(&encoded).unwrap(), request);
+    }
+
+    #[test]
+    fn response_must_match_both_request_id_and_nonce() {
+        let request = Request::new_ping().unwrap();
+        let response = Response::for_request(&request, ResultCode::Pong);
+        response.validate_for(&request).unwrap();
+
+        let mut stale = response.clone();
+        stale.nonce[0] ^= 1;
+        assert_eq!(
+            stale.validate_for(&request),
+            Err(ProtocolError::ResponseMismatch)
+        );
+
+        let mut unrelated = response;
+        unrelated.request_id[0] ^= 1;
+        assert_eq!(
+            unrelated.validate_for(&request),
+            Err(ProtocolError::ResponseMismatch)
+        );
+    }
+
+    #[test]
+    fn unsupported_versions_fail_closed() {
+        let mut request = Request::new_ping().unwrap();
+        request.version = PROTOCOL_VERSION + 1;
+        assert_eq!(request.validate(), Err(ProtocolError::UnsupportedVersion));
+        assert_eq!(encode_request(&request), Err(ProtocolError::UnsupportedVersion));
+    }
+
+    #[test]
+    fn zero_identifiers_and_nonces_are_rejected() {
+        let mut request = Request::new_ping().unwrap();
+        request.request_id = [0; 16];
+        assert_eq!(request.validate(), Err(ProtocolError::EmptyRequestId));
+
+        let mut request = Request::new_ping().unwrap();
+        request.nonce = [0; 32];
+        assert_eq!(request.validate(), Err(ProtocolError::EmptyNonce));
+    }
+
+    #[test]
+    fn unknown_fields_and_operations_are_rejected() {
+        let request = Request::new_ping().unwrap();
+        let mut json = String::from_utf8(encode_request(&request).unwrap()).unwrap();
+        json.pop();
+        json.push_str(",\"unexpected\":true}");
+        assert_eq!(
+            decode_request(json.as_bytes()),
+            Err(ProtocolError::MalformedMessage)
+        );
+
+        let unknown_operation = br#"{"version":1,"request_id":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nonce":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"operation":"run_shell"}"#;
+        assert_eq!(
+            decode_request(unknown_operation),
+            Err(ProtocolError::MalformedMessage)
+        );
+    }
+
+    #[test]
+    fn oversized_messages_are_rejected_before_deserialization() {
+        let oversized = vec![b' '; MAX_MESSAGE_BYTES + 1];
+        assert_eq!(
+            decode_request(&oversized),
+            Err(ProtocolError::MessageTooLarge)
+        );
+    }
+
+    #[test]
+    fn child_output_capture_retains_only_one_byte_over_the_protocol_limit() {
+        let noisy = vec![b'x'; MAX_MESSAGE_BYTES * 1024];
+        let retained = read_bounded_output(std::io::Cursor::new(noisy))
+            .expect("in-memory output stream should be readable");
+        assert_eq!(retained.len(), MAX_MESSAGE_BYTES + 1);
+    }
+
+    #[test]
+    fn protocol_has_no_path_or_secret_payload_fields() {
+        let request = Request::new_ping().unwrap();
+        let encoded = String::from_utf8(encode_request(&request).unwrap()).unwrap();
+        assert!(!encoded.contains("path"));
+        assert!(!encoded.contains("password"));
+        assert!(!encoded.contains("secret"));
+        assert!(!encoded.contains("command"));
+    }
+
+    #[test]
+    fn request_decoder_survives_deterministic_mutation_corpus() {
+        let baseline = encode_request(&Request::new_ping().unwrap()).unwrap();
+        let mut corpus = vec![
+            Vec::new(),
+            b"null".to_vec(),
+            b"[]".to_vec(),
+            b"{}" .to_vec(),
+            br#"{"version":1,"version":1}"#.to_vec(),
+            br#"{"version":1,"request_id":[],"nonce":[],"operation":"ping"}"#.to_vec(),
+            br#"{"version":1,"request_id":[1],"nonce":[1],"operation":"run_shell"}"#.to_vec(),
+            vec![0xff, 0xfe, 0xfd],
+            vec![b' '; MAX_MESSAGE_BYTES + 1],
+            baseline.clone(),
+        ];
+
+        // Fixed-seed xorshift mutation makes this corpus reproducible on all CI
+        // platforms without introducing a runtime dependency or nondeterminism.
+        let mut state = 0x6d69_6453_756e_6461_u64;
+        for round in 0..512 {
+            let mut candidate = baseline.clone();
+            for _ in 0..(1 + (round % 5)) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                if !candidate.is_empty() {
+                    let index = (state as usize) % candidate.len();
+                    candidate[index] ^= ((state >> 32) as u8) | 1;
+                }
+            }
+            if round % 7 == 0 && !candidate.is_empty() {
+                candidate.truncate((state as usize) % candidate.len());
+            } else if round % 11 == 0 {
+                candidate.extend_from_slice(&[0, 0xff, b'{']);
+            }
+            corpus.push(candidate);
+        }
+
+        for bytes in corpus {
+            if let Ok(request) = decode_request(&bytes) {
+                request.validate().expect("accepted requests must satisfy invariants");
+                assert_eq!(request.version, PROTOCOL_VERSION);
+            }
+        }
+    }
+
+    #[test]
+    fn response_decoder_survives_deterministic_mutation_corpus() {
+        let request = Request::new_ping().unwrap();
+        let baseline = encode_response(&Response::for_request(&request, ResultCode::Pong)).unwrap();
+        let mut state = 0x7265_7374_6f72_6531_u64;
+
+        for round in 0..512 {
+            let mut candidate = baseline.clone();
+            for _ in 0..(1 + (round % 5)) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let index = (state as usize) % candidate.len();
+                candidate[index] ^= ((state >> 32) as u8) | 1;
+            }
+            if round % 9 == 0 {
+                candidate.truncate((state as usize) % candidate.len());
+            } else if round % 13 == 0 {
+                candidate.push(0xff);
+            }
+
+            if let Ok(response) = decode_response(&candidate) {
+                assert_eq!(response.version, PROTOCOL_VERSION);
+            }
+        }
+
+        assert_eq!(
+            decode_response(&vec![b' '; MAX_MESSAGE_BYTES + 1]),
+            Err(ProtocolError::MessageTooLarge)
+        );
+    }
+
+}
+
+
+/// Read a child output stream to EOF while retaining no more than one byte
+/// beyond the protocol limit. The extra byte is enough to prove the response
+/// was oversized; remaining bytes are drained and discarded to avoid pipe
+/// deadlock without allowing unbounded memory growth.
+fn read_bounded_output<R: std::io::Read>(mut reader: R) -> std::io::Result<Vec<u8>> {
+    let mut retained = Vec::with_capacity(MAX_MESSAGE_BYTES + 1);
+    let mut chunk = [0_u8; 1024];
+
+    loop {
+        let count = reader.read(&mut chunk)?;
+        if count == 0 {
+            break;
+        }
+        let remaining = (MAX_MESSAGE_BYTES + 1).saturating_sub(retained.len());
+        let keep = count.min(remaining);
+        retained.extend_from_slice(&chunk[..keep]);
+    }
+
+    Ok(retained)
+}
+
+/// Errors returned by the real child-process transport.
+#[derive(Debug)]
+pub enum TransportError {
+    Spawn(std::io::Error),
+    Write(std::io::Error),
+    Wait(std::io::Error),
+    OutputRead(std::io::Error),
+    OutputReaderPanicked,
+    WriterPanicked,
+    Timeout,
+    Cancelled,
+    ContainmentCleanupFailed,
+    InvalidTimeout,
+    WorkerFailed,
+    InvalidResponse(ProtocolError),
+}
+
+impl fmt::Display for TransportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawn(_) => formatter.write_str("Restore Worker could not be started"),
+            Self::Write(_) => formatter.write_str("Restore Worker request could not be sent"),
+            Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
+            Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
+            Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
+            Self::WriterPanicked => formatter.write_str("Restore Worker request writer failed"),
+            Self::ContainmentCleanupFailed => formatter.write_str("Restore Worker process containment could not be cleaned up safely"),
+            Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
+            Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
+            Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
+            Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
+            Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
+        }
+    }
+}
+
+impl std::error::Error for TransportError {}
+
+/// Default maximum time allowed for one worker exchange.
+pub const DEFAULT_WORKER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Run one request against a dedicated child process using the default deadline.
+pub fn exchange_with_worker(
+    executable: &std::path::Path,
+    request: &Request,
+) -> Result<Response, TransportError> {
+    exchange_with_worker_timeout(executable, &[], request, DEFAULT_WORKER_TIMEOUT)
+}
+
+/// Run one request against a dedicated child process with an explicit deadline.
+///
+/// The deadline covers request delivery and process execution after spawn. If
+/// the child does not exit in time, it is killed and reaped before returning.
+/// This is lifecycle protection, not an OS sandbox; descendants are not managed.
+pub fn exchange_with_worker_timeout(
+    executable: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+    request: &Request,
+    timeout: std::time::Duration,
+) -> Result<Response, TransportError> {
+    exchange_with_worker_cancellable(
+        executable,
+        args,
+        request,
+        timeout,
+        &WorkerCancellation::new(),
+    )
+}
+
+/// A cloneable, cooperative cancellation signal for one worker exchange.
+/// Cancelling it asks the parent transport to terminate its direct child.
+#[derive(Clone, Default)]
+pub struct WorkerCancellation {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl WorkerCancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+/// Process-group supervision covers the leader and ordinary descendants.
+/// Unix descendants can escape with setsid/setpgid; this is not a sandbox.
+/// If an escaped descendant retains stdout, cleanup detaches the reader and
+/// fails closed instead of blocking the parent indefinitely.
+pub fn exchange_with_worker_cancellable(
+    executable: &std::path::Path,
+    args: &[&std::ffi::OsStr],
+    request: &Request,
+    timeout: std::time::Duration,
+    cancellation: &WorkerCancellation,
+) -> Result<Response, TransportError> {
+    use command_group::CommandGroup;
+    use std::io::Write;
+    use std::process::Stdio;
+    use std::sync::mpsc::{sync_channel, TryRecvError};
+    use std::time::{Duration, Instant};
+
+    if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
+    let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
+    let deadline = Instant::now().checked_add(timeout).ok_or(TransportError::InvalidTimeout)?;
+    if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
+
+    let mut command = std::process::Command::new(executable);
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut group = command.group_spawn().map_err(TransportError::Spawn)?;
+    let (stdout, stdin) = {
+        let child = group.inner();
+        (child.stdout.take(), child.stdin.take())
+    };
+    let stdout = match stdout {
+        Some(pipe) => pipe,
+        None => { let _ = group.kill(); let _ = group.wait(); return Err(TransportError::WorkerFailed); }
+    };
+    let stdin = match stdin {
+        Some(pipe) => pipe,
+        None => { let _ = group.kill(); let _ = group.wait(); return Err(TransportError::WorkerFailed); }
+    };
+
+    let (out_tx, out_rx) = sync_channel::<std::io::Result<Vec<u8>>>(1);
+    let reader = std::thread::spawn(move || { let _ = out_tx.send(read_bounded_output(stdout)); });
+    let (write_tx, write_rx) = sync_channel::<std::io::Result<()>>(1);
+    let writer = std::thread::spawn(move || {
+        let mut pipe = stdin;
+        let result = pipe.write_all(&payload);
+        drop(pipe);
+        let _ = write_tx.send(result);
+    });
+
+    let mut status = None;
+    let mut wrote = false;
+    let mut output = None;
+    loop {
+        if cancellation.is_cancelled() || Instant::now() >= deadline {
+            let was_cancelled = cancellation.is_cancelled();
+            if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) {
+                return Err(TransportError::ContainmentCleanupFailed);
+            }
+            return Err(if was_cancelled { TransportError::Cancelled } else { TransportError::Timeout });
+        }
+
+        if !wrote {
+            match write_rx.try_recv() {
+                Ok(Ok(())) => wrote = true,
+                Ok(Err(error)) => {
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) { return Err(TransportError::ContainmentCleanupFailed); }
+                    return Err(TransportError::Write(error));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) { return Err(TransportError::ContainmentCleanupFailed); }
+                    return Err(TransportError::WriterPanicked);
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
+        if status.is_none() {
+            match group.try_wait() {
+                Ok(Some(exit)) => status = Some(exit),
+                Ok(None) => {}
+                Err(error) => {
+                    if !terminate_group_bounded(&mut group, &out_rx, reader, writer, status.is_some()) { return Err(TransportError::ContainmentCleanupFailed); }
+                    return Err(TransportError::Wait(error));
+                }
+            }
+        }
+
+        if status.is_some() && output.is_none() {
+            match out_rx.try_recv() {
+                Ok(Ok(bytes)) => output = Some(bytes),
+                Ok(Err(error)) => { let _ = writer.join(); let _ = reader.join(); return Err(TransportError::OutputRead(error)); }
+                Err(TryRecvError::Disconnected) => { let _ = writer.join(); let _ = reader.join(); return Err(TransportError::OutputReaderPanicked); }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if status.is_some() && wrote && output.is_some() { break; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let _ = writer.join();
+    reader.join().map_err(|_| TransportError::OutputReaderPanicked)?;
+    if !status.expect("group completion observed").success() { return Err(TransportError::WorkerFailed); }
+    let bytes = output.expect("stdout EOF observed");
+    if bytes.len() > MAX_MESSAGE_BYTES { return Err(TransportError::InvalidResponse(ProtocolError::MessageTooLarge)); }
+    let response = decode_response(&bytes).map_err(TransportError::InvalidResponse)?;
+    response.validate_for(request).map_err(TransportError::InvalidResponse)?;
+    Ok(response)
+}
