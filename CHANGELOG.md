@@ -2014,3 +2014,7 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #982–#985: bind Info.plist and executable paths to retained descriptors
 - Extend final path validation to Info.plist, Contents/MacOS, and each executable using descriptor-relative no-follow opens; retain executable names with their open files and metadata.
 - #982 and #983 exposed macOS compile/test integration issues; #984 corrected a stale test call but exposed a rename-induced ctime change in the executable descriptor snapshot. #985 refreshed the retained descriptor metadata after rename so the regression reaches the intended replacement-path check. Workflow #985 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #987: reject symlink substitutions during final bundle validation
+- Add macOS regressions that replace the retained Info.plist, Contents/MacOS directory, and executable pathname with symlinks to byte-identical targets after descriptors are opened.
+- Verify final descriptor-relative path validation rejects each substitution through no-follow opens.

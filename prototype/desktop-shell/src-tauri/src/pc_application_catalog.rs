@@ -1590,6 +1590,142 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_info_plist_symlink_replacement_is_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-info-symlink-{}", std::process::id()));
+        let held = parent.join(format!("midsunday-app-info-symlink-held-{}", std::process::id()));
+        let target = parent.join(format!("midsunday-app-info-symlink-target-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        std::fs::write(&target, b"bundle metadata").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let mut info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root, &opened_root, &opened_contents,
+        ).unwrap();
+
+        std::fs::rename(root.join("Contents/Info.plist"), &held).unwrap();
+        symlink(&target, root.join("Contents/Info.plist")).unwrap();
+        info.metadata = info.file.metadata().unwrap();
+        let current_contents_metadata = opened_contents.metadata().unwrap();
+
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root,
+                &opened_root.metadata().unwrap(),
+                &current_contents_metadata,
+                &info.metadata,
+                &executable_snapshot,
+            ),
+            "a symlink replacing Info.plist must be rejected even when its target has identical bytes"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(held).unwrap();
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_executable_directory_symlink_replacement_is_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-macos-dir-symlink-{}", std::process::id()));
+        let held = parent.join(format!("midsunday-app-macos-dir-symlink-held-{}", std::process::id()));
+        let target = parent.join(format!("midsunday-app-macos-dir-symlink-target-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        std::fs::write(target.join("Example"), b"executable").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let mut executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root, &opened_root, &opened_contents,
+        ).unwrap();
+
+        std::fs::rename(root.join("Contents/MacOS"), &held).unwrap();
+        symlink(&target, root.join("Contents/MacOS")).unwrap();
+        executable_snapshot.directory_metadata =
+            executable_snapshot.directory.metadata().unwrap();
+        for (_, file, metadata) in &mut executable_snapshot.files {
+            *metadata = file.metadata().unwrap();
+        }
+
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root,
+                &opened_root.metadata().unwrap(),
+                &opened_contents.metadata().unwrap(),
+                &info.metadata,
+                &executable_snapshot,
+            ),
+            "a symlink replacing Contents/MacOS must be rejected even when its target has identical entries"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(held).unwrap();
+        std::fs::remove_dir_all(target).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_executable_symlink_replacement_is_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!("midsunday-app-executable-symlink-{}", std::process::id()));
+        let held = parent.join(format!("midsunday-app-executable-symlink-held-{}", std::process::id()));
+        let target = parent.join(format!("midsunday-app-executable-symlink-target-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+        std::fs::write(&target, b"executable").unwrap();
+
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        let opened_root = std::fs::File::open(&canonical_root).unwrap();
+        let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let mut executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root, &opened_root, &opened_contents,
+        ).unwrap();
+
+        std::fs::rename(root.join("Contents/MacOS/Example"), &held).unwrap();
+        symlink(&target, root.join("Contents/MacOS/Example")).unwrap();
+        executable_snapshot.directory_metadata =
+            executable_snapshot.directory.metadata().unwrap();
+        for (_, file, metadata) in &mut executable_snapshot.files {
+            *metadata = file.metadata().unwrap();
+        }
+
+        assert!(
+            !super::macos_bundle_paths_match_descriptors(
+                &canonical_root,
+                &opened_root.metadata().unwrap(),
+                &opened_contents.metadata().unwrap(),
+                &info.metadata,
+                &executable_snapshot,
+            ),
+            "a symlink replacing an executable must be rejected even when its target has identical bytes"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(held).unwrap();
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_info_plist_snapshot_detects_file_flag_change_after_read() {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;

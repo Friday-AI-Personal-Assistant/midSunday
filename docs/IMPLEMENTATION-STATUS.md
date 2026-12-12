@@ -819,3 +819,8 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] #985 refreshes the directory and retained executable descriptor metadata after rename, verifies the snapshot is stable, and then asserts that the replacement pathname is rejected. Workflow #985 passed Windows, Linux, macOS, and Gitleaks.
 
 **Verification tally (#942–#985): 30 passed workflows and 14 failed intermediate workflows.** Failed workflow numbers: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972, #982, #983, and #984. This is a workflow-run tally, not a count of distinct feature batches. Physical-device validation remains outstanding.
+
+### 2026-12-12 — Batch #987: reject symlink substitutions during final bundle validation
+- [x] Add macOS regression coverage for symlink replacement of Info.plist, Contents/MacOS, and individual executable paths after the original descriptors have been opened.
+- [x] Use byte-identical symlink targets so the tests verify no-follow pathname binding, not content differences.
+- [ ] Cross-platform CI verification pending.
