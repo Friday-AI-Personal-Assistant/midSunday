@@ -994,6 +994,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_metadata_snapshot_detects_same_size_info_plist_rewrite() {
+        use std::os::unix::fs::MetadataExt;
+
         let root = std::env::temp_dir().join(format!(
             "midsunday-app-macos-info-mutation-{}",
             std::process::id()
