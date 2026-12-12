@@ -752,7 +752,6 @@ async fn get_diagnostics_snapshot(
 ) -> Result<DiagnosticsSnapshot, String> {
     let database = run_store_operation(store, |store| store.health_check(), "Database health check")
         .await
-        .and_then(|result| result)
         .unwrap_or_else(|_| DatabaseHealth {
         status: "unavailable".to_owned(),
         schema_version: 0,
