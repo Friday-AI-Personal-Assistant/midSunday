@@ -2037,3 +2037,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Compare file metadata before and after fingerprinting and fail closed when the file changes during the read.
 - Add regression coverage proving pathname replacement after opening cannot redirect the fingerprint to a different file.
 - Workflow #991 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #992: keep local model-catalogue work off the async runtime
+- Run GGUF registration, verification, and catalogue removal through Tauri's blocking-worker pool; keep multi-gigabyte hashing and catalogue persistence from occupying async/UI execution threads.
+- Preserve the existing catalogue APIs and report worker-join failures through the established background-worker error mapping.
+- Workflow #992 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #993: run legacy database backup I/O in background workers
+- Move local database backup creation and backup-file verification into Tauri blocking workers so SQLite snapshot copying and integrity checks do not occupy async/UI execution threads.
+- Clone the shared conversation-store handle before dispatch; preserve existing backup semantics and error reporting.
+- Add no claim of encrypted-backup behaviour change; encrypted backup and restore commands already use background workers.

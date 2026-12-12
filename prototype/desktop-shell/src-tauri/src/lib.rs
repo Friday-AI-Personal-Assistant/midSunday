@@ -856,13 +856,20 @@ fn export_diagnostics_report(file_path: String, snapshot: DiagnosticsSnapshot) -
 }
 
 #[tauri::command]
-fn verify_local_database_backup(file_path: String) -> Result<conversation_store::DatabaseBackupVerification, String> {
-    ConversationStore::verify_backup_file(std::path::Path::new(&file_path))
+async fn verify_local_database_backup(file_path: String) -> Result<conversation_store::DatabaseBackupVerification, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ConversationStore::verify_backup_file(std::path::Path::new(&file_path))
+    })
+    .await
+    .map_err(|_| background_worker_failure("Database-backup verification"))?
 }
 
 #[tauri::command]
-fn backup_local_database(file_path: String, store: State<'_, ConversationStore>) -> Result<(), String> {
-    store.backup_to(std::path::Path::new(&file_path))
+async fn backup_local_database(file_path: String, store: State<'_, ConversationStore>) -> Result<(), String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.backup_to(std::path::Path::new(&file_path)))
+        .await
+        .map_err(|_| background_worker_failure("Database backup"))?
 }
 
 fn create_encrypted_database_backup(
