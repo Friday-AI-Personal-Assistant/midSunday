@@ -1,7 +1,7 @@
 //! User-managed inventory of existing local GGUF model files.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, fs::{self, File}, io::{BufReader, Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fmt::Write as _, fs::{self, File}, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 const MAX_LABEL_BYTES: usize = 512;
 const MAX_CATALOGUE_BYTES: u64 = 64 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 1024 * 1024;
@@ -107,12 +107,20 @@ impl ModelCatalog {
         let canonical = Path::new(file_path).canonicalize().map_err(|e| format!("Could not locate the selected model file: {e}"))?;
         if !canonical.is_file() { return Err("The selected model path is not a file.".to_owned()); }
         if !canonical.extension().and_then(|v| v.to_str()).is_some_and(|v| v.eq_ignore_ascii_case("gguf")) { return Err("Only existing .gguf model files can be registered.".to_owned()); }
-        let metadata = fs::metadata(&canonical).map_err(|e| format!("Could not inspect the selected model file: {e}"))?;
-        validate_gguf_header(&canonical)?;
-        if metadata.len() <= 4 { return Err("The selected GGUF file contains no model data.".to_owned()); }
-        let sha256 = hash_file(&canonical)?;
+        let mut model_file = File::open(&canonical)
+            .map_err(|e| format!("Could not open the selected model file: {e}"))?;
+        let metadata = model_file.metadata()
+            .map_err(|e| format!("Could not inspect the selected model file: {e}"))?;
+        if !metadata.is_file() {
+            return Err("The selected model path is not a regular file.".to_owned());
+        }
+        if metadata.len() <= 4 {
+            return Err("The selected GGUF file contains no model data.".to_owned());
+        }
+        let size_bytes = metadata.len();
+        let sha256 = hash_open_model_file(&mut model_file)?;
         let added_at = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "System clock is earlier than the Unix epoch.".to_owned())?.as_secs();
-        let model = LocalModel { id: sha256.clone(), display_name, file_path: canonical.to_string_lossy().into_owned(), size_bytes: metadata.len(), sha256, source, license, added_at };
+        let model = LocalModel { id: sha256.clone(), display_name, file_path: canonical.to_string_lossy().into_owned(), size_bytes, sha256, source, license, added_at };
         let mut models = self.models.lock().map_err(|_| "Local model catalogue is unavailable.".to_owned())?;
         let mut next = models.clone();
         if let Some(existing) = next.iter_mut().find(|entry| entry.id == model.id) { *existing = model.clone(); } else { next.push(model.clone()); }
@@ -156,15 +164,29 @@ impl ModelCatalog {
         }
         let canonical = Path::new(file_path).canonicalize()
             .map_err(|_| "The selected GGUF model file could not be found. Check its path.".to_owned())?;
-        let metadata = fs::metadata(&canonical)
+        let mut model_file = File::open(&canonical)
+            .map_err(|_| "The selected GGUF model file could not be inspected.".to_owned())?;
+        let metadata = model_file.metadata()
             .map_err(|_| "The selected GGUF model file could not be inspected.".to_owned())?;
         if !metadata.is_file() {
             return Err("The selected GGUF model path is not a regular file.".to_owned());
         }
-        validate_gguf_header(&canonical)?;
+        validate_open_gguf_header(&mut model_file)?;
         let models = self.models.lock().map_err(|_| "Local model catalogue is unavailable.".to_owned())?;
         if let Some(model) = models.iter().find(|model| Path::new(&model.file_path) == canonical) {
-            return Ok(verify_record(model));
+            if metadata.len() != model.size_bytes {
+                return Ok(ModelVerification {
+                    valid: false,
+                    status: "sizeMismatch".to_owned(),
+                    detail: format!("File size changed: expected {} bytes, found {} bytes.", model.size_bytes, metadata.len()),
+                });
+            }
+            let hash = hash_open_model_file(&mut model_file)?;
+            return Ok(if hash == model.sha256 {
+                ModelVerification { valid: true, status: "verified".to_owned(), detail: "The GGUF header, file size, and SHA-256 fingerprint match the saved catalogue record.".to_owned() }
+            } else {
+                ModelVerification { valid: false, status: "hashMismatch".to_owned(), detail: "The file contents no longer match the saved SHA-256 fingerprint.".to_owned() }
+            });
         }
         Ok(ModelVerification {
             valid: true,
@@ -198,14 +220,54 @@ impl ModelCatalog {
         Ok(())
     }
 }
-fn validate_gguf_header(path: &Path) -> Result<(), String> {
-    let mut file = File::open(path).map_err(|e| format!("Could not open the GGUF model file: {e}"))?;
+fn validate_open_gguf_header(file: &mut File) -> Result<(), String> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Could not seek to the GGUF header: {e}"))?;
     let mut magic = [0_u8; 4];
-    file.read_exact(&mut magic).map_err(|_| "The selected file is too small to be a valid GGUF model.".to_owned())?;
+    file.read_exact(&mut magic)
+        .map_err(|_| "The selected file is too small to be a valid GGUF model.".to_owned())?;
     if &magic != b"GGUF" {
         return Err("The selected file does not have a valid GGUF header.".to_owned());
     }
     Ok(())
+}
+
+/// Fingerprints the already-open file rather than reopening its pathname.
+/// The descriptor therefore remains bound to the file whose header was checked.
+fn hash_open_model_file(file: &mut File) -> Result<String, String> {
+    let before = file.metadata()
+        .map_err(|e| format!("Could not inspect model file before fingerprinting: {e}"))?;
+    if !before.is_file() {
+        return Err("The selected model path is not a regular file.".to_owned());
+    }
+    if before.len() <= 4 {
+        return Err("The selected GGUF file contains no model data.".to_owned());
+    }
+
+    validate_open_gguf_header(file)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("Could not rewind model file for fingerprinting: {e}"))?;
+
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; HASH_BUFFER_BYTES];
+    loop {
+        let count = file.read(&mut buffer)
+            .map_err(|e| format!("Could not read model file for fingerprinting: {e}"))?;
+        if count == 0 { break; }
+        hasher.update(&buffer[..count]);
+    }
+
+    let after = file.metadata()
+        .map_err(|e| format!("Could not inspect model file after fingerprinting: {e}"))?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err("The model file changed while its fingerprint was being calculated.".to_owned());
+    }
+
+    let mut output = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        write!(&mut output, "{byte:02x}").expect("String formatting cannot fail");
+    }
+    Ok(output)
 }
 
 fn verify_record(model: &LocalModel) -> ModelVerification {
@@ -215,22 +277,28 @@ fn verify_record(model: &LocalModel) -> ModelVerification {
         Ok(path) => path,
         Err(_) => return fail("missing", "The original model file could not be found. It may have been moved or deleted.".to_owned()),
     };
-    let metadata = match fs::metadata(&canonical) {
+    let mut file = match File::open(&canonical) {
+        Ok(file) => file,
+        Err(error) => return fail("unavailable", format!("Could not open the model file: {error}")),
+    };
+    let metadata = match file.metadata() {
         Ok(metadata) => metadata,
         Err(error) => return fail("unavailable", format!("Could not inspect the model file: {error}")),
     };
+    if !metadata.is_file() {
+        return fail("unavailable", "The model path is not a regular file.".to_owned());
+    }
     if metadata.len() != model.size_bytes {
         return fail("sizeMismatch", format!("File size changed: expected {} bytes, found {} bytes.", model.size_bytes, metadata.len()));
     }
-    if let Err(error) = validate_gguf_header(&canonical) {
-        return fail("invalidFormat", error);
-    }
-    match hash_file(&canonical) {
+    match hash_open_model_file(&mut file) {
         Ok(hash) if hash == model.sha256 => ModelVerification {
             valid: true, status: "verified".to_owned(),
             detail: "The GGUF header, file size, and SHA-256 fingerprint match the saved catalogue record.".to_owned(),
         },
         Ok(_) => fail("hashMismatch", "The file contents no longer match the saved SHA-256 fingerprint.".to_owned()),
+        Err(error) if error.contains("changed while its fingerprint") => fail("changedDuringRead", error),
+        Err(error) if error.contains("GGUF header") || error.contains("valid GGUF") => fail("invalidFormat", error),
         Err(error) => fail("unavailable", error),
     }
 }
@@ -242,15 +310,7 @@ fn clean_label(value: &str, label: &str, max: usize) -> Result<String, String> {
     }
     Ok(value.to_owned())
 }
-fn hash_file(path: &Path) -> Result<String, String> {
-    let file = File::open(path).map_err(|e| format!("Could not open model file for fingerprinting: {e}"))?;
-    let mut reader = BufReader::with_capacity(HASH_BUFFER_BYTES, file);
-    let mut hasher = Sha256::new(); let mut buffer = vec![0; HASH_BUFFER_BYTES];
-    loop { let count = reader.read(&mut buffer).map_err(|e| format!("Could not read model file for fingerprinting: {e}"))?; if count == 0 { break; } hasher.update(&buffer[..count]); }
-    let mut output = String::with_capacity(64);
-    for byte in hasher.finalize() { write!(&mut output, "{byte:02x}").expect("String formatting cannot fail"); }
-    Ok(output)
-}
+
 fn validate_catalogue(models: &[LocalModel]) -> Result<(), String> {
     if models.len() > 10_000 { return Err("The local model catalogue contains too many entries.".to_owned()); }
     let mut ids = std::collections::HashSet::new();
@@ -331,7 +391,7 @@ mod tests {
         fs::write(&p,b"GGUF-replaced model").unwrap();
         let changed=c.verify(&model.id).unwrap();
         assert!(!changed.valid);
-        assert!(matches!(changed.status.as_str(),"sizeMismatch"|"hashMismatch"));
+        assert!(matches!(changed.status.as_str(),"sizeMismatch"|"hashMismatch"|"changedDuringRead"));
         fs::remove_file(&p).unwrap();
         assert_eq!(c.verify(&model.id).unwrap().status,"missing");
         let _=fs::remove_dir_all(d);
@@ -437,6 +497,31 @@ mod tests {
         let error = catalogue.verify_path(directory.path().to_str().unwrap())
             .expect_err("directory must not be accepted as a GGUF file");
         assert!(error.contains("not a regular file"));
+    }
+
+    #[test]
+    fn fingerprint_stays_bound_to_open_model_file_after_path_replacement() {
+        let d = dir();
+        let path = d.join("model.gguf");
+        let held_path = d.join("held-original.gguf");
+        fs::write(&path, b"GGUF-original model bytes").unwrap();
+        let mut opened = File::open(&path).unwrap();
+
+        fs::rename(&path, &held_path).unwrap();
+        fs::write(&path, b"GGUF-replacement model bytes").unwrap();
+
+        let hash = hash_open_model_file(&mut opened).unwrap();
+        let original_hash = {
+            let mut original = File::open(&held_path).unwrap();
+            hash_open_model_file(&mut original).unwrap()
+        };
+        let replacement_hash = {
+            let mut replacement = File::open(&path).unwrap();
+            hash_open_model_file(&mut replacement).unwrap()
+        };
+        assert_eq!(hash, original_hash);
+        assert_ne!(hash, replacement_hash);
+        let _ = fs::remove_dir_all(d);
     }
 
     #[test] fn malformed_catalogue_is_not_silently_overwritten() {

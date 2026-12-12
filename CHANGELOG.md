@@ -2024,8 +2024,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Verify canonical-root validation and descriptor-relative no-follow traversal reject both substitutions.
 - Reconcile #986 documentation and #987 implementation verification: both workflows passed Windows, Linux, macOS, and Gitleaks.
 
+## [Unreleased] — Batch #988: verification confirmed
+- Workflow #988 passed Windows, Linux, macOS, and Gitleaks.
 
-## [Unreleased] — Batch #989: reject symlinked macOS bundle ancestors
-- Reopen canonical bundle roots by walking absolute path components from the filesystem root with descriptor-relative `openat` and `O_NOFOLLOW`, retaining each opened parent while resolving the next component.
-- Add a macOS regression that replaces an ancestor directory with a symlink after canonicalization and verifies the descriptor walk fails closed.
-- Reconcile #988: Windows, Linux, macOS, and Gitleaks all passed. Batch #989 CI verification pending.
+## [Unreleased] — Batch #989–#990: reject symlinked macOS bundle ancestors
+- Walk canonical bundle-root paths from the filesystem root using descriptor-relative opens with `O_NOFOLLOW`, retaining each opened parent while resolving the next component.
+- Add regression coverage proving an ancestor replaced by a symlink cannot redirect the descriptor walk.
+- Workflow #989 exposed a missing macOS test-trait import; #990 corrected the import and passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Next implementation: bind GGUF verification to an opened file
+- Read the GGUF header and calculate the SHA-256 fingerprint through the same opened file descriptor, rather than reopening the model pathname between validation steps.
+- Compare file metadata before and after fingerprinting and fail closed when the file changes during the read.
+- Add regression coverage proving pathname replacement after opening cannot redirect the fingerprint to a different file.

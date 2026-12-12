@@ -2,13 +2,13 @@
 
 **Audit date:** 2026-12-12  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #988 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #990 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: macOS application-bundle path identity
 
 - #987 verifies that replacing Info.plist, Contents/MacOS, and executable paths with symlinks to byte-identical targets is rejected.
 - #988 verifies that replacing the bundle root and Contents directory with symlinks to separate, byte-identical fixtures is rejected. Its Windows, Linux, macOS, and Gitleaks checks all passed.
-- #989 strengthens the final macOS bundle-root reopen: the canonical absolute path is walked from the filesystem root one directory component at a time using descriptor-relative opens with `O_NOFOLLOW`. Each opened parent remains pinned while the next component is resolved, preventing an ancestor symlink replacement from redirecting traversal. A macOS regression covers a symlink substituted into an ancestor component.
+- #989 added a no-follow descriptor walk for canonical bundle-root ancestors; its macOS test initially failed because of a missing trait import. #990 corrected the import and passed all four checks.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
@@ -21,7 +21,6 @@ This is a source-and-documentation audit, not a claim that the application has b
 - Through workflow #960, the verified macOS catalog hardening includes bundle-root, Contents, and Contents/MacOS directory identity; descriptor-anchored, bounded/nonblocking Info.plist and executable collection; and retained descriptor/metadata stability checks through the final combined fingerprint. Workflow #956 verified the stable Info.plist snapshot; workflow #960 verified retained executable descriptors and the post-enumeration mutation regression. Both passed Windows, Linux, macOS, and Gitleaks.
 - Workflow #942 verified the corrected equal-size atomic executable-replacement regression; #943 verified bundle-root identity; #946 verified shared bundle-root identity binding; #949 verified shared Contents descriptor anchoring; #950 and #951 verified Contents and Contents/MacOS directory identity; #953 verified directory snapshot stability; #955 verified Info.plist snapshot stability; #956 extended that stability through executable enumeration; and #960 extended it to retained executable descriptors. Each listed workflow passed all four checks.
 - Intermediate failed attempts #944 and #945 were corrected by #946; #947 and #948 by #949; #952 by #953; #954 by #955; and #959 by #960. These failed runs are not counted as passed.
-- This documentation commit is intended to be verified by workflow #961; that run is pending and is not represented as passed here.
 
 A shared native action gate serializes settings saves, PC-action preparation, and final approved execution, preventing a request prepared with stale permissions from being inserted after a permission-change invalidation. The gate fails closed if its mutex is poisoned. Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
 
@@ -32,8 +31,6 @@ Website action validation now distinguishes canonical IPv4 addresses from malfor
 ## Native PC Control approval broker concurrency and failure handling (2026-12-11)
 
 The native approval broker's mutex-serialized lifecycle now has concurrency regression coverage for simultaneous approval, token consumption, per-token cancellation, and global invalidation. Race tests assert only valid atomic outcomes and confirm no pending consent remains after invalidation/consumption races. A poisoned broker mutex is explicitly verified to fail closed across preparation, approval, consumption, cancellation, and invalidation. Workflow #924 passed Windows, Linux, macOS, and Gitleaks. These hosted tests do not replace physical-device validation of the surrounding OS actions or consent experience.
-
-
 
 ## PC-control approval lifecycle serialization (2026-12-11)
 
@@ -162,7 +159,6 @@ Use the current direct-to-`main` workflow documented in `ROADMAP.md`: implement 
 
 This audit reviewed the current GitHub tree, key Rust modules, the main React application, project requirements, roadmap, backup design and latest workflow metadata. It did not execute code locally, inspect every line of every file, test a real llama.cpp model, test microphones, run the installer on physical computers, perform a security audit, or provide legal advice. Status should be refined as those validations become available.
 
-
 ## Voice privacy-gate milestone — 2026-11-29
 
 **Status: Partial — backend privacy enforcement implemented; speech engines and end-to-end voice remain pending.**
@@ -170,7 +166,6 @@ This audit reviewed the current GitHub tree, key Rust modules, the main React ap
 The native capture manager now defaults to privacy-off, rejects capture while locked, and clears active/completed in-memory audio when privacy is disabled. The frontend synchronizes the saved preference at startup and does not enable voice-mode controls until the native command acknowledges the setting. Automated tests cover fail-closed startup, capture rejection before device access, enabling without starting capture, and repeated privacy-off operations.
 
 This does not connect Awareness, Voice Conversation, or Push-to-Talk to speech engines. It does not prove OS microphone permission behavior or physical hardware operation. Do not claim voice conversation or awareness is functional until the corresponding capture, STT/TTS, visible active-state, cancellation, and real-device tests are complete.
-
 
 ## Local speech-recognition integration — Milestone #392
 
@@ -180,18 +175,15 @@ The Rust backend now includes the CPU-first `whisper-rs` / whisper.cpp adapter. 
 
 The workflow compile/tests do not establish real Urdu accuracy or hardware performance. Model choice remains an explicit evaluation: Whisper's multilingual tiny model is approximately 75 MiB on disk and base approximately 142 MiB; the smaller model is only a starting benchmark, not an approved quality choice. English and Pakistani Urdu, Roman Urdu, code-switching, names and numbers require native-speaker testing and measured CPU/RAM/latency results. No voice feature should be advertised as fully operational until the model-selection UI and physical end-to-end tests are complete.
 
-
 ## Cross-platform Whisper build verification — Runs #392–#396 (2026-11-29)
 
 Runs #392, #393, #394 and #395 all passed Windows and Linux but failed in the macOS packaging step while compiling the native Whisper/ggml dependency. Run #393 was a documentation-only commit but still rebuilt the existing Whisper code, so it reproduced the same macOS failure. Two deployment-target overrides did not take effect because CMake appended its 10.13 default after the compiler flags. Commit `8b6b990a0c51c782c2a23d531ca58967bcf0cbb5` supplies a CMake toolchain file setting `CMAKE_OSX_DEPLOYMENT_TARGET` to 10.15 before project compiler initialization. Run #396 passed all three jobs. The macOS log confirms the toolchain file and 10.15 target were used. This verifies hosted compilation and tests only, not physical microphone operation or speech quality.
-
 
 ## Speech Model Manager implementation — pending Run #398 validation (2026-11-29)
 
 A dedicated speech-model manager is now implemented separately from the GGUF LLM library. It offers pinned multilingual Whisper Tiny, Base and Small artifacts from `ggerganov/whisper.cpp` revision `fb5ed9369c26eaf08392504d8446da431e0fffb9`, with SHA-256 verification before atomic installation. Downloads require per-model confirmation, expose progress and cancellation, and can be manually retried after failure. The manager supports local `.bin`/`.ggml` import (copied into the managed folder and fingerprinted), a user-selected storage directory, inventory, saved default-model selection, file verification, and confirmed deletion of managed files. No model is downloaded at startup and installing a model does not change microphone permissions. The native transcription command now resolves its model path from the selected installed model rather than accepting an arbitrary frontend path.
 
 The current UI gives advisory starting guidance based on detected total RAM, not measured performance. Free-space preflight, resume, CPU/RAM/latency benchmarks, physical Urdu quality testing, and the complete user-facing Push-to-Talk → transcription → editable transcript flow remain open. Imported models are fingerprinted but their Whisper compatibility is not guaranteed until the engine loads them. Run #398 must pass Windows, Linux and macOS before this batch is considered CI-validated.
-
 
 ## User-facing Push-to-Talk and editable transcript implementation
 
@@ -201,18 +193,15 @@ Completed audio is passed directly from the native capture manager to the local 
 
 Important limits: this is bounded chunk-by-chunk capture, not real-time streaming transcription. Whisper still processes the complete recording after capture. Awareness and hands-free Voice Conversation remain saved preferences only. Physical OS permission behaviour, real microphones, unplugged-device handling, cancellation races, and Urdu/English quality remain unverified by hosted CI.
 
-
 ### Bounded longer Push-to-Talk capture
 
 Push-to-Talk now supports selectable 15, 30, 60, 90, and 120-second capture windows, defaulting to 60 seconds. The native manager independently enforces the 120-second maximum. `CaptureBuffer` validates format, checked sample-count arithmetic, a 64 MiB raw Float32 sample ceiling, and fallible capacity reservation before appending each CPAL callback chunk. Capture remains memory-only; cancel, master privacy-off, Push-to-Talk disable, and the 60-second completed-audio expiry continue to discard temporary audio. The UI displays elapsed capture time and the selected automatic-stop limit.
 
 This is bounded chunk-by-chunk capture, not real-time streaming transcription: the current Whisper adapter still receives the complete finished recording. A non-blocking producer/consumer ring queue, segmented Whisper inference/transcript stitching, and physical memory/latency measurements remain future work. Hosted CI cannot validate real-time audio scheduling or 2-minute microphone sessions on hardware.
 
-
 ## Chunked Whisper inference — implementation batch (2026-11-29)
 
 The Push-to-Talk transcription adapter now divides a completed mono 16 kHz recording into sequential 20-second Whisper windows with a 1-second overlap. A small word-overlap stitcher removes repeated boundary words, preserving the original token spelling/punctuation. Cancellation is checked before and after each window and by Whisper's abort callback; transcript output remains capped at 64 KiB. This is not live transcription: recording still completes before inference begins. The overlap heuristic requires evaluation on real English, Pakistani Urdu, and code-switched recordings. The non-blocking callback queue and physical-device validation remain open.
-
 
 ## Non-blocking Push-to-Talk capture queue — implementation batch
 
@@ -220,16 +209,13 @@ The CPAL callback no longer locks the growing capture buffer. Before starting th
 
 Normal stop closes the stream and joins the consumer, draining queued blocks before finalisation. Privacy-off, PTT disable, and cancel mark the session for discard; audio is never persisted or sent to the frontend. Physical callback sizing, queue-overflow UX, device unplug behaviour, latency, and memory measurements remain pending. The fixed queue is intentionally scoped to explicit PTT and does not implement Awareness or Voice Conversation.
 
-
 ## Microphone queue failure and retry feedback
 
 The native capture manager now retains a short-lived, user-visible failure reason when queue saturation, CPAL stream failure, or background-worker failure prevents a recording from being safely finalised. The status command reports `failed` with no audio-ready flag; cancellation clears the prior error, and starting a fresh session resets it. The PTT UI presents an alert-style message, distinguishes a failed microphone state, and explains retry steps. No incomplete recording is exposed to Whisper. Actual unplug/reconnect behaviour and platform-specific CPAL error callbacks still require physical-device validation.
 
-
 ## 2026-11-29 — Speech-model in-use protection
 
 The Speech Model Manager now provides an RAII lease for the selected Whisper model. The transcription command acquires the lease before verification and holds it across the complete native inference task. Model removal is rejected while one or more leases are active, and becomes available again after all leases are dropped. Automated tests cover both the active-use rejection and release after failed verification. This is an application-level guard; it cannot prevent external tools or manual file operations from changing a model file.
-
 
 ## Run #407 failure analysis
 
@@ -249,7 +235,6 @@ The Speech Model Manager now keeps a bounded partial file in its selected local 
 
 Resume depends on upstream HTTP byte-range support. If the server ignores the Range request, the client safely restarts the download; progress is not guaranteed to resume across every mirror or proxy. The partial file remains local and is never treated as an installed or usable model.
 
-
 ## Voice Conversation groundwork — deterministic VAD core (Run #411)
 
 A standalone, deterministic energy-based voice activity detector now provides the first building block for hands-free conversation. It consumes fixed-duration PCM frames supplied by a future capture pipeline, validates frame size and sample range, uses separate speech-start/stop thresholds (hysteresis), requires consecutive speech frames before opening an utterance, and waits for a configurable trailing-silence interval before ending one. The detector retains no audio and does not access a microphone, filesystem, database, or network.
@@ -267,7 +252,6 @@ A standalone, deterministic energy-based voice activity detector now provides th
 
 **Important limitation:** This is VAD logic only. It does not start microphone capture, create a Voice Conversation session, transcribe speech, speak replies, or enable Awareness. Static energy thresholds are a baseline, not a production noise-robust model; thresholds and frame behaviour require real-device tuning.
 
-
 ## 2026-11-30 — Voice Conversation speech-turn segmentation foundation (next batch)
 
 - [x] Add a dedicated segmenter that consumes fixed-duration PCM frames from the separate Voice Activity Detection primitive.
@@ -282,13 +266,11 @@ A standalone, deterministic energy-based voice activity detector now provides th
 
 **Scope:** This is a bounded PCM speech-turn segmenter, not a working hands-free conversation. It does not open a microphone, call Whisper, generate speech, persist audio, or activate Awareness. Push-to-Talk remains unchanged.
 
-
 ## Voice Conversation session lifecycle foundation — 2026-11-30
 
 A dedicated Rust state machine now defines the lifecycle for hands-free Voice Conversation independently from Push-to-Talk: Idle → Starting → Listening → Processing → Responding → Listening, with explicit failure and stop handling. Starting requires both the master microphone privacy gate and the Voice Conversation preference. Closing either gate forces the session back to Idle; out-of-order events are rejected; stop is idempotent; a failed session can be deliberately retried.
 
 This is lifecycle logic only. It does not open a CPAL microphone stream, invoke VAD/segmentation, transcribe speech, generate or play audio, or activate Awareness. The next integration must connect each transition to a real native operation and ensure capture is torn down before reporting the session stopped. Hosted CI validates the state machine's tests, not OS microphone behaviour.
-
 
 ## Voice Conversation audio framing and format conversion — 2026-11-30
 
@@ -303,28 +285,23 @@ A bounded, device-independent audio framer now converts supported mono/stereo Fl
 
 **Scope:** This is a pure audio-format/framing layer. It does not open the microphone, activate Voice Conversation, retain full recordings, call Whisper, or affect Push-to-Talk/Awareness.
 
-
 ### Run #415 test correction — 2026-11-30
 
 The initial cross-platform run exposed two incorrect expected frame counts in the resampler tests, not a platform-specific failure. The 48 kHz test feeds 9,600 input samples (200 ms), which correctly produces 3,200 samples / 10 frames at 16 kHz. The 44.1 kHz test feeds 44,100 samples (one second), which correctly produces 16,000 samples / 50 frames. Corrected the assertions to verify both frame counts and total output sample counts; the resampler implementation was left unchanged because its output matched the input durations and target sample rate.
-
 
 ### Run #417 — Voice Conversation audio pipeline coordinator
 
 Added a pure Rust coordinator that composes device-format framing, 20 ms mono 16 kHz VAD/segmentation, and the Voice Conversation session lifecycle. It accepts bounded caller-supplied audio blocks only while the session is Listening, transitions to Processing when a complete bounded speech segment is emitted, supports a response-ready/response-finished cycle back to Listening, and resets/discards partial audio when stopped or either privacy/mode gate closes. Tests cover a complete turn, repeated turns, gate shutdown, stop/reset, and invalid frame configuration. This is still not connected to CPAL or the UI and does not call Whisper/TTS, store audio, or use the network; a dedicated native microphone-stream owner and device tests remain future work.
 
-
 ### Run #417 compile correction — 2026-11-30
 
 The first cross-platform build found that the pipeline error enum already had a `Session` variant but lacked a `From<VoiceConversationSessionError>` conversion. Added that explicit conversion so lifecycle errors from begin/listening/response transitions are preserved as pipeline session errors. Added a regression test confirming that the master microphone privacy gate and Voice Conversation mode gate failures remain distinguishable. No audio processing behaviour or privacy policy was relaxed.
-
 
 ### Run #419 — bounded Voice Conversation processing worker
 
 Added a dedicated Rust worker boundary that owns the Voice Conversation audio pipeline on a background thread. It accepts only bounded audio blocks through a nonblocking, fixed-capacity queue, processes VAD/segmentation away from the caller, emits bounded pipeline events, pauses queued audio while a completed turn is being processed, and resumes after the response lifecycle returns to Listening. Queue/event overload or pipeline errors fail the worker closed; stop joins the worker and resets its pipeline. Tests cover complete-turn processing, response-cycle resumption, invalid block limits, startup state, and stop behaviour.
 
 **Scope and next integration:** this is not yet connected to CPAL or a Tauri command. The current `submit_block` copies each bounded block and is not suitable for direct use inside a real-time CPAL callback. The future microphone adapter must use preallocated reusable blocks and nonblocking handoff, stop capture immediately on worker failure/segment completion as appropriate, and enforce both native privacy gates. No transcription, TTS, persistence, or network transfer was added.
-
 
 ## Local speech output — system-voice bridge
 
@@ -333,7 +310,6 @@ Added a dedicated Rust worker boundary that owns the Voice Conversation audio pi
 Assistant messages now expose Speak and Stop speaking actions. The native backend delegates to installed operating-system voices (Windows System.Speech, macOS `say`, or Linux `espeak-ng` / `espeak`) and provides status polling and shutdown cleanup. Text is bounded and is not embedded in a shell command. No voice assets are downloaded and no remote speech service is used.
 
 This is not a neural TTS model and does not guarantee Urdu support or pronunciation. The user must explicitly request playback; automatic spoken replies are not enabled. Model/dataset/voice licence review, voice/language selection, automatic Voice Conversation response playback, microphone/TTS interruption coordination, and real-device testing remain outstanding.
-
 
 ## Voice Conversation — automatic local reply cycle
 
@@ -351,11 +327,9 @@ Disabling Voice Conversation or closing the master microphone gate invalidates p
 
 Stream/device errors, bounded audio-queue overload, and processing-worker failures now surface as terminal capture failures with distinct recovery guidance. The native bridge releases the microphone stream and stops processing; incomplete audio is discarded. The UI exits its active-session state, refreshes the available microphone list on request, and permits an explicit retry after the user reconnects or reselects a device. No failed turn is automatically resent or transcribed. Physical hot-unplug, OS permission revocation, Bluetooth switching, and queue-stress tests remain outstanding.
 
-
 ### Awareness local voice-activity capture foundation
 
 A separate native CPAL session now provides explicitly started/stopped Awareness listening. The master microphone privacy gate and Awareness mode preference are enforced natively; closing either stops capture. Awareness cannot start while Push-to-Talk or Voice Conversation is reported active. Local energy-based VAD analyses transient 20 ms mono frames and reports speech activity without retaining audio, transcribing, writing files, networking, or creating memories. Stream errors stop the session and require explicit user restart. Ambient speech understanding and automatic learning are not implemented; thresholds and real-device behaviour still require physical validation.
-
 
 ### Home microphone safety controls (implemented in code; physical validation pending)
 
@@ -365,20 +339,17 @@ A separate native CPAL session now provides explicitly started/stopped Awareness
 - Awareness retains its separate explicit Start/Stop control and VAD-only processing; its microphone activity is still independently stopped by the master gate.
 - Hosted CI cannot establish that physical devices stop instantly under every OS/device/permission condition. Validate microphone shutdown, speech-output interruption, unplug/reconnect, and privacy IPC failure recovery on real Windows, Linux, and macOS systems.
 
-
 ## Safe PC-control security design baseline — 2026-11-30
 
 A dedicated [PC-control security design](PC-CONTROL-SECURITY-DESIGN.md) now defines the trust boundaries and implementation gates before any desktop action is enabled. The design requires a native Rust permission broker, typed allow-listed actions, strict argument validation, exact-action short-lived one-use consent, permission revalidation immediately before dispatch, and visible previews/results. Arbitrary shell/terminal/script execution is prohibited. The first proposed actions are open website, open application, and open a user-selected folder through dedicated OS APIs; scoped read-only file assistance comes later. Prompt-injection and approval-replay regression cases are specified.
 
 **Important:** This is documentation only. No PC-control action, broker, or OS executor has been implemented. The feature remains unavailable until the staged implementation and physical platform tests pass.
 
-
 ## Typed PC-action validation foundation — 2026-11-30
 
 Added `src-tauri/src/pc_control.rs` with a closed action enum (`openWebsite`, `openApplication`, `openFolder`), strict unknown-field rejection at request and action-argument levels, bounded request/URL/identifier sizes, conservative HTTP(S) URL validation (including credential, scheme, host, port, control-character, backslash, and percent-escape checks), risk-tier metadata, and display-only preview data. The module contains no OS executor and is not exposed as a Tauri command. Unit tests cover valid inputs, malformed/hostile URLs, unknown actions/fields, path/command injection attempts, and size limits.
 
 **Security boundary remains closed:** This layer does not create permissions, approvals, tokens, persistent settings, or dispatch actions. Application IDs and folder scope IDs are identifiers only; resolution to installed applications and user-picked canonical folders is a later separately reviewed milestone.
-
 
 ## Application launching and safe PC control — implementation status update (2026-12-01)
 
@@ -396,7 +367,6 @@ Added a Rust filename-catalog layer for a single canonical folder selected by th
 
 **Deliberate boundary:** This is not yet connected to a Tauri command or UI, is not model-callable, and does not read file contents, index file contents, modify files, or execute anything. The relative-path validator is preparatory only. A content-reading implementation must separately review race-resistant no-follow file opening on each OS before it is exposed.
 
-
 ## Scoped filename discovery — permission, native command and user-facing search (2026-12-01)
 
 Added a separate device-local File discovery permission under PC Control. It defaults off, remains independent of the Open selected folders action, and older settings files load with the new permission disabled. The native Tauri command requires both the PC Control master switch and this specific permission, resolves only the active in-memory folder scope, rejects empty/oversized queries, and runs bounded filename search off the UI thread. The existing native folder picker can register a scope when either Open selected folders or File discovery is explicitly enabled.
@@ -405,13 +375,11 @@ The Settings panel now exposes the separate permission. The PC Control panel pro
 
 **Boundary:** This remains filename and metadata discovery only. No file contents are opened, read, indexed, modified, executed, or uploaded. Content reading remains blocked until race-resistant no-follow opening has been separately reviewed for Windows, Linux and macOS.
 
-
 ## Capability-based no-follow file opening foundation (2026-12-01)
 
 Added `cap-std` and `cap-fs-ext` directory capabilities. A selected folder is now opened and pinned in memory for the session; a new internal native helper validates a relative path, opens every intermediate directory without following symlinks, and opens the final regular file read-only with no-follow semantics. The helper is not exposed through Tauri and is not used by the UI or model. Tests cover read-only access, directory/traversal/missing-path rejection, final and intermediate symlinks, and continued access to the originally selected directory if its path is replaced after selection.
 
 **Boundary:** This is a security foundation only. No file contents are exposed to the application UI or model. Bounded text preview remains a separate milestone requiring strict per-file and aggregate byte limits and further cross-platform validation.
-
 
 ## Bounded text-preview engine foundation (2026-12-01)
 
@@ -420,7 +388,6 @@ Added an internal read-only preview primitive on top of the pinned directory cap
 Regression tests cover ordinary text, oversized input and truncation, UTF-8 boundary handling, NUL/binary data, invalid UTF-8, unapproved extensions, and traversal.
 
 **Historical boundary:** At the time this primitive was introduced it was internal-only. The current implementation is connected to the separate default-off File preview permission, a manual per-file UI action, and a process-session aggregate budget as described below.
-
 
 ## Scoped manual text preview — permission and aggregate budget (2026-12-01)
 
@@ -432,13 +399,11 @@ The preview path retains the extension allowlist, no-follow directory-capability
 
 **Privacy boundary:** Previewed content remains in the explicit PC Control panel. It is not included in chat/model context, saved to memory or disk, uploaded, or executed. Sharing is an explicit separate action that rechecks the current permission and active folder scope, adds a framed excerpt to the editable chat draft, and still requires the user to press Send. Cross-platform CI does not replace physical validation of selected-folder behaviour and file handling on Windows 10/11, Linux, and macOS.
 
-
 ## Explicit file-excerpt sharing — user consent boundary (2026-12-01)
 
 The PC Control preview panel now offers a separate **Add excerpt to chat draft** action. It rechecks the PC Control master switch and File preview permission before transferring the currently displayed preview. The content is wrapped as a JSON-encoded string with untrusted-data framing and added to the editable chat draft only. The user must review the message and press Send separately; only then does the content enter the local model prompt and local conversation history. The full message remains within the existing 32 KiB prompt cap, truncating at Unicode code-point boundaries when necessary.
 
 This is an explicit two-step transfer, not automatic context access. Preview content is never silently included in model context, memory, uploads, or execution. The untrusted-data framing is defence-in-depth and cannot guarantee resistance to every prompt-injection attempt. Focused automated helper tests and physical end-to-end validation remain outstanding.
-
 
 ## File-excerpt sharing helper — automated regression coverage (2026-12-01)
 
@@ -446,11 +411,9 @@ Added a dependency-free test suite using Node 22's built-in test runner and Type
 
 These tests validate helper behaviour only. They do not prove prompt-injection resistance or replace physical UI and end-to-end consent testing. Native permission-lease regression tests now cover the serialization of in-flight file operations against settings revocation.
 
-
 ## Model-memory evidence wording correction (2026-12-08)
 
 The combined known-component figure includes verified-size on-disk GGUF tensor payload plus an estimated FP16 KV cache, but it does not measure model-weight residency in RAM or establish a minimum host-RAM requirement. The report now states this distinction explicitly, and the existing cross-platform regression assertion verifies the warning. This is a wording/documentation correction; no model-fit recommendation or runtime sizing behavior is introduced.
-
 
 ## Local generation performance telemetry foundation (2026-12-08)
 
@@ -464,21 +427,17 @@ The Local Model Library now derives a non-binding advisory from the existing GGU
 
 This is not a benchmark-backed model recommendation or fit guarantee. Tensor payload is not measured resident RAM, GPU inventory does not prove runtime offload support, and runtime overhead, compute buffers, competing workloads, and physical-device performance remain unmeasured.
 
-
 ## Benchmark comparison integrity update (2026-12-08)
 
 The local benchmark history view now compares only fully completed reports matching on verified model SHA-256, suite version, context length, and warm-up/measured repetition settings. Each compared case must contain the full configured measured sample count in both reports. Available metrics include median generation duration, first-content latency, end-to-end output-token rate, and peak sampled resident memory. Cancelled/partial reports and incomplete cases are excluded; missing optional metrics and zero-baseline percentage changes remain explicitly unavailable. This remains descriptive performance evidence, not a quality score, model-fit guarantee, or cross-device certification.
-
 
 ## Benchmark environment context foundation (2026-12-08)
 
 New benchmark reports capture coarse local hardware context (OS name/version, CPU architecture/brand, logical and physical processor counts when available, and installed RAM). The context is persisted with local aggregate history and shown in Settings so users can see which machine produced each run. Hostnames, usernames, serial/device identifiers, filesystem paths, prompts, generated answers, raw samples, and process identifiers are excluded. The history database migrates safely to schema version 3; legacy entries remain readable with environment context unavailable. This is a descriptive foundation for later same-machine evaluation, not a model recommendation or hardware compatibility guarantee.
 
-
 ## Benchmark configuration comparability — configured CPU threads (2026-12-08)
 
 New benchmark reports retain the configured llama.cpp CPU-thread setting alongside model identity, context length, repetition plan, and coarse hardware context. Benchmark reports now also capture the SHA-256 digest of the exact managed `llama-server` executable bytes when readable. History schema v5 migrates v1-v4 transactionally and retains legacy rows with runtime identity unavailable; local JSON exports and the history UI include the digest without exposing executable paths. Direct comparisons require valid matching model and runtime fingerprints. This identifies executable file contents only; it does not prove build provenance, linked-library identity, GPU backend/offload configuration, driver state, or authenticity. History schema v4 adds a nullable field with transactional migration from v1, v2, and v3; legacy reports remain readable with the setting unavailable. The history UI displays the setting, and comparisons refuse reports whose thread settings differ or where either setting is unavailable. `0` represents the runtime automatic/default setting; positive values are explicit configured thread counts. This does not measure actual OS thread scheduling. The metadata improves controlled comparisons but does not capture runtime binary version, GPU offload configuration, batch settings, or prove identical execution conditions.
-
 
 ## Benchmark runtime executable identity gate (2026-12-09)
 
@@ -487,7 +446,6 @@ Direct comparisons now additionally require the same valid SHA-256 digest for th
 ## Benchmark same-machine comparison gate (2026-12-08)
 
 Direct benchmark comparisons now require complete, matching reported environment context in addition to matching model fingerprint, suite, context length, configured CPU threads, and repetition settings. The comparison is blocked when OS name/version, CPU architecture/brand, logical processor count, physical-core count, or installed RAM differ; missing required OS/CPU/logical-processor/memory fields also block it. The history UI explains the specific comparison exclusion rather than displaying a performance delta alongside a machine-mismatch warning. This is a conservative evidence gate, not hardware identity verification or proof that GPU, driver, power, thermal, background-load, or runtime-binary conditions match.
-
 
 ## Implementation status reconciliation — 2026-12-09 (supersedes older notes where they conflict)
 
@@ -523,41 +481,33 @@ Safe PC control has a permission broker, action-specific consent, scoped folder/
 
 midSunday remains an active prototype, not a release-ready product. Restore remains unavailable to users; signing, update/distribution, licence clearance, physical validation, and support readiness remain release blockers.
 
-
 ## Benchmark legacy-history portability — 2026-12-10
 
 Summary-less legacy history entries remain readable and exportable, and versioned JSON import now preserves them without fabricating measurements. Any non-empty imported evidence still passes the full current validator. The comparison selector excludes legacy rows unless all six supported case summaries are present, so a completed status or matching fingerprint alone cannot make an evidence-free row a baseline. Re-importing an exported legacy row is idempotent; it remains visible but is not comparison evidence.
-
 
 ## Benchmark baseline selector integrity — 2026-12-10
 
 The saved-history baseline selector now uses the same comparison engine as the rendered same-model and cross-model result. A report is offered only when the selected pair passes all comparison gates, including verified model/runtime identity, complete evidence, reported machine and GPU inventory, context length, configured CPU threads, and repetition settings. Incompatible reports remain visible and searchable in history, but are not offered as baselines that would immediately produce an unavailable-comparison message. This changes selection guidance only; it does not alter measurements, stored reports, or comparison rules.
 
-
 ## Benchmark baseline exclusion clarity — 2026-12-10
 
 The saved-history comparison selector explains why a selected report cannot be compared and groups the authoritative reasons that other reports are excluded. This makes strict baseline eligibility understandable without hiding or deleting reports, fabricating missing evidence, or weakening the comparison validator.
-
 
 ## Benchmark comparison selection lifecycle — 2026-12-10
 
 Saved comparison selections are reconciled whenever local history is refreshed or cleared. A selection survives only if the current and baseline reports still exist and pass the same authoritative comparability gate used by the comparison UI. Import and deletion flow through refresh, so stale report IDs are removed without altering report history.
 
-
 ### Batch #870 — safe benchmark timestamp precision
 - Enforce JavaScript-safe integer bounds for report start/end timestamps at save, read, and import boundaries, and for export metadata during import.
 - Reject unsafe timestamp values without partial imports or deletion of existing history; add native regression tests for save, import, and damaged stored rows.
 
-
 ### Batch #870 follow-up — regression fixture correction
 - Keep the damaged-row timestamp fixture internally ordered (`completed_at >= started_at`) while testing the JavaScript-safe upper bound, so it reaches the intended read-time validation rather than the SQLite table constraint.
-
 
 ### Batch #872 — JavaScript Date-range benchmark timestamps
 - Tighten benchmark timestamp validation to the inclusive JavaScript Date range, not merely the safe-integer range, because seconds are converted to milliseconds for display.
 - Apply the bound consistently to report save, persisted history reads, and JSON import metadata.
 - Add regression tests for the accepted upper boundary and out-of-range save/read behavior; preserve invalid stored rows and prevent partial imports.
-
 
 ### Batch #872/#873 follow-up — correct Date-boundary regression fixture
 - The Date upper-bound test previously moved only the report start time while the shared report fixture sets completion to start + 1. That accidentally made the supposedly valid boundary report exceed the supported Date range.
@@ -574,12 +524,10 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Verify the imported report remains readable and a subsequent export preserves the exact boundary timestamp.
 - No benchmark measurements or comparison eligibility behavior changed.
 
-
 ### Batch #877 — bounded benchmark import reads
 - Enforce the 1 MiB limit against the bytes actually read from the opened import file, not only its earlier metadata size.
 - Add exact-limit and over-limit regression tests for the bounded reader.
 - Keep the accepted JSON format and history semantics unchanged.
-
 
 ### Batch #878 — bounded PC-action approval lifecycle
 - Limit the in-memory native approval broker to 128 unexpired pending previews.
@@ -587,25 +535,20 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Surface a clear capacity message and test full-capacity rejection plus successful reuse after expiry.
 - No new PC-control action or permission was added.
 
-
-
 ### Batch #879 — filename discovery memory bound
 - Filename discovery no longer materializes every child of a selected directory before applying its 500-entry global scan cap. It retains only the lexicographically earliest entries that fit the remaining allowance, preserving deterministic results with bounded entry-retention memory.
 - Regression coverage exercises a 600-file directory and verifies the 500-entry cap, truncation indicator, and deterministic first/last returned names.
 - This limits retained directory-entry memory, not filesystem enumeration time; physical large-directory validation remains outstanding.
-
 
 ### Batch #879 follow-up — truncation overflow reporting
 - Preserve a per-directory overflow flag when entries exceed the remaining scan allowance, including when a later lexicographically earlier entry replaces a retained entry.
 - Apply the truncation flag after processing the bounded retained set so selected directories are still handled and the global scan limit remains enforced.
 - Restore accurate truncation reporting for both the existing hard-limit test and the large-directory regression test.
 
-
 ### Batch #881 — fail-closed filename discovery I/O
 - Propagate errors raised while iterating directory entries as an unavailable search result; do not silently omit entries and return a potentially misleading partial listing.
 - Keep the existing bounded ordered retention, deterministic ordering, 500-entry/depth limits, and symlink/special-file exclusions.
 - Automated cross-platform validation is pending workflow #881; hosted CI does not replace physical filesystem testing.
-
 
 ### Batch #882 — bounded application-menu metadata reads
 - Linux desktop-entry discovery and current-entry revalidation use a capped UTF-8 reader; no more than 64 KiB plus one detection byte is consumed regardless of earlier file metadata.
@@ -622,7 +565,6 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Share a bounded byte reader between binary bundle metadata and UTF-8 launcher metadata, and test exact-limit and oversized binary inputs.
 - Preserve the existing application discovery and launch trust boundaries; physical macOS bundle validation remains outstanding.
 
-
 ### Batch #885 — fail-closed application catalog enumeration
 - Propagate directory-entry iterator failures through Linux, macOS, and Windows application discovery instead of silently returning a potentially incomplete catalog.
 - Keep streaming enumeration and the existing application-count cap; do not materialize complete directory listings to detect errors.
@@ -630,12 +572,10 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Add a regression test proving an iterator error is surfaced rather than skipped.
 - Physical desktop discovery validation remains outstanding.
 
-
 ### Batch #885 follow-up — preserve fallible discovery return types
 - Correct the Linux and macOS maximum-application early exits to return the new `Result` type introduced by #885.
 - Keep the 300-application cap and early-stop behavior unchanged.
 - This is a compile-correctness follow-up; no discovery policy changed.
-
 
 ### Batch #902 — native preview-path depth parity
 - Enforce a maximum of four parent directories plus one file component in the native preview path validator, matching the search traversal depth.
@@ -643,11 +583,9 @@ Saved comparison selections are reconciled whenever local history is refreshed o
 - Add a regression test for the accepted deepest search/preview path and the rejected next level.
 - Workflow #902 passed Windows, Linux, macOS, and Gitleaks; physical filesystem validation remains outstanding.
 
-
 ## Launch-readiness security scanning (planned)
 
 Two independent CI workflows are required before public launch: (1) Gitleaks credential scanning across complete Git history/all fetched refs, and (2) a separate personal-data history scan for email addresses and international phone numbers in added repository-file content, excluding commit metadata and redacting findings. These are roadmap requirements, not yet verified implementation at this audit point. The scanner coverage is not a universal PII detector; address detection and other patterns require separately reviewed rules and tests. A real credential finding requires immediate revocation/rotation; history rewriting alone is insufficient.
-
 
 ## PC Control panel teardown and asynchronous lifecycle guard
 
@@ -659,7 +597,6 @@ The PC Control panel now invalidates outstanding folder-picker, approval, filena
 - Added regression tests for simultaneous independent slots and isolated failure cleanup.
 - Workflow #921 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## PC Control panel teardown lifecycle guard (2026-12-11)
 
 The PC Control panel invalidates outstanding folder-picker, action-approval, file-search, file-preview, preview-sharing, application-catalog, and application-selection request identities when it unmounts. Late responses cannot update panel state or invoke the chat-draft callback. A prepared one-use approval that arrives after teardown is cancelled; a visible pending approval receives best-effort native cancellation. Native filesystem work already executing is not guaranteed to stop when the UI unmounts. The lifecycle change was verified in workflow #923, which passed Windows, Linux, macOS, and Gitleaks.
@@ -668,66 +605,53 @@ The PC Control panel invalidates outstanding folder-picker, action-approval, fil
 
 The Windows service probe now closes a successfully opened query handle and retries while the Service Control Manager propagates delete-pending state. Verification remains bounded to ten seconds and still fails if the service cannot be confirmed absent. Workflow #923 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## PC Control approval lifecycle serialization (2026-12-12)
 
 The shared native action gate now serializes settings saves, request preparation, explicit approval, one-use consumption, cancellation, and final OS dispatch. This prevents those lifecycle transitions from interleaving with permission changes or each other. The gate fails closed if its mutex is poisoned. Workflow #928 passed Windows, Linux, macOS, and Gitleaks. This is a synchronization guarantee, not proof of physical desktop integration behaviour.
-
 
 ## PC application catalog identity binding (2026-12-12)
 
 Opaque application IDs now bind both the canonical launcher location and its bounded metadata fingerprint. If a launcher changes and the catalog is refreshed, the replacement receives a different ID, so an earlier application ID cannot silently resolve to the changed entry. The regression fixture was corrected in #930 after #929 exposed literal newline characters in the Linux desktop-entry fixture. #930 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## macOS application bundle fixture correction (2026-12-12)
 
 The macOS selection-validation test fixture now creates a regular file under Contents/MacOS so it satisfies the same structural requirements as a discoverable application bundle. This corrects the fixture-only failure observed in #931 without relaxing executable fingerprinting. Workflow #932 passed Windows, Linux, macOS, and Gitleaks.
-
 
 ## macOS application-bundle executable containment (2026-12-12)
 
 The application catalog requires the canonical Contents/MacOS directory to remain within the canonical application bundle and fingerprints only regular, non-symlink entries directly inside it. Symlinked executable entries and directory-level escapes fail closed. Workflow #933 passed Windows, Linux, macOS, and Gitleaks. This is path-containment and freshness validation, not a code-signature or malware assessment.
 
-
 ## macOS application-bundle metadata containment (2026-12-12)
 
 The application catalog rejects an external Contents directory and symlinked Info.plist metadata rather than following paths outside the canonical application bundle. Workflow #934 passed Windows, Linux, macOS, and Gitleaks. This path-containment check does not establish code-signing or application trust.
-
 
 ## macOS application-bundle executable metadata descriptor anchoring (2026-12-12)
 
 Executable fingerprint collection opens the canonical bundle root, Contents, and Contents/MacOS through a descriptor-relative chain using no-follow directory opens. Candidate executable names are opened relative to the already-open MacOS directory with no-follow semantics; file type and identity/change metadata are read from the opened file descriptor rather than a separately resolved path. Existing bounds on directory entries, executable entries, filename bytes, and recorded path length remain enforced. This protects executable metadata collection against symlink and path-replacement redirection; it is still a freshness/containment control, not code-signature, notarization, malware, or trust validation. Workflow #935 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## macOS executable-directory descriptor-anchored enumeration (2026-12-12)
 
 The executable metadata collector now enumerates Contents/MacOS through fdopendir/readdir on a duplicate of the already-open directory descriptor. Each discovered child is opened relative to that same stable descriptor with openat and O_NOFOLLOW, and metadata is read from the resulting file handle. Directory iteration errors fail closed rather than producing a partial fingerprint. Existing bounds on directory entries, executable files, filename bytes, and recorded path length remain enforced. Workflow #936 passed Windows, Linux, macOS, and Gitleaks.
-
 
 ## macOS executable-directory descriptor-anchored enumeration (2026-12-12)
 
 The catalog enumerates Contents/MacOS using fdopendir/readdir on a duplicate of its already-open directory descriptor. Each discovered child is opened relative to that descriptor using openat with O_NOFOLLOW, and metadata is read from the opened handle. Directory iteration errors fail closed instead of producing a partial fingerprint. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## macOS non-regular executable-entry rejection (2026-12-12)
 
 A macOS regression test places a FIFO in Contents/MacOS and verifies executable metadata collection fails closed without blocking. Candidate files are opened with O_NONBLOCK before their opened-handle metadata is checked for regular-file type. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.
-
 
 ## macOS executable metadata capacity and deterministic output (2026-12-12)
 
 Regression coverage verifies that the executable metadata collector accepts the configured 32 regular-file limit, rejects an additional entry, produces stable sorted output across repeated enumeration, and rejects an empty Contents/MacOS directory. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## macOS Info.plist bounded and nonblocking reads (2026-12-12)
 
 Regression coverage verifies the exact 64 KiB Info.plist boundary and rejects larger metadata. A FIFO fixture verifies the descriptor-anchored, nonblocking Info.plist open rejects non-regular files before reading. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## macOS same-path executable replacement regression (2026-12-12)
 
 The application-catalog regression test now atomically replaces an executable at the same pathname with a different, equal-sized file and verifies that descriptor-derived filesystem identity/change metadata changes. The initial fixture had unequal file lengths and failed in #941; the fixture was corrected in #942 without changing product behavior. Workflow #942 passed Windows, Linux, macOS, and Gitleaks.
-
 
 ## macOS shared bundle-directory identity (2026-12-12)
 
@@ -737,21 +661,17 @@ The verified #946 change binds bundle-root identity to the opened root descripto
 
 The change adds the opened Contents directory's device and inode to the executable metadata fingerprint and tests same-path replacement with identical child-file contents. This is a filesystem freshness signal only. Workflow #950 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ## macOS executable-directory identity fingerprint (Batch #951)
 
 The pending change includes the opened Contents/MacOS directory's device and inode in the fingerprint. Its regression test moves the original directory aside, creates a new directory at the same path, and moves the exact original executable file into it. The executable's inode and bytes remain unchanged, so the test isolates directory identity. Workflow #951 passed Windows, Linux, macOS, and Gitleaks.
-
 
 ## macOS directory snapshot stability (Batch #952)
 
 The descriptor-anchored Contents/MacOS enumeration now captures directory metadata before reading entries and compares it again after enumeration. It fails closed if directory identity, mode, size, or high-resolution modification/change timestamps differ, rather than accepting a potentially mixed snapshot. A regression test verifies that adding an entry changes the snapshot. The corrected final commit passed Windows, Linux, macOS, and Gitleaks in workflow #953; the earlier intermediate workflow #952 failed macOS.
 
-
 ## macOS full-bundle metadata snapshot stability (2026-12-12)
 
 The Info.plist file descriptor and its initial metadata remain open through executable-directory enumeration. Before accepting the combined bundle fingerprint, the catalog rechecks the same Info.plist handle and the already-open bundle-root and Contents directory metadata snapshots. This catches observable Info.plist rewrites after its bounded read and directory mutations during the remainder of collection. Regression coverage verifies a same-size rewrite after the initial read invalidates the retained snapshot. Workflow #955 passed Windows, Linux, macOS, and Gitleaks; intermediate workflow #954 failed macOS because the test was missing a metadata extension import.
-
 
 ### 2026-12-12 — Batch #956: retain Info.plist descriptor through fingerprint assembly
 - [x] Keep the opened Info.plist descriptor and initial metadata snapshot alive through combined fingerprint assembly.
@@ -817,19 +737,17 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] #982 and #983 failed macOS due to compile/test integration issues. #984 corrected a stale test call but its executable-path test failed early because rename updated ctime on the retained descriptor.
 - [x] #985 refreshes the directory and retained executable descriptor metadata after rename, verifies the snapshot is stable, and then asserts that the replacement pathname is rejected. Workflow #985 passed Windows, Linux, macOS, and Gitleaks.
 
-
 ### 2026-12-12 — Batch #987: reject symlink substitutions during final bundle validation
 - [x] Add macOS regression coverage for symlink replacement of Info.plist, Contents/MacOS, and individual executable paths after the original descriptors have been opened.
 - [x] Use byte-identical symlink targets so the tests verify no-follow pathname binding, not content differences.
 - [x] Workflow #987 passed Windows, Linux, macOS, and Gitleaks.
 
 ### 2026-12-12 — Batch #988: reject bundle-root and Contents symlink substitutions
-- [x] Add regression coverage for replacing the bundle-root path with a symlink to a separate, byte-identical bundle after the original descriptors are opened.
-- [x] Add regression coverage for replacing the Contents path with a symlink to a separate, byte-identical directory tree; refresh the still-open root metadata so the test reaches the no-follow Contents lookup.
-- [x] Reconcile documentation workflows #986 and #987; both passed all four checks.
+- [x] Add macOS regressions replacing bundle-root and Contents paths with symlinks to separate, byte-identical fixtures.
 - [x] Workflow #988 passed Windows, Linux, macOS, and Gitleaks.
 
-### 2026-12-12 — Batch #989: descriptor-walk canonical macOS bundle paths
-- [ ] Reopen canonical bundle roots by walking each absolute path component from the filesystem root with descriptor-relative `openat` and `O_NOFOLLOW`; retain each opened parent while resolving the next component.
-- [ ] Add macOS regression coverage proving a symlink substituted into an ancestor component cannot redirect the walk.
-- [ ] Cross-platform CI verification pending.
+### 2026-12-12 — Batch #989–#990: descriptor-walk canonical macOS bundle paths
+
+- [x] Walk each absolute path component from the filesystem root with descriptor-relative opens and `O_NOFOLLOW`, retaining each opened parent while resolving the next component.
+- [x] Add macOS regression coverage proving a symlink substituted into an ancestor component cannot redirect the walk.
+- [x] #989 exposed a missing macOS test-trait import; #990 corrected it and passed Windows, Linux, macOS, and Gitleaks.
