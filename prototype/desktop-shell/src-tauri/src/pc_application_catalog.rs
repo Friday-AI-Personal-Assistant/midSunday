@@ -166,6 +166,48 @@ fn macos_bundle_contents_directory(root: &std::fs::File) -> Option<std::fs::File
 }
 
 #[cfg(target_os = "macos")]
+fn macos_open_absolute_directory_no_follow(path: &Path) -> Option<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    if !path.is_absolute() {
+        return None;
+    }
+
+    // Walk from the filesystem root one component at a time. Each opened
+    // directory remains pinned while the next component is resolved, so a
+    // concurrent parent replacement cannot redirect the remainder of the walk.
+    let mut current = std::fs::File::open("/").ok()?;
+    for component in path.components() {
+        match component {
+            std::path::Component::RootDir => {}
+            std::path::Component::Normal(name) => {
+                let name = CString::new(name.as_bytes()).ok()?;
+                let fd = unsafe {
+                    libc::openat(
+                        current.as_raw_fd(),
+                        name.as_ptr(),
+                        libc::O_RDONLY
+                            | libc::O_DIRECTORY
+                            | libc::O_CLOEXEC
+                            | libc::O_NOFOLLOW,
+                    )
+                };
+                if fd < 0 {
+                    return None;
+                }
+                current = unsafe { std::fs::File::from_raw_fd(fd) };
+            }
+            // Do not accept relative, parent-traversal, or platform-prefix
+            // components in a path that is expected to be canonical/absolute.
+            _ => return None,
+        }
+    }
+    Some(current)
+}
+
+#[cfg(target_os = "macos")]
 fn macos_bundle_paths_match_descriptors(
     bundle_root: &Path,
     root_metadata: &std::fs::Metadata,
@@ -183,20 +225,10 @@ fn macos_bundle_paths_match_descriptors(
     if std::fs::canonicalize(bundle_root).ok().as_deref() != Some(bundle_root) {
         return false;
     }
-    let root_path = match CString::new(bundle_root.as_os_str().as_bytes()) {
-        Ok(path) => path,
-        Err(_) => return false,
+    let reopened_root = match macos_open_absolute_directory_no_follow(bundle_root) {
+        Some(root) => root,
+        None => return false,
     };
-    let root_fd = unsafe {
-        libc::open(
-            root_path.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        )
-    };
-    if root_fd < 0 {
-        return false;
-    }
-    let reopened_root = unsafe { std::fs::File::from_raw_fd(root_fd) };
     let current_root_metadata = match reopened_root.metadata() {
         Ok(metadata) => metadata,
         Err(_) => return false,
@@ -2351,4 +2383,45 @@ mod tests {
     }
 
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_root_walk_rejects_symlinked_ancestor_components() {
+        use std::os::unix::fs::symlink;
+
+        let parent = std::env::temp_dir();
+        let container = parent.join(format!(
+            "midsunday-app-parent-walk-{}",
+            std::process::id()
+        ));
+        let held_container = parent.join(format!(
+            "midsunday-app-parent-walk-held-{}",
+            std::process::id()
+        ));
+        let bundle = container.join("Example.app");
+        std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+        std::fs::write(bundle.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(bundle.join("Contents/MacOS/Example"), b"executable").unwrap();
+
+        let canonical_bundle = std::fs::canonicalize(&bundle).unwrap();
+        let opened = super::macos_open_absolute_directory_no_follow(&canonical_bundle)
+            .expect("a real canonical directory path should open");
+        assert_eq!(
+            opened.metadata().unwrap().ino(),
+            std::fs::metadata(&canonical_bundle).unwrap().ino(),
+            "the component walk must reach the expected directory"
+        );
+
+        // Replace an ancestor after the path was canonicalized. The final
+        // component is still a directory, but traversal must reject the
+        // symlink rather than following it to the moved original tree.
+        std::fs::rename(&container, &held_container).unwrap();
+        symlink(&held_container, &container).unwrap();
+        assert!(
+            super::macos_open_absolute_directory_no_follow(&canonical_bundle).is_none(),
+            "an ancestor symlink must not redirect the descriptor walk"
+        );
+
+        std::fs::remove_file(&container).unwrap();
+        std::fs::remove_dir_all(&held_container).unwrap();
+    }
 }

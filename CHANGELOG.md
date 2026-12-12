@@ -2023,3 +2023,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add macOS regressions that replace the bundle-root and Contents directory paths with symlinks to separate, byte-identical bundle fixtures after the original descriptors are opened.
 - Verify canonical-root validation and descriptor-relative no-follow traversal reject both substitutions.
 - Reconcile #986 documentation and #987 implementation verification: both workflows passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #989: reject symlinked macOS bundle ancestors
+- Reopen canonical bundle roots by walking absolute path components from the filesystem root with descriptor-relative `openat` and `O_NOFOLLOW`, retaining each opened parent while resolving the next component.
+- Add a macOS regression that replaces an ancestor directory with a symlink after canonicalization and verifies the descriptor walk fails closed.
+- Reconcile #988: Windows, Linux, macOS, and Gitleaks all passed. Batch #989 CI verification pending.

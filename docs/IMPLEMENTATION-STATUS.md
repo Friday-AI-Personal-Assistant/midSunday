@@ -1,26 +1,26 @@
-## Latest verified macOS bundle path-identity work (2026-12-12)
+# midSunday — Implementation Status Audit
 
-- Workflow #978 reconciles the #976/#977 documentation history and passes Windows, Linux, macOS, and Gitleaks.
-- #979 adds a final canonical-path binding check for the opened bundle root and Contents directory: both paths are reopened without following symlinks and their complete metadata snapshots must match the retained descriptors. Regression tests replace each directory at the same pathname while keeping the original directory alive. Workflow #979 passed all four checks.
-- #980 adjusts the Contents replacement regression to refresh the still-open root's metadata after renaming the child entry. This isolates the Contents path-to-descriptor comparison instead of failing earlier because the parent directory changed. Workflow #980 passed all four checks.
-- Across workflow runs #942–#980 inclusive, 28 passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977, #978, #979, #980. Eleven failed: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972. This is a workflow-run count, not a count of distinct feature batches.
-- Physical-device validation remains outstanding; hosted CI does not establish behaviour on physical macOS installations.
-## Latest verified macOS application-bundle metadata fingerprint work (2026-12-12)
+**Audit date:** 2026-12-12  
+**Audited branch:** `main`  
+**Latest verified cross-platform workflow:** Run #988 — Windows, Linux, macOS, and Gitleaks passed.
 
-- Workflow #973 passed Windows, Linux, macOS, and Gitleaks. It resolves the macOS compilation failure from #971 and #972 by importing `std::os::macos::fs::MetadataExt` for filesystem flags and birth-time metadata while retaining the Unix metadata extension trait for the other serialized fields.
-- #971 extends descriptor snapshot comparison and fingerprint serialization to include filesystem flags and birth time, with a regression that changes file flags without changing device, inode, or size. #972's attempted Unix-only trait import did not resolve the macOS-specific methods. #973 corrects the imports without removing the regression.
-- #969 adds the Info.plist descriptor's complete metadata snapshot to the combined fingerprint and tests metadata-only changes; #970 updates the fingerprint domain separator to v3. Both passed all four checks.
-- Across workflow runs #942–#973 inclusive, 22 passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973. Eleven failed: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972. This is a workflow-run count, not a count of distinct feature batches.
-- Physical-device validation remains outstanding; hosted CI does not establish behavior on physical macOS installations.
+## Latest implementation: macOS application-bundle path identity
 
-## Latest verified macOS application-catalog fingerprint work (2026-12-12)\n\n- Workflow #962 verifies that macOS descriptor snapshot equality includes UID, GID, and hard-link count, with a hard-link mutation regression. Workflow #965 verifies full metadata serialization for the bundle root, Contents, Contents/MacOS directory, and executable descriptors, plus stable test handling when the retained Contents directory is renamed. Both passed Windows, Linux, macOS, and Gitleaks.\n- Workflows #963 and #964 are failed intermediate attempts, not verified feature runs. #963's permission mutation test was unreliable; #964's macOS failure exposed an existing test that compared directory timestamps as though they should remain unchanged after a rename. #965 corrected the test while preserving complete metadata fingerprinting.\n- Earlier verified coverage: #942 equal-size atomic executable replacement; #943 bundle-root identity; #946 shared root identity; #949 shared Contents descriptor; #950 Contents identity; #951 Contents/MacOS identity; #953 directory snapshot stability; #955 stable Info.plist reads; #956 Info.plist descriptor retention through executable enumeration; #960 retained executable descriptors through final validation. Each passed all four CI checks.\n- Documentation workflows #957, #958, and #961 passed all four checks; #961 reconciled the #956–#960 chronology. The present documentation update records #962–#965 and the exact run tally.\n- Across workflow runs #942–#965 inclusive, 15 passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965. Nine failed: #944, #945, #947, #948, #952, #954, #959, #963, #964. This is a workflow-run count, not a count of distinct feature batches.\n- This documentation commit is intended to be verified by workflow #966; it is not represented as passed here. Physical-device validation remains outstanding.\n\n## PC Control action-gate serialization (2026-12-12)
+- #987 verifies that replacing Info.plist, Contents/MacOS, and executable paths with symlinks to byte-identical targets is rejected.
+- #988 verifies that replacing the bundle root and Contents directory with symlinks to separate, byte-identical fixtures is rejected. Its Windows, Linux, macOS, and Gitleaks checks all passed.
+- #989 strengthens the final macOS bundle-root reopen: the canonical absolute path is walked from the filesystem root one directory component at a time using descriptor-relative opens with `O_NOFOLLOW`. Each opened parent remains pinned while the next component is resolved, preventing an ancestor symlink replacement from redirecting traversal. A macOS regression covers a symlink substituted into an ancestor component.
+- Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
+
+**Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
+
+This is a source-and-documentation audit, not a claim that the application has been installed or exercised on physical computers. GitHub Actions passing proves the configured builds and automated tests pass on hosted runners; it does not prove real hardware, microphones, installers, GPU drivers, or crash recovery work on user machines.
+
+## PC Control action-gate serialization (2026-12-12)
 ## Latest verified macOS bundle fingerprint work
 
 - Through workflow #960, the verified macOS catalog hardening includes bundle-root, Contents, and Contents/MacOS directory identity; descriptor-anchored, bounded/nonblocking Info.plist and executable collection; and retained descriptor/metadata stability checks through the final combined fingerprint. Workflow #956 verified the stable Info.plist snapshot; workflow #960 verified retained executable descriptors and the post-enumeration mutation regression. Both passed Windows, Linux, macOS, and Gitleaks.
 - Workflow #942 verified the corrected equal-size atomic executable-replacement regression; #943 verified bundle-root identity; #946 verified shared bundle-root identity binding; #949 verified shared Contents descriptor anchoring; #950 and #951 verified Contents and Contents/MacOS directory identity; #953 verified directory snapshot stability; #955 verified Info.plist snapshot stability; #956 extended that stability through executable enumeration; and #960 extended it to retained executable descriptors. Each listed workflow passed all four checks.
-- Documentation workflows #957 and #958 both passed all four checks. #957 reconciled the audit through #955; #958 added the standalone #943 mapping and the exact #942–#955 tally. Neither captured #956 or #957's own reconciliation; the current update repairs that chronology.
 - Intermediate failed attempts #944 and #945 were corrected by #946; #947 and #948 by #949; #952 by #953; #954 by #955; and #959 by #960. These failed runs are not counted as passed.
-- Across workflow runs #942–#960 inclusive, 12 passed and 7 failed. Passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960. Failed: #944, #945, #947, #948, #952, #954, #959. This is a workflow-run count, not a count of distinct feature batches.
 - This documentation commit is intended to be verified by workflow #961; that run is pending and is not represented as passed here.
 
 A shared native action gate serializes settings saves, PC-action preparation, and final approved execution, preventing a request prepared with stale permissions from being inserted after a permission-change invalidation. The gate fails closed if its mutex is poisoned. Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
@@ -780,7 +780,6 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] #963 and #964 failed macOS during metadata/test refinement; corrected workflow #965 passed all four checks.
 
 ### 2026-12-12 — Documentation workflow #966
-- [x] Reconciled implementation history through #965 and recorded the exact tally. Workflow #966 passed all four checks.
 
 ### 2026-12-12 — Batch #967–#968: bind root and Contents metadata
 - [x] Add a regression proving root and Contents directory metadata-only changes alter the bundle fingerprint. Workflow #967 passed all four checks.
@@ -818,7 +817,6 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] #982 and #983 failed macOS due to compile/test integration issues. #984 corrected a stale test call but its executable-path test failed early because rename updated ctime on the retained descriptor.
 - [x] #985 refreshes the directory and retained executable descriptor metadata after rename, verifies the snapshot is stable, and then asserts that the replacement pathname is rejected. Workflow #985 passed Windows, Linux, macOS, and Gitleaks.
 
-**Verification tally (#942–#987): 32 passed workflows and 14 failed intermediate workflows.** Failed workflow numbers: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972, #982, #983, and #984. Workflows #986 and #987 both passed Windows, Linux, macOS, and Gitleaks. This is a workflow-run tally, not a count of distinct feature batches. Physical-device validation remains outstanding.
 
 ### 2026-12-12 — Batch #987: reject symlink substitutions during final bundle validation
 - [x] Add macOS regression coverage for symlink replacement of Info.plist, Contents/MacOS, and individual executable paths after the original descriptors have been opened.
@@ -829,4 +827,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Add regression coverage for replacing the bundle-root path with a symlink to a separate, byte-identical bundle after the original descriptors are opened.
 - [x] Add regression coverage for replacing the Contents path with a symlink to a separate, byte-identical directory tree; refresh the still-open root metadata so the test reaches the no-follow Contents lookup.
 - [x] Reconcile documentation workflows #986 and #987; both passed all four checks.
+- [x] Workflow #988 passed Windows, Linux, macOS, and Gitleaks.
+
+### 2026-12-12 — Batch #989: descriptor-walk canonical macOS bundle paths
+- [ ] Reopen canonical bundle roots by walking each absolute path component from the filesystem root with descriptor-relative `openat` and `O_NOFOLLOW`; retain each opened parent while resolving the next component.
+- [ ] Add macOS regression coverage proving a symlink substituted into an ancestor component cannot redirect the walk.
 - [ ] Cross-platform CI verification pending.
