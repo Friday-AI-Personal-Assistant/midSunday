@@ -225,12 +225,13 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     if root_fd < 0 { return None; }
     let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
     let contents = macos_bundle_contents_directory(&root)?;
-    macos_bundle_executable_metadata_from_contents(&bundle_root, &contents)
+    macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)
 }
 
 #[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata_from_contents(
     bundle_root: &Path,
+    root: &std::fs::File,
     contents: &std::fs::File,
 ) -> Option<Vec<u8>> {
     use std::ffi::{CStr, CString};
@@ -242,9 +243,9 @@ fn macos_bundle_executable_metadata_from_contents(
     const MAX_DIRECTORY_ENTRIES: usize = 256;
     const MAX_EXECUTABLE_PATH_BYTES: usize = 4096;
 
-    // The caller shares this stable Contents descriptor with the Info.plist
-    // collector. Include its parent bundle-root identity in the fingerprint.
-    let root_metadata = std::fs::metadata(bundle_root).ok()?;
+    // The caller shares both descriptors with the Info.plist collector. Keep
+    // root identity descriptor-based rather than resolving its pathname again.
+    let root_metadata = root.metadata().ok()?;
     let root_device = root_metadata.dev();
     let root_inode = root_metadata.ino();
 
@@ -401,7 +402,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         let contents = macos_bundle_contents_directory(&root)?;
         let info = macos_bundle_info_plist_bytes_from_contents(&bundle_root, &contents)?;
         let executable_metadata =
-            macos_bundle_executable_metadata_from_contents(&bundle_root, &contents)?;
+            macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)?;
         let mut combined = Vec::new();
         combined.try_reserve(info.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
         combined.extend_from_slice(&(info.len() as u64).to_le_bytes());
@@ -938,7 +939,7 @@ mod tests {
             super::macos_bundle_info_plist_bytes_from_contents(&canonical_root, &opened_contents)
                 .unwrap();
         let shared_executables =
-            super::macos_bundle_executable_metadata_from_contents(&canonical_root, &opened_contents)
+            super::macos_bundle_executable_metadata_from_contents(&canonical_root, &opened_root, &opened_contents)
                 .unwrap();
         assert_eq!(shared_info, expected_info);
         assert_eq!(shared_executables, expected_executables);
