@@ -1955,3 +1955,62 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Recheck the same Info.plist handle after executable enumeration, and recheck the opened bundle-root and Contents directory snapshots before accepting the combined fingerprint.
 - Add regression coverage for a same-size Info.plist rewrite occurring after its bounded read but before the full bundle snapshot completes.
 - The final corrected commit passed Windows, Linux, macOS, and Gitleaks in workflow #955; intermediate workflow #954 failed macOS due to a missing test import.
+
+
+## [Unreleased] — Batch #956: retain Info.plist descriptor through fingerprint assembly
+- Retain the opened Info.plist descriptor and metadata snapshot through combined bundle fingerprint assembly; add same-size post-read rewrite regression coverage. Workflow #956 passed all four checks.
+
+## [Unreleased] — Documentation reconciliation #957–#958
+- Reconciled the earlier #943 mapping and #942–#955 verification history. Both documentation workflows passed all four checks; the later #961 reconciliation records the omitted #956/#957 entries.
+
+## [Unreleased] — Batch #960: retain executable descriptors through final stability validation
+- Retain the opened Contents/MacOS directory and executable descriptors with metadata snapshots through the final bundle stability check; add same-size post-enumeration executable mutation coverage. #959 failed macOS due to an unadapted snapshot compatibility wrapper and stale test expectation; corrected workflow #960 passed all four checks.
+
+## [Unreleased] — Batch #961: documentation reconciliation
+- Reconciled the implementation and CI history through #960, including #956–#960 and the exact running tally. Workflow #961 passed all four checks.
+
+## [Unreleased] — Batch #962: compare complete macOS metadata identity
+- Extend snapshot comparison with ownership and hard-link count; add a hard-link mutation regression. Workflow #962 passed all four checks.
+
+## [Unreleased] — Batch #965: complete macOS metadata fingerprint
+- Serialize full filesystem metadata (identity, ownership, link count, flags, creation time, size, and high-resolution modification/change times); replace brittle permission mutation with a stable directory-entry mutation test and isolate executable records from directory metadata. #963 and #964 failed macOS during implementation/test refinement; corrected workflow #965 passed all four checks.
+
+## [Unreleased] — Batch #966: documentation reconciliation
+- Updated the documented history through #965 and recorded the exact #942–#965 tally. Workflow #966 passed all four checks.
+
+## [Unreleased] — Batch #967: bind bundle-root and Contents metadata
+- Add regression coverage proving root and Contents directory metadata changes alter the macOS bundle fingerprint. Workflow #967 passed all four checks.
+
+## [Unreleased] — Batch #968: documentation reconciliation
+- Updated the documented history through #967. Workflow #968 passed all four checks.
+
+## [Unreleased] — Batch #969–#970: bind Info.plist metadata into the fingerprint
+- Retain and fingerprint the complete Info.plist metadata snapshot; add a metadata-only mutation regression. #969 passed all four checks; #970 corrected the fingerprint domain separator from v2 to v3 and also passed all four checks.
+
+## [Unreleased] — Batch #971–#973: include macOS flags and creation time
+- Extend metadata comparison and serialization with filesystem flags and birth time; add a flags-only regression. #971 and #972 failed macOS due to platform-specific MetadataExt method/import mismatches; #973 corrected the imports and passed all four checks.
+
+## [Unreleased] — Batch #974: documentation reconciliation
+- Reconciled documentation through #973. Workflow #974 passed all four checks.
+
+## [Unreleased] — Batch #975: filesystem-flag-only fingerprint regression
+- Verify flag-only changes to both Info.plist and an executable alter the fingerprint while file contents remain unchanged; restore flags after testing. Workflow #975 passed all four checks.
+
+## [Unreleased] — Batch #976: documentation reconciliation
+- Recorded #974 and #975 separately in the changelog and implementation status. Workflow #976 passed all four checks.
+
+## [Unreleased] — Batch #977: validate stability after fingerprint serialization
+- Move final stability validation after combined fingerprint serialization; recheck retained Info.plist, executable, Contents, and bundle-root snapshots immediately before accepting the fingerprint. Add post-read/post-enumeration filesystem-flag mutation regressions. Workflow #977 passed all four checks.
+
+## [Unreleased] — Batch #978: documentation reconciliation
+- Reconciled the history through #977 and recorded the running tally. Workflow #978 passed all four checks.
+
+## [Unreleased] — Batch #979–#980: bind bundle paths to retained descriptors
+- Reopen and validate canonical bundle-root and Contents paths against retained descriptor metadata; add same-path replacement regressions. #979 passed all four checks. #980 refined the Contents replacement test to refresh the still-open root metadata after child rename, isolating the path-to-descriptor check; #980 passed all four checks.
+
+## [Unreleased] — Batch #981: documentation reconciliation
+- Recorded #978–#980 and the running tally in the changelog and implementation status. Workflow #981 passed all four checks.
+
+## [Unreleased] — Batch #982–#985: bind Info.plist and executable paths to retained descriptors
+- Extend final path validation to Info.plist, Contents/MacOS, and each executable using descriptor-relative no-follow opens; retain executable names with their open files and metadata.
+- #982 and #983 exposed macOS compile/test integration issues; #984 corrected a stale test call but exposed a rename-induced ctime change in the executable descriptor snapshot. #985 refreshed the retained descriptor metadata after rename so the regression reaches the intended replacement-path check. Workflow #985 passed Windows, Linux, macOS, and Gitleaks.
