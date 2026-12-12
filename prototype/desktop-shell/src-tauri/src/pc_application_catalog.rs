@@ -267,6 +267,9 @@ fn macos_metadata_snapshot_matches(
     before.dev() == after.dev()
         && before.ino() == after.ino()
         && before.mode() == after.mode()
+        && before.uid() == after.uid()
+        && before.gid() == after.gid()
+        && before.nlink() == after.nlink()
         && before.size() == after.size()
         && before.mtime() == after.mtime()
         && before.mtime_nsec() == after.mtime_nsec()
@@ -1172,6 +1175,39 @@ mod tests {
         assert!(
             !super::macos_metadata_snapshot_matches(&before, &after),
             "adding an entry during enumeration must invalidate the directory snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_metadata_snapshot_detects_file_link_count_changes() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-link-count-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let original = root.join("Original");
+        let linked = root.join("Linked");
+        std::fs::write(&original, b"stable executable metadata").unwrap();
+
+        let file = std::fs::File::open(&original).unwrap();
+        let before = file.metadata().unwrap();
+        assert!(super::macos_metadata_snapshot_matches(&before, &file.metadata().unwrap()));
+
+        // Adding a hard link preserves the opened file's inode and bytes, but
+        // changes its link count and therefore its filesystem snapshot.
+        std::fs::hard_link(&original, &linked).unwrap();
+        let after = file.metadata().unwrap();
+        assert_eq!(before.dev(), after.dev());
+        assert_eq!(before.ino(), after.ino());
+        assert_ne!(before.nlink(), after.nlink());
+        assert!(
+            !super::macos_metadata_snapshot_matches(&before, &after),
+            "a changed hard-link count must invalidate the retained metadata snapshot"
         );
 
         std::fs::remove_dir_all(root).unwrap();
