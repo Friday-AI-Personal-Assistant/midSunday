@@ -325,3 +325,8 @@ The executable metadata collector enforces its configured executable-entry and p
 ## Bounded, nonblocking Info.plist access
 
 The bundle metadata reader opens Info.plist relative to the already-open Contents directory with no-follow and nonblocking flags, checks that the opened descriptor is a regular file, and enforces the 64 KiB read cap. Regression tests cover the exact size boundary, oversized metadata, and FIFO rejection without blocking. This protects bounded metadata collection; it does not establish application trust. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS same-path executable replacement test
+
+A regression test atomically replaces a bundle executable at the same pathname with a different file of exactly the same length. The resulting metadata fingerprint must change, demonstrating that the check relies on opened-file identity/change metadata rather than size alone. The test fixture was corrected after #941 and passed in #942 on Windows, Linux, macOS, and Gitleaks. This is a freshness signal, not a code-signature or malware assessment.

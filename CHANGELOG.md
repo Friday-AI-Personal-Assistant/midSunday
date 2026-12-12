@@ -1862,3 +1862,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #940: verify macOS Info.plist read boundaries
 - Test acceptance at the exact 64 KiB Info.plist limit and rejection above that limit.
 - Add a FIFO fixture proving Info.plist is rejected without blocking; non-regular metadata is rejected before reading. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #941/#942: detect macOS application-bundle replacement
+- Add a regression test for atomic replacement of an executable at the same pathname using an equal-sized replacement file.
+- Correct the test fixture after #941 exposed an unequal-length fixture; workflow #942 passed Windows, Linux, macOS, and Gitleaks.

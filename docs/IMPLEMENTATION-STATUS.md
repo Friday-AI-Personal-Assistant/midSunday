@@ -699,3 +699,8 @@ Regression coverage verifies that the executable metadata collector accepts the 
 ## macOS Info.plist bounded and nonblocking reads (2026-12-12)
 
 Regression coverage verifies the exact 64 KiB Info.plist boundary and rejects larger metadata. A FIFO fixture verifies the descriptor-anchored, nonblocking Info.plist open rejects non-regular files before reading. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS same-path executable replacement regression (2026-12-12)
+
+The application-catalog regression test now atomically replaces an executable at the same pathname with a different, equal-sized file and verifies that descriptor-derived filesystem identity/change metadata changes. The initial fixture had unequal file lengths and failed in #941; the fixture was corrected in #942 without changing product behavior. Workflow #942 passed Windows, Linux, macOS, and Gitleaks.

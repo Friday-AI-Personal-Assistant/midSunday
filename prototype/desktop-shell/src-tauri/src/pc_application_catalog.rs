@@ -226,6 +226,12 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
         return None;
     }
     let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+    // Include the opened bundle directory identity in the fingerprint. This
+    // detects replacement of the bundle root even when its Contents subtree
+    // is moved intact into a new directory at the same pathname.
+    let root_metadata = root.metadata().ok()?;
+    let root_device = root_metadata.dev();
+    let root_inode = root_metadata.ino();
 
     let contents_name = CString::new("Contents").ok()?;
     let contents_fd = unsafe {
@@ -347,6 +353,9 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     }
     records.sort();
     let mut combined = Vec::new();
+    combined.try_reserve(16).ok()?;
+    combined.extend_from_slice(&root_device.to_le_bytes());
+    combined.extend_from_slice(&root_inode.to_le_bytes());
     for record in records {
         combined.try_reserve(record.len().checked_add(8)?).ok()?;
         combined.extend_from_slice(&(record.len() as u64).to_le_bytes());
@@ -882,6 +891,47 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_executable_metadata_detects_bundle_root_replacement() {
+        let parent = std::env::temp_dir();
+        let root = parent.join(format!(
+            "midsunday-app-root-replace-{}",
+            std::process::id()
+        ));
+        let old_root = parent.join(format!(
+            "midsunday-app-root-replace-old-{}",
+            std::process::id()
+        ));
+        let held_contents = parent.join(format!(
+            "midsunday-app-root-replace-contents-{}",
+            std::process::id()
+        ));
+        let executable_dir = root.join("Contents/MacOS");
+        std::fs::create_dir_all(&executable_dir).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(executable_dir.join("Example"), b"same executable").unwrap();
+
+        let before = super::macos_bundle_executable_metadata(&root).unwrap();
+
+        // Move the existing Contents tree intact into a new directory at the
+        // same bundle pathname. Child metadata remains identical; only the
+        // bundle root's filesystem identity changes.
+        std::fs::rename(root.join("Contents"), &held_contents).unwrap();
+        std::fs::rename(&root, &old_root).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::rename(&held_contents, root.join("Contents")).unwrap();
+
+        let after = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_ne!(
+            before, after,
+            "replacing the bundle root must change the executable metadata fingerprint"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(old_root).unwrap();
     }
 
     #[cfg(target_os = "macos")]
