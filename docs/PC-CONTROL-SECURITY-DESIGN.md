@@ -320,3 +320,8 @@ The macOS executable metadata collector opens candidate entries with O_NONBLOCK 
 ## Bounded macOS executable metadata output
 
 The executable metadata collector enforces its configured executable-entry and path/name limits, sorts records before combining them, and rejects empty or over-capacity executable directories rather than creating incomplete fingerprints. Regression coverage verifies the exact 32-entry boundary and deterministic output. These checks bound metadata collection; they do not validate executable contents, code signatures, notarization, malware status, or application trustworthiness. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## Bounded, nonblocking Info.plist access
+
+The bundle metadata reader opens Info.plist relative to the already-open Contents directory with no-follow and nonblocking flags, checks that the opened descriptor is a regular file, and enforces the 64 KiB read cap. Regression tests cover the exact size boundary, oversized metadata, and FIFO rejection without blocking. This protects bounded metadata collection; it does not establish application trust. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.

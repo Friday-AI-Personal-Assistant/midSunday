@@ -852,6 +852,40 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_bundle_executable_metadata_detects_same_path_atomic_replacement() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-executable-replace-{}",
+            std::process::id()
+        ));
+        let executable_dir = root.join("Contents/MacOS");
+        std::fs::create_dir_all(&executable_dir).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+
+        let executable = executable_dir.join("Example");
+        let replacement = executable_dir.join("Example.new");
+        std::fs::write(&executable, b"original executable").unwrap();
+        let before = super::macos_bundle_executable_metadata(&root).unwrap();
+
+        // Keep the replacement the same length so detection depends on the
+        // opened file's filesystem identity, not a size difference.
+        std::fs::write(&replacement, b"replacement executable").unwrap();
+        assert_eq!(
+            std::fs::metadata(&executable).unwrap().len(),
+            std::fs::metadata(&replacement).unwrap().len()
+        );
+        std::fs::rename(&replacement, &executable).unwrap();
+
+        let after = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_ne!(
+            before, after,
+            "an atomic same-path replacement must change the executable metadata fingerprint"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_bundle_executable_metadata_enforces_capacity_and_stable_order() {
         let root = std::env::temp_dir().join(format!(
             "midsunday-app-executable-cap-{}",

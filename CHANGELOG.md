@@ -1857,3 +1857,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #939: verify macOS executable metadata bounds
 - Test the 32-entry executable capacity, deterministic metadata ordering, and rejection of an empty executable directory.
 - Preserve the existing 256 directory-entry, filename, path-length, and non-regular-entry safeguards. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #940: verify macOS Info.plist read boundaries
+- Test acceptance at the exact 64 KiB Info.plist limit and rejection above that limit.
+- Add a FIFO fixture proving Info.plist is rejected without blocking; non-regular metadata is rejected before reading. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.

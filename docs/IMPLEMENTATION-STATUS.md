@@ -694,3 +694,8 @@ A macOS regression test places a FIFO in Contents/MacOS and verifies executable 
 ## macOS executable metadata capacity and deterministic output (2026-12-12)
 
 Regression coverage verifies that the executable metadata collector accepts the configured 32 regular-file limit, rejects an additional entry, produces stable sorted output across repeated enumeration, and rejects an empty Contents/MacOS directory. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS Info.plist bounded and nonblocking reads (2026-12-12)
+
+Regression coverage verifies the exact 64 KiB Info.plist boundary and rejects larger metadata. A FIFO fixture verifies the descriptor-anchored, nonblocking Info.plist open rejects non-regular files before reading. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.
