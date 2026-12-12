@@ -1834,3 +1834,6 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Added synchronous per-operation guards for selected-folder search, text preview, preview sharing, application catalog refresh, and application selection.
 - Preserved independent operation concurrency while rejecting duplicate work within each operation family.
 - Added regression coverage for independent slots and isolated failure-path release; workflow #921 passed Windows, Linux, macOS, and Gitleaks.
+
+
+- Hardened macOS application executable metadata collection: bundle root, Contents, and MacOS are opened through stable directory descriptors with no-follow semantics, and each executable candidate is opened relative to the anchored MacOS descriptor before its metadata is read. Existing entry-count, filename, path-length, regular-file, and deterministic-order bounds remain enforced. This closes the path-replacement gap in executable fingerprint collection; it remains a freshness/containment check, not a code-signature or malware assessment.

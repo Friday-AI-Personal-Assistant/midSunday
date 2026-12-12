@@ -202,6 +202,8 @@ fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
 
 #[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
 
@@ -209,14 +211,52 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     const MAX_DIRECTORY_ENTRIES: usize = 256;
     const MAX_EXECUTABLE_PATH_BYTES: usize = 4096;
 
+    // Open the bundle hierarchy one component at a time. Every child lookup is
+    // relative to a stable directory descriptor and refuses a symlink at the
+    // final component, so path replacement cannot redirect the metadata read.
     let bundle_root = std::fs::canonicalize(path).ok()?;
-    let directory = path.join("Contents").join("MacOS");
-    let canonical_directory = std::fs::canonicalize(&directory).ok()?;
-    // Do not allow a bundle's executable directory to redirect discovery outside
-    // the canonical application bundle through a directory symlink.
-    if !canonical_directory.starts_with(&bundle_root) {
+    let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
+    let root_fd = unsafe {
+        libc::open(
+            root_path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if root_fd < 0 {
         return None;
     }
+    let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+
+    let contents_name = CString::new("Contents").ok()?;
+    let contents_fd = unsafe {
+        libc::openat(
+            root.as_raw_fd(),
+            contents_name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if contents_fd < 0 {
+        return None;
+    }
+    let contents = unsafe { std::fs::File::from_raw_fd(contents_fd) };
+
+    let macos_name = CString::new("MacOS").ok()?;
+    let directory_fd = unsafe {
+        libc::openat(
+            contents.as_raw_fd(),
+            macos_name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if directory_fd < 0 {
+        return None;
+    }
+    let directory_handle = unsafe { std::fs::File::from_raw_fd(directory_fd) };
+
+    // read_dir supplies bounded candidate names only. Each candidate is then
+    // opened relative to directory_handle below; no metadata is trusted from
+    // the path-based DirEntry and no symlink target is followed.
+    let canonical_directory = bundle_root.join("Contents").join("MacOS");
     let entries = std::fs::read_dir(&canonical_directory).ok()?;
     let mut records = Vec::new();
 
@@ -226,37 +266,42 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
         }
         let entry = entry.ok()?;
         let name = entry.file_name();
-        if name.as_bytes().is_empty() || name.as_bytes().len() > 255 {
+        let name_bytes = name.as_bytes();
+        if name_bytes.is_empty() || name_bytes.len() > 255 {
             return None;
         }
-        // Executable entries must be actual regular files, not symlinks or
-        // directories that could redirect the fingerprint outside the bundle.
-        if !entry.file_type().ok()?.is_file() {
+        let name_c = CString::new(name_bytes).ok()?;
+        let executable_fd = unsafe {
+            libc::openat(
+                directory_handle.as_raw_fd(),
+                name_c.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+            )
+        };
+        if executable_fd < 0 {
             return None;
         }
-        let entry_path = entry.path();
-        let canonical = std::fs::canonicalize(&entry_path).ok()?;
-        if !canonical.starts_with(&canonical_directory) {
-            return None;
-        }
-        let metadata = std::fs::metadata(&canonical).ok()?;
+        let executable = unsafe { std::fs::File::from_raw_fd(executable_fd) };
+        let metadata = executable.metadata().ok()?;
         if !metadata.is_file() {
             return None;
         }
         if records.len() >= MAX_EXECUTABLE_ENTRIES {
             return None;
         }
+
+        // The canonical bundle root and fixed child components form this
+        // lexical location; the opened descriptor supplies the authoritative
+        // file identity and change metadata.
+        let canonical = canonical_directory.join(&name);
         let canonical_bytes = canonical.as_os_str().as_bytes();
         if canonical_bytes.is_empty() || canonical_bytes.len() > MAX_EXECUTABLE_PATH_BYTES {
             return None;
         }
 
-        // File identity and high-resolution change metadata detect ordinary
-        // executable replacement or in-place modification without reading an
-        // application's potentially very large binary into memory.
         let mut record = Vec::new();
-        record.extend_from_slice(&(name.as_bytes().len() as u64).to_le_bytes());
-        record.extend_from_slice(name.as_bytes());
+        record.extend_from_slice(&(name_bytes.len() as u64).to_le_bytes());
+        record.extend_from_slice(name_bytes);
         record.extend_from_slice(&(canonical_bytes.len() as u64).to_le_bytes());
         record.extend_from_slice(canonical_bytes);
         record.extend_from_slice(&metadata.dev().to_le_bytes());

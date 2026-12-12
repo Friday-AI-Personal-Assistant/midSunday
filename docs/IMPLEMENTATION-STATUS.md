@@ -669,3 +669,8 @@ The application catalog requires the canonical Contents/MacOS directory to remai
 ## macOS application-bundle metadata containment (2026-12-12)
 
 The application catalog rejects an external Contents directory and symlinked Info.plist metadata rather than following paths outside the canonical application bundle. Workflow #934 passed Windows, Linux, macOS, and Gitleaks. This path-containment check does not establish code-signing or application trust.
+
+
+## macOS application-bundle executable metadata descriptor anchoring (2026-12-12)
+
+Executable fingerprint collection opens the canonical bundle root, Contents, and Contents/MacOS through a descriptor-relative chain using no-follow directory opens. Candidate executable names are opened relative to the already-open MacOS directory with no-follow semantics; file type and identity/change metadata are read from the opened file descriptor rather than a separately resolved path. Existing bounds on directory entries, executable entries, filename bytes, and recorded path length remain enforced. This protects executable metadata collection against symlink and path-replacement redirection; it is still a freshness/containment control, not code-signature, notarization, malware, or trust validation. Workflow #935 passed Windows, Linux, macOS, and Gitleaks.
