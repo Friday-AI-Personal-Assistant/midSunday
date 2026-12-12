@@ -270,9 +270,9 @@ fn macos_metadata_snapshot_matches(
         && before.uid() == after.uid()
         && before.gid() == after.gid()
         && before.nlink() == after.nlink()
-        && before.flags() == after.flags()
-        && before.birthtime() == after.birthtime()
-        && before.birthtime_nsec() == after.birthtime_nsec()
+        && before.st_flags() == after.st_flags()
+        && before.st_birthtime() == after.st_birthtime()
+        && before.st_birthtime_nsec() == after.st_birthtime_nsec()
         && before.size() == after.size()
         && before.mtime() == after.mtime()
         && before.mtime_nsec() == after.mtime_nsec()
@@ -296,9 +296,9 @@ fn append_macos_metadata_fingerprint(
     output.extend_from_slice(&metadata.uid().to_le_bytes());
     output.extend_from_slice(&metadata.gid().to_le_bytes());
     output.extend_from_slice(&metadata.nlink().to_le_bytes());
-    output.extend_from_slice(&metadata.flags().to_le_bytes());
-    output.extend_from_slice(&metadata.birthtime().to_le_bytes());
-    output.extend_from_slice(&metadata.birthtime_nsec().to_le_bytes());
+    output.extend_from_slice(&metadata.st_flags().to_le_bytes());
+    output.extend_from_slice(&metadata.st_birthtime().to_le_bytes());
+    output.extend_from_slice(&metadata.st_birthtime_nsec().to_le_bytes());
     output.extend_from_slice(&metadata.size().to_le_bytes());
     output.extend_from_slice(&metadata.mtime().to_le_bytes());
     output.extend_from_slice(&metadata.mtime_nsec().to_le_bytes());
@@ -1283,6 +1283,7 @@ mod tests {
     #[test]
     fn macos_metadata_snapshot_detects_file_flag_changes() {
         use std::ffi::CString;
+        use std::os::unix::fs::MetadataExt;
         use std::os::unix::ffi::OsStrExt;
 
         let root = std::env::temp_dir().join(format!(
@@ -1306,7 +1307,7 @@ mod tests {
         assert_eq!(before.dev(), after.dev());
         assert_eq!(before.ino(), after.ino());
         assert_eq!(before.size(), after.size());
-        assert_ne!(before.flags(), after.flags());
+        assert_ne!(before.st_flags(), after.st_flags());
         assert!(
             !super::macos_metadata_snapshot_matches(&before, &after),
             "a filesystem flag change must invalidate the retained metadata snapshot"
