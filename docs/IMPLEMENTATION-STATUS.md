@@ -684,3 +684,8 @@ The executable metadata collector now enumerates Contents/MacOS through fdopendi
 ## macOS executable-directory descriptor-anchored enumeration (2026-12-12)
 
 The catalog enumerates Contents/MacOS using fdopendir/readdir on a duplicate of its already-open directory descriptor. Each discovered child is opened relative to that descriptor using openat with O_NOFOLLOW, and metadata is read from the opened handle. Directory iteration errors fail closed instead of producing a partial fingerprint. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS non-regular executable-entry rejection (2026-12-12)
+
+A macOS regression test places a FIFO in Contents/MacOS and verifies executable metadata collection fails closed without blocking. Candidate files are opened with O_NONBLOCK before their opened-handle metadata is checked for regular-file type. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.

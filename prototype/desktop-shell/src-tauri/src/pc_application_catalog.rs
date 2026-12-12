@@ -803,6 +803,53 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_bundle_executable_metadata_enforces_capacity_and_stable_order() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-executable-cap-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        let executable_dir = root.join("Contents/MacOS");
+
+        for index in 0..32 {
+            std::fs::write(
+                executable_dir.join(format!("Executable-{index:02}")),
+                format!("executable-{index}"),
+            )
+            .unwrap();
+        }
+
+        let first = super::macos_bundle_executable_metadata(&root).unwrap();
+        let second = super::macos_bundle_executable_metadata(&root).unwrap();
+        assert_eq!(first, second, "directory enumeration must produce stable ordering");
+
+        std::fs::write(executable_dir.join("Executable-32"), b"thirty-third executable").unwrap();
+        assert!(
+            super::macos_bundle_executable_metadata(&root).is_none(),
+            "more than the configured executable-entry limit must fail closed"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_executable_metadata_rejects_empty_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-empty-executables-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+
+        assert!(super::macos_bundle_executable_metadata(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_bundle_fingerprint_rejects_executable_directory_symlink_escape() {
         use std::os::unix::fs::symlink;
 

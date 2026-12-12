@@ -1846,3 +1846,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Enumerate Contents/MacOS through fdopendir/readdir on a duplicate of the already-open directory descriptor.
 - Open each discovered child relative to that same descriptor with openat and O_NOFOLLOW; fail closed on iterator errors.
 - Preserve bounded entry, executable, filename, and path limits. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #938: reject non-regular macOS bundle entries safely
+- Add a macOS FIFO regression fixture inside Contents/MacOS.
+- Verify the descriptor-anchored collector rejects the FIFO as a non-regular file without blocking, relying on nonblocking candidate opens.
+- Preserve existing symlink rejection and bounded enumeration. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.

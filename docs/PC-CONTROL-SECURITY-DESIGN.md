@@ -310,3 +310,8 @@ The catalog enumerates the opened Contents/MacOS directory itself through fdopen
 ## Descriptor-anchored executable directory enumeration
 
 The catalog enumerates the opened Contents/MacOS directory through fdopendir/readdir and opens each discovered single-component name relative to that same descriptor using openat with O_NOFOLLOW. Directory iteration errors fail closed, avoiding partial fingerprints. This closes a path-replacement gap between directory enumeration and child opening. These controls provide containment and freshness signals only; they do not establish code-signature validity, notarization, malware status, or application trustworthiness. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## Non-regular macOS bundle entries
+
+The macOS executable metadata collector opens candidate entries with O_NONBLOCK and checks regular-file status on the opened descriptor. A FIFO regression test verifies that a non-regular entry is rejected without waiting for a reader or writer. Symlink protections remain in place. This is defensive metadata collection, not executable trust validation. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.
