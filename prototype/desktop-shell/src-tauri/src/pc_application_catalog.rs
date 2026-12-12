@@ -262,7 +262,8 @@ fn macos_metadata_snapshot_matches(
     before: &std::fs::Metadata,
     after: &std::fs::Metadata,
 ) -> bool {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::MetadataExt as UnixMetadataExt;
+    use std::os::macos::fs::MetadataExt as MacMetadataExt;
 
     before.dev() == after.dev()
         && before.ino() == after.ino()
@@ -285,7 +286,8 @@ fn append_macos_metadata_fingerprint(
     output: &mut Vec<u8>,
     metadata: &std::fs::Metadata,
 ) -> Option<()> {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::MetadataExt as UnixMetadataExt;
+    use std::os::macos::fs::MetadataExt as MacMetadataExt;
 
     // Serialize the descriptor snapshot, including filesystem flags and
     // creation time as well as identity, ownership, size, and change times.
@@ -1283,7 +1285,8 @@ mod tests {
     #[test]
     fn macos_metadata_snapshot_detects_file_flag_changes() {
         use std::ffi::CString;
-        use std::os::unix::fs::MetadataExt;
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::fs::MetadataExt as UnixMetadataExt;
         use std::os::unix::ffi::OsStrExt;
 
         let root = std::env::temp_dir().join(format!(
