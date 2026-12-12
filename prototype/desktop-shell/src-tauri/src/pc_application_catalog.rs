@@ -179,16 +179,15 @@ fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
     if root_fd < 0 { return None; }
     let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
     let contents = macos_bundle_contents_directory(&root)?;
-    macos_bundle_info_plist_bytes_from_contents(&bundle_root, &contents)
+    macos_bundle_info_plist_bytes_from_contents(&contents)
 }
 
 #[cfg(target_os = "macos")]
 fn macos_bundle_info_plist_bytes_from_contents(
-    bundle_root: &Path,
     contents: &std::fs::File,
 ) -> Option<Vec<u8>> {
     use std::ffi::CString;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
 
     // Resolve Info.plist relative to the shared open Contents descriptor.
@@ -400,7 +399,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         if root_fd < 0 { return None; }
         let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
         let contents = macos_bundle_contents_directory(&root)?;
-        let info = macos_bundle_info_plist_bytes_from_contents(&bundle_root, &contents)?;
+        let info = macos_bundle_info_plist_bytes_from_contents(&contents)?;
         let executable_metadata =
             macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)?;
         let mut combined = Vec::new();
@@ -936,7 +935,7 @@ mod tests {
         std::fs::write(root.join("Contents/MacOS/Example"), b"replacement executable").unwrap();
 
         let shared_info =
-            super::macos_bundle_info_plist_bytes_from_contents(&canonical_root, &opened_contents)
+            super::macos_bundle_info_plist_bytes_from_contents(&opened_contents)
                 .unwrap();
         let shared_executables =
             super::macos_bundle_executable_metadata_from_contents(&canonical_root, &opened_root, &opened_contents)
