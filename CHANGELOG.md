@@ -1,3 +1,8 @@
+## 2026-12-12 — #926 harden PC Control website-host validation
+- Accept canonical IPv4 addresses while rejecting malformed, shorthand, out-of-range, leading-zero, and browser-ambiguous numeric host forms.
+- Retain DNS, bracketed IPv6, scheme, credentials, and bounded-port validation; explicitly avoid claiming destination reputation or trust assessment.
+- Workflow #926 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-11 — #925 harden PC Control approval broker concurrency guarantees
 - Add barrier-synchronised native race coverage for global invalidation against approval and token consumption.
 - Verify a poisoned broker mutex fails closed for preparation, approval, consumption, cancellation, and global invalidation.

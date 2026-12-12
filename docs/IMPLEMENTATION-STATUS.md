@@ -1,6 +1,6 @@
-## PC Control website-host validation hardening (2026-12-11)
+## PC Control website-host validation hardening (2026-12-12)
 
-Website action validation now distinguishes canonical IPv4 addresses from malformed or browser-ambiguous numeric hosts. Numeric dotted hosts must parse as canonical four-part IPv4; shorthand, out-of-range, leading-zero, and numeric/hex-like final DNS labels are rejected to avoid browser reinterpretation. DNS and bracketed IPv6 validation remain in place, and ports remain bounded to valid nonzero 16-bit values. Regression coverage includes valid IPv4 and port boundaries plus malformed and legacy-numeric host forms. This validates the displayed destination syntax only; it does not claim to assess the safety or reputation of a destination website.
+Website action validation now distinguishes canonical IPv4 addresses from malformed or browser-ambiguous numeric hosts. Numeric dotted hosts must parse as canonical four-part IPv4; shorthand, out-of-range, leading-zero, and numeric/hex-like final DNS labels are rejected to avoid browser reinterpretation. DNS and bracketed IPv6 validation remain in place, and ports remain bounded to valid nonzero 16-bit values. Regression coverage includes valid IPv4 and port boundaries plus malformed and legacy-numeric host forms. This validates the displayed destination syntax only; it does not claim to assess the safety or reputation of a destination website. Workflow #926 passed Windows, Linux, macOS, and Gitleaks.
 
 ## Native PC Control approval broker concurrency and failure handling (2026-12-11)
 

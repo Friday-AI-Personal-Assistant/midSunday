@@ -61,6 +61,12 @@ use benchmark_history::{BenchmarkHistoryEntry, BenchmarkHistoryStore};
 #[derive(Default)]
 struct PcControlActionGate(std::sync::Mutex<()>);
 
+impl PcControlActionGate {
+    fn acquire(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.0.lock().map_err(|_| "PC-control execution is unavailable.".to_owned())
+    }
+}
+
 #[derive(Clone, Default)]
 struct MicrophoneModeCoordinator { lock: std::sync::Arc<std::sync::Mutex<()>> }
 
@@ -1129,7 +1135,7 @@ fn save_pc_control_settings(
 ) -> Result<PcControlSettings, String> {
     // Serialize permission changes with execution so a revocation cannot race
     // between the final permission check and dispatch to the OS opener.
-    let _guard = gate.0.lock().map_err(|_| "PC-control execution is unavailable.".to_owned())?;
+    let _guard = gate.acquire()?;
     let saved = store.save(value)?;
     // Any permission edit invalidates every outstanding preview/approval.
     broker.invalidate_all().map_err(|_| "PC-control approvals are unavailable; pending approvals were not retained.".to_owned())?;
@@ -1264,10 +1270,15 @@ async fn preview_pc_file(
 fn prepare_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
+    gate: State<'_, PcControlActionGate>,
     folder_scopes: State<'_, PcFolderScopeRegistry>,
     catalog: State<'_, PcApplicationCatalog>,
     request_json: String,
 ) -> Result<PreparedPcAction, String> {
+    // Serialize preparation with permission saves and execution. Otherwise a
+    // request could read old permissions, wait through a save/invalidation,
+    // and insert a stale approval after the invalidation has completed.
+    let _guard = gate.acquire()?;
     let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
     let target = match &action {
         pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
@@ -2272,3 +2283,44 @@ mod restore_safety_archive_tests {
         let _ = fs::remove_dir_all(directory);
     }
 }
+
+#[cfg(test)]
+mod pc_control_action_gate_tests {
+    use super::*;
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    #[test]
+    fn action_gate_serializes_preparation_with_permission_updates() {
+        let gate = Arc::new(PcControlActionGate::default());
+        let preparation_guard = gate.acquire().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let worker_gate = Arc::clone(&gate);
+
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let _permission_update_guard = worker_gate.acquire().unwrap();
+            finished_tx.send(()).unwrap();
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(finished_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        drop(preparation_guard);
+        finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn poisoned_action_gate_fails_closed() {
+        let gate = Arc::new(PcControlActionGate::default());
+        let worker_gate = Arc::clone(&gate);
+        let worker = std::thread::spawn(move || {
+            let _guard = worker_gate.0.lock().unwrap();
+            panic!("poison the PC Control action gate");
+        });
+        assert!(worker.join().is_err());
+        assert!(gate.acquire().is_err());
+    }
+}
+
