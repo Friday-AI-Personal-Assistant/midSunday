@@ -170,9 +170,11 @@ fn macos_bundle_paths_match_descriptors(
     bundle_root: &Path,
     root_metadata: &std::fs::Metadata,
     contents_metadata: &std::fs::Metadata,
+    info_metadata: &std::fs::Metadata,
+    executable_snapshot: &MacOsExecutableMetadataSnapshot,
 ) -> bool {
     use std::ffi::CString;
-    use std::os::fd::FromRawFd;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
 
     // The descriptors used to build the fingerprint pin the objects, but the
@@ -211,7 +213,77 @@ fn macos_bundle_paths_match_descriptors(
         Ok(metadata) => metadata,
         Err(_) => return false,
     };
-    macos_metadata_snapshot_matches(contents_metadata, &current_contents_metadata)
+    if !macos_metadata_snapshot_matches(contents_metadata, &current_contents_metadata) {
+        return false;
+    }
+
+    let info_name = match CString::new("Info.plist") {
+        Ok(name) => name,
+        Err(_) => return false,
+    };
+    let info_fd = unsafe {
+        libc::openat(
+            reopened_contents.as_raw_fd(),
+            info_name.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        )
+    };
+    if info_fd < 0 {
+        return false;
+    }
+    let reopened_info = unsafe { std::fs::File::from_raw_fd(info_fd) };
+    let current_info_metadata = match reopened_info.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    if !macos_metadata_snapshot_matches(info_metadata, &current_info_metadata) {
+        return false;
+    }
+
+    let macos_name = match CString::new("MacOS") {
+        Ok(name) => name,
+        Err(_) => return false,
+    };
+    let macos_fd = unsafe {
+        libc::openat(
+            reopened_contents.as_raw_fd(),
+            macos_name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if macos_fd < 0 {
+        return false;
+    }
+    let reopened_macos = unsafe { std::fs::File::from_raw_fd(macos_fd) };
+    let current_macos_metadata = match reopened_macos.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    if !macos_metadata_snapshot_matches(
+        &executable_snapshot.directory_metadata,
+        &current_macos_metadata,
+    ) {
+        return false;
+    }
+
+    executable_snapshot.files.iter().all(|(name, _, before)| {
+        let fd = unsafe {
+            libc::openat(
+                reopened_macos.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+            )
+        };
+        if fd < 0 {
+            return false;
+        }
+        let reopened_file = unsafe { std::fs::File::from_raw_fd(fd) };
+        reopened_file
+            .metadata()
+            .ok()
+            .map(|current| macos_metadata_snapshot_matches(before, &current))
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -362,7 +434,7 @@ fn append_macos_metadata_fingerprint(
 struct MacOsExecutableMetadataSnapshot {
     directory: std::fs::File,
     directory_metadata: std::fs::Metadata,
-    files: Vec<(std::fs::File, std::fs::Metadata)>,
+    files: Vec<(std::ffi::CString, std::fs::File, std::fs::Metadata)>,
     bytes: Vec<u8>,
 }
 
@@ -374,7 +446,7 @@ impl MacOsExecutableMetadataSnapshot {
             .ok()
             .map(|current| macos_metadata_snapshot_matches(&self.directory_metadata, &current))
             .unwrap_or(false);
-        directory_is_stable && self.files.iter().all(|(file, before)| {
+        directory_is_stable && self.files.iter().all(|(_, file, before)| {
             file.metadata()
                 .ok()
                 .map(|current| macos_metadata_snapshot_matches(before, &current))
@@ -503,7 +575,7 @@ fn macos_bundle_executable_metadata_from_contents(
         records.push(record);
         // Keep each opened executable descriptor alive until the complete
         // bundle fingerprint has been assembled and its final checks run.
-        opened_executables.push((executable, metadata));
+        opened_executables.push((name_c, executable, metadata));
     }
 
     // Reject a mixed directory snapshot if entries changed while the
@@ -597,7 +669,13 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
             || !executable_snapshot.is_stable()
             || !macos_metadata_snapshot_matches(&contents_metadata, &contents.metadata().ok()?)
             || !macos_metadata_snapshot_matches(&root_metadata, &root.metadata().ok()?)
-            || !macos_bundle_paths_match_descriptors(&bundle_root, &root_metadata, &contents_metadata)
+            || !macos_bundle_paths_match_descriptors(
+                &bundle_root,
+                &root_metadata,
+                &contents_metadata,
+                &info.metadata,
+                &executable_snapshot,
+            )
         {
             return None;
         }
@@ -1284,10 +1362,18 @@ mod tests {
             "midsunday-app-root-path-binding-held-{}",
             std::process::id()
         ));
-        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
         let canonical_root = std::fs::canonicalize(&root).unwrap();
         let opened_root = std::fs::File::open(&canonical_root).unwrap();
         let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root,
+            &opened_root,
+            &opened_contents,
+        ).unwrap();
         let root_metadata = opened_root.metadata().unwrap();
         let contents_metadata = opened_contents.metadata().unwrap();
 
@@ -1295,6 +1381,8 @@ mod tests {
             &canonical_root,
             &root_metadata,
             &contents_metadata,
+            &info.metadata,
+            &executable_snapshot,
         ));
 
         // Keep the original root alive so its identity cannot be recycled.
@@ -1305,6 +1393,8 @@ mod tests {
                 &canonical_root,
                 &root_metadata,
                 &contents_metadata,
+                &info.metadata,
+                &executable_snapshot,
             ),
             "a replacement bundle root must not satisfy the retained descriptor identity"
         );
@@ -1348,6 +1438,8 @@ mod tests {
                 &canonical_root,
                 &current_root_metadata,
                 &contents_metadata,
+                &info.metadata,
+                &executable_snapshot,
             ),
             "a replacement Contents directory must not satisfy the retained descriptor identity"
         );
