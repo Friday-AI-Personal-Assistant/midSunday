@@ -290,3 +290,8 @@ The application catalog fingerprints only regular executable entries directly co
 ## macOS application-bundle executable-directory containment (2026-12-12)
 
 Before collecting executable metadata, the catalog canonicalizes the bundle root and Contents/MacOS directory and rejects a directory that resolves outside the bundle. It enumerates the canonical directory, rejects symlink entries and non-regular files, and verifies each canonical file remains directly within that directory. Bounds on directory entries, executable entries, names, and canonical path lengths remain in force. This prevents bundle-local symlinks from redirecting fingerprint collection to external executable files. The control is path containment and freshness validation only; it does not validate code signatures, notarization, malware status, or application trustworthiness. Workflow #933 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS Info.plist symlink containment (2026-12-12)
+
+Bundle metadata collection verifies that Contents is the bundle's direct child and rejects a symlinked Info.plist rather than following it outside the bundle. Regression tests cover both an Info.plist symlink and a Contents directory symlink escaping the bundle. Workflow #934 passed Windows, Linux, macOS, and Gitleaks. The check is path containment only; it does not validate code signatures, notarization, malware status, or application trustworthiness.

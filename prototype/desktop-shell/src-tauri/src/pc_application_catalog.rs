@@ -148,28 +148,56 @@ fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expecte
 
 #[cfg(target_os = "macos")]
 fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
-    let bundle_root = std::fs::canonicalize(path).ok()?;
-    let contents = std::fs::canonicalize(path.join("Contents")).ok()?;
-    // Contents must remain the bundle's own direct child, not a directory
-    // symlink that redirects metadata reads to another location.
-    if contents.parent()? != bundle_root {
-        return None;
-    }
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
 
-    let info_path = contents.join("Info.plist");
-    // Inspect the directory entry itself: metadata() would follow a symlink.
-    if !std::fs::symlink_metadata(&info_path).ok()?.file_type().is_file() {
+    // Anchor each lookup to an already-open directory descriptor. O_NOFOLLOW
+    // makes the final component of every open atomic with respect to symlink
+    // replacement, unlike a metadata/canonicalize check followed by File::open.
+    let bundle_root = std::fs::canonicalize(path).ok()?;
+    let root_path = CString::new(bundle_root.as_os_str().as_bytes()).ok()?;
+    let root_fd = unsafe {
+        libc::open(
+            root_path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if root_fd < 0 {
         return None;
     }
-    let canonical_info = std::fs::canonicalize(&info_path).ok()?;
-    if canonical_info.parent()? != contents {
+    let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+
+    let contents_name = CString::new("Contents").ok()?;
+    let contents_fd = unsafe {
+        libc::openat(
+            root.as_raw_fd(),
+            contents_name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    if contents_fd < 0 {
         return None;
     }
-    let metadata = std::fs::metadata(&canonical_info).ok()?;
+    let contents = unsafe { std::fs::File::from_raw_fd(contents_fd) };
+
+    let info_name = CString::new("Info.plist").ok()?;
+    let info_fd = unsafe {
+        libc::openat(
+            contents.as_raw_fd(),
+            info_name.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+        )
+    };
+    if info_fd < 0 {
+        return None;
+    }
+    let info = unsafe { std::fs::File::from_raw_fd(info_fd) };
+    let metadata = info.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
         return None;
     }
-    read_bounded_bytes(std::fs::File::open(canonical_info).ok()?)
+    read_bounded_bytes(info)
 }
 
 #[cfg(target_os = "macos")]

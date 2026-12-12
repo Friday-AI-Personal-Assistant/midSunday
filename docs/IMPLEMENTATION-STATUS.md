@@ -664,3 +664,8 @@ The macOS selection-validation test fixture now creates a regular file under Con
 ## macOS application-bundle executable containment (2026-12-12)
 
 The application catalog requires the canonical Contents/MacOS directory to remain within the canonical application bundle and fingerprints only regular, non-symlink entries directly inside it. Symlinked executable entries and directory-level escapes fail closed. Workflow #933 passed Windows, Linux, macOS, and Gitleaks. This is path-containment and freshness validation, not a code-signature or malware assessment.
+
+
+## macOS application-bundle metadata containment (2026-12-12)
+
+The application catalog rejects an external Contents directory and symlinked Info.plist metadata rather than following paths outside the canonical application bundle. Workflow #934 passed Windows, Linux, macOS, and Gitleaks. This path-containment check does not establish code-signing or application trust.

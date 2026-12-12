@@ -1,3 +1,8 @@
+## 2026-12-12 — #934 reject macOS bundle metadata symlink escapes
+- Canonicalize and contain the bundle's Contents directory; reject symlinked Info.plist metadata instead of following it outside the application bundle.
+- Add macOS regression coverage for an external Info.plist symlink and an external Contents directory symlink.
+- Workflow #934 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #933 contain macOS application-bundle executable metadata
 - Require the canonical Contents/MacOS directory to remain inside the canonical bundle root.
 - Reject symlinked executable entries and directory escapes instead of following paths outside the bundle.
