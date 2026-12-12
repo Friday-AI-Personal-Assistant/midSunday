@@ -1,3 +1,7 @@
+## PC Control action-gate serialization (2026-12-12)
+
+A shared native action gate serializes settings saves, PC-action preparation, and final approved execution, preventing a request prepared with stale permissions from being inserted after a permission-change invalidation. The gate fails closed if its mutex is poisoned. Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
+
 ## PC Control website-host validation hardening (2026-12-12)
 
 Website action validation now distinguishes canonical IPv4 addresses from malformed or browser-ambiguous numeric hosts. Numeric dotted hosts must parse as canonical four-part IPv4; shorthand, out-of-range, leading-zero, and numeric/hex-like final DNS labels are rejected to avoid browser reinterpretation. DNS and bracketed IPv6 validation remain in place, and ports remain bounded to valid nonzero 16-bit values. Regression coverage includes valid IPv4 and port boundaries plus malformed and legacy-numeric host forms. This validates the displayed destination syntax only; it does not claim to assess the safety or reputation of a destination website. Workflow #926 passed Windows, Linux, macOS, and Gitleaks.
@@ -20,9 +24,9 @@ Batch #912 prevents stale overlapping operating-system folder-picker registratio
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-11 (reconciled after workflow #925)  
+**Audit date:** 2026-12-12 (reconciled after workflow #927)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #925 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
+**Latest verified cross-platform workflow:** Run #927 — Windows, Linux, macOS, and Gitleaks passed. Runs #903 and #904 also passed all four checks; #907's IPC-validation implementation was verified by the corrected #908 run. Runs #899 and #900 verified the selected-folder stale-response guard and complete audit reconciliation.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.

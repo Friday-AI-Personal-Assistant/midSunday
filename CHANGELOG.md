@@ -1,3 +1,8 @@
+## 2026-12-12 — #927 serialize PC Control preparation with permission updates
+- Use a shared native action gate for settings saves, request preparation, and final approved execution so stale permissions cannot create a new approval after invalidation.
+- Add regression coverage for gate serialization and fail-closed behaviour after mutex poisoning.
+- Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #926 harden PC Control website-host validation
 - Accept canonical IPv4 addresses while rejecting malformed, shorthand, out-of-range, leading-zero, and browser-ambiguous numeric host forms.
 - Retain DNS, bracketed IPv6, scheme, credentials, and bounded-port validation; explicitly avoid claiming destination reputation or trust assessment.

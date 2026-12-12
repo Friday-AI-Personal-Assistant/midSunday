@@ -1303,8 +1303,10 @@ fn prepare_pc_action(
 #[tauri::command]
 fn approve_pc_action(
     broker: State<'_, PcApprovalBroker>,
+    gate: State<'_, PcControlActionGate>,
     approval_id: String,
 ) -> Result<(), String> {
+    let _guard = gate.acquire()?;
     validate_pc_approval_id(&approval_id)?;
     broker.approve(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
 }
@@ -1315,9 +1317,11 @@ fn approve_pc_action(
 fn consume_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
+    gate: State<'_, PcControlActionGate>,
     approval_id: String,
     request_json: String,
 ) -> Result<PcActionPreview, String> {
+    let _guard = gate.acquire()?;
     validate_pc_approval_id(&approval_id)?;
     let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
     let settings = store.get()?;
@@ -1330,8 +1334,10 @@ fn consume_pc_action(
 #[tauri::command]
 fn cancel_pc_action(
     broker: State<'_, PcApprovalBroker>,
+    gate: State<'_, PcControlActionGate>,
     approval_id: String,
 ) -> Result<bool, String> {
+    let _guard = gate.acquire()?;
     validate_pc_approval_id(&approval_id)?;
     broker.cancel(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
 }
@@ -1351,7 +1357,7 @@ fn execute_approved_pc_action(
     request_json: String,
 ) -> Result<PcActionPreview, String> {
     validate_pc_approval_id(&approval_id)?;
-    let _guard = gate.0.lock().map_err(|_| "PC-control execution is unavailable.".to_owned())?;
+    let _guard = gate.acquire()?;
     let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
     let settings = store.get()?;
     let consumed = broker.consume(&approval_id, &action, &settings.permissions())
