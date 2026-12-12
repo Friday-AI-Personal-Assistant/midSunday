@@ -1,9 +1,9 @@
-## Latest verified macOS descriptor-stability work (2026-12-12)
+## Latest verified macOS bundle path-identity work (2026-12-12)
 
-- Workflow #976 reconciles the documentation through #975 and passes Windows, Linux, macOS, and Gitleaks.
-- Workflow #977 moves the final macOS descriptor and directory stability checks to after complete fingerprint serialization. The final acceptance check covers the retained Info.plist descriptor, executable descriptors, Contents directory, and bundle-root directory.
-- #977 adds late-mutation regressions for filesystem-flag changes after the Info.plist read and after executable enumeration. The tests verify descriptor instability without changing file contents; #977 passed all four CI checks.
-- Across workflow runs #942–#977 inclusive, 25 passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977. Eleven failed: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972. This is a workflow-run count, not a count of distinct feature batches.
+- Workflow #978 reconciles the #976/#977 documentation history and passes Windows, Linux, macOS, and Gitleaks.
+- #979 adds a final canonical-path binding check for the opened bundle root and Contents directory: both paths are reopened without following symlinks and their complete metadata snapshots must match the retained descriptors. Regression tests replace each directory at the same pathname while keeping the original directory alive. Workflow #979 passed all four checks.
+- #980 adjusts the Contents replacement regression to refresh the still-open root's metadata after renaming the child entry. This isolates the Contents path-to-descriptor comparison instead of failing earlier because the parent directory changed. Workflow #980 passed all four checks.
+- Across workflow runs #942–#980 inclusive, 28 passed: #942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977, #978, #979, #980. Eleven failed: #944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972. This is a workflow-run count, not a count of distinct feature batches.
 - Physical-device validation remains outstanding; hosted CI does not establish behaviour on physical macOS installations.
 ## Latest verified macOS application-bundle metadata fingerprint work (2026-12-12)
 
@@ -47,9 +47,9 @@ Batch #912 prevents stale overlapping operating-system folder-picker registratio
 
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-12 (reconciled after workflow #977)  
+**Audit date:** 2026-12-12 (reconciled after workflow #980)  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #977 — Windows, Linux, macOS, and Gitleaks passed. The latest macOS metadata work (#969–#977) includes complete descriptor metadata binding, end-to-end filesystem-flag coverage, and final post-serialization stability checks. Failed intermediate runs #971 and #972 are recorded as failures; #973 corrected the platform-specific metadata trait imports.  
+**Latest verified cross-platform workflow:** Run #980 — Windows, Linux, macOS, and Gitleaks passed. The latest macOS metadata work (#969–#980) includes complete descriptor metadata binding, end-to-end filesystem-flag coverage, final post-serialization stability checks, and canonical bundle-root/Contents path identity verification. Failed intermediate runs #971 and #972 are recorded as failures; #973 corrected the platform-specific metadata trait imports.  
 **Purpose:** Establish what is implemented in the repository, what is only partially complete, and what still needs implementation or real-device validation.
 
 **Documentation source of truth:** `CHANGELOG.md` is the chronological record of implemented changes and their regression coverage; this audit is the current implementation/readiness snapshot; `ROADMAP.md` is the requirements, decisions, and forward-work plan. Keep detailed batch entries in the Changelog, update the audit when the current implementation/readiness picture changes, and update the Roadmap only when requirements, decisions, milestones, or workstream status change. Do not copy the full batch history into the Roadmap or repeat already documented work as a new task.

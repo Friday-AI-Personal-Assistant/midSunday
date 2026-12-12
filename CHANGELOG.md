@@ -1,3 +1,10 @@
+## 2026-12-12 — #978–#980 macOS bundle path identity verification
+
+- #978 reconciles the completed #976/#977 work in the Changelog and implementation audit. Workflow #978 passed Windows, Linux, macOS, and Gitleaks.
+- #979 adds a final path-to-descriptor check: the canonical bundle-root and Contents paths must still resolve to the same directory metadata snapshots used to build the fingerprint. It adds replacement regressions for both paths. Workflow #979 passed all four checks.
+- #980 refines the Contents replacement regression to refresh the unchanged open root's metadata after the child-entry rename, isolating the Contents identity check. Workflow #980 passed all four checks.
+- Across workflow runs #942–#980 inclusive: 28 passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977, #978, #979, #980) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
 ## 2026-12-12 — #976/#977 final macOS descriptor-stability verification
 
 - #976 reconciles the documentation through #975, including the exact workflow tally and the separate #974 and #975 entries. Workflow #976 passed Windows, Linux, macOS, and Gitleaks.
