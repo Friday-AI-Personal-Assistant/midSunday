@@ -5309,4 +5309,4 @@ These launch-readiness workflows must be independent of the cross-platform build
 ### 2026-12-12 — Batch #953: stable macOS Info.plist reads
 - [x] Compare opened Info.plist metadata before and after the bounded read; fail closed if file identity, size, mode, or high-resolution modification/change timestamps differ.
 - [x] Add regression coverage for a same-size in-place Info.plist rewrite while preserving the original file inode.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI — corrected final commit workflow #955 passed all four checks; intermediate workflow #954 failed macOS before the test-import correction.

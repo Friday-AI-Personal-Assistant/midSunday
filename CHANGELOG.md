@@ -1892,3 +1892,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Compare descriptor-derived Contents/MacOS directory metadata before and after enumeration and fail closed when the snapshot changes.
 - Add regression coverage for a directory entry added after the initial snapshot.
 - The corrected final commit passed Windows, Linux, macOS, and Gitleaks in workflow #953; intermediate workflow #952 failed macOS.
+
+
+## [Unreleased] — Batch #953: stable macOS Info.plist reads
+- Retain the opened Info.plist descriptor and its initial metadata snapshot through bounded bundle fingerprint collection.
+- Recheck the same Info.plist handle after executable enumeration, and recheck the opened bundle-root and Contents directory snapshots before accepting the combined fingerprint.
+- Add regression coverage for a same-size Info.plist rewrite occurring after its bounded read but before the full bundle snapshot completes.
+- The final corrected commit passed Windows, Linux, macOS, and Gitleaks in workflow #955; intermediate workflow #954 failed macOS due to a missing test import.

@@ -727,3 +727,8 @@ The pending change includes the opened Contents/MacOS directory's device and ino
 ## macOS directory snapshot stability (Batch #952)
 
 The descriptor-anchored Contents/MacOS enumeration now captures directory metadata before reading entries and compares it again after enumeration. It fails closed if directory identity, mode, size, or high-resolution modification/change timestamps differ, rather than accepting a potentially mixed snapshot. A regression test verifies that adding an entry changes the snapshot. The corrected final commit passed Windows, Linux, macOS, and Gitleaks in workflow #953; the earlier intermediate workflow #952 failed macOS.
+
+
+## macOS full-bundle metadata snapshot stability (2026-12-12)
+
+The Info.plist file descriptor and its initial metadata remain open through executable-directory enumeration. Before accepting the combined bundle fingerprint, the catalog rechecks the same Info.plist handle and the already-open bundle-root and Contents directory metadata snapshots. This catches observable Info.plist rewrites after its bounded read and directory mutations during the remainder of collection. Regression coverage verifies a same-size rewrite after the initial read invalidates the retained snapshot. Workflow #955 passed Windows, Linux, macOS, and Gitleaks; intermediate workflow #954 failed macOS because the test was missing a metadata extension import.

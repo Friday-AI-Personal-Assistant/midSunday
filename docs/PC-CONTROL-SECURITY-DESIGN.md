@@ -349,3 +349,8 @@ Batch #951 adds the opened Contents/MacOS directory's device and inode to the ex
 ## macOS directory mutation during enumeration
 
 The application catalog records metadata from the already-open Contents/MacOS directory descriptor before enumeration and checks it again after enumeration. A difference in device, inode, mode, size, or high-resolution modification/change timestamps causes the collector to fail closed. Regression coverage verifies that adding a directory entry invalidates the metadata snapshot. This is a best-effort freshness check, not a transactional snapshot against every filesystem race and not executable trust validation. The corrected final commit passed workflow #953 on Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS consistency across the complete bundle fingerprint
+
+The Info.plist descriptor and its initial metadata snapshot are retained until executable metadata enumeration has completed. The catalog then rechecks the same Info.plist handle and compares descriptor-derived metadata for the already-open bundle root and Contents directory against their initial snapshots before accepting the combined fingerprint. This detects observable in-place Info.plist rewrites after the initial bounded read and directory changes during the remainder of collection. It remains a best-effort filesystem freshness check, not a transactional filesystem snapshot, code-signature validation, notarization verification, malware detection, or proof of application trustworthiness. Workflow #955 passed Windows, Linux, macOS, and Gitleaks.

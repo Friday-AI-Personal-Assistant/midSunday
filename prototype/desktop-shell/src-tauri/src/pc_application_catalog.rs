@@ -183,12 +183,29 @@ fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_bundle_info_plist_bytes_from_contents(
+struct MacOsInfoPlistSnapshot {
+    file: std::fs::File,
+    metadata: std::fs::Metadata,
+    bytes: Vec<u8>,
+}
+
+#[cfg(target_os = "macos")]
+impl MacOsInfoPlistSnapshot {
+    fn is_stable(&self) -> bool {
+        self.file
+            .metadata()
+            .ok()
+            .map(|current| macos_metadata_snapshot_matches(&self.metadata, &current))
+            .unwrap_or(false)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_bundle_info_plist_snapshot_from_contents(
     contents: &std::fs::File,
-) -> Option<Vec<u8>> {
+) -> Option<MacOsInfoPlistSnapshot> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::ffi::OsStrExt;
 
     // Resolve Info.plist relative to the shared open Contents descriptor.
     let info_name = CString::new("Info.plist").ok()?;
@@ -208,11 +225,18 @@ fn macos_bundle_info_plist_bytes_from_contents(
         return None;
     }
     let bytes = read_bounded_bytes(&info)?;
-    let final_metadata = info.metadata().ok()?;
-    if !macos_metadata_snapshot_matches(&metadata, &final_metadata) {
+    let snapshot = MacOsInfoPlistSnapshot { file: info, metadata, bytes };
+    if !snapshot.is_stable() {
         return None;
     }
-    Some(bytes)
+    Some(snapshot)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_bundle_info_plist_bytes_from_contents(
+    contents: &std::fs::File,
+) -> Option<Vec<u8>> {
+    macos_bundle_info_plist_snapshot_from_contents(contents).map(|snapshot| snapshot.bytes)
 }
 
 #[cfg(target_os = "macos")]
@@ -440,14 +464,24 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
         };
         if root_fd < 0 { return None; }
         let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
+        let root_metadata = root.metadata().ok()?;
         let contents = macos_bundle_contents_directory(&root)?;
-        let info = macos_bundle_info_plist_bytes_from_contents(&contents)?;
+        let contents_metadata = contents.metadata().ok()?;
+        // Keep the Info.plist descriptor open until executable enumeration is
+        // complete, so a later rewrite cannot invalidate an earlier read.
+        let info = macos_bundle_info_plist_snapshot_from_contents(&contents)?;
         let executable_metadata =
             macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)?;
+        if !info.is_stable()
+            || !macos_metadata_snapshot_matches(&contents_metadata, &contents.metadata().ok()?)
+            || !macos_metadata_snapshot_matches(&root_metadata, &root.metadata().ok()?)
+        {
+            return None;
+        }
         let mut combined = Vec::new();
-        combined.try_reserve(info.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
-        combined.extend_from_slice(&(info.len() as u64).to_le_bytes());
-        combined.extend_from_slice(&info);
+        combined.try_reserve(info.bytes.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
+        combined.extend_from_slice(&(info.bytes.len() as u64).to_le_bytes());
+        combined.extend_from_slice(&info.bytes);
         combined.extend_from_slice(&(executable_metadata.len() as u64).to_le_bytes());
         combined.extend_from_slice(&executable_metadata);
         combined
@@ -1016,6 +1050,32 @@ mod tests {
         assert!(
             !super::macos_metadata_snapshot_matches(&before, &after),
             "same-size in-place Info.plist mutation must invalidate the read snapshot"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_info_plist_snapshot_detects_mutation_after_bounded_read() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-macos-info-late-mutation-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        let info_path = root.join("Contents/Info.plist");
+        std::fs::write(&info_path, b"original metadata").unwrap();
+        let contents = std::fs::File::open(root.join("Contents")).unwrap();
+
+        let snapshot = super::macos_bundle_info_plist_snapshot_from_contents(&contents).unwrap();
+        assert_eq!(snapshot.bytes, b"original metadata");
+
+        // The initial bounded read is complete, but collection is not. A
+        // same-size in-place rewrite must still invalidate the retained handle.
+        std::fs::write(&info_path, b"revised! metadata").unwrap();
+        assert!(
+            !snapshot.is_stable(),
+            "Info.plist mutation after its read must invalidate the full bundle snapshot"
         );
 
         std::fs::remove_dir_all(root).unwrap();
