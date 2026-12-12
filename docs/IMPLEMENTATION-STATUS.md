@@ -716,4 +716,9 @@ The verified #946 change binds bundle-root identity to the opened root descripto
 
 ## macOS Contents directory identity fingerprint (Batch #950)
 
-The pending change adds the opened Contents directory's device and inode to the executable metadata fingerprint and tests same-path replacement with identical child-file contents. This is a filesystem freshness signal only. CI verification is pending.
+The change adds the opened Contents directory's device and inode to the executable metadata fingerprint and tests same-path replacement with identical child-file contents. This is a filesystem freshness signal only. Workflow #950 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS executable-directory identity fingerprint (Batch #951)
+
+The pending change includes the opened Contents/MacOS directory's device and inode in the fingerprint. Its regression test moves the original directory aside, creates a new directory at the same path, and moves the exact original executable file into it. The executable's inode and bytes remain unchanged, so the test isolates directory identity. CI verification is pending.

@@ -5286,6 +5286,14 @@ These launch-readiness workflows must be independent of the cross-platform build
 - [x] Include the opened Contents directory's device and inode in the executable metadata fingerprint, alongside the already descriptor-derived bundle-root identity.
 - [x] Add a regression test proving replacement of Contents at the same pathname changes the fingerprint even when Info.plist and executable contents are identical.
 - [x] Record the verified shared-Contents-descriptor behavior from #949 and the preceding root-identity verification from #946.
-- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+- [x] Verify Windows, Linux, macOS, and Gitleaks CI — workflow #950 passed all four checks.
 
 **Security boundary:** Directory identity is a freshness signal for the catalog's bounded metadata fingerprint. It is not code-signature validation, notarization verification, malware detection, or proof of application trustworthiness.
+
+
+### 2026-12-12 — Batch #951: bind macOS executable-directory identity
+- [x] Include the opened Contents/MacOS directory's device and inode in the application metadata fingerprint.
+- [x] Add a regression test that replaces the MacOS directory while preserving and moving the original executable file into the replacement directory.
+- [ ] Verify Windows, Linux, macOS, and Gitleaks CI.
+
+**Security boundary:** This adds another filesystem freshness signal; it does not establish executable authenticity or trust.

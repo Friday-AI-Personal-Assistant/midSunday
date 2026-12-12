@@ -1880,4 +1880,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #950: fingerprint macOS Contents directory identity
 - Include the opened Contents directory's device and inode in the bounded executable metadata fingerprint.
 - Add regression coverage proving an identical replacement Contents tree at the same pathname changes the fingerprint.
-- Preserve descriptor-relative reads and existing metadata bounds; CI verification pending.
+- Preserve descriptor-relative reads and existing metadata bounds; workflow #950 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #951: fingerprint macOS executable-directory identity
+- Include the opened Contents/MacOS directory's device and inode in the bounded application metadata fingerprint.
+- Add regression coverage for same-path directory replacement while preserving the original executable inode and bytes.
+- Keep enumeration descriptor-relative and retain the existing entry/path/metadata bounds; CI verification pending.
