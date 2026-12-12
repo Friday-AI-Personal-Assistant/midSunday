@@ -147,6 +147,32 @@ fn is_supported_current_entry(path: &Path, metadata: &std::fs::Metadata, expecte
 }
 
 #[cfg(target_os = "macos")]
+fn macos_bundle_info_plist_bytes(path: &Path) -> Option<Vec<u8>> {
+    let bundle_root = std::fs::canonicalize(path).ok()?;
+    let contents = std::fs::canonicalize(path.join("Contents")).ok()?;
+    // Contents must remain the bundle's own direct child, not a directory
+    // symlink that redirects metadata reads to another location.
+    if contents.parent()? != bundle_root {
+        return None;
+    }
+
+    let info_path = contents.join("Info.plist");
+    // Inspect the directory entry itself: metadata() would follow a symlink.
+    if !std::fs::symlink_metadata(&info_path).ok()?.file_type().is_file() {
+        return None;
+    }
+    let canonical_info = std::fs::canonicalize(&info_path).ok()?;
+    if canonical_info.parent()? != contents {
+        return None;
+    }
+    let metadata = std::fs::metadata(&canonical_info).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
+        return None;
+    }
+    read_bounded_bytes(std::fs::File::open(canonical_info).ok()?)
+}
+
+#[cfg(target_os = "macos")]
 fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
@@ -249,13 +275,7 @@ fn fingerprint_application_entry(path: &Path) -> Option<[u8; 32]> {
     };
     #[cfg(target_os = "macos")]
     let bytes = {
-        let info_path = path.join("Contents").join("Info.plist");
-        let metadata = std::fs::metadata(&info_path).ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
-            return None;
-        }
-        let file = std::fs::File::open(info_path).ok()?;
-        let info = read_bounded_bytes(file)?;
+        let info = macos_bundle_info_plist_bytes(path)?;
         let executable_metadata = macos_bundle_executable_metadata(path)?;
         let mut combined = Vec::new();
         combined.try_reserve(info.len().checked_add(executable_metadata.len())?.checked_add(8)?).ok()?;
@@ -580,6 +600,57 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(catalog.resolve_current(&public.id).is_err());
     }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_rejects_symlinked_info_plist() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-info-symlink-{}",
+            std::process::id()
+        ));
+        let outside = std::env::temp_dir().join(format!(
+            "midsunday-app-info-target-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"regular executable").unwrap();
+        std::fs::write(&outside, b"outside bundle metadata").unwrap();
+        symlink(&outside, root.join("Contents/Info.plist")).unwrap();
+
+        assert!(super::macos_bundle_info_plist_bytes(&root).is_none());
+        assert!(super::fingerprint_application_entry(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(outside).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_fingerprint_rejects_contents_directory_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-contents-symlink-{}",
+            std::process::id()
+        ));
+        let outside = std::env::temp_dir().join(format!(
+            "midsunday-app-contents-target-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(outside.join("MacOS")).unwrap();
+        std::fs::write(outside.join("Info.plist"), b"outside bundle metadata").unwrap();
+        std::fs::write(outside.join("MacOS/Example"), b"outside executable").unwrap();
+        symlink(&outside, root.join("Contents")).unwrap();
+
+        assert!(super::macos_bundle_info_plist_bytes(&root).is_none());
+        assert!(super::fingerprint_application_entry(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_bundle_fingerprint_rejects_symlinked_executable_entries() {

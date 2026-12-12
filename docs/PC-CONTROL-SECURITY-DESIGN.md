@@ -285,3 +285,8 @@ Application catalog IDs are derived from the canonical launcher path plus a SHA-
 ## macOS application bundle executable-directory containment (2026-12-12)
 
 The application catalog fingerprints only regular executable entries directly contained in the canonical Contents/MacOS directory, and rejects a bundle whose executable directory resolves outside the canonical bundle root. Symlinked executable entries are rejected rather than followed to an external target. This prevents a bundle-local path from redirecting fingerprint collection to content outside the bundle. The check is a path-containment and freshness control, not a code-signature or malware assessment.
+
+
+## macOS application-bundle executable-directory containment (2026-12-12)
+
+Before collecting executable metadata, the catalog canonicalizes the bundle root and Contents/MacOS directory and rejects a directory that resolves outside the bundle. It enumerates the canonical directory, rejects symlink entries and non-regular files, and verifies each canonical file remains directly within that directory. Bounds on directory entries, executable entries, names, and canonical path lengths remain in force. This prevents bundle-local symlinks from redirecting fingerprint collection to external executable files. The control is path containment and freshness validation only; it does not validate code signatures, notarization, malware status, or application trustworthiness. Workflow #933 passed Windows, Linux, macOS, and Gitleaks.

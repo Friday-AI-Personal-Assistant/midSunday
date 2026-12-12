@@ -659,3 +659,8 @@ Opaque application IDs now bind both the canonical launcher location and its bou
 ## macOS application bundle fixture correction (2026-12-12)
 
 The macOS selection-validation test fixture now creates a regular file under Contents/MacOS so it satisfies the same structural requirements as a discoverable application bundle. This corrects the fixture-only failure observed in #931 without relaxing executable fingerprinting. Workflow #932 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS application-bundle executable containment (2026-12-12)
+
+The application catalog requires the canonical Contents/MacOS directory to remain within the canonical application bundle and fingerprints only regular, non-symlink entries directly inside it. Symlinked executable entries and directory-level escapes fail closed. Workflow #933 passed Windows, Linux, macOS, and Gitleaks. This is path-containment and freshness validation, not a code-signature or malware assessment.

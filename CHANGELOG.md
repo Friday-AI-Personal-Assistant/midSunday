@@ -1,3 +1,8 @@
+## 2026-12-12 — #933 contain macOS application-bundle executable metadata
+- Require the canonical Contents/MacOS directory to remain inside the canonical bundle root.
+- Reject symlinked executable entries and directory escapes instead of following paths outside the bundle.
+- Workflow #933 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #932 complete macOS bundle test fixtures
 - Correct the macOS application-selection regression fixture to include a regular file under Contents/MacOS, matching the bundle structure required by executable fingerprinting.
 - Preserve the macOS executable-fingerprint checks; #931's macOS failure was caused by the incomplete test fixture, not by weakening or removing the protection.
