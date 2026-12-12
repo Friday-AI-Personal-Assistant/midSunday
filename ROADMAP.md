@@ -5321,6 +5321,12 @@ midSunday must be reviewed as one connected product, not only as the files touch
 ### Ongoing module reviews
 - Revisit related modules periodically, approximately every 5–8 substantial implementation batches, and sooner after major architectural changes or repeated failures.
 - Check whether new work duplicates an existing helper, validator, permission boundary, persistence operation, or platform abstraction before adding another implementation.
+- Maintain a lightweight implementation inventory for major subsystems: module/path, responsibility, public entry points, shared helpers, persistence owner, and platform-specific variants. Update it as part of relevant source batches rather than creating a separate documentation-only workflow.
+- Before writing a new helper or feature path, search repository-wide for existing names, equivalent behaviour, call sites, tests, and platform implementations; inspect the full relevant definitions rather than relying on search snippets alone.
+- Compare suspected duplicates by contract and side effects: validation rules, bounds, error semantics, permissions, persistence, concurrency, and platform guarantees. Similar syntax alone is not sufficient evidence of duplicate responsibility.
+- For each suspected duplicate, record both locations, the shared responsibility (if any), behavioural differences, and a proposed disposition: reuse, consolidate behind a shared helper, keep separate with an explicit reason, or investigate further.
+- Prefer one authoritative implementation for genuinely shared policy (for example, validation limits, permission decisions, serialization contracts, and error mapping). Add regression tests before consolidation and preserve platform-specific behaviour where the operating systems expose different capabilities.
+- Recheck the inventory and prior duplicate findings during each periodic module review and when a new batch touches an existing subsystem; verify that new code has not recreated logic already consolidated elsewhere.
 - Review module responsibility, dependency direction, shared state, lock ownership, error mapping, resource bounds, cancellation, and test coverage.
 - Record confirmed defects separately from maintainability concerns and optional improvements. Do not treat large file size, repeated-looking code, or a stylistic preference as proof of a defect.
 
@@ -5343,6 +5349,7 @@ For each finding, record the affected paths and concrete evidence. Classify it a
 - Fix confirmed and sufficiently important findings through ordinary substantial source implementation batches, with focused regression tests and the existing Windows, Linux, macOS, and Gitleaks checks.
 - Do not create an audit-only implementation commit or a separate documentation-only workflow.
 - Reuse existing helpers and abstractions when their contracts fit. Introduce a new abstraction only when it removes a real responsibility or safety gap.
+- Use the implementation inventory and repository-wide duplicate search as a pre-change checklist; do not create a second helper merely because an existing one is in another module. If reuse would create an unhealthy dependency, document the boundary and keep the implementations separate deliberately.
 - Keep implementation status and changelog limited to completed, CI-verified work. Keep audit plans and future review requirements in this Roadmap.
 
 ### Comprehensive pre-launch review

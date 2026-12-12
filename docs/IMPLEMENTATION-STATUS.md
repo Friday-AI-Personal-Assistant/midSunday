@@ -788,3 +788,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Dispatch user-profile reads and writes through the same helper.
 - [x] Move conversation-analysis database reads and learned-item writes off async execution threads.
 - [x] Correct the diagnostics health-check result handling after #995 exposed a redundant `Result` flattening; workflow #996 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-12 — Batch #997: background benchmark-history operations
+- [x] Dispatch benchmark-history listing, save, delete, clear, import, and export through the shared Tauri blocking-worker helper.
+- [x] Preserve existing report validation, SQLite operations, retention, and file-transfer behaviour.
+- [x] Workflow #997 passed Windows, Linux, macOS, and Gitleaks.

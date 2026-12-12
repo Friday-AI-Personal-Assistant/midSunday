@@ -2060,3 +2060,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batches #995–#996: background Awareness and profile database work
 - Move Awareness history, suppressions, suggestions, items, settings, user-profile operations, and conversation-analysis database access into Tauri blocking workers.
 - Correct a redundant `Result` flattening in the diagnostics database-health fallback that caused #995's Rust core tests to fail on all three platforms; #996 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #997: background benchmark-history operations
+- Move benchmark-history listing, save, delete, clear, import, and export operations into Tauri blocking workers.
+- Reuse the shared background-operation helper while preserving existing validation, SQLite semantics, retention, and import/export behaviour.
+- Workflow #997 passed Windows, Linux, macOS, and Gitleaks.

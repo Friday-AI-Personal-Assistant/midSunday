@@ -1108,8 +1108,13 @@ fn get_app_status() -> &'static str {
 }
 
 #[tauri::command]
-fn get_live_system_metrics(monitor: State<'_, SystemMonitor>) -> LiveSystemMetrics {
-    monitor.sample()
+async fn get_live_system_metrics(
+    monitor: State<'_, std::sync::Arc<SystemMonitor>>,
+) -> Result<LiveSystemMetrics, String> {
+    let monitor = monitor.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || monitor.sample())
+        .await
+        .map_err(|_| background_worker_failure("System Monitor sampling"))
 }
 
 #[tauri::command]
@@ -1683,7 +1688,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![])))
         .manage(RuntimeManager::default())
-        .manage(SystemMonitor::default())
+        .manage(std::sync::Arc::new(SystemMonitor::default()))
         .manage(audio_capture::AudioCaptureManager::default())
         .manage(voice_conversation_capture::VoiceConversationCaptureManager::default())
         .manage(awareness_capture::AwarenessCaptureManager::default())
