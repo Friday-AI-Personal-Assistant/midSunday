@@ -1340,10 +1340,13 @@ mod tests {
 
         std::fs::rename(root.join("Contents"), &held_contents).unwrap();
         std::fs::create_dir(root.join("Contents")).unwrap();
+        // Re-snapshot the still-open root after its child entry changed so
+        // this assertion isolates the Contents pathname-to-descriptor check.
+        let current_root_metadata = opened_root.metadata().unwrap();
         assert!(
             !super::macos_bundle_paths_match_descriptors(
                 &canonical_root,
-                &root_metadata,
+                &current_root_metadata,
                 &contents_metadata,
             ),
             "a replacement Contents directory must not satisfy the retained descriptor identity"
