@@ -254,6 +254,7 @@ fn macos_bundle_executable_metadata(path: &Path) -> Option<Vec<u8>> {
     let root = unsafe { std::fs::File::from_raw_fd(root_fd) };
     let contents = macos_bundle_contents_directory(&root)?;
     macos_bundle_executable_metadata_from_contents(&bundle_root, &root, &contents)
+        .map(|snapshot| snapshot.bytes)
 }
 
 #[cfg(target_os = "macos")]
@@ -1055,7 +1056,7 @@ mod tests {
         assert_eq!(shared_info, expected_info);
         assert_eq!(shared_executables.bytes, expected_executables);
         assert_ne!(shared_info, super::macos_bundle_info_plist_bytes(&root).unwrap());
-        assert_ne!(shared_executables, super::macos_bundle_executable_metadata(&root).unwrap());
+        assert_ne!(shared_executables.bytes, super::macos_bundle_executable_metadata(&root).unwrap());
 
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(held_contents).unwrap();
