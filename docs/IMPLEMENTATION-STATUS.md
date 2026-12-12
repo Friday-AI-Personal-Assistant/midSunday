@@ -644,3 +644,8 @@ The PC Control panel invalidates outstanding folder-picker, action-approval, fil
 ## Windows disposable-service cleanup verification (2026-12-11)
 
 The Windows service probe now closes a successfully opened query handle and retries while the Service Control Manager propagates delete-pending state. Verification remains bounded to ten seconds and still fails if the service cannot be confirmed absent. Workflow #923 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## PC Control approval lifecycle serialization (2026-12-12)
+
+The shared native action gate now serializes settings saves, request preparation, explicit approval, one-use consumption, cancellation, and final OS dispatch. This prevents those lifecycle transitions from interleaving with permission changes or each other. The gate fails closed if its mutex is poisoned. Workflow #928 passed Windows, Linux, macOS, and Gitleaks. This is a synchronization guarantee, not proof of physical desktop integration behaviour.

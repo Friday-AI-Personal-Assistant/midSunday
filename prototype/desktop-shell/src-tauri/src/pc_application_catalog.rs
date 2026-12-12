@@ -198,6 +198,10 @@ fn make_record(locator: PathBuf, name: String, source: &str) -> Option<Applicati
     let fingerprint = fingerprint_application_entry(&canonical)?;
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
+    // Bind the public catalog identity to the exact bounded launcher metadata
+    // fingerprint too. A refresh after a shortcut/desktop-entry/bundle change
+    // must not let an older approval silently resolve to the replacement.
+    hasher.update(fingerprint);
     let digest = hasher.finalize();
     let id = format!("app-{}", digest[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>());
     Some(ApplicationRecord {
@@ -484,4 +488,51 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(catalog.resolve_current(&public.id).is_err());
     }
+    #[test]
+    fn application_identity_changes_when_launcher_metadata_changes() {
+        use super::{make_record, PcApplicationCatalog};
+        use std::sync::Mutex;
+
+        #[cfg(target_os = "macos")]
+        let path = std::env::temp_dir().join(format!("midsunday-app-identity-{}-change.app", std::process::id()));
+        #[cfg(target_os = "linux")]
+        let path = std::env::temp_dir().join(format!("midsunday-app-identity-{}-change.desktop", std::process::id()));
+        #[cfg(target_os = "windows")]
+        let path = std::env::temp_dir().join(format!("midsunday-app-identity-{}-change.lnk", std::process::id()));
+
+        #[cfg(target_os = "macos")]
+        {
+            std::fs::create_dir_all(path.join("Contents")).unwrap();
+            std::fs::write(path.join("Contents/Info.plist"), b"original bundle metadata").unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        std::fs::write(&path, b"[Desktop Entry]\\nType=Application\\nName=Example App\\nExec=first-command\\n").unwrap();
+        #[cfg(target_os = "windows")]
+        std::fs::write(&path, b"original shortcut metadata").unwrap();
+
+        let first = make_record(path.clone(), "Example App".to_owned(), "Test catalog").unwrap();
+
+        #[cfg(target_os = "macos")]
+        std::fs::write(path.join("Contents/Info.plist"), b"replacement bundle metadata").unwrap();
+        #[cfg(target_os = "linux")]
+        std::fs::write(&path, b"[Desktop Entry]\\nType=Application\\nName=Example App\\nExec=second-command\\n").unwrap();
+        #[cfg(target_os = "windows")]
+        std::fs::write(&path, b"replacement shortcut metadata").unwrap();
+
+        let replacement = make_record(path.clone(), "Example App".to_owned(), "Test catalog").unwrap();
+        assert_ne!(first.public.id, replacement.public.id);
+
+        let catalog = PcApplicationCatalog {
+            records: Mutex::new(vec![replacement]),
+        };
+        assert!(catalog.resolve_current(&first.public.id).is_err());
+        assert!(catalog.resolve_current(&catalog.snapshot().unwrap()[0].id).is_ok());
+
+        #[cfg(target_os = "macos")]
+        std::fs::remove_dir_all(&path).unwrap();
+        #[cfg(not(target_os = "macos"))]
+        std::fs::remove_file(&path).unwrap();
+    }
+
+
 }

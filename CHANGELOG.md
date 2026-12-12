@@ -1,3 +1,8 @@
+## 2026-12-12 — #928 serialize the complete PC Control approval lifecycle
+- Extend the shared native action gate to explicit approval, one-use consumption, and cancellation as well as settings saves, preparation, and final execution.
+- Keep permission changes and every approval lifecycle transition in one consistent serialized order.
+- Workflow #928 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-12 — #927 serialize PC Control preparation with permission updates
 - Use a shared native action gate for settings saves, request preparation, and final approved execution so stale permissions cannot create a new approval after invalidation.
 - Add regression coverage for gate serialization and fail-closed behaviour after mutex poisoning.
