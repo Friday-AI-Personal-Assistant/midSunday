@@ -520,8 +520,9 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         {
-            std::fs::create_dir_all(path.join("Contents")).unwrap();
+            std::fs::create_dir_all(path.join("Contents/MacOS")).unwrap();
             std::fs::write(path.join("Contents/Info.plist"), "test bundle metadata").unwrap();
+            std::fs::write(path.join("Contents/MacOS/Example"), "test executable").unwrap();
         }
         #[cfg(target_os = "linux")]
         std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Example App\nExec=ignored\n").unwrap();
