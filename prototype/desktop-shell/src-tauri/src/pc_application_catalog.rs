@@ -727,6 +727,55 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn macos_bundle_info_plist_enforces_exact_metadata_limit() {
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-info-limit-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"regular executable").unwrap();
+        let info = root.join("Contents/Info.plist");
+
+        let exact = vec![b'a'; super::MAX_METADATA_BYTES as usize];
+        std::fs::write(&info, &exact).unwrap();
+        assert_eq!(super::macos_bundle_info_plist_bytes(&root).unwrap(), exact);
+
+        let oversized = vec![b'a'; super::MAX_METADATA_BYTES as usize + 1];
+        std::fs::write(&info, oversized).unwrap();
+        assert!(
+            super::macos_bundle_info_plist_bytes(&root).is_none(),
+            "Info.plist data beyond the byte cap must fail closed"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_bundle_info_plist_rejects_fifo_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "midsunday-app-info-fifo-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"regular executable").unwrap();
+        let info = root.join("Contents/Info.plist");
+        let info_path = CString::new(info.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(info_path.as_ptr(), 0o600) }, 0);
+
+        // Info.plist is opened nonblocking and must be a regular file before
+        // any read is attempted; a FIFO must not wait for a peer.
+        assert!(super::macos_bundle_info_plist_bytes(&root).is_none());
+        assert!(super::fingerprint_application_entry(&root).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn macos_bundle_fingerprint_rejects_contents_directory_symlink_escape() {
         use std::os::unix::fs::symlink;
 

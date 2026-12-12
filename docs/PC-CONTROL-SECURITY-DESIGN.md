@@ -315,3 +315,8 @@ The catalog enumerates the opened Contents/MacOS directory through fdopendir/rea
 ## Non-regular macOS bundle entries
 
 The macOS executable metadata collector opens candidate entries with O_NONBLOCK and checks regular-file status on the opened descriptor. A FIFO regression test verifies that a non-regular entry is rejected without waiting for a reader or writer. Symlink protections remain in place. This is defensive metadata collection, not executable trust validation. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## Bounded macOS executable metadata output
+
+The executable metadata collector enforces its configured executable-entry and path/name limits, sorts records before combining them, and rejects empty or over-capacity executable directories rather than creating incomplete fingerprints. Regression coverage verifies the exact 32-entry boundary and deterministic output. These checks bound metadata collection; they do not validate executable contents, code signatures, notarization, malware status, or application trustworthiness. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.

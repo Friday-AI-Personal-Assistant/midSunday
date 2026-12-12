@@ -1852,3 +1852,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add a macOS FIFO regression fixture inside Contents/MacOS.
 - Verify the descriptor-anchored collector rejects the FIFO as a non-regular file without blocking, relying on nonblocking candidate opens.
 - Preserve existing symlink rejection and bounded enumeration. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #939: verify macOS executable metadata bounds
+- Test the 32-entry executable capacity, deterministic metadata ordering, and rejection of an empty executable directory.
+- Preserve the existing 256 directory-entry, filename, path-length, and non-regular-entry safeguards. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.

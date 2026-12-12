@@ -689,3 +689,8 @@ The catalog enumerates Contents/MacOS using fdopendir/readdir on a duplicate of 
 ## macOS non-regular executable-entry rejection (2026-12-12)
 
 A macOS regression test places a FIFO in Contents/MacOS and verifies executable metadata collection fails closed without blocking. Candidate files are opened with O_NONBLOCK before their opened-handle metadata is checked for regular-file type. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## macOS executable metadata capacity and deterministic output (2026-12-12)
+
+Regression coverage verifies that the executable metadata collector accepts the configured 32 regular-file limit, rejects an additional entry, produces stable sorted output across repeated enumeration, and rejects an empty Contents/MacOS directory. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.
