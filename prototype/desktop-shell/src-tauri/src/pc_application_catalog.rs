@@ -1415,10 +1415,20 @@ mod tests {
             "midsunday-app-contents-path-binding-held-{}",
             std::process::id()
         ));
-        std::fs::create_dir_all(root.join("Contents")).unwrap();
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
+
         let canonical_root = std::fs::canonicalize(&root).unwrap();
         let opened_root = std::fs::File::open(&canonical_root).unwrap();
         let opened_contents = super::macos_bundle_contents_directory(&opened_root).unwrap();
+        let info = super::macos_bundle_info_plist_snapshot_from_contents(&opened_contents).unwrap();
+        let executable_snapshot = super::macos_bundle_executable_metadata_from_contents(
+            &canonical_root,
+            &opened_root,
+            &opened_contents,
+        )
+        .unwrap();
         let root_metadata = opened_root.metadata().unwrap();
         let contents_metadata = opened_contents.metadata().unwrap();
 
@@ -1426,10 +1436,14 @@ mod tests {
             &canonical_root,
             &root_metadata,
             &contents_metadata,
+            &info.metadata,
+            &executable_snapshot,
         ));
 
         std::fs::rename(root.join("Contents"), &held_contents).unwrap();
-        std::fs::create_dir(root.join("Contents")).unwrap();
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        std::fs::write(root.join("Contents/Info.plist"), b"bundle metadata").unwrap();
+        std::fs::write(root.join("Contents/MacOS/Example"), b"executable").unwrap();
         // Re-snapshot the still-open root after its child entry changed so
         // this assertion isolates the Contents pathname-to-descriptor check.
         let current_root_metadata = opened_root.metadata().unwrap();
