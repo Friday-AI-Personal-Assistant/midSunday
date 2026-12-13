@@ -594,7 +594,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Consider optional 3D characters only after performance and product value are demonstrated.
 - [ ] Test personality consistency across sessions without overriding user control.
 
-### Companion identity, greetings, local time, and sleep/wake experience
+### Companion identity, greetings, local time, and startup experience
 
 **Identity and naming**
 - [ ] Keep **midSunday** as the permanent product name and use **Sunday** as the default companion nickname; users may rename the companion independently without changing the product identity.
@@ -603,7 +603,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 
 **Personality- and language-aware greeting editor**
 - [ ] Add a dedicated Greetings Editor under Companions or Settings, with editable greeting templates for Best Friend, Girlfriend, Boyfriend, Mentor, Professional Assistant, and each Custom Character.
-- [ ] Support separate greetings by language (initial priorities: English and Pakistani Urdu; later installed languages and Roman Urdu/code-switching where validated) and by context: first app launch, morning, afternoon, evening, night, and waking from sleep/standby.
+- [ ] Support separate greetings by language (initial priorities: English and Pakistani Urdu; later installed languages and Roman Urdu/code-switching where validated) and by context: first app launch, morning, afternoon, evening, night,.
 - [ ] Provide sensible personality-aware defaults, such as “Hey Sunday” for a neutral companion, “Hey Love” in English and “Hey Jaan” in Urdu for a Girlfriend/Boyfriend style, and suitable friendly, mentor-like, or professional alternatives for the other personalities. These are editable examples, not fixed or mandatory phrases.
 - [ ] Let users customise every greeting, add or reset individual templates, and preview text and supported voice output before saving.
 - [ ] Changing personality, nickname, or language must update only untouched defaults; never overwrite a user-customised greeting without explicit consent. A custom character may have its own greeting.
@@ -623,17 +623,15 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Greet after the interface is ready when the user opens midSunday manually or it starts through the user's enabled sign-in preference. If the local model is stopped, use a lightweight local template rather than silently starting a model just to say hello.
 - [ ] Make spoken greetings separately configurable from on-screen/text greetings. Never speak unexpectedly in a shared environment; honour the selected local voice, language support, volume/mute controls, and voice permissions.
 
-**Sleep and privacy**
-- [ ] Keep Sleep as one simple, clearly visible control; do not add a maze of Active/Standby/Stopped switches, idle timers, or a separate wake-word subsystem.
-- [ ] Sleep must stop active Awareness, Voice Conversation, Push-to-Talk capture, speech output, and current generation/background work by reusing the existing microphone coordinator and voice controls.
-- [ ] Sleep must not erase or silently change the user's saved Awareness, Voice Conversation, Push-to-Talk, or microphone permission preferences. While asleep, prevent new capture and do not listen for a wake phrase.
-- [ ] Wake through ordinary manual interaction. Restore only modes the user had already enabled and consented to; microphone capture must still require an explicit start action after waking.
-- [ ] Fully closing the application must stop capture and leave no wake detection running.
-- [ ] Test sleep/wake, capture shutdown, preserved preferences, manual restart, startup launch, and microphone privacy on Windows 10/11, Linux desktop environments, and macOS.
+**Independent voice controls and privacy**
+- [ ] Keep Awareness, Voice Conversation, and Push-to-Talk independently controllable; turning one mode off must not silently stop another mode.
+- [ ] Keep the master microphone privacy gate as the single control that blocks microphone access across all voice modes.
+- [ ] Require an explicit user action to begin microphone capture; closing the application must stop active capture.
+- [ ] Do not add a separate Sleep/Wake control to the initial release. Reconsider only if real user feedback demonstrates a distinct need that the existing voice controls and master privacy gate do not cover.
 
-**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229. Batch #1021 adds the validated companion nickname foundation. Batch #1022 adds the first simplified Sleep control and fresh-install startup default; these changes remain subject to all four CI checks. The Greetings Editor, daypart scheduler, and automatic greeting delivery remain planned.
+**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229. Batch #1021 adds the validated companion nickname foundation. Batch #1022 adds the fresh-install startup default. The Greetings Editor, daypart scheduler, and automatic greeting delivery remain planned.
 
-**Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup, sleep, wake, and microphone use independently.
+**Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup and microphone use independently.
 
 **Exit gate:** Users can choose and customise personalities; character behaviour follows documented boundaries and does not compromise privacy or performance.
 

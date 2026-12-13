@@ -1,3 +1,9 @@
+## 2026-12-13 — #1022 fresh-install startup default and voice-control simplification
+
+- Added the fresh-install Launch at sign-in default while preserving the existing operating-system choice for installations with existing local app data. Startup launches the application only; it does not start a model, enable microphone capture/Awareness, or connect to the internet.
+- Removed the separate Sleep/Wake control from the initial-release design. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled, with the master microphone privacy gate blocking microphone access across modes.
+- Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1021 companion nickname foundation
 
 - Added a device-local companion nickname with **Sunday** as the default, independent of the permanent midSunday product name.
