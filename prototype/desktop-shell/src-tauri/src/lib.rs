@@ -1214,7 +1214,7 @@ async fn save_engine_settings(settings: State<'_, EngineSettingsStore>, value: E
 }
 
 #[tauri::command]
-async fn should_enable_default_autostart(state: State<'_, StartupDefaults>) -> bool {
+fn should_enable_default_autostart(state: State<'_, StartupDefaults>) -> bool {
     state.should_enable_autostart_by_default()
 }
 
