@@ -5396,3 +5396,17 @@ For each finding, record the affected paths and concrete evidence. Classify it a
 Before a public release, repeat the whole-codebase audit with release-specific checks for security and privacy boundaries, local/offline behaviour, data lifecycle and deletion, dependency and licence obligations, installation/update/uninstallation, backup/restore, crash recovery, model and speech asset management, OS-specific permissions, and release packaging. Include physical-device validation for supported Windows, Linux, and macOS environments, including representative low-memory hardware, audio devices, and available GPU configurations. Run the separately deferred full Git-history secret scan and personal-data review as part of the pre-launch gate; ordinary per-batch CI is not a substitute for that final review.
 
 **Evidence boundary:** A source audit and hosted CI do not certify physical hardware compatibility, installer behaviour, real microphone/GPU operation, or production readiness. Record those validations only after they have actually been performed.
+
+
+## Natural Pakistani Roman Urdu and Urdu-English conversation
+
+midSunday must support the informal Roman Urdu style commonly used in everyday Pakistani internet and chat conversations, alongside Urdu script and English. This is a language and interaction requirement, not merely a translation feature.
+
+- Understand common spelling variants and informal forms such as "Kia haal chaal hain?", "Kesy ho?", "Kya scene hai?", and "Yaar, that's amazing"; interpret intent from context rather than requiring standardized spelling.
+- Understand and generate natural Urdu-English code-switching within the same sentence or conversation.
+- When the user writes casually in Roman Urdu, respond naturally in a compatible conversational style; do not force formal Urdu, Urdu script, or English-only replies.
+- Avoid exaggerated slang, unnatural imitation, or unsolicited correction of informal spelling. Preserve Urdu script when the user writes in Urdu script unless they request transliteration.
+- Evaluate text understanding and generation separately from speech recognition and speech synthesis. Include spelling variation, abbreviations, regional vocabulary, mixed-language turns, and conversational tone in the benchmark dataset, with fluent Pakistani Urdu reviewers.
+- Expose clear language/script preferences when language auto-matching is not sufficient. Voice input/output support must be validated independently; Roman Urdu text support does not prove speech recognition or TTS quality.
+- Do not claim quality or dialect coverage based only on a model's multilingual label; record native-speaker and real-device evaluation evidence.
+

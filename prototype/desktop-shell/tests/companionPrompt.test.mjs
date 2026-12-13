@@ -9,6 +9,15 @@ test("uses the configured conversational name without renaming the product", () 
   assert.match(prompt, /app and product are named midSunday/);
 });
 
+test("understands and naturally mirrors casual Pakistani Roman Urdu and English mixing", () => {
+  const prompt = buildCompanionSystemPrompt("best-friend", "", "", "", "", false, "", "Sunday");
+  assert.match(prompt, /Roman Urdu, and natural Urdu-English code-switching/);
+  assert.match(prompt, /Kia\/Kya, Kesy\/Kaise/);
+  assert.match(prompt, /reply naturally in the same conversational style/);
+  assert.match(prompt, /Do not force formal Urdu, Urdu script, or English-only replies/);
+  assert.match(prompt, /do not overdo slang/);
+});
+
 test("uses Sunday when the configured nickname is blank", () => {
   const prompt = buildCompanionSystemPrompt("best-friend", "", "", "", "", false, "", "   ");
   assert.match(prompt, /Your conversational name is "Sunday"\./);

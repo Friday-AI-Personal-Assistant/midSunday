@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1038 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1039 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: Urdu Awareness privacy screening
+## Latest implementation: grouped Awareness identifier screening
+
+- #1039 extends Urdu-aware privacy screening to catch long numeric identifiers split into whitespace-separated groups, including international phone-number formats. Regression tests cover Eastern Arabic-Indic digits and ensure ordinary spaced dates remain acceptable. Windows, Linux, macOS, and Gitleaks passed.
+
+## Previous implementation: Urdu Awareness privacy screening
 
 - #1037 expands Rust-side Awareness screening with Urdu sensitive-data markers and Arabic-Indic/Eastern Arabic-Indic numeric recognition. Its first CI run exposed incorrectly escaped Unicode character literals; #1038 corrected the literals and passed Windows, Linux, macOS, and Gitleaks.
 - Screening is a conservative safeguard, not a guarantee that every sensitive detail will be detected. Automatic learning remains separate and disabled.

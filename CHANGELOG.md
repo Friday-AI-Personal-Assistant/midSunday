@@ -1,3 +1,9 @@
+## 2026-12-13 — #1039 whitespace-grouped Awareness identifier screening
+
+- Extend the existing Awareness privacy screening to reject long numeric identifiers split into whitespace-separated groups, including international phone-number formats.
+- Add regression coverage for Eastern Arabic-Indic grouped digits and confirm ordinary spaced dates remain acceptable.
+- #1039 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-13 — #1037–#1038 Urdu Awareness privacy screening and Unicode correction
 
 - Expand Rust-side Awareness screening with Urdu sensitive-data markers and Arabic-Indic/Eastern Arabic-Indic digit recognition before content is stored.
