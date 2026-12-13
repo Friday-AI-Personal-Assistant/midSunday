@@ -2232,3 +2232,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Preserve each settings store's existing size limit, validation, error wording, and domain-specific behaviour while removing duplicated file-persistence code.
 - Add regression coverage for missing and small files, size limits, directory rejection, and atomic replacement.
 - The initial #1008 workflow exposed a module-visibility issue in standalone Rust test targets. The #1009 correction fixed the module wiring; workflow #1009 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
+
+## [Unreleased] — Batches #1045–#1048: companion language and personality experience
+- Add device-local reply-language preferences for Automatic, English, Urdu script, and Roman Urdu, connected to chat and Voice Conversation prompts.
+- Extend local greetings and the Greetings Editor to Roman Urdu; make first-launch greetings reflect the selected companion personality.
+- #1046's greeting integration needed a TypeScript scope correction; #1047 passed Windows, Linux, macOS, and Gitleaks. #1048 passed all four checks.

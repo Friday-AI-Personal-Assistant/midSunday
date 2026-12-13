@@ -930,3 +930,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Fail closed on marker/read errors and preserve existing operating-system startup preferences.
 - [x] Correct the read-only Tauri command to be synchronous after #1024 exposed an async borrowed-state signature issue; #1025 passed all four CI checks.
 
+
+
+### 2026-12-13 — Batches #1045–#1048: companion language and personality experience
+- [x] Add saved reply-language preferences for Automatic, English, Urdu script, and Roman Urdu, and apply them to chat and Voice Conversation prompts.
+- [x] Add Roman Urdu greeting templates and personality-aware first-launch greeting defaults.
+- [x] Correct the #1046 greeting scope issue in #1047; #1047 and #1048 passed Windows, Linux, macOS, and Gitleaks.

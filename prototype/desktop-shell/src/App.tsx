@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
+import { reassignDeletedConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
@@ -1033,13 +1034,14 @@ export default function App() {
     if (!id) return;
     const profiles = companionSettings.profiles.filter((profile) => profile.id !== id);
     const greetingTemplates = (companionSettings.greetingTemplates ?? []).filter((template) => template.personalityId !== "profile:" + id);
-    const nextCompanions = Object.fromEntries(Object.entries(conversationCompanions).map(([key, value]) => [key, value === "profile:" + id ? "best-friend" : value]));
-    saveConversationCompanions(nextCompanions);
-    setConversationCompanions(nextCompanions);
-    if (await persistCompanionSettings({ ...companionSettings, profiles, greetingTemplates, selectedPersonality: "best-friend" })) {
-      setProfileDraftName("");
-      setProfileDraftInstructions("");
+    const nextCompanions = reassignDeletedConversationCompanion(conversationCompanions, "profile:" + id);
+    if (!await persistCompanionSettings({ ...companionSettings, profiles, greetingTemplates, selectedPersonality: "best-friend" })) return;
+    if (!saveConversationCompanions(nextCompanions)) {
+      setCompanionNotice("The character was removed, but some conversation preferences could not be updated on this device. Those conversations will safely fall back to Best Friend when reopened.");
     }
+    setConversationCompanions(nextCompanions);
+    setProfileDraftName("");
+    setProfileDraftInstructions("");
   }
 
   async function refreshMemories() {

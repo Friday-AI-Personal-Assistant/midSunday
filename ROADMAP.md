@@ -5411,3 +5411,11 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 - [x] Extend the Greetings Editor and local first-launch/daypart greetings to Roman Urdu, using the saved reply-language preference when explicitly selected; #1047 passed all four CI checks.
 - Do not claim quality or dialect coverage based only on a model's multilingual label; record native-speaker and real-device evaluation evidence.
 
+
+
+### Companion subsystem review and implementation inventory (2026-12-13)
+- `prototype/desktop-shell/src/App.tsx`: owns companion UI state, chat-level personality selection, and the conversation-to-personality map in browser local storage.
+- `prototype/desktop-shell/src-tauri/src/companion_settings.rs`: authoritative device-local settings schema, validation, and persistence for nickname, selected personality, profiles, reply language, and greeting templates.
+- `prototype/desktop-shell/src/companionPrompt.ts`: composes chat and Voice Conversation system prompts; `companionGreeting.ts` builds local first-launch and daypart greetings.
+- `prototype/desktop-shell/tests/companionPrompt.test.mjs` and `companionGreeting.test.mjs`: cover prompt policy and local greeting behaviour; `conversationCompanions.test.mjs` covers chat-personality mapping.
+- Review finding: custom-profile deletion previously changed the chat-personality map before native settings persistence succeeded. The deletion flow now persists the profile removal first, then updates the chat map; failed map persistence leaves a safe fallback path when affected conversations are reopened. No duplicate prompt/greeting engine was found, so those responsibilities remain separate.
