@@ -1,3 +1,22 @@
+## 2026-12-13 — #1026 use the configured companion name in local AI conversations
+
+- Move companion system-prompt construction into a focused, directly tested helper.
+- Pass the saved companion nickname into every generation prompt and clearly distinguish the companion's conversational name from the permanent midSunday product name.
+- Keep custom character names as style labels; sanitize nickname control characters and bound the prompt label.
+- Add regression tests for custom/default names, product-name separation, profile labels, and malformed nickname input. CI verification is pending.
+
+## 2026-12-13 — #1024–#1025 native fresh-install startup detection correction
+
+- #1024 replaces the unreliable browser-localStorage heuristic with a one-time native app-data marker. Existing app data preserves the user's operating-system startup choice; a genuinely empty install receives the default once. Transient instance/restore artifacts do not make a fresh install appear established. The first workflow exposed a Tauri async-command signature incompatibility.
+- #1025 makes the read-only Tauri command synchronous. Workflow #1025 passed Windows, Linux, macOS, and Gitleaks, verifying the combined startup-default implementation.
+
+## 2026-12-13 — #1010–#1020 native worker, fingerprint, and bounded file-I/O consolidation
+
+- #1010–#1014 standardize native command work on the shared Tauri blocking-worker helper, including System Monitor, audio, backup/restore, file discovery/preview, benchmarking, runtime, and Awareness paths. #1011 exposed a System Monitor return-type mismatch; #1012 corrected it. #1013 and #1014 passed all four checks.
+- #1015–#1016 consolidate streaming SHA-256 file fingerprinting for model, speech-model, and benchmark data. #1015 exposed an incomplete GGUF wrapper adaptation; #1016 completed integration and passed all four checks.
+- #1017–#1018 reuse bounded UTF-8 reads and same-directory atomic writes for benchmark history and local model catalogues while preserving each domain's limits and validation. Both passed all four checks.
+- #1019–#1020 share bounded pretty-JSON encoding. #1019 exposed a generic unsized-input compatibility issue; #1020 corrected the helper and passed all four checks.
+
 ## 2026-12-13 — #1023 remove separate Sleep/Wake control
 
 - Removed the Sleep/Wake state, handlers, and interface control. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled, with microphone access governed by the master privacy gate.

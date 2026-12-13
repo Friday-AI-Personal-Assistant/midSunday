@@ -856,3 +856,51 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Add shared bounded UTF-8 reads and same-directory atomic writes for Engine, Companion, and PC Control settings.
 - [x] Preserve each store's existing size limits, validation, error messages, and domain-specific behaviour; add persistence regression tests.
 - [x] Correct the shared module's visibility/imports after the initial #1008 test-target failure; workflow #1009 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
+
+### 2026-12-13 — Batches #1010–#1014: shared native blocking-worker execution
+
+- [x] Standardize native command dispatch on the shared Tauri blocking-worker helper and apply it across System Monitor, audio, backup/restore, file discovery and preview, benchmarking, runtime, and Awareness operations.
+- [x] Correct the System Monitor worker-result adaptation after #1011 exposed a return-type mismatch; #1012 passed all four CI checks.
+- [x] Complete the remaining audio/backup and native worker paths in #1013–#1014; both passed Windows, Linux, macOS, and Gitleaks.
+
+### 2026-12-13 — Batches #1015–#1016: shared streaming file fingerprinting
+
+- [x] Reuse one streaming SHA-256 implementation for local model, speech-model, and benchmark fingerprints.
+- [x] Complete the GGUF compatibility-wrapper integration after #1015 failed; #1016 passed Windows, Linux, macOS, and Gitleaks.
+
+### 2026-12-13 — Batches #1017–#1018: bounded atomic catalogue and history I/O
+
+- [x] Reuse bounded UTF-8 reads and same-directory atomic writes for benchmark-history import/export.
+- [x] Apply the same shared persistence foundation to local GGUF and speech-model catalogues while retaining domain-specific limits, schema checks, and validation.
+- [x] #1017 and #1018 passed all four CI checks.
+
+### 2026-12-13 — Batches #1019–#1020: shared bounded JSON encoding
+
+- [x] Introduce shared bounded pretty-JSON encoding for settings and catalogue persistence.
+- [x] Correct the generic unsized-input compatibility issue exposed by #1019; #1020 passed Windows, Linux, macOS, and Gitleaks.
+
+### 2026-12-13 — Batch #1021: companion nickname foundation
+
+- [x] Add a locally stored companion nickname, defaulting to Sunday, independently of the permanent midSunday product name.
+- [x] Add nickname validation, backward-compatible settings loading, and the Companions-page editor.
+- [x] Workflow #1021 passed all four CI checks.
+
+### 2026-12-13 — Batches #1022–#1023: startup default and microphone-mode simplification
+
+- [x] Add a fresh-install Launch at sign-in default while preserving existing installations' operating-system startup choice; startup does not launch a model, enable microphone capture, or connect to the internet.
+- [x] Remove the separate Sleep/Wake control from the initial-release design; Awareness, Voice Conversation, and Push-to-Talk remain independently controlled behind the master microphone privacy gate.
+- [x] Workflows #1022 and #1023 passed Windows, Linux, macOS, and Gitleaks.
+
+### 2026-12-13 — Batches #1024–#1025: native fresh-install marker correction
+
+- [x] Replace the unreliable browser-storage heuristic with a one-time native app-data marker and ignore transient instance/restore artifacts during existing-install detection.
+- [x] Fail closed on marker/read errors and preserve existing operating-system startup preferences.
+- [x] Correct the read-only Tauri command to be synchronous after #1024 exposed an async borrowed-state signature issue; #1025 passed all four CI checks.
+
+### 2026-12-13 — Batch #1026: companion conversational identity
+
+- [x] Extract companion system-prompt construction into a focused helper with direct regression tests.
+- [x] Pass the saved nickname to every local generation prompt while keeping the product name midSunday distinct from the companion's conversational name.
+- [x] Keep custom character labels separate from the conversational name and bound/sanitize nickname text.
+- [ ] Cross-platform CI verification pending.
