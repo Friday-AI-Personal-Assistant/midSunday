@@ -3,9 +3,8 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use cap_std::fs::Dir;
-use std::sync::Mutex;
 
 #[derive(Clone, Debug)]
 struct FolderScope {
@@ -24,9 +23,9 @@ pub struct RegisteredFolderScope {
 
 /// Keeps exactly one user-selected folder scope in memory. It is intentionally
 /// not persisted, so a restart requires the user to select the folder again.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PcFolderScopeRegistry {
-    selected: Mutex<Option<FolderScope>>,
+    selected: Arc<Mutex<Option<FolderScope>>>,
 }
 
 impl PcFolderScopeRegistry {
@@ -103,6 +102,16 @@ mod tests {
         let path = temp_dir();
         let registry = PcFolderScopeRegistry::default();
         let registered = registry.register_selected(path.to_str().unwrap()).unwrap();
+        assert_eq!(registry.resolve(&registered.scope_id).unwrap(), std::fs::canonicalize(&path).unwrap());
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn cloned_registry_handles_share_the_selected_folder_scope() {
+        let path = temp_dir();
+        let registry = PcFolderScopeRegistry::default();
+        let worker_registry = registry.clone();
+        let registered = worker_registry.register_selected(path.to_str().unwrap()).unwrap();
         assert_eq!(registry.resolve(&registered.scope_id).unwrap(), std::fs::canonicalize(&path).unwrap());
         let _ = std::fs::remove_dir_all(path);
     }

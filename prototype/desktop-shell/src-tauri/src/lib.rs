@@ -1251,17 +1251,18 @@ async fn resolve_pc_application(
 /// Registers the exact directory returned by the native folder picker.
 /// The scope is in-memory only and is replaced whenever the user selects another folder.
 #[tauri::command]
-fn register_pc_folder_scope(
+async fn register_pc_folder_scope(
     store: State<'_, PcControlSettingsStore>,
     folder_scopes: State<'_, PcFolderScopeRegistry>,
     selected_path: String,
 ) -> Result<RegisteredFolderScope, String> {
-    let settings = store.get()?;
-    if !settings.enabled || (!settings.allowed_actions.contains(&pc_control::PcActionKind::OpenFolder)
-        && !settings.file_discovery_enabled && !settings.file_preview_enabled) {
-        return Err("Enable Open selected folders, File discovery, or File preview in PC Control permissions first.".to_owned());
-    }
-    folder_scopes.register_selected(&selected_path)
+    let store = store.inner().clone();
+    let folder_scopes = folder_scopes.inner().clone();
+    run_blocking_operation(move || {
+        store.with_folder_selection_permission(|| {
+            folder_scopes.register_selected(&selected_path)
+        })
+    }, "PC folder-scope registration").await
 }
 
 /// Searches filenames and basic metadata only inside the currently selected folder.

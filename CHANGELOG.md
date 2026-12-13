@@ -2078,3 +2078,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Move application-catalogue refresh and selected-application verification into Tauri blocking workers.
 - Share the catalogue safely through `Arc` while preserving identity checks, launch-time validation, and PC Control approval synchronization.
 - Workflow #999 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #1000: background local file and process operations
+- Move speech-model storage-folder changes, speech-model selection, diagnostic report export, and managed runtime process-memory sampling into Tauri blocking workers.
+- Reuse the shared blocking-worker helper and preserve existing validation, file handling, and runtime snapshot semantics.
+- Workflow #1000 passed Windows, Linux, macOS, and Gitleaks.

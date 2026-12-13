@@ -147,6 +147,25 @@ impl PcControlSettingsStore {
         operation()
     }
 
+    /// Holds the permission lock while the user-selected folder capability is
+    /// opened. Revocation cannot race with registration and leave a newly
+    /// registered scope active after its authorizing permission was removed.
+    pub fn with_folder_selection_permission<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let settings = self.settings.lock()
+            .map_err(|_| "PC-control settings are unavailable.".to_owned())?;
+        if !settings.enabled
+            || (!settings.allowed_actions.contains(&PcActionKind::OpenFolder)
+                && !settings.file_discovery_enabled
+                && !settings.file_preview_enabled)
+        {
+            return Err("Enable Open selected folders, File discovery, or File preview in PC Control permissions first.".to_owned());
+        }
+        operation()
+    }
+
     pub fn save(&self, settings: PcControlSettings) -> Result<PcControlSettings, String> {
         settings.validate()?;
         let mut current = self.settings.lock()
@@ -277,6 +296,74 @@ mod tests {
 
         assert!(!discovery_called);
         assert!(preview_called);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn folder_selection_requires_any_authorizing_permission() {
+        let path = test_path();
+        let store = PcControlSettingsStore::open(&path).unwrap();
+        let mut called = false;
+        assert!(store.with_folder_selection_permission(|| {
+            called = true;
+            Ok(())
+        }).is_err());
+        assert!(!called);
+
+        for settings in [
+            PcControlSettings { enabled: true, allowed_actions: vec![PcActionKind::OpenFolder], ..PcControlSettings::default() },
+            PcControlSettings { enabled: true, file_discovery_enabled: true, ..PcControlSettings::default() },
+            PcControlSettings { enabled: true, file_preview_enabled: true, ..PcControlSettings::default() },
+        ] {
+            store.save(settings).unwrap();
+            store.with_folder_selection_permission(|| {
+                called = true;
+                Ok(())
+            }).unwrap();
+        }
+        assert!(called);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn folder_selection_permission_lease_serializes_revocation() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let path = test_path();
+        let store = PcControlSettingsStore::open(&path).unwrap();
+        store.save(PcControlSettings {
+            enabled: true,
+            file_discovery_enabled: true,
+            ..PcControlSettings::default()
+        }).unwrap();
+
+        let worker_store = store.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            worker_store.with_folder_selection_permission(|| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok(())
+            })
+        });
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let revoker_store = store.clone();
+        let (revoked_tx, revoked_rx) = mpsc::channel();
+        let revoker = std::thread::spawn(move || {
+            let mut disabled = revoker_store.get().unwrap();
+            disabled.file_discovery_enabled = false;
+            revoker_store.save(disabled).unwrap();
+            revoked_tx.send(()).unwrap();
+        });
+        assert!(revoked_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        release_tx.send(()).unwrap();
+        worker.join().unwrap().unwrap();
+        revoked_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        revoker.join().unwrap();
+        assert!(store.with_folder_selection_permission(|| Ok(())).is_err());
         let _ = std::fs::remove_file(path);
     }
 

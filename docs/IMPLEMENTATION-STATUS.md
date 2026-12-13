@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #999 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1000 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: background database and model-file operations
 
@@ -17,6 +17,7 @@
 - #997 moves benchmark-history database and import/export operations into blocking workers; all four CI checks passed.
 - #998 moves live System Monitor sampling into the blocking-worker pool while preserving its shared sampler state; all four CI checks passed.
 - #999 moves PC application discovery and selection verification into blocking workers while preserving catalogue identity checks and PC Control approval gates; all four CI checks passed.
+- #1000 moves speech-model storage and selection, diagnostic report export, and managed runtime process-memory sampling into blocking workers; all four CI checks passed.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
@@ -809,3 +810,10 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Dispatch application-catalogue refresh and selected-application verification through Tauri blocking workers.
 - [x] Share the catalogue safely through `Arc` while preserving launch-time validation and PC Control approval synchronization.
 - [x] Workflow #999 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-13 — Batch #1000: background local file and process operations
+- [x] Dispatch speech-model storage-folder changes and model selection through the shared blocking-worker helper.
+- [x] Dispatch diagnostic report file creation and managed runtime process-memory sampling through blocking workers.
+- [x] Preserve existing validation, file handling, and runtime snapshot semantics.
+- [x] Workflow #1000 passed Windows, Linux, macOS, and Gitleaks.
