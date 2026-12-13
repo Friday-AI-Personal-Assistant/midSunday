@@ -2,7 +2,8 @@
 use crate::benchmark::{BenchmarkCaseSummary,BenchmarkEnvironment,BenchmarkMetricSummary,BenchmarkRunOptions,BenchmarkRunReport,LLM_PERFORMANCE_CASES,LLM_PERFORMANCE_SUITE_VERSION};
 use rusqlite::{params,Connection,TransactionBehavior};
 use serde::{Deserialize,Serialize};
-use std::{io::Read,path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
+use crate::settings_file_io;
+use std::{path::{Path,PathBuf},time::{Duration,SystemTime,UNIX_EPOCH}};
 const SCHEMA:i64=6;pub const MAX_HISTORY:usize=30;const MAX_JSON:usize=131072;const MAX_EXPORT_BYTES:usize=1_048_576;const MAX_SAFE_INTEGER:u64=9_007_199_254_740_991;const MAX_DATE_SECONDS:u64=8_640_000_000_000;
 #[derive(Clone,Debug,Deserialize,Serialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
@@ -93,14 +94,14 @@ impl BenchmarkHistoryStore{
   let document=BenchmarkHistoryExport{format:"midsunday-benchmark-history",format_version:1,exported_at_unix_seconds,reports:&reports};
   let encoded=serde_json::to_vec_pretty(&document).map_err(|_|"Could not encode benchmark history export.".to_owned())?;
   if encoded.len()>MAX_EXPORT_BYTES{return Err("Benchmark history export exceeds the 1 MiB safety limit.".into());}
-  std::fs::write(destination,&encoded).map_err(|_|"Could not write benchmark history export to the selected location.".to_owned())?;
+  settings_file_io::write_atomically(destination,&encoded).map_err(|_|"Could not write benchmark history export to the selected location.".to_owned())?;
   Ok(reports.len())
  }
  pub fn import_json(&self,source:&Path)->Result<usize,String>{
   if source.as_os_str().is_empty(){return Err("Choose a benchmark-history JSON file to import.".into());}
   if source==self.path.as_path()||source.canonicalize().ok().zip(self.path.canonicalize().ok()).is_some_and(|(input,database)|input==database){return Err("Benchmark history cannot be imported from its own database file.".into());}
-  let bytes=read_bounded_import(source)?;
-  let document:BenchmarkHistoryImport=serde_json::from_slice(&bytes).map_err(|_|"The selected file is not valid midSunday benchmark-history JSON.".to_owned())?;
+  let contents=read_bounded_import(source)?;
+  let document:BenchmarkHistoryImport=serde_json::from_str(&contents).map_err(|_|"The selected file is not valid midSunday benchmark-history JSON.".to_owned())?;
   if document.format!="midsunday-benchmark-history"||document.format_version!=1{return Err("The benchmark-history format or version is not supported.".into());}
   if document.exported_at_unix_seconds==0||document.exported_at_unix_seconds>MAX_SAFE_INTEGER||document.exported_at_unix_seconds>MAX_DATE_SECONDS||document.reports.is_empty()||document.reports.len()>MAX_HISTORY{return Err("The import must contain between 1 and 30 benchmark reports with valid export metadata.".into());}
   for entry in &document.reports{validate_import_entry(entry)?;}
@@ -121,19 +122,18 @@ impl BenchmarkHistoryStore{
  pub fn delete(&self,id:i64)->Result<bool,String>{if id<=0{return Err("Invalid benchmark history ID.".into());}Ok(self.connect()?.execute("DELETE FROM benchmark_history WHERE id=?1",[id]).map_err(|_|"Could not delete benchmark report.".to_owned())?==1)}
  pub fn clear(&self)->Result<usize,String>{self.connect()?.execute("DELETE FROM benchmark_history",[]).map_err(|_|"Could not clear benchmark history.".to_owned())}
 }
-fn read_bounded_import(source:&Path)->Result<Vec<u8>,String>{
- let file=std::fs::File::open(source).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
- let metadata=file.metadata().map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
- if !metadata.is_file()||metadata.len()>MAX_EXPORT_BYTES as u64{
-  return Err("Benchmark history import must be a regular JSON file no larger than 1 MiB.".into());
- }
- let mut bytes=Vec::with_capacity(metadata.len() as usize);
- let mut limited=file.take(MAX_EXPORT_BYTES as u64+1);
- limited.read_to_end(&mut bytes).map_err(|_|"The selected benchmark-history file could not be read.".to_owned())?;
- if bytes.len()>MAX_EXPORT_BYTES{
-  return Err("Benchmark history import must be a regular JSON file no larger than 1 MiB.".into());
- }
- Ok(bytes)
+fn read_bounded_import(source:&Path)->Result<String,String>{
+ settings_file_io::read_bounded_utf8(source,MAX_EXPORT_BYTES as u64)
+  .map_err(|error|match error{
+   settings_file_io::ReadError::NotRegularFile
+   |settings_file_io::ReadError::OpenedNotRegularFile
+   |settings_file_io::ReadError::TooLarge
+   |settings_file_io::ReadError::OpenedTooLarge
+   |settings_file_io::ReadError::ReadTooLarge =>
+    "Benchmark history import must be a regular JSON file no larger than 1 MiB.".to_owned(),
+   _ => "The selected benchmark-history file could not be read.".to_owned(),
+  })?
+  .ok_or_else(||"The selected benchmark-history file could not be read.".to_owned())
 }
 fn validate_import_entry(entry:&BenchmarkHistoryEntry)->Result<(),String>{
  if entry.id<=0||!matches!(entry.status.as_str(),"completed"|"cancelled"|"failed")||entry.suite_version!=LLM_PERFORMANCE_SUITE_VERSION||
@@ -230,6 +230,15 @@ fn valid_fingerprint(value:&str)->bool{value.len()==64&&value.bytes().all(|byte|
  }
  #[test]fn export_rejects_empty_history(){
   let(_d,s)=setup();let destination=_d.path().join("empty.json");assert!(s.export_json(&destination).is_err());assert!(!destination.exists());
+ }
+ #[test]fn export_atomically_replaces_an_existing_destination(){
+  let(_d,s)=setup();s.save(&report(10)).unwrap();let destination=_d.path().join("existing-export.json");
+  std::fs::write(&destination,b"old incomplete export").unwrap();
+  assert_eq!(s.export_json(&destination).unwrap(),1);
+  let bytes=std::fs::read(&destination).unwrap();
+  let value:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+  assert_eq!(value["format"],"midsunday-benchmark-history");
+  assert_eq!(value["reports"].as_array().unwrap().len(),1);
  }
  #[test]fn empty_results_not_saved(){let(_d,s)=setup();let mut r=report(10);r.summaries.clear();assert!(s.save(&r).is_err());assert!(s.list().unwrap().is_empty());}
  #[test]fn imports_versioned_history_and_skips_duplicates(){

@@ -2,12 +2,12 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1014 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1016 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: shared file fingerprinting and worker dispatch
 
 - #1014 consolidates file discovery and preview, local benchmarking, local runtime lifecycle and generation, and Awareness analysis/suggestion storage through the shared blocking-worker helper. All four checks passed.
-- #1015 introduces a shared streaming SHA-256 reader for model, speech-model, and benchmark fingerprints. Its first build exposed an incomplete GGUF wrapper adaptation; the correction is pending CI verification and is not yet recorded as complete.
+- #1015 introduced the shared streaming SHA-256 reader for model, speech-model, and benchmark fingerprints but failed because the GGUF wrapper integration was incomplete. #1016 corrected the integration and passed Windows, Linux, macOS, and Gitleaks, verifying the combined fingerprinting change.
 - #1011 consolidated native command work through the shared blocking-worker helper. Its first workflow exposed a System Monitor return-type mismatch; #1012 corrected the result adaptation and passed all four checks, verifying the combined implementation.
 - #1013 moved remaining audio-device discovery, microphone starts, local transcription, file diagnostics, backup/restore, hardware detection, and local setup checks through the shared helper. All four checks passed.
 - #987 verifies that replacing Info.plist, Contents/MacOS, and executable paths with symlinks to byte-identical targets is rejected.

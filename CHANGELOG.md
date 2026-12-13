@@ -1,7 +1,12 @@
+## 2026-12-13 — shared benchmark-history file I/O
+
+- Reused the existing bounded UTF-8 reader for benchmark-history imports and the existing same-directory atomic writer for exports. Imports remain capped at 1 MiB, reject non-regular/oversized files, and preserve existing validation and error boundaries; exports now publish complete files atomically.
+- Added regression coverage for replacing an existing export destination with a complete versioned document.
+
 ## 2026-12-13 — #1014 native worker dispatch completion and shared file hashing
 
 - #1014 consolidated file discovery and preview, local benchmarking, runtime lifecycle and generation, and Awareness analysis/storage through the shared blocking-worker helper. Windows, Linux, macOS, and Gitleaks passed.
-- The #1015 attempt introduced a shared streaming SHA-256 reader for local model, speech-model, and benchmark fingerprints, but its first build exposed an incomplete adaptation in the GGUF fingerprint wrapper. The follow-up correction completes that adaptation and is pending CI verification.
+- #1015 introduced a shared streaming SHA-256 reader for local model, speech-model, and benchmark fingerprints but failed on an incomplete GGUF wrapper adaptation. #1016 corrected the integration and passed all four checks, verifying the combined fingerprinting change.
 
 ## 2026-12-13 — #1011–#1013 shared blocking-worker dispatch
 
