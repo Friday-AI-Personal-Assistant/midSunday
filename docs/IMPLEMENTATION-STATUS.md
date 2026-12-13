@@ -826,3 +826,10 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] #1002 moves Engine Settings and Companion Settings reads/saves, plus GGUF verification during runtime startup, to blocking workers.
 - [x] #1003 serializes microphone privacy changes, mode transitions, and capture stops through one shared coordinator.
 - [x] #1004 corrected the duplicate microphone test-module integration; Windows, Linux, macOS, and Gitleaks passed, verifying the combined #1003 implementation.
+
+
+### 2026-12-13 — Batch #1006: speech lifecycle responsiveness
+- [x] Dispatch speech-output stop and process-status inspection through the shared Tauri blocking-worker helper.
+- [x] Dispatch speech-model download cancellation through the same helper without changing cancellation-token semantics.
+- [x] Verify cloned speech-output manager handles observe the same lifecycle state.
+- [x] Reconcile the microphone test correction from #1004 and verified PC Control worker work from #1005.

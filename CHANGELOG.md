@@ -2091,3 +2091,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Move speech-model storage-folder changes, speech-model selection, diagnostic report export, and managed runtime process-memory sampling into Tauri blocking workers.
 - Reuse the shared blocking-worker helper and preserve existing validation, file handling, and runtime snapshot semantics.
 - Workflow #1000 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #1006: finish background execution for speech lifecycle controls
+- Move speech-output stop and process-status inspection into Tauri blocking workers, keeping process termination and polling off async/UI execution threads.
+- Move speech-model download cancellation through the shared blocking-worker helper while preserving the existing cancellation token and status transitions.
+- Add regression coverage for the speech-output manager's shared lifecycle state across cloned handles.
+- Reconcile verified work from #1004–#1005; #1005 passed Windows, Linux, macOS, and Gitleaks.

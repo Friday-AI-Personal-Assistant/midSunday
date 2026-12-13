@@ -675,7 +675,10 @@ async fn download_speech_model(manager: State<'_, SpeechModelManager>, model_id:
 }
 
 #[tauri::command]
-fn cancel_speech_model_download(manager: State<'_, SpeechModelManager>) -> Result<SpeechModelDownloadStatus, String> { manager.cancel_download() }
+async fn cancel_speech_model_download(manager: State<'_, SpeechModelManager>) -> Result<SpeechModelDownloadStatus, String> {
+    let manager = manager.inner().clone();
+    run_blocking_operation(move || manager.cancel_download(), "Speech-model download cancellation").await
+}
 
 #[tauri::command]
 async fn import_speech_model(manager: State<'_, SpeechModelManager>, file_path: String, display_name: String) -> Result<SpeechModelCatalogSnapshot, String> {
@@ -1178,10 +1181,17 @@ async fn start_speech_output(manager: State<'_, speech_output::SpeechOutputManag
 }
 
 #[tauri::command]
-fn stop_speech_output(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<speech_output::SpeechOutputStatus, String> { manager.stop() }
+async fn stop_speech_output(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<speech_output::SpeechOutputStatus, String> {
+    let manager = manager.inner().clone();
+    run_blocking_operation(move || manager.stop(), "Speech output stop").await
+}
 
 #[tauri::command]
-fn get_speech_output_status(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<speech_output::SpeechOutputStatus, String> { manager.status() }
+async fn get_speech_output_status(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<speech_output::SpeechOutputStatus, String> {
+    let manager = manager.inner().clone();
+    run_blocking_operation(move || manager.status(), "Speech output status").await
+}
+
 #[tauri::command]
 fn get_app_status() -> &'static str {
     "The midSunday Rust core is running. The desktop shell is connected."
