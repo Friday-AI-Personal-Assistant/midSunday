@@ -1,5 +1,5 @@
-export export function buildCompanionSystemPrompt(personality: string, customInstructions: string, profileName = "", memoryContext = "", preferredName = "", usePreferredName = false, awarenessContext = "", companionNickname = "Sunday") {
-  const safeCompanionNickname = Array.from(companionNickname.trim().replace(/[\\u0000-\\u001f\\u007f]/g, " ")).slice(0, 48).join("") || "Sunday";
+export function buildCompanionSystemPrompt(personality: string, customInstructions: string, profileName = "", memoryContext = "", preferredName = "", usePreferredName = false, awarenessContext = "", companionNickname = "Sunday") {
+  const safeCompanionNickname = Array.from(companionNickname.trim().replace(/[\u0000-\u001f\u007f]/g, " ")).slice(0, 48).join("") || "Sunday";
   const foundation = [
     "You are midSunday, a local AI personal companion.",
     "Your conversational name is " + JSON.stringify(safeCompanionNickname) + ". The app and product are named midSunday; your configured conversational name is separate. When asked your name, use the conversational name. Do not rename the product or repeatedly introduce yourself.",

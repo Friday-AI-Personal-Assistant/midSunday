@@ -1,10 +1,3 @@
-## 2026-12-13 — #1026 use the configured companion name in local AI conversations
-
-- Move companion system-prompt construction into a focused, directly tested helper.
-- Pass the saved companion nickname into every generation prompt and clearly distinguish the companion's conversational name from the permanent midSunday product name.
-- Keep custom character names as style labels; sanitize nickname control characters and bound the prompt label.
-- Add regression tests for custom/default names, product-name separation, profile labels, and malformed nickname input. CI verification is pending.
-
 ## 2026-12-13 — #1024–#1025 native fresh-install startup detection correction
 
 - #1024 replaces the unreliable browser-localStorage heuristic with a one-time native app-data marker. Existing app data preserves the user's operating-system startup choice; a genuinely empty install receives the default once. Transient instance/restore artifacts do not make a fresh install appear established. The first workflow exposed a Tauri async-command signature incompatibility.

@@ -898,9 +898,3 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Fail closed on marker/read errors and preserve existing operating-system startup preferences.
 - [x] Correct the read-only Tauri command to be synchronous after #1024 exposed an async borrowed-state signature issue; #1025 passed all four CI checks.
 
-### 2026-12-13 — Batch #1026: companion conversational identity
-
-- [x] Extract companion system-prompt construction into a focused helper with direct regression tests.
-- [x] Pass the saved nickname to every local generation prompt while keeping the product name midSunday distinct from the companion's conversational name.
-- [x] Keep custom character labels separate from the conversational name and bound/sanitize nickname text.
-- [ ] Cross-platform CI verification pending.
