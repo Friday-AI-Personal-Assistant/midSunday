@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1000 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1002 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: background database and model-file operations
 
@@ -18,6 +18,8 @@
 - #998 moves live System Monitor sampling into the blocking-worker pool while preserving its shared sampler state; all four CI checks passed.
 - #999 moves PC application discovery and selection verification into blocking workers while preserving catalogue identity checks and PC Control approval gates; all four CI checks passed.
 - #1000 moves speech-model storage and selection, diagnostic report export, and managed runtime process-memory sampling into blocking workers; all four CI checks passed.
+- #1001 serializes PC folder-scope registration with permission changes, shares the session-only folder registry safely across worker clones, and adds permission-revocation race regressions; all four CI checks passed.
+- #1002 moves Engine Settings and Companion Settings reads/saves to blocking workers and moves GGUF verification plus settings persistence during runtime startup into the existing worker; all four CI checks passed.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.

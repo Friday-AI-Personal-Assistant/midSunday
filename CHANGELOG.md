@@ -1,3 +1,8 @@
+## 2026-12-13 — #1001/#1002 verified permission and responsiveness improvements
+
+- #1001 serializes PC folder-scope registration with permission changes, shares the session-only folder registry safely across worker clones, and adds permission-revocation race regressions. Windows, Linux, macOS, and Gitleaks passed.
+- #1002 moves Engine Settings and Companion Settings reads/saves to blocking workers, preserves shared store state across worker clones, and moves GGUF verification plus settings persistence during runtime startup into the existing worker. Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-12 — #978–#980 macOS bundle path identity verification
 
 - #978 reconciles the completed #976/#977 work in the Changelog and implementation audit. Workflow #978 passed Windows, Linux, macOS, and Gitleaks.

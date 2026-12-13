@@ -70,6 +70,30 @@ impl PcControlActionGate {
 #[derive(Clone, Default)]
 struct MicrophoneModeCoordinator { lock: std::sync::Arc<std::sync::Mutex<()>> }
 
+
+#[cfg(test)]
+mod microphone_mode_coordinator_tests {
+    use super::MicrophoneModeCoordinator;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn coordinator_serializes_mode_transitions() {
+        let coordinator = MicrophoneModeCoordinator::default();
+        let guard = coordinator.lock.lock().unwrap();
+        let worker_coordinator = coordinator.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _worker_guard = worker_coordinator.lock.lock().unwrap();
+            entered_tx.send(()).unwrap();
+        });
+        assert!(entered_rx.recv_timeout(Duration::from_millis(25)).is_err());
+        drop(guard);
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        worker.join().unwrap();
+    }
+}
+
 fn microphone_mode_conflict(requested: &str, ptt: &str, voice: &str, awareness: &str) -> Option<&'static str> {
     let ptt_active = ptt == "listening";
     let voice_active = matches!(voice, "listening" | "processing" | "transcribing");
@@ -188,34 +212,52 @@ async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventor
 
 
 #[tauri::command]
-fn set_microphone_privacy_enabled(
+async fn set_microphone_privacy_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
     awareness_capture: State<'_, awareness_capture::AwarenessCaptureManager>,
     speech_output: State<'_, speech_output::SpeechOutputManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    let result = manager.set_privacy_enabled(enabled)?;
-    voice_capture.set_gates(enabled, manager.voice_conversation_is_enabled()?)?;
-    awareness_capture.set_gates(enabled, manager.awareness_is_enabled()?)?;
-    if !enabled { let _ = speech_output.stop(); }
-    Ok(result)
+    let manager = manager.inner().clone();
+    let voice_capture = voice_capture.inner().clone();
+    let awareness_capture = awareness_capture.inner().clone();
+    let speech_output = speech_output.inner().clone();
+    let lock = coordinator.lock.clone();
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        let result = manager.set_privacy_enabled(enabled)?;
+        voice_capture.set_gates(enabled, manager.voice_conversation_is_enabled()?)?;
+        awareness_capture.set_gates(enabled, manager.awareness_is_enabled()?)?;
+        if !enabled { let _ = speech_output.stop(); }
+        Ok(result)
+    }, "Microphone privacy update").await
 }
 
 #[tauri::command]
-fn set_voice_mode_enabled(
+async fn set_voice_mode_enabled(
     manager: State<'_, audio_capture::AudioCaptureManager>,
     voice_capture: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
     awareness_capture: State<'_, awareness_capture::AwarenessCaptureManager>,
     speech_output: State<'_, speech_output::SpeechOutputManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
     mode: String,
     enabled: bool,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    let result = manager.set_voice_mode_enabled(&mode, enabled)?;
-    voice_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.voice_conversation_is_enabled()?)?;
-    awareness_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.awareness_is_enabled()?)?;
-    if mode == "voiceConversation" && !enabled { let _ = speech_output.stop(); }
-    Ok(result)
+    let manager = manager.inner().clone();
+    let voice_capture = voice_capture.inner().clone();
+    let awareness_capture = awareness_capture.inner().clone();
+    let speech_output = speech_output.inner().clone();
+    let lock = coordinator.lock.clone();
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        let result = manager.set_voice_mode_enabled(&mode, enabled)?;
+        voice_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.voice_conversation_is_enabled()?)?;
+        awareness_capture.set_gates(manager.microphone_privacy_is_enabled()?, manager.awareness_is_enabled()?)?;
+        if mode == "voiceConversation" && !enabled { let _ = speech_output.stop(); }
+        Ok(result)
+    }, "Voice mode update").await
 }
 
 #[tauri::command]
@@ -227,7 +269,17 @@ async fn start_awareness_capture(manager:State<'_,awareness_capture::AwarenessCa
  }).await.map_err(|_| background_worker_failure("Awareness start"))?
 }
 #[tauri::command]
-fn stop_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>)->Result<awareness_capture::AwarenessCaptureStatus,String>{manager.stop()}
+async fn stop_awareness_capture(
+    manager: State<'_, awareness_capture::AwarenessCaptureManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
+) -> Result<awareness_capture::AwarenessCaptureStatus, String> {
+    let manager = manager.inner().clone();
+    let lock = coordinator.lock.clone();
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        manager.stop()
+    }, "Awareness stop").await
+}
 #[tauri::command]
 fn get_awareness_capture_status(manager:State<'_,awareness_capture::AwarenessCaptureManager>)->awareness_capture::AwarenessCaptureStatus{manager.status()}
 
@@ -251,8 +303,17 @@ async fn start_voice_conversation_capture(
     }).await.map_err(|_| background_worker_failure("Voice Conversation start"))?
 }
 #[tauri::command]
-fn stop_voice_conversation_capture(manager:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>)
- -> Result<voice_conversation_capture::VoiceConversationCaptureStatus,String>{manager.stop()}
+async fn stop_voice_conversation_capture(
+    manager: State<'_, voice_conversation_capture::VoiceConversationCaptureManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
+) -> Result<voice_conversation_capture::VoiceConversationCaptureStatus, String> {
+    let manager = manager.inner().clone();
+    let lock = coordinator.lock.clone();
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        manager.stop()
+    }, "Voice Conversation stop").await
+}
 #[tauri::command]
 fn get_voice_conversation_capture_status(manager:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>)
  -> voice_conversation_capture::VoiceConversationCaptureStatus{manager.status()}
@@ -277,17 +338,29 @@ async fn start_audio_capture(
 }
 
 #[tauri::command]
-fn stop_audio_capture(
+async fn stop_audio_capture(
     manager: State<'_, audio_capture::AudioCaptureManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    manager.stop()
+    let manager = manager.inner().clone();
+    let lock = coordinator.lock.clone();
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        manager.stop()
+    }, "Push-to-Talk stop").await
 }
 
 #[tauri::command]
-fn cancel_audio_capture(
+async fn cancel_audio_capture(
     manager: State<'_, audio_capture::AudioCaptureManager>,
+    coordinator: State<'_, MicrophoneModeCoordinator>,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
-    manager.cancel()
+    let manager = manager.inner().clone();
+    let lock = coordinator.lock.clone();
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        manager.cancel()
+    }, "Push-to-Talk cancellation").await
 }
 
 #[tauri::command]
