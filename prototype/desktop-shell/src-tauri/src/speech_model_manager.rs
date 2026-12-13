@@ -3,6 +3,7 @@
 //! Only pinned, allow-listed upstream model artifacts can be downloaded. Every
 //! download is written to a temporary file and SHA-256 checked before install.
 //! Imported files are copied into the user's chosen local model directory.
+use crate::settings_file_io;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sysinfo::Disks;
@@ -178,20 +179,26 @@ impl SpeechModelManager {
         let mut selected_model_id = None;
         let mut models = Vec::new();
 
-        match fs::metadata(&catalogue_path) {
-            Ok(metadata) => {
-                if !metadata.is_file() || metadata.len() > MAX_CATALOGUE_BYTES {
-                    return Err("The speech-model catalogue is not a supported regular file.".to_owned());
-                }
-                let mut file = File::open(&catalogue_path)
-                    .map_err(|error| format!("Could not open the speech-model catalogue: {error}"))?;
-                let mut bytes = Vec::new();
-                file.take(MAX_CATALOGUE_BYTES + 1).read_to_end(&mut bytes)
-                    .map_err(|error| format!("Could not read the speech-model catalogue: {error}"))?;
-                if bytes.len() as u64 > MAX_CATALOGUE_BYTES {
-                    return Err("The speech-model catalogue exceeds the supported size.".to_owned());
-                }
-                let saved: CatalogFile = serde_json::from_slice(&bytes)
+        match settings_file_io::read_bounded_utf8(&catalogue_path, MAX_CATALOGUE_BYTES)
+            .map_err(|error| match error {
+                settings_file_io::ReadError::Inspect(error) =>
+                    format!("Could not inspect the speech-model catalogue: {error}"),
+                settings_file_io::ReadError::NotRegularFile
+                | settings_file_io::ReadError::TooLarge
+                | settings_file_io::ReadError::OpenedNotRegularFile =>
+                    "The speech-model catalogue is not a supported regular file.".to_owned(),
+                settings_file_io::ReadError::Open(error) =>
+                    format!("Could not open the speech-model catalogue: {error}"),
+                settings_file_io::ReadError::InspectOpened(error) =>
+                    format!("Could not inspect the speech-model catalogue: {error}"),
+                settings_file_io::ReadError::OpenedTooLarge
+                | settings_file_io::ReadError::ReadTooLarge =>
+                    "The speech-model catalogue exceeds the supported size.".to_owned(),
+                settings_file_io::ReadError::Read(error) =>
+                    format!("Could not read the speech-model catalogue: {error}"),
+            })? {
+            Some(contents) => {
+                let saved: CatalogFile = serde_json::from_str(&contents)
                     .map_err(|error| format!("The speech-model catalogue is invalid: {error}"))?;
                 if saved.schema_version != 1 {
                     return Err("This speech-model catalogue version is not supported.".to_owned());
@@ -207,8 +214,7 @@ impl SpeechModelManager {
                 models = saved.models;
                 selected_model_id = saved.selected_model_id.filter(|id| models.iter().any(|model| &model.id == id));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("Could not inspect the speech-model catalogue: {error}")),
+            None => {}
         }
 
         Ok(Self {
@@ -809,13 +815,14 @@ fn persist(state: &ManagerState) -> Result<(), String> {
     if bytes.len() as u64 > MAX_CATALOGUE_BYTES {
         return Err("The speech-model catalogue exceeds the supported size.".to_owned());
     }
-    let parent = state.catalogue_path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|error| format!("Could not prepare the speech-model catalogue: {error}"))?;
-    temporary.write_all(&bytes).and_then(|_| temporary.as_file().sync_all())
-        .map_err(|error| format!("Could not write the speech-model catalogue: {error}"))?;
-    temporary.persist(&state.catalogue_path)
-        .map_err(|error| format!("Could not atomically save the speech-model catalogue: {}", error.error))?;
+    settings_file_io::write_atomically(&state.catalogue_path, &bytes).map_err(|error| match error {
+        settings_file_io::WriteError::Prepare(error) =>
+            format!("Could not prepare the speech-model catalogue: {error}"),
+        settings_file_io::WriteError::Write(error) =>
+            format!("Could not write the speech-model catalogue: {error}"),
+        settings_file_io::WriteError::Persist(error) =>
+            format!("Could not atomically save the speech-model catalogue: {error}"),
+    })?;
     Ok(())
 }
 

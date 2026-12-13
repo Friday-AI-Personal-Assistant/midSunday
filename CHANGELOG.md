@@ -1,4 +1,9 @@
-## 2026-12-13 — shared benchmark-history file I/O
+## 2026-12-13 — #1018 shared local model catalogue file I/O
+
+- Reused the established bounded UTF-8 reader and same-directory atomic writer for the local GGUF and speech-model catalogues. Their separate size limits, schema checks, validation, state updates, and user-facing error boundaries remain intact.
+- The shared reader also verifies the opened file type and size and enforces the byte limit during the actual read; catalogue writes continue to sync the temporary file before replacement.
+
+## 2026-12-13 — #1017 shared benchmark-history file I/O
 
 - Reused the existing bounded UTF-8 reader for benchmark-history imports and the existing same-directory atomic writer for exports. Imports remain capped at 1 MiB, reject non-regular/oversized files, and preserve existing validation and error boundaries; exports now publish complete files atomically.
 - Added regression coverage for replacing an existing export destination with a complete versioned document.

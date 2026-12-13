@@ -1,6 +1,7 @@
 //! User-managed inventory of existing local GGUF model files.
+use crate::settings_file_io;
 use serde::{Deserialize, Serialize};
-use std::{fs::{self, File}, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs::{self, File}, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 const MAX_LABEL_BYTES: usize = 512;
 const MAX_CATALOGUE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -40,52 +41,28 @@ pub struct ModelCatalog { path: PathBuf, models: Arc<Mutex<Vec<LocalModel>>> }
 
 impl ModelCatalog {
     pub fn open(path: &Path) -> Result<Self, String> {
-        // Inspect the path before opening it. Unix permits opening directories
-        // as file handles, while Windows generally rejects that operation.
-        // Checking metadata first gives both platforms the same clear result.
-        let metadata = match fs::metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    path: path.to_path_buf(),
-                    models: Arc::new(Mutex::new(Vec::new())),
-                });
-            }
-            Err(error) => {
-                return Err(format!("Could not inspect local model catalogue: {error}"));
-            }
+        let contents = settings_file_io::read_bounded_utf8(path, MAX_CATALOGUE_BYTES)
+            .map_err(|error| match error {
+                settings_file_io::ReadError::Inspect(error)
+                | settings_file_io::ReadError::InspectOpened(error) =>
+                    format!("Could not inspect local model catalogue: {error}"),
+                settings_file_io::ReadError::NotRegularFile
+                | settings_file_io::ReadError::OpenedNotRegularFile =>
+                    "The local model catalogue path is not a regular file.".to_owned(),
+                settings_file_io::ReadError::TooLarge
+                | settings_file_io::ReadError::OpenedTooLarge
+                | settings_file_io::ReadError::ReadTooLarge =>
+                    "The local model catalogue exceeds the supported size.".to_owned(),
+                settings_file_io::ReadError::Open(error) =>
+                    format!("Could not read local model catalogue: {error}"),
+                settings_file_io::ReadError::Read(error) =>
+                    format!("Local model catalogue could not be read: {error}"),
+            })?;
+        let parsed: Vec<LocalModel> = match contents {
+            Some(contents) => serde_json::from_str(&contents)
+                .map_err(|error| format!("Local model catalogue could not be read: {error}"))?,
+            None => Vec::new(),
         };
-        if !metadata.is_file() {
-            return Err("The local model catalogue path is not a regular file.".to_owned());
-        }
-        if metadata.len() > MAX_CATALOGUE_BYTES {
-            return Err("The local model catalogue exceeds the supported size.".to_owned());
-        }
-
-        let file = File::open(path)
-            .map_err(|e| format!("Could not read local model catalogue: {e}"))?;
-        // Re-check the opened handle to guard against the path being replaced
-        // between the path metadata check and File::open.
-        let opened_metadata = file.metadata()
-            .map_err(|e| format!("Could not inspect local model catalogue: {e}"))?;
-        if !opened_metadata.is_file() {
-            return Err("The local model catalogue path is not a regular file.".to_owned());
-        }
-        if opened_metadata.len() > MAX_CATALOGUE_BYTES {
-            return Err("The local model catalogue exceeds the supported size.".to_owned());
-        }
-
-        // Limit the actual read as well as checking metadata: the file could
-        // grow between the metadata check and the read.
-        let mut contents = String::new();
-        file.take(MAX_CATALOGUE_BYTES + 1)
-            .read_to_string(&mut contents)
-            .map_err(|e| format!("Local model catalogue could not be read: {e}"))?;
-        if contents.len() as u64 > MAX_CATALOGUE_BYTES {
-            return Err("The local model catalogue exceeds the supported size.".to_owned());
-        }
-        let parsed: Vec<LocalModel> = serde_json::from_str(&contents)
-            .map_err(|e| format!("Local model catalogue could not be read: {e}"))?;
         validate_catalogue(&parsed)?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -207,14 +184,14 @@ impl ModelCatalog {
         if contents.len() as u64 > MAX_CATALOGUE_BYTES {
             return Err("The local model catalogue exceeds the supported size.".to_owned());
         }
-        let parent = self.path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)
-            .map_err(|e| format!("Could not prepare a temporary model catalogue: {e}"))?;
-        temporary.write_all(&contents)
-            .and_then(|_| temporary.as_file().sync_all())
-            .map_err(|e| format!("Could not write local model catalogue: {e}"))?;
-        temporary.persist(&self.path)
-            .map_err(|e| format!("Could not atomically replace local model catalogue: {}", e.error))?;
+        settings_file_io::write_atomically(&self.path, &contents).map_err(|error| match error {
+            settings_file_io::WriteError::Prepare(error) =>
+                format!("Could not prepare a temporary model catalogue: {error}"),
+            settings_file_io::WriteError::Write(error) =>
+                format!("Could not write local model catalogue: {error}"),
+            settings_file_io::WriteError::Persist(error) =>
+                format!("Could not atomically replace local model catalogue: {error}"),
+        })?;
         Ok(())
     }
 }
