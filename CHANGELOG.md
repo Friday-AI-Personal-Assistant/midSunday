@@ -2098,3 +2098,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Move speech-model download cancellation through the shared blocking-worker helper while preserving the existing cancellation token and status transitions.
 - Add regression coverage for the speech-output manager's shared lifecycle state across cloned handles.
 - Reconcile verified work from #1004–#1005; #1005 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #1007: keep PC Control approval waits off async execution threads
+- Dispatch PC action approval, one-use approval consumption, and preview cancellation through the shared Tauri blocking-worker helper.
+- Preserve the shared action gate, validation order, permission recheck, broker semantics, and the rule that approval consumption itself has no operating-system side effects.
+- Reconcile verified speech lifecycle work from #1006; #1006 passed Windows, Linux, macOS, and Gitleaks.

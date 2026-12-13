@@ -1451,45 +1451,58 @@ async fn prepare_pc_action(
 
 /// Records consent only. This command has no OS side effects.
 #[tauri::command]
-fn approve_pc_action(
+async fn approve_pc_action(
     broker: State<'_, PcApprovalBroker>,
     gate: State<'_, PcControlActionGate>,
     approval_id: String,
 ) -> Result<(), String> {
-    let _guard = gate.acquire()?;
-    validate_pc_approval_id(&approval_id)?;
-    broker.approve(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+    let broker = broker.inner().clone();
+    let gate = gate.inner().clone();
+    run_blocking_operation(move || {
+        let _guard = gate.acquire()?;
+        validate_pc_approval_id(&approval_id)?;
+        broker.approve(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+    }, "PC action approval").await
 }
 
 /// Burns a one-use approval and returns validated display data only.
 /// It deliberately does not launch applications, open folders, or open URLs.
 #[tauri::command]
-fn consume_pc_action(
+async fn consume_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
     gate: State<'_, PcControlActionGate>,
     approval_id: String,
     request_json: String,
 ) -> Result<PcActionPreview, String> {
-    let _guard = gate.acquire()?;
-    validate_pc_approval_id(&approval_id)?;
-    let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
-    let settings = store.get()?;
-    let consumed = broker.consume(&approval_id, &action, &settings.permissions())
-        .map_err(|error| pc_approval_error_message(error).to_owned())?;
-    Ok(consumed.preview())
+    let broker = broker.inner().clone();
+    let store = store.inner().clone();
+    let gate = gate.inner().clone();
+    run_blocking_operation(move || {
+        let _guard = gate.acquire()?;
+        validate_pc_approval_id(&approval_id)?;
+        let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+        let settings = store.get()?;
+        let consumed = broker.consume(&approval_id, &action, &settings.permissions())
+            .map_err(|error| pc_approval_error_message(error).to_owned())?;
+        Ok(consumed.preview())
+    }, "PC action approval consumption").await
 }
 
 /// Cancels a pending preview. A missing/already-consumed identifier is harmless.
 #[tauri::command]
-fn cancel_pc_action(
+async fn cancel_pc_action(
     broker: State<'_, PcApprovalBroker>,
     gate: State<'_, PcControlActionGate>,
     approval_id: String,
 ) -> Result<bool, String> {
-    let _guard = gate.acquire()?;
-    validate_pc_approval_id(&approval_id)?;
-    broker.cancel(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+    let broker = broker.inner().clone();
+    let gate = gate.inner().clone();
+    run_blocking_operation(move || {
+        let _guard = gate.acquire()?;
+        validate_pc_approval_id(&approval_id)?;
+        broker.cancel(&approval_id).map_err(|error| pc_approval_error_message(error).to_owned())
+    }, "PC action approval cancellation").await
 }
 
 /// Consumes an explicitly approved website request and dispatches only that

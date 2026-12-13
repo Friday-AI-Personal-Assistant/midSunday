@@ -833,3 +833,10 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Dispatch speech-model download cancellation through the same helper without changing cancellation-token semantics.
 - [x] Verify cloned speech-output manager handles observe the same lifecycle state.
 - [x] Reconcile the microphone test correction from #1004 and verified PC Control worker work from #1005.
+
+
+### 2026-12-13 — Batch #1007: PC Control approval responsiveness
+- [x] Dispatch approval, one-use approval consumption, and preview cancellation through the shared blocking-worker helper.
+- [x] Preserve gate serialization, request validation, permission checks, and broker behaviour.
+- [x] Keep the approval-consumption command limited to validated display data; OS actions remain in the separately gated execution command.
+- [x] Reconcile verified speech lifecycle changes from #1006.
