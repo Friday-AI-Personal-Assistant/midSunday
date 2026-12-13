@@ -620,27 +620,25 @@ async fn save_user_profile(store: State<'_, ConversationStore>, profile: UserPro
 }
 #[tauri::command]
 async fn inspect_gguf_metadata(file_path: String) -> Result<GgufMetadata, String> {
-    tauri::async_runtime::spawn_blocking(move || gguf_metadata::inspect(&file_path)).await
-        .map_err(|_| background_worker_failure("GGUF inspection"))?
+    run_blocking_operation(move || gguf_metadata::inspect(&file_path), "GGUF inspection").await
 }
 
 #[tauri::command]
 async fn analyse_gguf_tensor_storage(file_path: String) -> Result<gguf_metadata::TensorStorageAnalysis, String> {
-    tauri::async_runtime::spawn_blocking(move || gguf_metadata::analyse_tensor_storage(&file_path)).await
-        .map_err(|_| background_worker_failure("GGUF tensor analysis"))?
+    run_blocking_operation(move || gguf_metadata::analyse_tensor_storage(&file_path), "GGUF tensor analysis").await
 }
 
 #[tauri::command]
 async fn estimate_gguf_kv_cache(file_path: String, context_tokens: u64) -> Result<KvCacheEstimate, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         let metadata = gguf_metadata::inspect(&file_path)?;
         gguf_metadata::estimate_kv_cache(&metadata, context_tokens)
-    }).await.map_err(|_| background_worker_failure("KV-cache estimation"))?
+    }, "KV-cache estimation").await
 }
 
 #[tauri::command]
 async fn assess_gguf_memory_evidence(file_path: String, context_tokens: u64) -> Result<gguf_metadata::ModelMemoryEvidence, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         let metadata = gguf_metadata::inspect(&file_path)?;
         let tensor_analysis = gguf_metadata::analyse_tensor_storage(&file_path)?;
         let (total_memory_bytes, available_memory_bytes) = system_info::collect_system_memory_bytes();
@@ -659,7 +657,7 @@ async fn assess_gguf_memory_evidence(file_path: String, context_tokens: u64) -> 
             lowest_headroom_percent: gpu_headroom.lowest_headroom_percent,
         };
         gguf_metadata::assess_memory_evidence(&metadata, &tensor_analysis, total_memory_bytes, available_memory_bytes, context_tokens, gpu_memory_context)
-    }).await.map_err(|_| background_worker_failure("Model memory analysis"))?
+    }, "Model memory analysis").await
 }
 
 #[tauri::command]
@@ -671,8 +669,7 @@ fn get_speech_model_download_status(manager: State<'_, SpeechModelManager>) -> S
 #[tauri::command]
 async fn download_speech_model(manager: State<'_, SpeechModelManager>, model_id: String, confirmed: bool) -> Result<SpeechModelCatalogSnapshot, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.download_model(&model_id, confirmed))
-        .await.map_err(|_| background_worker_failure("Speech-model download"))?
+    run_blocking_operation(move || manager.download_model(&model_id, confirmed), "Speech-model download").await
 }
 
 #[tauri::command]
@@ -684,8 +681,7 @@ async fn cancel_speech_model_download(manager: State<'_, SpeechModelManager>) ->
 #[tauri::command]
 async fn import_speech_model(manager: State<'_, SpeechModelManager>, file_path: String, display_name: String) -> Result<SpeechModelCatalogSnapshot, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.import_model(&file_path, &display_name))
-        .await.map_err(|_| background_worker_failure("Speech-model import"))?
+    run_blocking_operation(move || manager.import_model(&file_path, &display_name), "Speech-model import").await
 }
 
 #[tauri::command]
@@ -703,15 +699,13 @@ async fn set_selected_speech_model(manager: State<'_, SpeechModelManager>, model
 #[tauri::command]
 async fn verify_speech_model(manager: State<'_, SpeechModelManager>, id: String) -> Result<SpeechModelVerification, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.verify_model(&id))
-        .await.map_err(|_| background_worker_failure("Speech-model verification"))?
+    run_blocking_operation(move || manager.verify_model(&id), "Speech-model verification").await
 }
 
 #[tauri::command]
 async fn remove_speech_model(manager: State<'_, SpeechModelManager>, id: String, confirmed: bool) -> Result<SpeechModelCatalogSnapshot, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || manager.remove_model(&id, confirmed))
-        .await.map_err(|_| background_worker_failure("Speech-model removal"))?
+    run_blocking_operation(move || manager.remove_model(&id, confirmed), "Speech-model removal").await
 }
 
 #[tauri::command]
@@ -720,35 +714,25 @@ fn list_local_models(catalog: State<'_, ModelCatalog>) -> Result<Vec<LocalModel>
 #[tauri::command]
 async fn register_local_model(catalog: State<'_, ModelCatalog>, file_path: String, display_name: String, source: String, license: String) -> Result<LocalModel, String> {
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        catalog.register(&file_path, &display_name, &source, &license)
-    })
-    .await
-    .map_err(|_| background_worker_failure("Model registration"))?
+    run_blocking_operation(move || catalog.register(&file_path, &display_name, &source, &license), "Model registration").await
 }
 
 #[tauri::command]
 async fn remove_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<bool, String> {
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || catalog.remove(&id))
-        .await
-        .map_err(|_| background_worker_failure("Model removal"))?
+    run_blocking_operation(move || catalog.remove(&id), "Model removal").await
 }
 
 #[tauri::command]
 async fn verify_local_model(catalog: State<'_, ModelCatalog>, id: String) -> Result<ModelVerification, String> {
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || catalog.verify(&id))
-        .await
-        .map_err(|_| background_worker_failure("Model verification"))?
+    run_blocking_operation(move || catalog.verify(&id), "Model verification").await
 }
 
 #[tauri::command]
 async fn audit_local_models(catalog: State<'_, ModelCatalog>) -> Result<ModelAuditReport, String> {
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || catalog.audit_all())
-        .await
-        .map_err(|_| background_worker_failure("Model library audit"))?
+    run_blocking_operation(move || catalog.audit_all(), "Model library audit").await
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1203,9 +1187,7 @@ async fn get_live_system_metrics(
     monitor: State<'_, std::sync::Arc<SystemMonitor>>,
 ) -> Result<LiveSystemMetrics, String> {
     let monitor = monitor.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || monitor.sample())
-        .await
-        .map_err(|_| background_worker_failure("System Monitor sampling"))
+    run_blocking_operation(move || monitor.sample(), "System Monitor sampling").await
 }
 
 #[tauri::command]
@@ -1320,9 +1302,7 @@ async fn refresh_pc_application_catalog(
     catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
 ) -> Result<Vec<DiscoveredApplication>, String> {
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || catalog.refresh())
-        .await
-        .map_err(|_| background_worker_failure("PC application discovery"))?
+    run_blocking_operation(move || catalog.refresh(), "PC application discovery").await
 }
 
 #[tauri::command]
@@ -1340,9 +1320,7 @@ async fn resolve_pc_application(
     application_id: String,
 ) -> Result<DiscoveredApplication, String> {
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || catalog.resolve_current(&application_id))
-        .await
-        .map_err(|_| background_worker_failure("PC application verification"))?
+    run_blocking_operation(move || catalog.resolve_current(&application_id), "PC application verification").await
 }
 
 /// Registers the exact directory returned by the native folder picker.
