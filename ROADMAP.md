@@ -594,6 +594,45 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Consider optional 3D characters only after performance and product value are demonstrated.
 - [ ] Test personality consistency across sessions without overriding user control.
 
+### Companion identity, greetings, local time, and sleep/wake experience
+
+**Identity and naming**
+- [ ] Keep **midSunday** as the permanent product name and use **Sunday** as the default companion nickname; users may rename the companion independently without changing the product identity.
+- [ ] Store the nickname in device-local companion settings, validate it, and preserve existing installations by supplying the Sunday default when older settings do not contain a nickname.
+- [ ] Keep the nickname independent from personality, custom-character names, and user profile details.
+
+**Personality- and language-aware greeting editor**
+- [ ] Add a dedicated Greetings Editor under Companions or Settings, with editable greeting templates for Best Friend, Girlfriend, Boyfriend, Mentor, Professional Assistant, and each Custom Character.
+- [ ] Support separate greetings by language (initial priorities: English and Pakistani Urdu; later installed languages and Roman Urdu/code-switching where validated) and by context: first app launch, morning, afternoon, evening, night, and waking from sleep/standby.
+- [ ] Provide sensible personality-aware defaults, such as “Hey Sunday” for a neutral companion, “Hey Love” in English and “Hey Jaan” in Urdu for a Girlfriend/Boyfriend style, and suitable friendly, mentor-like, or professional alternatives for the other personalities. These are editable examples, not fixed or mandatory phrases.
+- [ ] Let users customise every greeting, add or reset individual templates, and preview text and supported voice output before saving.
+- [ ] Changing personality, nickname, or language must update only untouched defaults; never overwrite a user-customised greeting without explicit consent. A custom character may have its own greeting.
+- [ ] Allow a user to choose a preferred greeting language or follow the application's/system language. Do not infer language from sensitive personal attributes.
+- [ ] Optionally include the user's saved preferred name in greetings (for example, “Good morning, Ahmad”); use only a name the user has supplied in the local profile, provide an include-name toggle, and omit it cleanly when no name is configured.
+
+**Local date, time, and daypart awareness**
+- [ ] Read the device's local date, time, locale, and time zone using operating-system/local runtime facilities; handle daylight-saving changes and clock/time-zone changes without a network time service.
+- [ ] Select the appropriate greeting from the user's local time and configurable daypart windows. Morning may begin at 8:00 AM by default or another clearly documented default; users can adjust daypart boundaries and enable/disable individual periods.
+- [ ] Use the local date/time context for natural greetings, but never send time, profile name, or greeting preferences to a cloud service merely to compose a greeting.
+- [ ] Avoid repetitive greetings: define per-session and per-daypart suppression so reopening a window or resuming the desktop does not produce an intrusive stream of greetings.
+
+**Launch, startup, and greeting delivery**
+- [ ] Reuse the existing cross-platform **Launch at sign-in** control (implemented in Batch #229) for Windows, Linux, and macOS; do not create a duplicate startup mechanism. It remains opt-in and user-disableable.
+- [ ] When enabled, launch midSunday after the user's operating-system sign-in; when disabled, never register or launch it automatically. Explain that this starts the app only and does not automatically start a model, enable microphone capture, or connect to the internet.
+- [ ] Greet after the interface is ready when the user opens midSunday manually or it starts through the user's enabled sign-in preference. If the local model is stopped, use a lightweight local template rather than silently starting a model just to say hello.
+- [ ] Make spoken greetings separately configurable from on-screen/text greetings. Never speak unexpectedly in a shared environment; honour the selected local voice, language support, volume/mute controls, and voice permissions.
+
+**Sleep, wake, and privacy**
+- [ ] Define explicit Active, Sleeping/Standby, and Fully Stopped states. Sleeping should stop unnecessary model generation and background work; Fully Stopped must not retain wake detection.
+- [ ] Permit wake by manual interaction or a configurable keyboard shortcut. A local wake phrase such as “Hey Sunday” may be offered only as an explicit opt-in, with a clear microphone indicator and immediate disable control.
+- [ ] Keep wake-phrase processing on-device; do not record or upload ambient audio, and do not enable Awareness, Voice Conversation, or Push-to-Talk implicitly.
+- [ ] Allow users to configure idle-to-sleep timing, resume behaviour, greeting-on-wake, and whether greetings are text-only or spoken. If wake detection is disabled, the companion must not listen for a wake phrase.
+- [ ] Test sign-in launch, manual launch, sleep/resume, wake triggers, local clock/time-zone changes, greeting suppression, microphone privacy, and shutdown on Windows 10/11, Linux desktop environments, and macOS.
+
+**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229, but the companion nickname editor is only the initial implementation foundation in this batch. The greeting editor, daypart scheduler, automatic greeting delivery, and sleep/wake lifecycle remain planned until separately implemented and verified.
+
+**Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup, sleep, wake, and microphone use independently.
+
 **Exit gate:** Users can choose and customise personalities; character behaviour follows documented boundaries and does not compromise privacy or performance.
 
 ## Phase 8 — Safe assistant tools and computer interaction

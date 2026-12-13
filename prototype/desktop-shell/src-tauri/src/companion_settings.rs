@@ -21,15 +21,22 @@ pub struct CompanionProfile {
 #[serde(rename_all = "camelCase")]
 pub struct CompanionSettings {
     pub schema_version: u32,
+    #[serde(default = "default_companion_nickname")]
+    pub companion_nickname: String,
     pub selected_personality: String,
     pub custom_instructions: String,
     pub profiles: Vec<CompanionProfile>,
+}
+
+fn default_companion_nickname() -> String {
+    "Sunday".to_owned()
 }
 
 impl Default for CompanionSettings {
     fn default() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
+            companion_nickname: default_companion_nickname(),
             selected_personality: "best-friend".to_owned(),
             custom_instructions: String::new(),
             profiles: Vec::new(),
@@ -41,6 +48,10 @@ impl CompanionSettings {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA_VERSION {
             return Err("Unsupported companion settings version.".to_owned());
+        }
+        let nickname = self.companion_nickname.trim();
+        if nickname.is_empty() || nickname.chars().count() > 48 || nickname.chars().any(char::is_control) {
+            return Err("Companion nicknames must contain 1 to 48 printable characters.".to_owned());
         }
         if self.custom_instructions.len() > MAX_INSTRUCTIONS_BYTES {
             return Err("Custom companion instructions exceed the 16 KiB limit.".to_owned());
@@ -169,7 +180,27 @@ mod tests {
     fn defaults_are_valid_and_select_best_friend() {
         let settings = CompanionSettings::default();
         assert_eq!(settings.selected_personality, "best-friend");
+        assert_eq!(settings.companion_nickname, "Sunday");
         assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn older_settings_without_nickname_load_with_sunday_default() {
+        let legacy = r#"{"schemaVersion":1,"selectedPersonality":"best-friend","customInstructions":"","profiles":[]}"#;
+        let settings: CompanionSettings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(settings.companion_nickname, "Sunday");
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_blank_oversized_and_control_character_nicknames() {
+        let mut settings = CompanionSettings::default();
+        settings.companion_nickname = "   ".to_owned();
+        assert!(settings.validate().is_err());
+        settings.companion_nickname = "S".repeat(49);
+        assert!(settings.validate().is_err());
+        settings.companion_nickname = "Sun\nday".to_owned();
+        assert!(settings.validate().is_err());
     }
 
     #[test]

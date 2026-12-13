@@ -201,7 +201,7 @@ type AwarenessSuppression = { category: string | null; sourceType: string; creat
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
 type CompanionProfile = { id: string; name: string; instructions: string };
-type CompanionSettings = { schemaVersion: number; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[] };
+type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[] };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
 
@@ -233,7 +233,7 @@ function saveConversationCompanions(value: ConversationCompanionMap) {
   catch { return false; }
 }
 
-const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, selectedPersonality: "best-friend", customInstructions: "", profiles: [] };
+const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", customInstructions: "", profiles: [] };
 
 const MAX_HISTORY_MESSAGES = 64;
 const MAX_HISTORY_MESSAGE_BYTES = 32_768;
@@ -957,6 +957,10 @@ export default function App() {
         setProfileDraftInstructions(profile.instructions);
       }
     }
+  }
+
+  async function saveCompanionNickname() {
+    await persistCompanionSettings({ ...companionSettings, companionNickname: companionSettings.companionNickname.trim() });
   }
 
   async function saveCustomPersonality() {
@@ -3460,6 +3464,11 @@ export default function App() {
         {section === "characters" && (
           <div className="page-content">
             <p className="eyebrow">MAKE IT YOURS</p><h1>Your companions.</h1><p className="page-lead">Different ways of talking, shaped around what you need.</p>
+            <div className="profile-editor">
+              <h2>Companion identity</h2>
+              <div className="path-field"><label htmlFor="companion-nickname">Companion nickname</label><input id="companion-nickname" value={companionSettings.companionNickname} maxLength={48} onChange={(event) => setCompanionSettings((current) => ({ ...current, companionNickname: event.target.value }))} placeholder="Sunday" /><small>The product remains named midSunday. This is the name your companion uses in conversation and greetings.</small></div>
+              <button className="primary-action" type="button" onClick={() => void saveCompanionNickname()} disabled={!companionLoaded}>Save companion name</button>
+            </div>
             <div className="personality-grid">
               {personalities.map((item) => <button className={personality === item.id ? "personality-card selected" : "personality-card"} key={item.id} onClick={() => void selectPersonality(item.id)} disabled={!companionLoaded}><span className="personality-mark">{item.mark}</span><strong>{item.name}</strong><small>{item.detail}</small><span className="select-state">{personality === item.id ? "Selected" : "Choose companion"}</span></button>)}
               {companionSettings.profiles.map((profile) => <button className={personality === "profile:" + profile.id ? "personality-card selected" : "personality-card"} key={profile.id} onClick={() => void selectPersonality("profile:" + profile.id)} disabled={!companionLoaded}><span className="personality-mark">✧</span><strong>{profile.name}</strong><small>Your custom character</small><span className="select-state">{personality === "profile:" + profile.id ? "Selected" : "Choose companion"}</span></button>)}
