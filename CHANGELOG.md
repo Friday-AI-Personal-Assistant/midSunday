@@ -2072,3 +2072,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Share the System Monitor through `Arc` and dispatch each live operating-system sample through Tauri's blocking-worker pool.
 - Preserve the existing sampler state, sampling history, telemetry sources, and opt-in local-only behaviour.
 - Workflow #998 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #999: background PC application discovery and verification
+- Move application-catalogue refresh and selected-application verification into Tauri blocking workers.
+- Share the catalogue safely through `Arc` while preserving identity checks, launch-time validation, and PC Control approval synchronization.
+- Workflow #999 passed Windows, Linux, macOS, and Gitleaks.

@@ -1,8 +1,8 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-12  
+**Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #996 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #999 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: background database and model-file operations
 
@@ -14,6 +14,9 @@
 - #993 moves legacy local database backup creation and backup-file verification into Tauri blocking workers. Windows, Linux, macOS, and Gitleaks all passed.
 - #994 moves conversation and saved-memory database operations through the shared Tauri blocking-worker helper, preserving serialized SQLite access while keeping the work off async/UI execution threads. Windows, Linux, macOS, and Gitleaks all passed.
 - #995 moves Awareness history, suggestions, items, settings, user-profile operations, and conversation-analysis database reads/writes through blocking workers. Its first CI attempt exposed a redundant `Result` flattening in diagnostics health handling; #996 removes it and passes Windows, Linux, macOS, and Gitleaks.
+- #997 moves benchmark-history database and import/export operations into blocking workers; all four CI checks passed.
+- #998 moves live System Monitor sampling into the blocking-worker pool while preserving its shared sampler state; all four CI checks passed.
+- #999 moves PC application discovery and selection verification into blocking workers while preserving catalogue identity checks and PC Control approval gates; all four CI checks passed.
 - Physical-device validation remains outstanding. Hosted CI does not establish behaviour on physical macOS installations.
 
 **Documentation source of truth:** `CHANGELOG.md` records implemented changes and their regression coverage; this audit records the current implementation/readiness snapshot; `ROADMAP.md` records requirements, decisions, milestones, and future work. Keep batch entries concise, do not maintain cumulative workflow pass/fail totals, and do not update the Roadmap for routine implementation history.
@@ -800,3 +803,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Share the existing stateful System Monitor safely through `Arc`.
 - [x] Dispatch live OS metric collection to Tauri's blocking-worker pool without changing the sampler or telemetry contract.
 - [x] Workflow #998 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-13 — Batch #999: background PC application discovery and verification
+- [x] Dispatch application-catalogue refresh and selected-application verification through Tauri blocking workers.
+- [x] Share the catalogue safely through `Arc` while preserving launch-time validation and PC Control approval synchronization.
+- [x] Workflow #999 passed Windows, Linux, macOS, and Gitleaks.

@@ -611,10 +611,16 @@ async fn import_speech_model(manager: State<'_, SpeechModelManager>, file_path: 
 }
 
 #[tauri::command]
-fn set_speech_model_storage_directory(manager: State<'_, SpeechModelManager>, path: String) -> Result<SpeechModelCatalogSnapshot, String> { manager.set_storage_directory(&path) }
+async fn set_speech_model_storage_directory(manager: State<'_, SpeechModelManager>, path: String) -> Result<SpeechModelCatalogSnapshot, String> {
+    let manager = manager.inner().clone();
+    run_blocking_operation(move || manager.set_storage_directory(&path), "Speech-model storage-folder selection").await
+}
 
 #[tauri::command]
-fn set_selected_speech_model(manager: State<'_, SpeechModelManager>, model_id: Option<String>) -> Result<SpeechModelCatalogSnapshot, String> { manager.set_selected_model(model_id.as_deref()) }
+async fn set_selected_speech_model(manager: State<'_, SpeechModelManager>, model_id: Option<String>) -> Result<SpeechModelCatalogSnapshot, String> {
+    let manager = manager.inner().clone();
+    run_blocking_operation(move || manager.set_selected_model(model_id.as_deref()), "Speech-model selection").await
+}
 
 #[tauri::command]
 async fn verify_speech_model(manager: State<'_, SpeechModelManager>, id: String) -> Result<SpeechModelVerification, String> {
@@ -860,8 +866,8 @@ fn write_diagnostics_report(file_path: &str, snapshot: DiagnosticsSnapshot) -> R
 }
 
 #[tauri::command]
-fn export_diagnostics_report(file_path: String, snapshot: DiagnosticsSnapshot) -> Result<(), String> {
-    write_diagnostics_report(&file_path, snapshot)
+async fn export_diagnostics_report(file_path: String, snapshot: DiagnosticsSnapshot) -> Result<(), String> {
+    run_blocking_operation(move || write_diagnostics_report(&file_path, snapshot), "Diagnostics report export").await
 }
 
 #[tauri::command]
@@ -1429,8 +1435,9 @@ fn get_runtime_status(manager: State<'_, RuntimeManager>) -> Result<RuntimeStatu
 }
 
 #[tauri::command]
-fn get_runtime_process_memory(manager: State<'_, RuntimeManager>) -> Result<system_info::ProcessMemorySnapshot, String> {
-    manager.process_memory_snapshot()
+async fn get_runtime_process_memory(manager: State<'_, RuntimeManager>) -> Result<system_info::ProcessMemorySnapshot, String> {
+    let manager = manager.inner().clone();
+    run_blocking_operation(move || manager.process_memory_snapshot(), "Runtime process-memory sampling").await
 }
 
 #[tauri::command]
