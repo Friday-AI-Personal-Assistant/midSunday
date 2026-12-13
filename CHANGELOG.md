@@ -2238,3 +2238,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add device-local reply-language preferences for Automatic, English, Urdu script, and Roman Urdu, connected to chat and Voice Conversation prompts.
 - Extend local greetings and the Greetings Editor to Roman Urdu; make first-launch greetings reflect the selected companion personality.
 - #1046's greeting integration needed a TypeScript scope correction; #1047 passed Windows, Linux, macOS, and Gitleaks. #1048 passed all four checks.
+
+
+## [Unreleased] — Batch #1049: reliable custom-character deletion
+- Persist custom-profile removal before updating the conversation-to-character map.
+- Add focused regression coverage for remapping conversations that referenced a deleted profile.
+- Workflow #1049 passed Windows, Linux, macOS, and the repository secret scan.

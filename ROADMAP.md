@@ -5419,3 +5419,6 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 - `prototype/desktop-shell/src/companionPrompt.ts`: composes chat and Voice Conversation system prompts; `companionGreeting.ts` builds local first-launch and daypart greetings.
 - `prototype/desktop-shell/tests/companionPrompt.test.mjs` and `companionGreeting.test.mjs`: cover prompt policy and local greeting behaviour; `conversationCompanions.test.mjs` covers chat-personality mapping.
 - Review finding: custom-profile deletion previously changed the chat-personality map before native settings persistence succeeded. The deletion flow now persists the profile removal first, then updates the chat map; failed map persistence leaves a safe fallback path when affected conversations are reopened. No duplicate prompt/greeting engine was found, so those responsibilities remain separate.
+
+
+- Follow-up companion review: keep in-memory conversation/personality selections aligned with durable local storage. When persistence fails, do not publish an unsaved selection to React state; when restoring a conversation requires changing the active personality, abort opening if the native settings save fails. Keep the local-storage failure visible to the user rather than silently treating it as saved.

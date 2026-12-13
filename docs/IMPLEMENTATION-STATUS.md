@@ -936,3 +936,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Add saved reply-language preferences for Automatic, English, Urdu script, and Roman Urdu, and apply them to chat and Voice Conversation prompts.
 - [x] Add Roman Urdu greeting templates and personality-aware first-launch greeting defaults.
 - [x] Correct the #1046 greeting scope issue in #1047; #1047 and #1048 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-13 — Batch #1049: reliable custom-character deletion
+- [x] Persist the native profile/settings removal before changing per-conversation character selections.
+- [x] Add regression coverage for reassigning conversations from a deleted custom character.
+- [x] Workflow #1049 passed Windows, Linux, macOS, and the repository secret scan.

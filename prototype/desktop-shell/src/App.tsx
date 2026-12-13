@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { reassignDeletedConversationCompanion } from "./conversationCompanions";
+import { reassignDeletedConversationCompanion, removeConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
@@ -1508,9 +1508,13 @@ export default function App() {
   }
 
   function rememberConversationCompanion(conversationId: number, personalityId: string) {
-    const next = { ...conversationCompanions, [String(conversationId)]: personalityId };
-    if (!saveConversationCompanions(next)) setCompanionNotice("The conversation's companion could not be saved in local app storage. Check available disk space and app permissions.");
+    const next = setConversationCompanion(conversationCompanions, conversationId, personalityId);
+    if (!saveConversationCompanions(next)) {
+      setCompanionNotice("The conversation's companion could not be saved in local app storage. Check available disk space and app permissions.");
+      return false;
+    }
     setConversationCompanions(next);
+    return true;
   }
 
 
@@ -1729,7 +1733,7 @@ export default function App() {
         ? companionSettings.profiles.some((profile) => storedPersonality === "profile:" + profile.id)
         : true;
       const restoredPersonality = storedPersonality && profileExists ? storedPersonality : storedPersonality?.startsWith("profile:") ? "best-friend" : storedPersonality ?? personality;
-      if (restoredPersonality !== personality) await persistCompanionSettings({ ...companionSettings, selectedPersonality: restoredPersonality });
+      if (restoredPersonality !== personality && !await persistCompanionSettings({ ...companionSettings, selectedPersonality: restoredPersonality })) return;
       if (!storedPersonality || !profileExists) rememberConversationCompanion(conversation.id, restoredPersonality);
       setActiveConversationId(conversation.id);
       setConversationName(conversation.title);
@@ -1755,10 +1759,9 @@ export default function App() {
     if (!window.confirm(`Delete “${conversation.title}” and its saved messages from this device?`)) return;
     try {
       await invoke<void>("delete_conversation", { conversationId: conversation.id });
-      const nextCompanions = { ...conversationCompanions };
-      delete nextCompanions[String(conversation.id)];
-      saveConversationCompanions(nextCompanions);
-      setConversationCompanions(nextCompanions);
+      const nextCompanions = removeConversationCompanion(conversationCompanions, conversation.id);
+      if (saveConversationCompanions(nextCompanions)) setConversationCompanions(nextCompanions);
+      else setCompanionNotice("The conversation was deleted, but its companion preference could not be cleared from local app storage.");
       const items = await invoke<ConversationSummary[]>("list_conversations");
       setConversations(items);
       if (activeConversationId === conversation.id) {
