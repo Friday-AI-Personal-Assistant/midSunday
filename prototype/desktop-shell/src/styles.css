@@ -1279,3 +1279,18 @@ button:disabled { cursor: not-allowed; }
 .benchmark-range-legend .benchmark-range-legend-median { width:2px; height:12px; border-radius:2px; background:var(--text-primary, currentColor); }
 .benchmark-range-axis { display:flex; justify-content:space-between; gap:8px; padding-left:86px; color:var(--text-muted, #777); font-size:.72rem; font-variant-numeric:tabular-nums; }
 @media (max-width:560px) { .benchmark-range-axis { padding-left:73px; font-size:.68rem; } }
+
+
+/* Local companion greeting editor */
+.greeting-editor { margin-top: 22px; }
+.greeting-editor-intro { margin: -3px 0 14px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.greeting-editor-selectors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.greeting-editor .path-field select { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #111a14; color: var(--text-strong); font: inherit; font-size: 10px; }
+.greeting-editor .path-field textarea { width: 100%; min-height: 82px; padding: 11px; border: 1px solid var(--line); border-radius: 8px; outline: 0; background: #111a14; color: var(--text-strong); font: inherit; font-size: 10px; line-height: 1.6; resize: vertical; }
+.greeting-editor .path-field textarea:focus, .greeting-editor .path-field select:focus { border-color: rgba(169,230,183,.45); }
+.greeting-editor .path-field small, .greeting-editor > small { color: var(--muted); font-size: 9px; line-height: 1.5; }
+.greeting-preview { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(169,230,183,.035); }
+.greeting-preview strong { color: var(--green); font-size: 9px; text-transform: uppercase; letter-spacing: .08em; }
+.greeting-preview h3 { margin: 8px 0 5px; color: var(--text-strong); font-size: 15px; }
+.greeting-preview p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+@media (max-width: 700px) { .greeting-editor-selectors { grid-template-columns: 1fr; gap: 0; } }

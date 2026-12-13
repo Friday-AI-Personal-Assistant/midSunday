@@ -31,3 +31,29 @@ test("bounds display names and removes control characters", () => {
   assert.equal(g.subtitle.includes("\n"),false); assert.match(g.title,/Ahmad Injected/); assert.match(g.subtitle,/Nova Injected/);
   assert.equal(buildLocalGreeting("x".repeat(80),"best-friend","",false,at(9)).subtitle.match(/x/g).length,48);
 });
+
+test("returns independent default templates for companion, language, and occasion", async () => {
+  const { getGreetingTemplate } = await import("../src/companionGreeting.ts");
+  const en = getGreetingTemplate([], "mentor", "en", "morning", "Nova");
+  const ur = getGreetingTemplate([], "mentor", "ur", "morning", "Nova");
+  const night = getGreetingTemplate([], "mentor", "en", "night", "Nova");
+  assert.match(en.title, /Good morning/);
+  assert.match(ur.title, /صبح بخیر/);
+  assert.match(night.title, /Good evening/);
+  assert.match(en.subtitle, /learn/);
+});
+test("renders only the enabled preferred name and safely substitutes companion nickname", async () => {
+  const { renderGreetingTemplate } = await import("../src/companionGreeting.ts");
+  const template = { personalityId: "best-friend", language: "en", daypart: "morning", title: "Hello, {name}!", subtitle: "I'm {companion}. Welcome back." };
+  assert.deepEqual(renderGreetingTemplate(template, "Nova", "Ahmad", false), { title: "Hello!", subtitle: "I'm Nova. Welcome back." });
+  assert.deepEqual(renderGreetingTemplate(template, "Nova", "Ahmad", true), { title: "Hello, Ahmad!", subtitle: "I'm Nova. Welcome back." });
+});
+test("applies only the exact companion, language, and daypart override", () => {
+  const templates = [{ personalityId: "mentor", language: "en", daypart: "morning", title: "Ready to learn, {name}!", subtitle: "Let's begin with {companion}." }];
+  const custom = buildLocalGreeting("Nova", "mentor", "Ahmad", true, at(9), "en", templates);
+  const otherLanguage = buildLocalGreeting("Nova", "mentor", "Ahmad", true, at(9), "ur", templates);
+  assert.equal(custom.title, "Ready to learn, Ahmad!");
+  assert.equal(custom.subtitle, "Let's begin with Nova.");
+  assert.equal(otherLanguage.language, "ur");
+  assert.match(otherLanguage.title, /صبح بخیر/);
+});

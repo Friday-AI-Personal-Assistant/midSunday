@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { buildLocalGreeting } from "./companionGreeting";
+import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
@@ -203,7 +203,7 @@ type AwarenessSuppression = { category: string | null; sourceType: string; creat
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
 type CompanionProfile = { id: string; name: string; instructions: string };
-type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[] };
+type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[] };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
 
@@ -235,7 +235,7 @@ function saveConversationCompanions(value: ConversationCompanionMap) {
   catch { return false; }
 }
 
-const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", customInstructions: "", profiles: [] };
+const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", customInstructions: "", profiles: [], greetingTemplates: [] };
 
 const MAX_HISTORY_MESSAGES = 64;
 const MAX_HISTORY_MESSAGE_BYTES = 32_768;
@@ -359,12 +359,22 @@ export default function App() {
   const [companionSettings, setCompanionSettings] = useState<CompanionSettings>(DEFAULT_COMPANION_SETTINGS);
   const [companionLoaded, setCompanionLoaded] = useState(false);
   const [companionNotice, setCompanionNotice] = useState("");
+  const [greetingEditorPersonality, setGreetingEditorPersonality] = useState("best-friend");
+  const [greetingEditorLanguage, setGreetingEditorLanguage] = useState<GreetingLanguage>("en");
+  const [greetingEditorDaypart, setGreetingEditorDaypart] = useState<GreetingDaypart>("morning");
+  const [greetingTitleDraft, setGreetingTitleDraft] = useState("");
+  const [greetingSubtitleDraft, setGreetingSubtitleDraft] = useState("");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileInstructions, setNewProfileInstructions] = useState("");
   const [profileDraftName, setProfileDraftName] = useState("");
   const [profileDraftInstructions, setProfileDraftInstructions] = useState("");
   const personality = companionSettings.selectedPersonality;
   const customPersonality = companionSettings.customInstructions;
+  const greetingEditorTemplate = getGreetingTemplate(companionSettings.greetingTemplates ?? [], greetingEditorPersonality, greetingEditorLanguage, greetingEditorDaypart, companionSettings.companionNickname);
+  useEffect(() => {
+    setGreetingTitleDraft(greetingEditorTemplate.title);
+    setGreetingSubtitleDraft(greetingEditorTemplate.subtitle);
+  }, [greetingEditorTemplate.title, greetingEditorTemplate.subtitle]);
   const [draft, setDraft] = useState("");
   const chatFormRef = useRef<HTMLFormElement>(null);
   const pendingVoiceTranscriptRef = useRef<string | null>(null);
@@ -934,6 +944,22 @@ export default function App() {
     }
   }
 
+  async function saveGreetingTemplate() {
+    const title = greetingTitleDraft.trim();
+    const subtitle = greetingSubtitleDraft.trim();
+    if (!title || !subtitle) { setCompanionNotice("A greeting needs both a title and a message."); return; }
+    const template: CompanionGreetingTemplate = { personalityId: greetingEditorPersonality, language: greetingEditorLanguage, daypart: greetingEditorDaypart, title, subtitle };
+    const greetingTemplates = (companionSettings.greetingTemplates ?? []).filter((item) =>
+      !(item.personalityId === template.personalityId && item.language === template.language && item.daypart === template.daypart)
+    ).concat(template);
+    await persistCompanionSettings({ ...companionSettings, greetingTemplates });
+  }
+  async function resetGreetingTemplate() {
+    const greetingTemplates = (companionSettings.greetingTemplates ?? []).filter((item) =>
+      !(item.personalityId === greetingEditorPersonality && item.language === greetingEditorLanguage && item.daypart === greetingEditorDaypart)
+    );
+    await persistCompanionSettings({ ...companionSettings, greetingTemplates });
+  }
   async function saveCompanionNickname() {
     await persistCompanionSettings({ ...companionSettings, companionNickname: companionSettings.companionNickname.trim() });
   }
@@ -3271,7 +3297,7 @@ export default function App() {
     .filter((conversation) => conversationOrganization.archived.includes(conversation.id) === showArchivedConversations)
     .sort((left, right) => Number(conversationOrganization.pinned.includes(right.id)) - Number(conversationOrganization.pinned.includes(left.id)) || right.updatedAt - left.updatedAt);
 
-  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language);
+  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? []);
 
   return (
     <main className="workspace">
@@ -3449,6 +3475,23 @@ export default function App() {
             <div className="personality-grid">
               {personalities.map((item) => <button className={personality === item.id ? "personality-card selected" : "personality-card"} key={item.id} onClick={() => void selectPersonality(item.id)} disabled={!companionLoaded}><span className="personality-mark">{item.mark}</span><strong>{item.name}</strong><small>{item.detail}</small><span className="select-state">{personality === item.id ? "Selected" : "Choose companion"}</span></button>)}
               {companionSettings.profiles.map((profile) => <button className={personality === "profile:" + profile.id ? "personality-card selected" : "personality-card"} key={profile.id} onClick={() => void selectPersonality("profile:" + profile.id)} disabled={!companionLoaded}><span className="personality-mark">✧</span><strong>{profile.name}</strong><small>Your custom character</small><span className="select-state">{personality === "profile:" + profile.id ? "Selected" : "Choose companion"}</span></button>)}
+            </div>
+            <div className="profile-editor greeting-editor">
+              <h2>Greetings Editor</h2>
+              <p className="greeting-editor-intro">Create local text greetings for each companion, language, and occasion. Untouched templates use built-in defaults.</p>
+              <div className="greeting-editor-selectors">
+                <div className="path-field"><label htmlFor="greeting-personality">Companion</label><select id="greeting-personality" value={greetingEditorPersonality} onChange={(event) => setGreetingEditorPersonality(event.target.value)}>
+                  {personalities.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  {companionSettings.profiles.map((profile) => <option key={profile.id} value={"profile:" + profile.id}>{profile.name}</option>)}
+                </select></div>
+                <div className="path-field"><label htmlFor="greeting-language">Language</label><select id="greeting-language" value={greetingEditorLanguage} onChange={(event) => setGreetingEditorLanguage(event.target.value as GreetingLanguage)}><option value="en">English</option><option value="ur">اردو</option></select></div>
+                <div className="path-field"><label htmlFor="greeting-daypart">Occasion</label><select id="greeting-daypart" value={greetingEditorDaypart} onChange={(event) => setGreetingEditorDaypart(event.target.value as GreetingDaypart)}><option value="first-launch">First app launch</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option><option value="night">Night</option></select></div>
+              </div>
+              <div className="path-field"><label htmlFor="greeting-title">Greeting title</label><input id="greeting-title" value={greetingTitleDraft} maxLength={160} onChange={(event) => setGreetingTitleDraft(event.target.value)} placeholder="Good morning, {name}!" /><small>Use {"{companion}"} for the companion nickname and {"{name}"} for the optional preferred name.</small></div>
+              <div className="path-field"><label htmlFor="greeting-subtitle">Greeting message</label><textarea id="greeting-subtitle" value={greetingSubtitleDraft} maxLength={320} rows={3} onChange={(event) => setGreetingSubtitleDraft(event.target.value)} placeholder="I'm {companion}. What's on your mind?" /></div>
+              <div className="profile-actions"><button className="primary-action" type="button" onClick={() => void saveGreetingTemplate()} disabled={!companionLoaded}>Save greeting</button><button className="secondary-action" type="button" onClick={() => void resetGreetingTemplate()} disabled={!companionLoaded}>Reset to default</button></div>
+              <div className="greeting-preview" aria-live="polite"><strong>Preview</strong><h3>{renderGreetingTemplate({ ...greetingEditorTemplate, title: greetingTitleDraft, subtitle: greetingSubtitleDraft }, companionSettings.companionNickname, userProfile.preferredName, userProfile.useName).title}</h3><p>{renderGreetingTemplate({ ...greetingEditorTemplate, title: greetingTitleDraft, subtitle: greetingSubtitleDraft }, companionSettings.companionNickname, userProfile.preferredName, userProfile.useName).subtitle}</p></div>
+              <small>Templates are stored on this device. Built-in defaults remain available until you save an override.</small>
             </div>
             {personality === "custom" && <div className="profile-editor"><div className="path-field"><label htmlFor="custom-personality">Your companion's style instructions</label><textarea id="custom-personality" value={customPersonality} onChange={(event) => setCompanionSettings((current) => ({ ...current, customInstructions: event.target.value }))} maxLength={4000} rows={5} placeholder="Describe the tone, communication style, and helpful habits you want. Avoid adding private information." /><small>{customPersonality.length.toLocaleString()} / 4,000 characters · Saved locally when you press Save.</small></div><button className="primary-action" type="button" onClick={() => void saveCustomPersonality()}>Save custom style</button></div>}
             {personality.startsWith("profile:") && <div className="profile-editor"><div className="path-field"><label htmlFor="profile-name">Character name</label><input id="profile-name" value={profileDraftName} maxLength={48} onChange={(event) => setProfileDraftName(event.target.value)} /></div><div className="path-field"><label htmlFor="profile-instructions">Character style instructions</label><textarea id="profile-instructions" value={profileDraftInstructions} maxLength={4000} rows={5} onChange={(event) => setProfileDraftInstructions(event.target.value)} /></div><div className="profile-actions"><button className="primary-action" type="button" onClick={() => void updateCustomProfile()}>Save changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div></div>}

@@ -7,6 +7,9 @@ const SCHEMA_VERSION: u32 = 1;
 const MAX_PROFILES: usize = 20;
 const MAX_INSTRUCTIONS_BYTES: usize = 16_384;
 const MAX_SETTINGS_BYTES: u64 = 512 * 1024;
+const MAX_GREETING_TEMPLATES: usize = 260;
+const MAX_GREETING_TITLE_BYTES: usize = 640;
+const MAX_GREETING_SUBTITLE_BYTES: usize = 1280;
 const BUILT_INS: [&str; 6] = ["best-friend", "girlfriend", "boyfriend", "mentor", "professional", "custom"];
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -19,6 +22,16 @@ pub struct CompanionProfile {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct CompanionGreetingTemplate {
+    pub personality_id: String,
+    pub language: String,
+    pub daypart: String,
+    pub title: String,
+    pub subtitle: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct CompanionSettings {
     pub schema_version: u32,
     #[serde(default = "default_companion_nickname")]
@@ -26,6 +39,8 @@ pub struct CompanionSettings {
     pub selected_personality: String,
     pub custom_instructions: String,
     pub profiles: Vec<CompanionProfile>,
+    #[serde(default)]
+    pub greeting_templates: Vec<CompanionGreetingTemplate>,
 }
 
 fn default_companion_nickname() -> String {
@@ -40,6 +55,7 @@ impl Default for CompanionSettings {
             selected_personality: "best-friend".to_owned(),
             custom_instructions: String::new(),
             profiles: Vec::new(),
+            greeting_templates: Vec::new(),
         }
     }
 }
@@ -78,6 +94,31 @@ impl CompanionSettings {
             }
             if profile.instructions.trim().is_empty() || profile.instructions.len() > MAX_INSTRUCTIONS_BYTES {
                 return Err("Each custom character needs instructions no longer than 16 KiB.".to_owned());
+            }
+        }
+        if self.greeting_templates.len() > MAX_GREETING_TEMPLATES {
+            return Err("Too many custom greeting templates are stored.".to_owned());
+        }
+        let mut greeting_keys = HashSet::new();
+        for template in &self.greeting_templates {
+            let personality_valid = BUILT_INS.contains(&template.personality_id.as_str())
+                || template.personality_id.strip_prefix("profile:").is_some_and(|id| ids.contains(id));
+            if !personality_valid {
+                return Err("A greeting template refers to an unavailable companion.".to_owned());
+            }
+            if !["en", "ur"].contains(&template.language.as_str())
+                || !["first-launch", "morning", "afternoon", "evening", "night"].contains(&template.daypart.as_str()) {
+                return Err("A greeting template has an unsupported language or occasion.".to_owned());
+            }
+            if template.title.trim().is_empty() || template.title.len() > MAX_GREETING_TITLE_BYTES
+                || template.title.chars().any(char::is_control)
+                || template.subtitle.trim().is_empty() || template.subtitle.len() > MAX_GREETING_SUBTITLE_BYTES
+                || template.subtitle.chars().any(char::is_control) {
+                return Err("Greeting titles and messages must be non-empty, printable, and within their size limits.".to_owned());
+            }
+            let key = format!("{}|{}|{}", template.personality_id, template.language, template.daypart);
+            if !greeting_keys.insert(key) {
+                return Err("Greeting templates must have unique companion, language, and occasion combinations.".to_owned());
             }
         }
         let selected_is_valid = BUILT_INS.contains(&self.selected_personality.as_str())
@@ -182,6 +223,35 @@ mod tests {
         assert_eq!(settings.selected_personality, "best-friend");
         assert_eq!(settings.companion_nickname, "Sunday");
         assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn older_settings_without_greeting_templates_load_with_empty_defaults() {
+        let legacy = r#"{ "schemaVersion":1, "companionNickname":"Sunday", "selectedPersonality":"best-friend", "customInstructions":"", "profiles":[] }"#;
+        let settings: CompanionSettings = serde_json::from_str(legacy).unwrap();
+        assert!(settings.greeting_templates.is_empty());
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_greeting_template_keys_and_bounds() {
+        let valid = CompanionGreetingTemplate {
+            personality_id: "girlfriend".to_owned(), language: "ur".to_owned(), daypart: "morning".to_owned(),
+            title: "صبح بخیر، {name}!".to_owned(), subtitle: "میں {companion} ہوں۔".to_owned(),
+        };
+        let mut settings = CompanionSettings { greeting_templates: vec![valid.clone()], ..CompanionSettings::default() };
+        assert!(settings.validate().is_ok());
+        settings.greeting_templates.push(valid.clone());
+        assert!(settings.validate().is_err());
+        settings.greeting_templates.truncate(1);
+        settings.greeting_templates[0].language = "xx".to_owned();
+        assert!(settings.validate().is_err());
+        settings.greeting_templates[0] = valid.clone();
+        settings.greeting_templates[0].title = "x".repeat(MAX_GREETING_TITLE_BYTES + 1);
+        assert!(settings.validate().is_err());
+        settings.greeting_templates[0] = valid;
+        settings.greeting_templates[0].personality_id = "profile:missing".to_owned();
+        assert!(settings.validate().is_err());
     }
 
     #[test]
