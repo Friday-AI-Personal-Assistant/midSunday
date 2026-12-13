@@ -2104,3 +2104,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Dispatch PC action approval, one-use approval consumption, and preview cancellation through the shared Tauri blocking-worker helper.
 - Preserve the shared action gate, validation order, permission recheck, broker semantics, and the rule that approval consumption itself has no operating-system side effects.
 - Reconcile verified speech lifecycle work from #1006; #1006 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #1008: share bounded settings-file persistence
+- Introduce one shared bounded UTF-8 settings reader and same-directory atomic writer for Engine, Companion, and PC Control settings.
+- Preserve each settings store's existing size limit, validation, error wording, and domain-specific behaviour while removing duplicated file-persistence code.
+- Add regression coverage for missing and small files, size limits, directory rejection, and atomic replacement.
+- The initial #1008 workflow exposed a module-visibility issue in standalone Rust test targets. The #1009 correction fixed the module wiring; workflow #1009 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.

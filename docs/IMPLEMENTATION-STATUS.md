@@ -840,3 +840,8 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Preserve gate serialization, request validation, permission checks, and broker behaviour.
 - [x] Keep the approval-consumption command limited to validated display data; OS actions remain in the separately gated execution command.
 - [x] Reconcile verified speech lifecycle changes from #1006.
+
+### 2026-12-13 — Batch #1008: shared bounded settings-file persistence
+- [x] Add shared bounded UTF-8 reads and same-directory atomic writes for Engine, Companion, and PC Control settings.
+- [x] Preserve each store's existing size limits, validation, error messages, and domain-specific behaviour; add persistence regression tests.
+- [x] Correct the shared module's visibility/imports after the initial #1008 test-target failure; workflow #1009 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.

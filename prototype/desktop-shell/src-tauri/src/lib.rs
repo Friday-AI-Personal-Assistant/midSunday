@@ -1174,11 +1174,11 @@ async fn preview_encrypted_database_restore(
 
 #[tauri::command]
 async fn list_speech_output_voices(manager: State<'_, speech_output::SpeechOutputManager>) -> Result<Vec<speech_output::SpeechOutputVoice>, String> {
- let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.list_voices()).await.map_err(|_| background_worker_failure("Speech voice discovery"))?
+ let manager=manager.inner().clone();run_blocking_operation(move || manager.list_voices(), "Speech voice discovery").await
 }
 #[tauri::command]
 async fn start_speech_output(manager: State<'_, speech_output::SpeechOutputManager>, text: String, voice_id: Option<String>) -> Result<speech_output::SpeechOutputStatus, String> {
- let manager=manager.inner().clone();tauri::async_runtime::spawn_blocking(move||manager.start(&text,voice_id.as_deref())).await.map_err(|_| background_worker_failure("Speech output"))?
+ let manager=manager.inner().clone();run_blocking_operation(move || manager.start(&text, voice_id.as_deref()), "Speech output").await
 }
 
 #[tauri::command]
