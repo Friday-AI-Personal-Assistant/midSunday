@@ -207,9 +207,7 @@ fn parse_awareness_analysis_response(raw: &str) -> Result<Vec<AwarenessAnalysisC
 
 #[tauri::command]
 async fn list_audio_input_devices() -> Result<audio_devices::AudioDeviceInventory, String> {
-    tauri::async_runtime::spawn_blocking(audio_devices::list_input_devices)
-        .await
-        .map_err(|_| background_worker_failure("Audio-device discovery"))?
+    run_blocking_operation(audio_devices::list_input_devices, "Audio-device discovery").await
 }
 
 
@@ -265,10 +263,13 @@ async fn set_voice_mode_enabled(
 #[tauri::command]
 async fn start_awareness_capture(manager:State<'_,awareness_capture::AwarenessCaptureManager>,audio_capture:State<'_,audio_capture::AudioCaptureManager>,voice_capture:State<'_,voice_conversation_capture::VoiceConversationCaptureManager>,coordinator:State<'_,MicrophoneModeCoordinator>,device_id:Option<String>)->Result<awareness_capture::AwarenessCaptureStatus,String>{
  let manager=manager.inner().clone();let audio=audio_capture.inner().clone();let voice=voice_capture.inner().clone();let lock=coordinator.lock.clone();
- tauri::async_runtime::spawn_blocking(move||{let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
-  if let Some(message)=microphone_mode_conflict("awareness",&audio.status().status,&voice.status().status,&manager.status().status){return Err(message.to_owned())}
-  manager.start(device_id)
- }).await.map_err(|_| background_worker_failure("Awareness start"))?
+ run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        if let Some(message) = microphone_mode_conflict("awareness", &audio.status().status, &voice.status().status, &manager.status().status) {
+            return Err(message.to_owned());
+        }
+        manager.start(device_id)
+    }, "Awareness start").await
 }
 #[tauri::command]
 async fn stop_awareness_capture(
@@ -297,12 +298,14 @@ async fn start_voice_conversation_capture(
 ) -> Result<voice_conversation_capture::VoiceConversationCaptureStatus, String> {
     let manager=manager.inner().clone();let speech_models=speech_models.inner().clone();
     let audio=audio_capture.inner().clone();let awareness=awareness_capture.inner().clone();let lock=coordinator.lock.clone();
-    tauri::async_runtime::spawn_blocking(move||{
-        let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
-        if let Some(message)=microphone_mode_conflict("voiceConversation",&audio.status().status,"idle",&awareness.status().status){return Err(message.to_owned())}
-        let model_lease=speech_models.acquire_selected_model()?;
-        manager.start(device_id,Some(model_lease),language_hint)
-    }).await.map_err(|_| background_worker_failure("Voice Conversation start"))?
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        if let Some(message) = microphone_mode_conflict("voiceConversation", &audio.status().status, "idle", &awareness.status().status) {
+            return Err(message.to_owned());
+        }
+        let model_lease = speech_models.acquire_selected_model()?;
+        manager.start(device_id, Some(model_lease), language_hint)
+    }, "Voice Conversation start").await
 }
 #[tauri::command]
 async fn stop_voice_conversation_capture(
@@ -330,13 +333,13 @@ async fn start_audio_capture(
     max_duration_seconds: Option<u16>,
 ) -> Result<audio_capture::AudioCaptureStatus, String> {
     let manager = manager.inner().clone();let voice=voice_capture.inner().clone();let awareness=awareness_capture.inner().clone();let lock=coordinator.lock.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard=lock.lock().map_err(|_|"Microphone mode coordinator is unavailable.".to_owned())?;
-        if let Some(message)=microphone_mode_conflict("pushToTalk","idle",&voice.status().status,&awareness.status().status){return Err(message.to_owned())}
+    run_blocking_operation(move || {
+        let _guard = lock.lock().map_err(|_| "Microphone mode coordinator is unavailable.".to_owned())?;
+        if let Some(message) = microphone_mode_conflict("pushToTalk", "idle", &voice.status().status, &awareness.status().status) {
+            return Err(message.to_owned());
+        }
         manager.start(device_id, max_duration_seconds.unwrap_or(audio_capture::MAX_CAPTURE_SECONDS))
-    })
-    .await
-    .map_err(|_| background_worker_failure("Microphone start"))?
+    }, "Microphone start").await
 }
 
 #[tauri::command]
@@ -373,13 +376,13 @@ async fn transcribe_completed_audio(
 ) -> Result<whisper_stt::TranscriptionResult, String> {
     let model_lease = speech_models.acquire_selected_model()?;
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         // Keep the model file reserved until Whisper has fully released it.
         let _model_lease = model_lease;
         let (audio, cancel) = manager.take_completed_audio_for_transcription()?
             .ok_or_else(|| "No completed Push-to-Talk audio is available, or microphone privacy / Push-to-Talk is disabled.".to_owned())?;
         whisper_stt::transcribe(&_model_lease.file_path, audio, language_hint.as_deref(), cancel)
-    }).await.map_err(|_| background_worker_failure("Local transcription"))?
+    }, "Local transcription").await
 }
 
 #[tauri::command]
@@ -845,7 +848,7 @@ async fn get_diagnostics_snapshot(
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
     let app_data_path = app.path().app_data_dir().ok();
-    let (server_executable, model_file, app_data_volume, model_volume) = tauri::async_runtime::spawn_blocking(move || {
+    let (server_executable, model_file, app_data_volume, model_volume) = run_blocking_operation(move || {
         let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
         let model_file = if readiness.model.status != "ready" {
             ModelVerification {
@@ -867,8 +870,8 @@ async fn get_diagnostics_snapshot(
         } else {
             collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
         };
-        (readiness.executable, model_file, app_data_volume, model_volume)
-    }).await.map_err(|_| "The local file-diagnostics worker could not complete.".to_owned())?;
+        Ok((readiness.executable, model_file, app_data_volume, model_volume))
+    }, "File diagnostics").await?;
     Ok(DiagnosticsSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         operating_system: std::env::consts::OS.to_owned(),
@@ -934,19 +937,15 @@ async fn export_diagnostics_report(file_path: String, snapshot: DiagnosticsSnaps
 
 #[tauri::command]
 async fn verify_local_database_backup(file_path: String) -> Result<conversation_store::DatabaseBackupVerification, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         ConversationStore::verify_backup_file(std::path::Path::new(&file_path))
-    })
-    .await
-    .map_err(|_| background_worker_failure("Database-backup verification"))?
+    }, "Database-backup verification").await
 }
 
 #[tauri::command]
 async fn backup_local_database(file_path: String, store: State<'_, ConversationStore>) -> Result<(), String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || store.backup_to(std::path::Path::new(&file_path)))
-        .await
-        .map_err(|_| background_worker_failure("Database backup"))?
+    run_blocking_operation(move || store.backup_to(std::path::Path::new(&file_path)), "Database backup").await
 }
 
 fn create_encrypted_database_backup(
@@ -1061,9 +1060,9 @@ async fn create_encrypted_restore_safety_backup(
 ) -> Result<(), String> {
     let store = store.inner().clone();
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         create_encrypted_restore_safety_archive(&manager, &store, &file_path, &password)
-    }).await.map_err(|_| "The encrypted restore-safety backup worker could not complete.".to_owned())?
+    }, "Encrypted restore-safety backup").await
 }
 
 /// Decrypts an encrypted v2 backup into a private workspace, stages it through the
@@ -1130,16 +1129,12 @@ async fn create_encrypted_local_database_backup(
     store: State<'_, ConversationStore>,
 ) -> Result<(), String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || create_encrypted_database_backup(&store, &file_path, &password))
-        .await
-        .map_err(|_| "The encrypted backup worker could not complete.".to_owned())?
+    run_blocking_operation(move || create_encrypted_database_backup(&store, &file_path, &password), "Encrypted database backup").await
 }
 
 #[tauri::command]
 async fn verify_encrypted_local_database_backup(file_path: String, password: String) -> Result<conversation_store::DatabaseBackupVerification, String> {
-    tauri::async_runtime::spawn_blocking(move || verify_encrypted_database_backup(&file_path, &password))
-        .await
-        .map_err(|_| "The encrypted backup verification worker could not complete.".to_owned())?
+    run_blocking_operation(move || verify_encrypted_database_backup(&file_path, &password), "Encrypted backup verification").await
 }
 
 #[tauri::command]
@@ -1149,11 +1144,11 @@ async fn preview_encrypted_database_restore(
     store: State<'_, ConversationStore>,
 ) -> Result<conversation_store::DatabaseRestorePreview, String> {
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         let backup = verify_encrypted_database_backup(&file_path, &password)?;
         let current = store.content_inventory()?;
         Ok(conversation_store::DatabaseRestorePreview { backup, current })
-    }).await.map_err(|_| "The restore preview worker could not complete.".to_owned())?
+    }, "Encrypted database restore preview").await
 }
 
 #[tauri::command]
@@ -1192,16 +1187,12 @@ async fn get_live_system_metrics(
 
 #[tauri::command]
 async fn get_hardware_snapshot(model_path: Option<String>) -> Result<HardwareSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || system_info::collect_hardware_snapshot(model_path))
-        .await
-        .map_err(|_| "The local hardware detection worker could not complete.".to_owned())
+    run_blocking_operation(move || Ok(system_info::collect_hardware_snapshot(model_path)), "Hardware detection").await
 }
 
 #[tauri::command]
 async fn check_local_setup(executable_path: String, model_path: String) -> Result<LocalSetupReadiness, String> {
-    tauri::async_runtime::spawn_blocking(move || setup_readiness::check_local_setup(&executable_path, &model_path))
-        .await
-        .map_err(|_| background_worker_failure("Local setup check"))
+    run_blocking_operation(move || Ok(setup_readiness::check_local_setup(&executable_path, &model_path)), "Local setup check").await
 }
 
 #[tauri::command]
