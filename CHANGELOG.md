@@ -1,8 +1,8 @@
-## 2026-12-13 — #1032 complete first-launch greeting lifecycle
+## 2026-12-13 — #1032–#1033 first-launch greeting lifecycle and fallback correction
 
-- Selects a dedicated first-launch template only for a fresh local profile, displays it in the empty conversation state, and persists a one-time marker. Older settings files default to already-seen, preventing an unexpected first-launch replay after upgrading.
-- Deleting a custom character now removes its greeting templates in the same settings save, preserving Rust-side profile-reference validation.
-- Windows, Linux, macOS, and Gitleaks passed.
+- #1032 adds a dedicated one-time first-launch greeting for fresh local profiles, persists the shown marker, treats legacy settings as already greeted, and removes a deleted custom character’s greeting templates in the same settings save.
+- #1032 initially failed because the built-in first-launch fallback indexed the daypart-only greeting table. #1033 adds the English/Urdu built-in fallback and keeps first-launch delivery suppressed when conversation history cannot be read.
+- #1032 and #1033 together are verified by workflow #1033: Windows, Linux, macOS, and Gitleaks passed.
 
 ## 2026-12-13 — #1031 local Greetings Editor
 

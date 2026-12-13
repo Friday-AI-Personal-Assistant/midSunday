@@ -1799,6 +1799,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![])))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(RuntimeManager::default())
         .manage(std::sync::Arc::new(SystemMonitor::default()))
         .manage(audio_capture::AudioCaptureManager::default())

@@ -8,6 +8,8 @@ import { compareBenchmarkModelReports, compareBenchmarkReports, summarizeBenchma
 import { getBenchmarkComparisonRange } from "./benchmarkComparisonView";
 import { filterAndSortBenchmarkHistory, getBenchmarkHistoryComparisonEligibility, hasBenchmarkHistoryComparisonIdentity, reconcileBenchmarkComparisonSelections, type BenchmarkHistorySort } from "./benchmarkHistoryView";
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { register as registerGlobalShortcut, unregister as unregisterGlobalShortcut } from "@tauri-apps/plugin-global-shortcut";
+import { AWARENESS_SHORTCUT_CHOICES, DEFAULT_AWARENESS_SHORTCUT, getAwarenessShortcutChoice, normalizeAwarenessShortcutId, type AwarenessShortcutId } from "./awarenessShortcut";
 import { auditCustomThemeContrast, buildCustomThemeTokens, CUSTOM_THEME_STORAGE_KEY, exportCustomThemes, mergeImportedCustomThemes, parseCustomThemeImport, CUSTOM_THEME_TOKEN_NAMES, getAccentTextColour, hasAccessibleAccentText, normalizeHex, parseCustomThemes, validateCustomTheme, type CustomTheme } from "./appearanceThemes";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as isAutostartEnabled } from "@tauri-apps/plugin-autostart";
@@ -318,6 +320,11 @@ type VoiceModePreferences = {
   pushToTalkEnabled: boolean;
 };
 const VOICE_MODE_STORAGE_KEY = "midsunday-voice-mode-preferences-v1";
+const AWARENESS_SHORTCUT_STORAGE_KEY = "midsunday-awareness-shortcut-v1";
+function loadAwarenessShortcutPreference(): AwarenessShortcutId {
+  try { return normalizeAwarenessShortcutId(window.localStorage.getItem(AWARENESS_SHORTCUT_STORAGE_KEY)); }
+  catch { return DEFAULT_AWARENESS_SHORTCUT; }
+}
 const DEFAULT_VOICE_MODE_PREFERENCES: VoiceModePreferences = {
   microphonePrivacyEnabled: false,
   awarenessEnabled: false,
@@ -554,6 +561,9 @@ export default function App() {
   const [speechCaptureNotice, setSpeechCaptureNotice] = useState("");
   const [awarenessCaptureStatus, setAwarenessCaptureStatus] = useState<AwarenessCaptureStatus | null>(null);
   const [awarenessCaptureBusy, setAwarenessCaptureBusy] = useState(false);
+  const [awarenessShortcut, setAwarenessShortcut] = useState<AwarenessShortcutId>(() => loadAwarenessShortcutPreference());
+  const [awarenessShortcutNotice, setAwarenessShortcutNotice] = useState("");
+  const awarenessShortcutActionRef = useRef<() => void>(() => {});
   const [awarenessCaptureNotice, setAwarenessCaptureNotice] = useState("Awareness is stopped. Microphone capture is inactive.");
   const [voiceConversationStatus, setVoiceConversationStatus] = useState<VoiceConversationCaptureStatus | null>(null);
   const [voiceConversationTranscriptDraft, setVoiceConversationTranscriptDraft] = useState("");
@@ -2426,6 +2436,42 @@ export default function App() {
   async function stopAwarenessCapture(){setAwarenessCaptureBusy(true);try{const status=await invoke<AwarenessCaptureStatus>("stop_awareness_capture");setAwarenessCaptureStatus(status);setAwarenessCaptureNotice(status.message??"Awareness stopped.");}catch(error){setAwarenessCaptureNotice("Could not stop Awareness cleanly: "+String(error));}finally{setAwarenessCaptureBusy(false);}}
   useEffect(()=>{let active=true;invoke<AwarenessCaptureStatus>("get_awareness_capture_status").then(status=>{if(active)setAwarenessCaptureStatus(status);}).catch(()=>{if(active)setAwarenessCaptureNotice("Awareness status is unavailable.");});return()=>{active=false;};},[]);
   useEffect(()=>{if(awarenessCaptureStatus?.status!=="listening")return;let active=true;let inFlight=false;const refresh=()=>{if(inFlight)return;inFlight=true;invoke<AwarenessCaptureStatus>("get_awareness_capture_status").then(status=>{if(!active)return;setAwarenessCaptureStatus(status);setAwarenessCaptureNotice(status.message??"Awareness status updated.");}).catch(error=>{if(active)setAwarenessCaptureNotice("Could not refresh Awareness status: "+String(error));}).finally(()=>{inFlight=false;});};const timer=window.setInterval(refresh,500);return()=>{active=false;window.clearInterval(timer);};},[awarenessCaptureStatus?.status]);
+  useEffect(() => {
+    try { window.localStorage.setItem(AWARENESS_SHORTCUT_STORAGE_KEY, awarenessShortcut); }
+    catch { setAwarenessShortcutNotice("This shortcut choice is active for this session but could not be saved locally."); }
+  }, [awarenessShortcut]);
+  useEffect(() => {
+    awarenessShortcutActionRef.current = () => {
+      if (awarenessCaptureBusy) return;
+      if (awarenessCaptureStatus?.status === "listening") void stopAwarenessCapture();
+      else void startAwarenessCapture();
+    };
+  }, [awarenessCaptureBusy, awarenessCaptureStatus?.status, nativePrivacyGateReady, voicePreferences.microphonePrivacyEnabled, voicePreferences.awarenessEnabled, voiceConversationStatus?.status, selectedAudioDeviceId]);
+  useEffect(() => {
+    const choice = getAwarenessShortcutChoice(awarenessShortcut);
+    if (!choice.shortcut) {
+      setAwarenessShortcutNotice("Global shortcut disabled. Use the Home Awareness control to start or stop capture.");
+      return;
+    }
+    let disposed = false;
+    let registered = false;
+    void registerGlobalShortcut(choice.shortcut, (event) => {
+      if (event.state === "Pressed") awarenessShortcutActionRef.current();
+    }).then(() => {
+      registered = true;
+      if (disposed) {
+        void unregisterGlobalShortcut(choice.shortcut!).catch(() => {});
+        return;
+      }
+      setAwarenessShortcutNotice("Global shortcut active: " + choice.label + ". It uses the same native microphone privacy gates as the Home control.");
+    }).catch((error) => {
+      if (!disposed) setAwarenessShortcutNotice("Could not register " + choice.label + ". It may already be in use by another application. " + String(error));
+    });
+    return () => {
+      disposed = true;
+      if (registered) void unregisterGlobalShortcut(choice.shortcut!).catch(() => {});
+    };
+  }, [awarenessShortcut]);
 
   async function startVoiceConversation() {
     if (voiceConversationBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled) {
@@ -3376,8 +3422,8 @@ export default function App() {
                       </button>
                     </div>
                     <div className="voice-home-awareness" aria-label="Awareness quick control">
-                      <div className="voice-home-awareness-copy">
-                        <strong>{awarenessCaptureStatus?.status === "listening" ? "Awareness is listening" : awarenessCaptureStatus?.status === "failed" ? "Awareness stopped after an error" : "Awareness is stopped"}</strong>
+                      <div className="voice-home-awareness-copy" aria-live="polite">
+                        <strong>{awarenessCaptureStatus?.status === "listening" ? "MICROPHONE ACTIVE · AWARENESS LISTENING" : awarenessCaptureStatus?.status === "failed" ? "Awareness stopped after an error" : "Awareness is stopped"}</strong>
                         <span>{awarenessCaptureStatus?.status === "listening" ? `Local speech activity: ${awarenessCaptureStatus.speechStarts} detected · ${awarenessCaptureStatus.speechEnds} ended. No transcript or recording is saved.` : "Start a separate local VAD session when you want ambient speech activity detection. It does not transcribe or create memories."}</span>
                       </div>
                       <div className="voice-home-awareness-actions">
@@ -3536,7 +3582,7 @@ export default function App() {
               {!nativePrivacyGateReady && privacyGateNotice.startsWith("Could not synchronize") && <button type="button" className="secondary-button" onClick={() => { void synchronizeNativePrivacyGate(voicePreferences.microphonePrivacyEnabled, false); }}>Retry privacy synchronization</button>}
               <div className="voice-mode-settings-list">
                 <div className="setting-row"><div><strong>Awareness</strong><p>Optional ambient voice awareness. It must never run while disabled, and enabling this preference does not start microphone capture.</p></div><button type="button" role="switch" aria-label="Enable Awareness voice mode" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}><i /></button></div>
-                <div className="awareness-capture-card"><div className="awareness-capture-heading"><strong>Awareness microphone session</strong><span className={awarenessCaptureStatus?.status==="listening"?"awareness-live-indicator is-live":"awareness-live-indicator"}>{awarenessCaptureStatus?.status==="listening"?"Listening":awarenessCaptureStatus?.status==="failed"?"Needs attention":"Stopped"}</span></div><p>Start only when you want Awareness active. It detects speech activity locally; it does not transcribe, save recordings, or create memories. Stop it at any time.</p><div className="awareness-capture-actions"><button type="button" className="primary-action" onClick={()=>void startAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status==="listening"||!nativePrivacyGateReady||!voicePreferences.microphonePrivacyEnabled||!voicePreferences.awarenessEnabled}>Start Awareness</button><button type="button" className="secondary-button" onClick={()=>void stopAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status!=="listening"}>Stop Awareness</button></div><p className="awareness-capture-status" role="status">{awarenessCaptureNotice}</p>{awarenessCaptureStatus?.status==="listening"&&<small>Speech activity events: {awarenessCaptureStatus.speechStarts} detected · {awarenessCaptureStatus.speechEnds} ended</small>}</div>
+                <div className="awareness-capture-card"><div className="awareness-capture-heading"><strong>Awareness microphone session</strong><span className={awarenessCaptureStatus?.status==="listening"?"awareness-live-indicator is-live":"awareness-live-indicator"}>{awarenessCaptureStatus?.status==="listening"?"MICROPHONE ACTIVE":awarenessCaptureStatus?.status==="failed"?"Needs attention":"Stopped"}</span></div><p>Start only when you want Awareness active. It detects speech activity locally; it does not transcribe, save recordings, or create memories. Stop it at any time.</p><div className="awareness-capture-actions"><button type="button" className="primary-action" onClick={()=>void startAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status==="listening"||!nativePrivacyGateReady||!voicePreferences.microphonePrivacyEnabled||!voicePreferences.awarenessEnabled}>Start Awareness</button><button type="button" className="secondary-button" onClick={()=>void stopAwarenessCapture()} disabled={awarenessCaptureBusy||awarenessCaptureStatus?.status!=="listening"}>Stop Awareness</button></div><p className="awareness-capture-status" role="status">{awarenessCaptureNotice}</p>{awarenessCaptureStatus?.status==="listening"&&<small>Speech activity events: {awarenessCaptureStatus.speechStarts} detected · {awarenessCaptureStatus.speechEnds} ended</small>}</div>
                 <div className="setting-row"><div><strong>Voice Conversation</strong><p>Hands-free, natural multi-turn voice conversation without repeated push-to-talk presses.</p></div><button type="button" role="switch" aria-label="Enable Voice Conversation mode" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}><i /></button></div>
                 <div className="setting-row"><div><strong>Push-to-Talk</strong><p>Optional deliberate microphone sessions. It is not required to use the other voice modes.</p></div><button type="button" role="switch" aria-label="Enable Push-to-Talk mode" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "toggle on" : "toggle"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}><i /></button></div>
               </div>
@@ -3906,6 +3952,8 @@ export default function App() {
             </section>
             <section className="settings-section"><div className="settings-section-title"><div><h2>Awareness</h2><p>Choose whether future versions may learn from activity inside midSunday. Every source has its own control.</p></div><span className="settings-symbol">◎</span></div>
               <div className="setting-row"><div><strong>Enable Awareness</strong><p>Master switch. Turn this off to pause Awareness use and all automatic learning without deleting saved information.</p></div><button className={awarenessSettings.enabled ? "toggle on" : "toggle"} type="button" role="switch" aria-checked={awarenessSettings.enabled} disabled={awarenessBusy} onClick={() => void toggleAwarenessSetting("enabled")}><i /></button></div>
+              <div className="setting-row"><div><strong>Global Awareness shortcut</strong><p>Press this shortcut anywhere on your desktop to start or stop Awareness. The master microphone privacy gate and Awareness permission are still required.</p></div><select aria-label="Global Awareness shortcut" value={awarenessShortcut} onChange={(event) => setAwarenessShortcut(normalizeAwarenessShortcutId(event.target.value))}>{AWARENESS_SHORTCUT_CHOICES.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select></div>
+              <p className="settings-footnote" role="status" aria-live="polite">{awarenessShortcutNotice || "Registering the global Awareness shortcut…"}</p>
               <div className="setting-row"><div><strong>Use approved Awareness in chat</strong><p>When enabled, midSunday searches your approved local Awareness items and includes only a small, relevant selection in the local model prompt. This is separate from permission to learn new information.</p></div><button className={awarenessSettings.useInChat ? "toggle on" : "toggle"} type="button" role="switch" aria-checked={awarenessSettings.useInChat} disabled={!awarenessSettings.enabled || awarenessBusy} onClick={() => void toggleAwarenessSetting("useInChat")}><i /></button></div>
               <div className="setting-row"><div><strong>Learn from conversations</strong><p>Allow future Awareness learning from conversations inside midSunday. Private data and credentials must be filtered out.</p></div><button className={awarenessSettings.learnConversations ? "toggle on" : "toggle"} type="button" role="switch" aria-checked={awarenessSettings.learnConversations} disabled={!awarenessSettings.enabled || awarenessBusy} onClick={() => void toggleAwarenessSetting("learnConversations")}><i /></button></div>
               <div className="setting-row"><div><strong>Learn from in-app searches</strong><p>Allow future Awareness learning from searches performed inside midSunday. This does not monitor browser or other-app activity.</p></div><button className={awarenessSettings.learnSearches ? "toggle on" : "toggle"} type="button" role="switch" aria-checked={awarenessSettings.learnSearches} disabled={!awarenessSettings.enabled || awarenessBusy} onClick={() => void toggleAwarenessSetting("learnSearches")}><i /></button></div>
