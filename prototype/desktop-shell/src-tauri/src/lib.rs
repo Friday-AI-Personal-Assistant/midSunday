@@ -11,6 +11,7 @@ mod conversation_store;
 mod backup_encryption;
 mod companion_settings;
 mod engine_settings;
+mod file_fingerprint;
 mod gguf_metadata;
 mod llama_client;
 mod model_catalog;

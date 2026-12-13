@@ -2,10 +2,12 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1013 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1014 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: shared native blocking-worker dispatch
+## Latest implementation: shared file fingerprinting and worker dispatch
 
+- #1014 consolidates file discovery and preview, local benchmarking, local runtime lifecycle and generation, and Awareness analysis/suggestion storage through the shared blocking-worker helper. All four checks passed.
+- The current source batch adds a shared streaming SHA-256 reader for model, speech-model, and benchmark fingerprints. Caller-specific validation and error handling remain separate; this batch is pending CI verification.
 - #1011 consolidated native command work through the shared blocking-worker helper. Its first workflow exposed a System Monitor return-type mismatch; #1012 corrected the result adaptation and passed all four checks, verifying the combined implementation.
 - #1013 moved remaining audio-device discovery, microphone starts, local transcription, file diagnostics, backup/restore, hardware detection, and local setup checks through the shared helper. All four checks passed.
 - #987 verifies that replacing Info.plist, Contents/MacOS, and executable paths with symlinks to byte-identical targets is rejected.

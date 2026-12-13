@@ -5,8 +5,7 @@
 //! signalling cancellation. This module never downloads assets or uses a
 //! network endpoint other than the validated loopback runtime.
 
-use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use sha2::{Digest, Sha256};
+use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, thread::{self, JoinHandle}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use sysinfo::System;
 
 use serde::Serialize;
@@ -151,15 +150,8 @@ fn memory_delta_bytes(before: Option<u64>, after: Option<u64>) -> Option<i64> {
 
 fn hash_model_file(path: &Path) -> Option<String> {
     if !std::fs::metadata(path).ok()?.is_file() { return None; }
-    let mut file = File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let count = file.read(&mut buffer).ok()?;
-        if count == 0 { break; }
-        hasher.update(&buffer[..count]);
-    }
-    Some(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    let mut file = std::fs::File::open(path).ok()?;
+    crate::file_fingerprint::sha256_reader_hex(&mut file).ok()
 }
 struct BenchmarkActivityGuard<'a>(&'a AtomicBool);
 

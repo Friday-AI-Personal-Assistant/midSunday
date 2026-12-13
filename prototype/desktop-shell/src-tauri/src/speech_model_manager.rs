@@ -851,14 +851,8 @@ fn clean_label(value: &str, max_bytes: usize) -> Result<String, String> {
 
 fn hash_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|error| format!("Could not open the speech-model file: {error}"))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; HASH_BUFFER_BYTES];
-    loop {
-        let count = file.read(&mut buffer).map_err(|error| format!("Could not read the speech-model file: {error}"))?;
-        if count == 0 { break; }
-        hasher.update(&buffer[..count]);
-    }
-    Ok(hex_digest(hasher.finalize().as_slice()))
+    crate::file_fingerprint::sha256_reader_hex(&mut file)
+        .map_err(|error| format!("Could not read the speech-model file: {error}"))
 }
 
 fn hex_digest(bytes: &[u8]) -> String {

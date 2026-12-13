@@ -1,7 +1,6 @@
 //! User-managed inventory of existing local GGUF model files.
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, fs::{self, File}, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs::{self, File}, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 const MAX_LABEL_BYTES: usize = 512;
 const MAX_CATALOGUE_BYTES: u64 = 64 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 1024 * 1024;
@@ -248,14 +247,8 @@ fn hash_open_model_file(file: &mut File) -> Result<String, String> {
     file.seek(SeekFrom::Start(0))
         .map_err(|e| format!("Could not rewind model file for fingerprinting: {e}"))?;
 
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0; HASH_BUFFER_BYTES];
-    loop {
-        let count = file.read(&mut buffer)
-            .map_err(|e| format!("Could not read model file for fingerprinting: {e}"))?;
-        if count == 0 { break; }
-        hasher.update(&buffer[..count]);
-    }
+    crate::file_fingerprint::sha256_reader_hex(file)
+        .map_err(|error| format!("Could not read model file for fingerprinting: {error}"))?;
 
     let after = file.metadata()
         .map_err(|e| format!("Could not inspect model file after fingerprinting: {e}"))?;
