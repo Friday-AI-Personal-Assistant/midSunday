@@ -1187,7 +1187,7 @@ async fn get_live_system_metrics(
     monitor: State<'_, std::sync::Arc<SystemMonitor>>,
 ) -> Result<LiveSystemMetrics, String> {
     let monitor = monitor.inner().clone();
-    run_blocking_operation(move || monitor.sample(), "System Monitor sampling").await
+    run_blocking_operation(move || Ok(monitor.sample()), "System Monitor sampling").await
 }
 
 #[tauri::command]
