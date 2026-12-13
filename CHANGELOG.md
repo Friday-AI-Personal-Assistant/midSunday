@@ -1,3 +1,9 @@
+## 2026-12-13 — #1036 Awareness source review and activity regression coverage
+
+- Adds source viewing from conversation-linked Learning activity entries by reusing the existing read-only evidence viewer.
+- Adds Rust regression coverage for observed/learned/excluded activity events, source linkage, and clearing the activity log without deleting suggestions, Awareness items, or conversations.
+- Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1035 Awareness learning activity history
 
 - Adds a source-linked, metadata-only learning activity log for suggestion creation, approval, and rejection, reusing the existing SQLite table. The log stores source type/record ID, event type, optional Awareness item ID, and timestamp—not conversation or search text.

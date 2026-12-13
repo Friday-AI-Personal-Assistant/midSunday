@@ -2383,6 +2383,13 @@ fn clean_awareness_category(category: &str) -> Result<String, String> {
     }
 }
 
+fn awareness_decimal_digit(ch: char) -> bool {
+    matches!(
+        ch,
+        '0'..='9' | '\\u{0660}'..='\\u{0669}' | '\\u{06F0}'..='\\u{06F9}'
+    )
+}
+
 fn clean_awareness_content(content: &str) -> Result<String, String> {
     let content = content.trim();
     if content.is_empty() { return Err("An Awareness item cannot be empty.".to_owned()); }
@@ -2404,6 +2411,15 @@ fn clean_awareness_content(content: &str) -> Result<String, String> {
         "residential address", "mailing address", "my address", "date of birth",
         "birth date", "national id", "national identity", "passport number",
         "social security", "driver's license", "driving licence", "medical record",
+        "cnic number", "national identity card", "identity card number", "passport id",
+        "phone number", "mobile number", "bank account number", "email address",
+        "my diagnosis", "my prescription", "my medication", "my medical history",
+        "my health record", "my date of birth",
+        "پاس ورڈ", "پاسورڈ", "خفیہ کوڈ", "پن کوڈ", "او ٹی پی", "تصدیقی کوڈ",
+        "بینک اکاؤنٹ", "کریڈٹ کارڈ", "ڈیبٹ کارڈ", "قومی شناختی کارڈ", "شناختی کارڈ",
+        "شناختی نمبر", "پاسپورٹ نمبر", "فون نمبر", "موبائل نمبر", "گھر کا پتہ",
+        "رہائشی پتہ", "میرا پتہ", "تاریخ پیدائش", "نجی پیغام", "طبی ریکارڈ",
+        "میڈیکل ریکارڈ", "میری دوا", "میری تشخیص",
         "-----begin private key-----", "-----begin rsa private key-----",
     ];
     if sensitive_markers.iter().any(|marker| lower.contains(marker)) {
@@ -2418,7 +2434,7 @@ fn clean_awareness_content(content: &str) -> Result<String, String> {
         return Err("This looks like an authentication token or secret. It was not saved.".to_owned());
     }
 
-    let total_digits = content.chars().filter(|ch| ch.is_ascii_digit()).count();
+    let total_digits = content.chars().filter(|ch| awareness_decimal_digit(*ch)).count();
     if (13..=19).contains(&total_digits) {
         return Err("This may contain a payment-card or other long numeric identifier. It was not saved.".to_owned());
     }
@@ -2431,7 +2447,7 @@ fn clean_awareness_content(content: &str) -> Result<String, String> {
             }
         }
 
-        let digits = part.chars().filter(|ch| ch.is_ascii_digit()).count();
+        let digits = part.chars().filter(|ch| awareness_decimal_digit(*ch)).count();
         if (7..=19).contains(&digits) {
             return Err("This may contain a phone number, payment-card number, or other numeric identifier. It was not saved.".to_owned());
         }
@@ -2519,6 +2535,43 @@ mod tests {
         assert_eq!(store.list_memories().unwrap()[0].content, "I prefer short, simple explanations.");
         store.delete_memory(created.id).unwrap();
         assert!(store.list_memories().unwrap().is_empty());
+    }
+
+    #[test]
+    fn awareness_screening_rejects_urdu_private_markers_and_non_ascii_numeric_identifiers() {
+        let rejected = [
+            "میرا پاس ورڈ محفوظ رکھیں",
+            "میرے بینک اکاؤنٹ کی تفصیل",
+            "میرا موبائل نمبر ۰۹۱۲۳۴۵۶۷۸۹ ہے",
+            "شناختی کارڈ نمبر ۱۲۳۴۵-۱۲۳۴۵۶۷-۱",
+            "میری تاریخ پیدائش درج ہے",
+            "نجی پیغام محفوظ کریں",
+            "My CNIC number is recorded here",
+            "My mobile number is listed here",
+            "My prescription should stay private",
+        ];
+        for content in rejected {
+            assert!(
+                clean_awareness_content(content).is_err(),
+                "sensitive content unexpectedly passed screening: {content}",
+            );
+        }
+    }
+
+    #[test]
+    fn awareness_screening_preserves_ordinary_urdu_and_english_facts() {
+        let accepted = [
+            "مجھے فلکیات اور ستاروں کے بارے میں پڑھنا پسند ہے۔",
+            "مجھے اردو اور ٹیکنالوجی سیکھنا پسند ہے۔",
+            "I enjoy astronomy and learning Urdu.",
+            "My favourite number is 42.",
+        ];
+        for content in accepted {
+            assert!(
+                clean_awareness_content(content).is_ok(),
+                "ordinary content was unexpectedly rejected: {content}",
+            );
+        }
     }
 
     #[test]
