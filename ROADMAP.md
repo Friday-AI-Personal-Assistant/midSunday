@@ -460,7 +460,7 @@ Use semantic tokens (for example, primary, primary-strong, accent, surface, elev
 - [ ] Keep Awareness disabled until the user explicitly enables it; do not silently enable new learning sources after an update.
 - [ ] Store learned knowledge and its provenance locally, including when it was learned, its source, whether it is observed or inferred, and an appropriate confidence indicator.
 - [ ] Make every learned Awareness item visible and inspectable in Settings → Awareness, with edit/rewrite, individual delete, category controls, export, and clear-all actions.
-- [ ] Add an inspectable Activity & Learning History so users can understand which permitted interactions contributed to an awareness item.
+- [x] Add an inspectable, metadata-only Activity & Learning History for Awareness suggestion creation, approval, and rejection, with source type/record ID, linked item ID, timestamp, independent clear controls, and a latest-500 display. Conversation/search source-content inspection remains a separate source-evidence requirement.
 - [ ] Ensure deleting or rejecting an item also prevents the same evidence from immediately recreating it; support a user-controlled "do not learn this again" / exclusion mechanism.
 - [x] Retrieve only relevant local Awareness context for a response; a separate OFF-by-default chat-use switch gates local keyword matching, and the prompt receives at most 12 relevant approved items / 2 KiB. Entries are explicitly framed as untrusted reference data, never instructions or permissions. This is an initial bounded retrieval implementation; indexed semantic retrieval remains future work.
 - [ ] Treat all stored awareness content as untrusted user data, never as system instructions or permission grants.

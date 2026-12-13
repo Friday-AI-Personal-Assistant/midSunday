@@ -1212,14 +1212,14 @@ export default function App() {
     }
   }
 
-  async function viewAwarenessSource(suggestion: AwarenessSuggestion) {
-    if (suggestion.sourceType !== "conversation" || suggestion.sourceRecordId === null) return;
+  async function openAwarenessSourceMessage(messageId: number, itemId: number | null) {
+    if (awarenessBusy || !Number.isSafeInteger(messageId) || messageId <= 0) return;
     setAwarenessBusy(true);
     setAwarenessNotice("");
     try {
-      const message = await invoke<StoredMessage>("get_awareness_source_message", { messageId: suggestion.sourceRecordId });
+      const message = await invoke<StoredMessage>("get_awareness_source_message", { messageId });
       setAwarenessSourceMessage(message);
-      setAwarenessSourceItemId(null);
+      setAwarenessSourceItemId(itemId);
     } catch (error) {
       setAwarenessNotice("Could not open source evidence: " + String(error));
     } finally {
@@ -1227,19 +1227,19 @@ export default function App() {
     }
   }
 
+  async function viewAwarenessSource(suggestion: AwarenessSuggestion) {
+    if (suggestion.sourceType !== "conversation" || suggestion.sourceRecordId === null) return;
+    await openAwarenessSourceMessage(suggestion.sourceRecordId, null);
+  }
+
   async function viewSavedAwarenessSource(item: AwarenessItem) {
     if (item.sourceType !== "conversation" || item.sourceRecordId === null) return;
-    setAwarenessBusy(true);
-    setAwarenessNotice("");
-    try {
-      const message = await invoke<StoredMessage>("get_awareness_source_message", { messageId: item.sourceRecordId });
-      setAwarenessSourceMessage(message);
-      setAwarenessSourceItemId(item.id);
-    } catch (error) {
-      setAwarenessNotice("Could not open source evidence: " + String(error));
-    } finally {
-      setAwarenessBusy(false);
-    }
+    await openAwarenessSourceMessage(item.sourceRecordId, item.id);
+  }
+
+  async function viewAwarenessActivitySource(entry: AwarenessActivityEntry) {
+    if (entry.sourceType !== "conversation" || entry.sourceRecordId === null) return;
+    await openAwarenessSourceMessage(entry.sourceRecordId, entry.awarenessItemId);
   }
 
   async function deleteAwarenessItemFromSourceEvidence() {
@@ -4006,7 +4006,7 @@ export default function App() {
                 <div className="awareness-history">
                   <div className="memory-list-heading"><strong>Learning activity ({awarenessActivity.length})</strong><button className="danger-action" type="button" onClick={() => void clearAwarenessActivity()} disabled={awarenessBusy || awarenessActivity.length === 0}>Clear activity</button></div>
                   <p className="settings-footnote">Shows when an approved in-app source produced a review suggestion, when you approved it, or when you rejected it. Only source type, source record ID, item ID, and time are stored here—never the conversation or search text. Up to the latest 500 events are displayed.</p>
-                  {awarenessActivity.length === 0 ? <p className="settings-footnote">No learning activity recorded yet.</p> : awarenessActivity.map((entry) => <div className="awareness-history-entry" key={entry.id}><span><strong>{({ observed: "Suggestion created", learned: "Suggestion approved", excluded: "Suggestion rejected", blocked: "Learning blocked" } as Record<string, string>)[entry.activityType] ?? "Learning activity"}</strong><small>{entry.sourceType === "conversation" ? "Conversation" : "In-app search"}{entry.sourceRecordId !== null ? ` #${entry.sourceRecordId}` : ""}{entry.awarenessItemId !== null ? ` · Awareness item #${entry.awarenessItemId}` : ""}</small></span><time>{new Date(entry.occurredAt * 1000).toLocaleString()}</time></div>)}
+                  {awarenessActivity.length === 0 ? <p className="settings-footnote">No learning activity recorded yet.</p> : awarenessActivity.map((entry) => <div className="awareness-history-entry" key={entry.id}><span><strong>{({ observed: "Suggestion created", learned: "Suggestion approved", excluded: "Suggestion rejected", blocked: "Learning blocked" } as Record<string, string>)[entry.activityType] ?? "Learning activity"}</strong><small>{entry.sourceType === "conversation" ? "Conversation" : "In-app search"}{entry.sourceRecordId !== null ? ` #${entry.sourceRecordId}` : ""}{entry.awarenessItemId !== null ? ` · Awareness item #${entry.awarenessItemId}` : ""}</small>{entry.sourceType === "conversation" && entry.sourceRecordId !== null && <button className="secondary-action" type="button" onClick={() => void viewAwarenessActivitySource(entry)} disabled={awarenessBusy}>View source</button>}</span><time>{new Date(entry.occurredAt * 1000).toLocaleString()}</time></div>)}
                 </div>
                 <div className="awareness-history">
                   <div className="memory-list-heading"><strong>Management history ({awarenessHistory.length})</strong><button className="danger-action" type="button" onClick={() => void clearAwarenessHistory()} disabled={awarenessBusy || awarenessHistory.length === 0}>Clear history</button></div>

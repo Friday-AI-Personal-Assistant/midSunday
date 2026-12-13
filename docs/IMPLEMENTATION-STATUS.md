@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1034 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1035 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: Awareness shortcut and companion identity
+## Latest implementation: Awareness learning activity and companion identity
+
+- #1035 adds source-linked, metadata-only Awareness learning activity for suggestion creation, approval, and rejection, plus independent list/clear controls. Clearing the log leaves suggestions, Awareness items, and conversations intact; the UI displays the latest 500 events. Windows, Linux, macOS, and Gitleaks passed.
 
 - #1034 adds a configurable desktop-wide Awareness start/stop shortcut, preserves the native microphone privacy gates, and makes active microphone status explicit in Home and Settings. All four checks passed.
 - #1032 adds the one-time first-launch greeting lifecycle for fresh local profiles, preserves returning/legacy installations, and removes greeting templates when a custom character is deleted. #1032 exposed a missing built-in fallback; #1033 adds the English/Urdu fallback and fails closed when conversation history cannot be read. Workflow #1033 passed Windows, Linux, macOS, and Gitleaks, verifying the combined change.

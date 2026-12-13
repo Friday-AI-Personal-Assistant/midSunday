@@ -3624,6 +3624,78 @@ mod tests {
     }
 
     #[test]
+    fn awareness_learning_activity_tracks_observed_approved_and_rejected_sources() {
+        let store = store();
+        let conversation = store.create("Awareness activity lifecycle").unwrap();
+        store.append(conversation.id, "user", "I enjoy astronomy and stargazing.").unwrap();
+        store.append(conversation.id, "user", "I prefer concise explanations.").unwrap();
+        let sources = store.messages(conversation.id).unwrap();
+        store.save_awareness_settings(AwarenessSettings {
+            enabled: true,
+            learn_conversations: true,
+            ..AwarenessSettings::default()
+        }).unwrap();
+
+        let approved = store.create_awareness_suggestion(
+            "I enjoy astronomy and stargazing.", "interests", "conversation",
+            Some(sources[0].id), "observed", 0.95,
+        ).unwrap().unwrap();
+        let observed = store.list_awareness_activity().unwrap();
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[0].activity_type, "observed");
+        assert_eq!(observed[0].source_type, "conversation");
+        assert_eq!(observed[0].source_record_id, Some(sources[0].id));
+        assert_eq!(observed[0].awareness_item_id, None);
+
+        let item = store.approve_awareness_suggestion(approved.id).unwrap();
+        let second = store.create_awareness_suggestion(
+            "I prefer concise explanations.", "preferences", "conversation",
+            Some(sources[1].id), "observed", 0.9,
+        ).unwrap().unwrap();
+        store.reject_awareness_suggestion(second.id).unwrap();
+
+        let activity = store.list_awareness_activity().unwrap();
+        assert_eq!(activity.len(), 4);
+        assert!(activity.iter().any(|entry|
+            entry.activity_type == "learned"
+                && entry.source_record_id == Some(sources[0].id)
+                && entry.awareness_item_id == Some(item.id)
+        ));
+        assert!(activity.iter().any(|entry|
+            entry.activity_type == "excluded"
+                && entry.source_record_id == Some(sources[1].id)
+                && entry.awareness_item_id.is_none()
+        ));
+    }
+
+    #[test]
+    fn clearing_awareness_learning_activity_preserves_learning_records_and_conversations() {
+        let store = store();
+        let conversation = store.create("Activity clear isolation").unwrap();
+        store.append(conversation.id, "user", "I enjoy astronomy.").unwrap();
+        let source = store.messages(conversation.id).unwrap().remove(0);
+        store.save_awareness_settings(AwarenessSettings {
+            enabled: true,
+            learn_conversations: true,
+            ..AwarenessSettings::default()
+        }).unwrap();
+        let suggestion = store.create_awareness_suggestion(
+            "I enjoy astronomy.", "interests", "conversation",
+            Some(source.id), "observed", 0.9,
+        ).unwrap().unwrap();
+
+        assert_eq!(store.clear_awareness_activity().unwrap(), 1);
+        assert!(store.list_awareness_activity().unwrap().is_empty());
+        assert_eq!(store.list_awareness_suggestions().unwrap().len(), 1);
+        assert_eq!(store.messages(conversation.id).unwrap().len(), 1);
+        assert_eq!(store.clear_awareness_activity().unwrap(), 0);
+
+        store.approve_awareness_suggestion(suggestion.id).unwrap();
+        assert_eq!(store.list_awareness_items().unwrap().len(), 1);
+        assert_eq!(store.messages(conversation.id).unwrap().len(), 1);
+    }
+
+    #[test]
     fn awareness_suggestions_do_not_duplicate_pending_or_saved_items() {
         let store = store();
         let conversation = store.create("Duplicate review source").unwrap();

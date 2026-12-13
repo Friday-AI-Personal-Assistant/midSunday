@@ -1,3 +1,9 @@
+## 2026-12-13 — #1035 Awareness learning activity history
+
+- Adds a source-linked, metadata-only learning activity log for suggestion creation, approval, and rejection, reusing the existing SQLite table. The log stores source type/record ID, event type, optional Awareness item ID, and timestamp—not conversation or search text.
+- Adds separate list and clear controls; clearing the log does not delete suggestions, Awareness items, or conversations. The UI displays the latest 500 events.
+- Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1034 configurable global Awareness shortcut
 
 - Adds a desktop-wide Awareness start/stop shortcut with a cross-platform default, two alternatives, and a disable option. Shortcut actions reuse the existing native capture lifecycle and microphone privacy gates; Home and Settings identify an active microphone session.
