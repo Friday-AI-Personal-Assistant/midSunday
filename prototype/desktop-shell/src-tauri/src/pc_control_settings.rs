@@ -1,12 +1,7 @@
 //! Device-local, user-controlled permissions for the allow-listed PC actions.
 use crate::pc_control::{PcActionKind, PcControlPermissions};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashSet,
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-};
+use std::{collections::HashSet, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
@@ -57,32 +52,15 @@ impl PcControlSettings {
 }
 
 fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Could not inspect PC-control settings: {error}")),
-    };
-    if !metadata.is_file() {
-        return Err("PC-control settings path is not a regular file.".to_owned());
-    }
-    if metadata.len() > MAX_SETTINGS_BYTES {
-        return Err("PC-control settings exceed the supported size.".to_owned());
-    }
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("Could not read PC-control settings: {error}"))?;
-    let opened_metadata = file.metadata()
-        .map_err(|error| format!("Could not inspect opened PC-control settings: {error}"))?;
-    if !opened_metadata.is_file() || opened_metadata.len() > MAX_SETTINGS_BYTES {
-        return Err("PC-control settings file changed or exceeds the supported size.".to_owned());
-    }
-    let mut contents = String::new();
-    file.take(MAX_SETTINGS_BYTES + 1)
-        .read_to_string(&mut contents)
-        .map_err(|error| format!("PC-control settings could not be read: {error}"))?;
-    if contents.len() as u64 > MAX_SETTINGS_BYTES {
-        return Err("PC-control settings exceed the supported size.".to_owned());
-    }
-    Ok(Some(contents))
+    settings_file_io::read_bounded_utf8(path, MAX_SETTINGS_BYTES).map_err(|error| match error {
+        settings_file_io::ReadError::Inspect(error) => format!("Could not inspect PC-control settings: {error}"),
+        settings_file_io::ReadError::NotRegularFile => "PC-control settings path is not a regular file.".to_owned(),
+        settings_file_io::ReadError::OpenedNotRegularFile | settings_file_io::ReadError::OpenedTooLarge => "PC-control settings file changed or exceeds the supported size.".to_owned(),
+        settings_file_io::ReadError::TooLarge | settings_file_io::ReadError::ReadTooLarge => "PC-control settings exceed the supported size.".to_owned(),
+        settings_file_io::ReadError::Open(error) => format!("Could not read PC-control settings: {error}"),
+        settings_file_io::ReadError::InspectOpened(error) => format!("Could not inspect opened PC-control settings: {error}"),
+        settings_file_io::ReadError::Read(error) => format!("PC-control settings could not be read: {error}"),
+    })
 }
 
 /// Stores only the user's PC-control opt-in and per-action allow-list.
@@ -175,15 +153,11 @@ impl PcControlSettingsStore {
         if contents.len() as u64 > MAX_SETTINGS_BYTES {
             return Err("PC-control settings exceed the supported size.".to_owned());
         }
-        let parent = self.path.parent().filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)
-            .map_err(|error| format!("Could not prepare temporary PC-control settings: {error}"))?;
-        temporary.write_all(&contents)
-            .and_then(|_| temporary.as_file().sync_all())
-            .map_err(|error| format!("Could not write PC-control settings: {error}"))?;
-        temporary.persist(&self.path)
-            .map_err(|error| format!("Could not atomically replace PC-control settings: {}", error.error))?;
+        settings_file_io::write_atomically(&self.path, &contents).map_err(|error| match error {
+            settings_file_io::WriteError::Prepare(error) => format!("Could not prepare a temporary temporary PC-control settings: {error}"),
+            settings_file_io::WriteError::Write(error) => format!("Could not write PC-control settings: {error}"),
+            settings_file_io::WriteError::Persist(error) => format!("Could not atomically replace PC-control settings: {error}"),
+        })?;
         *current = settings.clone();
         Ok(settings)
     }

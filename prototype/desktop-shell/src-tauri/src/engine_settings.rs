@@ -1,6 +1,6 @@
 //! User-controlled local inference settings persisted on this device.
 use serde::{Deserialize, Serialize};
-use std::{io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 const MAX_SETTINGS_BYTES: u64 = 32 * 1024;
 
@@ -56,35 +56,14 @@ impl EngineSettings {
 }
 
 fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Could not inspect local engine settings: {error}")),
-    };
-    if !metadata.is_file() {
-        return Err("Local engine settings path is not a regular file.".to_owned());
-    }
-    if metadata.len() > MAX_SETTINGS_BYTES {
-        return Err("Local engine settings exceed the supported size.".to_owned());
-    }
-    let file = std::fs::File::open(path)
-        .map_err(|error| format!("Could not read local engine settings: {error}"))?;
-    let opened_metadata = file.metadata()
-        .map_err(|error| format!("Could not inspect opened local engine settings: {error}"))?;
-    if !opened_metadata.is_file() {
-        return Err("Local engine settings path is not a regular file.".to_owned());
-    }
-    if opened_metadata.len() > MAX_SETTINGS_BYTES {
-        return Err("Local engine settings exceed the supported size.".to_owned());
-    }
-    let mut contents = String::new();
-    file.take(MAX_SETTINGS_BYTES + 1)
-        .read_to_string(&mut contents)
-        .map_err(|error| format!("Local engine settings could not be read: {error}"))?;
-    if contents.len() as u64 > MAX_SETTINGS_BYTES {
-        return Err("Local engine settings exceed the supported size.".to_owned());
-    }
-    Ok(Some(contents))
+    settings_file_io::read_bounded_utf8(path, MAX_SETTINGS_BYTES).map_err(|error| match error {
+        settings_file_io::ReadError::Inspect(error) => format!("Could not inspect local engine settings: {error}"),
+        settings_file_io::ReadError::NotRegularFile | settings_file_io::ReadError::OpenedNotRegularFile => "Local engine settings path is not a regular file.".to_owned(),
+        settings_file_io::ReadError::TooLarge | settings_file_io::ReadError::OpenedTooLarge | settings_file_io::ReadError::ReadTooLarge => "Local engine settings exceed the supported size.".to_owned(),
+        settings_file_io::ReadError::Open(error) => format!("Could not read local engine settings: {error}"),
+        settings_file_io::ReadError::InspectOpened(error) => format!("Could not inspect opened local engine settings: {error}"),
+        settings_file_io::ReadError::Read(error) => format!("Local engine settings could not be read: {error}"),
+    })
 }
 
 /// Stores only local file paths and inference tuning values; no prompts or secrets.
@@ -121,14 +100,11 @@ impl EngineSettingsStore {
         let mut current = self.settings.lock().map_err(|_| "Local engine settings are unavailable.".to_owned())?;
         let contents = serde_json::to_vec_pretty(&settings)
             .map_err(|error| format!("Could not encode local engine settings: {error}"))?;
-        let parent = self.path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)
-            .map_err(|error| format!("Could not prepare a temporary settings file: {error}"))?;
-        temporary.write_all(&contents)
-            .and_then(|_| temporary.as_file().sync_all())
-            .map_err(|error| format!("Could not write local engine settings: {error}"))?;
-        temporary.persist(&self.path)
-            .map_err(|error| format!("Could not atomically replace local engine settings: {}", error.error))?;
+        settings_file_io::write_atomically(&self.path, &contents).map_err(|error| match error {
+            settings_file_io::WriteError::Prepare(error) => format!("Could not prepare a temporary settings file: {error}"),
+            settings_file_io::WriteError::Write(error) => format!("Could not write local engine settings: {error}"),
+            settings_file_io::WriteError::Persist(error) => format!("Could not atomically replace local engine settings: {error}"),
+        })?;
         *current = settings;
         Ok(())
     }
