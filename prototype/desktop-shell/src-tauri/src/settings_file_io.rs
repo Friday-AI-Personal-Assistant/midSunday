@@ -12,7 +12,7 @@ pub enum EncodeError {
 }
 
 /// Pretty-encodes JSON without allowing the output buffer to exceed its byte budget.
-pub fn encode_pretty_json<T: serde::Serialize>(
+pub fn encode_pretty_json<T: serde::Serialize + ?Sized>(
     value: &T,
     max_bytes: u64,
 ) -> Result<Vec<u8>, EncodeError> {
@@ -144,6 +144,16 @@ mod tests {
         let expected = serde_json::to_vec_pretty(&value).unwrap();
         assert_eq!(encode_pretty_json(&value, expected.len() as u64).unwrap(), expected);
         assert!(matches!(encode_pretty_json(&value, expected.len() as u64 - 1), Err(EncodeError::TooLarge)));
+    }
+
+    #[test]
+    fn pretty_json_encoder_accepts_unsized_serializable_slices() {
+        let values = [serde_json::json!({"id": 1}), serde_json::json!({"id": 2})];
+        let expected = serde_json::to_vec_pretty(&values).unwrap();
+        assert_eq!(
+            encode_pretty_json(values.as_slice(), expected.len() as u64).unwrap(),
+            expected
+        );
     }
 
     #[test]
