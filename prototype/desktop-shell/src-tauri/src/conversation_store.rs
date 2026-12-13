@@ -2390,6 +2390,39 @@ fn awareness_decimal_digit(ch: char) -> bool {
     )
 }
 
+fn contains_grouped_awareness_numeric_identifier(content: &str) -> bool {
+    let mut digit_count = 0usize;
+    let mut digit_groups = 0usize;
+    let mut in_digit_group = false;
+
+    for ch in content.chars() {
+        if awareness_decimal_digit(ch) {
+            digit_count += 1;
+            in_digit_group = true;
+        } else if ch.is_whitespace() {
+            if in_digit_group {
+                digit_groups += 1;
+                in_digit_group = false;
+            }
+        } else {
+            if in_digit_group {
+                digit_groups += 1;
+            }
+            if digit_groups >= 2 && digit_count >= 10 {
+                return true;
+            }
+            digit_count = 0;
+            digit_groups = 0;
+            in_digit_group = false;
+        }
+    }
+
+    if in_digit_group {
+        digit_groups += 1;
+    }
+    digit_groups >= 2 && digit_count >= 10
+}
+
 fn clean_awareness_content(content: &str) -> Result<String, String> {
     let content = content.trim();
     if content.is_empty() { return Err("An Awareness item cannot be empty.".to_owned()); }
@@ -2437,6 +2470,10 @@ fn clean_awareness_content(content: &str) -> Result<String, String> {
     let total_digits = content.chars().filter(|ch| awareness_decimal_digit(*ch)).count();
     if (13..=19).contains(&total_digits) {
         return Err("This may contain a payment-card or other long numeric identifier. It was not saved.".to_owned());
+    }
+
+    if contains_grouped_awareness_numeric_identifier(content) {
+        return Err("This may contain a phone number or other grouped numeric identifier. It was not saved.".to_owned());
     }
 
     for part in content.split_whitespace() {
@@ -2543,6 +2580,7 @@ mod tests {
             "میرا پاس ورڈ محفوظ رکھیں",
             "میرے بینک اکاؤنٹ کی تفصیل",
             "میرا موبائل نمبر ۰۹۱۲۳۴۵۶۷۸۹ ہے",
+            "میرا فون نمبر +۹۲ ۳۰۰ ۱۲۳ ۴۵۶۷ ہے",
             "شناختی کارڈ نمبر ۱۲۳۴۵-۱۲۳۴۵۶۷-۱",
             "میری تاریخ پیدائش درج ہے",
             "نجی پیغام محفوظ کریں",
@@ -2565,6 +2603,7 @@ mod tests {
             "مجھے اردو اور ٹیکنالوجی سیکھنا پسند ہے۔",
             "I enjoy astronomy and learning Urdu.",
             "My favourite number is 42.",
+            "The project milestones are 2026 12 13.",
         ];
         for content in accepted {
             assert!(

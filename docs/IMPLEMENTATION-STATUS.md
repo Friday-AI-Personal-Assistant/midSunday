@@ -2,12 +2,16 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1036 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1038 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: Awareness source review and companion identity
+## Latest implementation: Urdu Awareness privacy screening
+
+- #1037 expands Rust-side Awareness screening with Urdu sensitive-data markers and Arabic-Indic/Eastern Arabic-Indic numeric recognition. Its first CI run exposed incorrectly escaped Unicode character literals; #1038 corrected the literals and passed Windows, Linux, macOS, and Gitleaks.
+- Screening is a conservative safeguard, not a guarantee that every sensitive detail will be detected. Automatic learning remains separate and disabled.
+
+## Previous implementation: Awareness source review and companion identity
 
 - #1036 adds source viewing from conversation-linked Learning activity entries using the existing read-only evidence viewer. Rust regression tests cover the observed/learned/excluded lifecycle and verify that clearing activity leaves suggestions, Awareness items, and conversations intact. Windows, Linux, macOS, and Gitleaks passed.
-- #1035 adds source-linked, metadata-only Awareness learning activity for suggestion creation, approval, and rejection, plus independent list/clear controls. Clearing the log leaves suggestions, Awareness items, and conversations intact; the UI displays the latest 500 events. Windows, Linux, macOS, and Gitleaks passed.
 
 - #1035 adds source-linked, metadata-only Awareness learning activity for suggestion creation, approval, and rejection, plus independent list/clear controls. Clearing the log leaves suggestions, Awareness items, and conversations intact; the UI displays the latest 500 events. Windows, Linux, macOS, and Gitleaks passed.
 

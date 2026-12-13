@@ -1,3 +1,9 @@
+## 2026-12-13 — #1037–#1038 Urdu Awareness privacy screening and Unicode correction
+
+- Expand Rust-side Awareness screening with Urdu sensitive-data markers and Arabic-Indic/Eastern Arabic-Indic digit recognition before content is stored.
+- #1037 exposed incorrectly escaped Unicode character literals; #1038 corrected them and passed Windows, Linux, macOS, and Gitleaks.
+- Screening reduces accidental collection but cannot guarantee detection of every sensitive detail. Automatic learning remains separate and disabled.
+
 ## 2026-12-13 — #1036 Awareness source review and activity regression coverage
 
 - Adds source viewing from conversation-linked Learning activity entries by reusing the existing read-only evidence viewer.
