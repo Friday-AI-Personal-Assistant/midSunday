@@ -350,6 +350,13 @@ type VoiceModePreferences = {
   pushToTalkEnabled: boolean;
 };
 const VOICE_MODE_STORAGE_KEY = "midsunday-voice-mode-preferences-v1";
+// Capture existing local app data before startup effects write defaults. A clean
+// first install enables sign-in launch once; existing installations keep their
+// current operating-system choice.
+const HAD_EXISTING_LOCAL_APP_DATA = (() => {
+  try { return window.localStorage.length > 0; }
+  catch { return true; }
+})();
 const DEFAULT_VOICE_MODE_PREFERENCES: VoiceModePreferences = {
   microphonePrivacyEnabled: false,
   awarenessEnabled: false,
@@ -570,6 +577,8 @@ export default function App() {
   const [speechCaptureBusy, setSpeechCaptureBusy] = useState(false);
   const [speechTranscriptionBusy, setSpeechTranscriptionBusy] = useState(false);
   const [speechCaptureNotice, setSpeechCaptureNotice] = useState("");
+  const [isSleeping, setIsSleeping] = useState(false);
+  const [sleepBusy, setSleepBusy] = useState(false);
   const [awarenessCaptureStatus, setAwarenessCaptureStatus] = useState<AwarenessCaptureStatus | null>(null);
   const [awarenessCaptureBusy, setAwarenessCaptureBusy] = useState(false);
   const [awarenessCaptureNotice, setAwarenessCaptureNotice] = useState("Awareness is stopped. Microphone capture is inactive.");
@@ -825,8 +834,15 @@ export default function App() {
   useEffect(() => {
     let active = true;
     isAutostartEnabled()
-      .then((enabled) => { if (active) setLaunchAtLogin(enabled); })
-      .catch(() => { if (active) setLaunchAtLoginError("Could not read the operating-system startup setting."); });
+      .then(async (enabled) => {
+        let resolved = enabled;
+        if (!HAD_EXISTING_LOCAL_APP_DATA && !enabled) {
+          await enableAutostart();
+          resolved = await isAutostartEnabled();
+        }
+        if (active) setLaunchAtLogin(resolved);
+      })
+      .catch(() => { if (active) setLaunchAtLoginError("Could not initialize or read the operating-system startup setting."); });
     invoke<string>("get_app_status")
       .then((message) => {
         if (!active) return;
@@ -2358,6 +2374,10 @@ export default function App() {
   }
 
   async function startSpeechCapture() {
+    if (isSleeping) {
+      setSpeechCaptureNotice("midSunday is sleeping. Wake it before starting microphone capture.");
+      return;
+    }
     if (speechCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.pushToTalkEnabled) {
       setSpeechCaptureNotice("Enable the master microphone gate and Push-to-Talk in Settings before starting.");
       return;
@@ -2395,7 +2415,38 @@ export default function App() {
     finally { setSpeechCaptureBusy(false); }
   }
 
+  async function sleepMidSunday() {
+    if (isSleeping || sleepBusy) return;
+    setSleepBusy(true);
+    setIsSleeping(true);
+    setRuntimeError("");
+    try {
+      const tasks: Promise<unknown>[] = [
+        stopAwarenessCapture(),
+        stopVoiceConversation(),
+        cancelSpeechCapture(),
+        invoke<SpeechOutputStatus>("stop_speech_output").then(setSpeechOutputStatus),
+      ];
+      if (isGenerating) tasks.push(cancelGeneration());
+      const results = await Promise.allSettled(tasks);
+      if (results.some((result) => result.status === "rejected")) {
+        setRuntimeError("midSunday is sleeping, but one background task did not confirm shutdown. Check the voice status before continuing.");
+      }
+      setAwarenessCaptureNotice("Sleep is active. Awareness capture is stopped.");
+      setSpeechCaptureNotice("Sleep is active. Microphone capture is stopped.");
+    } finally {
+      setSleepBusy(false);
+    }
+  }
+
+  function wakeMidSunday() {
+    if (!isSleeping || sleepBusy) return;
+    setIsSleeping(false);
+    setSpeechCaptureNotice("midSunday is awake. Microphone features remain under their saved permissions and require an explicit start action.");
+  }
+
   async function startAwarenessCapture(){
+    if(isSleeping){setAwarenessCaptureNotice("midSunday is sleeping. Wake it before starting Awareness.");return;}
     if(awarenessCaptureBusy||!nativePrivacyGateReady||!voicePreferences.microphonePrivacyEnabled||!voicePreferences.awarenessEnabled){setAwarenessCaptureNotice("Enable the master microphone privacy gate and Awareness mode in Settings first.");return;}
     if(voiceConversationStatus&&["listening","processing","transcribing"].includes(voiceConversationStatus.status)){setAwarenessCaptureNotice("Stop Voice Conversation before starting Awareness; only one voice mode may use the microphone at a time.");return;}
     setAwarenessCaptureBusy(true);setAwarenessCaptureNotice("Requesting microphone access for local Awareness…");
@@ -2408,6 +2459,10 @@ export default function App() {
   useEffect(()=>{if(awarenessCaptureStatus?.status!=="listening")return;let active=true;let inFlight=false;const refresh=()=>{if(inFlight)return;inFlight=true;invoke<AwarenessCaptureStatus>("get_awareness_capture_status").then(status=>{if(!active)return;setAwarenessCaptureStatus(status);setAwarenessCaptureNotice(status.message??"Awareness status updated.");}).catch(error=>{if(active)setAwarenessCaptureNotice("Could not refresh Awareness status: "+String(error));}).finally(()=>{inFlight=false;});};const timer=window.setInterval(refresh,500);return()=>{active=false;window.clearInterval(timer);};},[awarenessCaptureStatus?.status]);
 
   async function startVoiceConversation() {
+    if (isSleeping) {
+      setVoiceConversationNotice("midSunday is sleeping. Wake it before starting Voice Conversation.");
+      return;
+    }
     if (voiceConversationBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.voiceConversationEnabled) {
       setVoiceConversationNotice("Enable the master microphone privacy gate and Voice Conversation in Settings first.");
       return;
@@ -3341,14 +3396,18 @@ export default function App() {
                       <div><span className="eyebrow">VOICE & PRIVACY</span><h3 id="voice-home-title">Choose how you speak</h3><p>Pick the interaction styles that suit you. You can choose one, several, or none.</p></div>
                       <button type="button" role="switch" aria-checked={voicePreferences.microphonePrivacyEnabled} aria-label={voicePreferences.microphonePrivacyEnabled ? "Turn off the master microphone privacy gate" : "Turn on the master microphone privacy gate"} className={voicePreferences.microphonePrivacyEnabled ? "voice-privacy-status enabled" : "voice-privacy-status"} disabled={!nativePrivacyGateReady} onClick={() => void synchronizeNativePrivacyGate(!voicePreferences.microphonePrivacyEnabled, true)}>{voicePreferences.microphonePrivacyEnabled ? "Microphone gate on · Block all" : "Microphone blocked · Enable gate"}</button>
                     </div>
+                    <div className="setting-row">
+                      <div><strong>{isSleeping ? "midSunday is sleeping" : "Companion sleep"}</strong><p>{isSleeping ? "Microphone capture and active speech work are paused. Wake midSunday to continue." : "Pause active voice capture and speech work with one simple control."}</p></div>
+                      <button type="button" className="secondary-action" aria-pressed={isSleeping} disabled={sleepBusy} onClick={() => isSleeping ? wakeMidSunday() : void sleepMidSunday()}>{sleepBusy ? "Pausing…" : isSleeping ? "Wake midSunday" : "Sleep"}</button>
+                    </div>
                     <div className="voice-home-controls">
-                      <button type="button" role="switch" aria-checked={voicePreferences.awarenessEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}>
+                      <button type="button" role="switch" aria-checked={voicePreferences.awarenessEnabled} disabled={isSleeping || !nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.awarenessEnabled)} className={voicePreferences.awarenessEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("awareness", !voicePreferences.awarenessEnabled); }}>
                         <span className="voice-mode-icon">◉</span><strong>Awareness</strong><small>Optional ambient voice awareness</small><span className="voice-mode-state">{voicePreferences.awarenessEnabled ? "Preferred" : "Off"}</span>
                       </button>
-                      <button type="button" role="switch" aria-checked={voicePreferences.voiceConversationEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}>
+                      <button type="button" role="switch" aria-checked={voicePreferences.voiceConversationEnabled} disabled={isSleeping || !nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.voiceConversationEnabled)} className={voicePreferences.voiceConversationEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("voiceConversation", !voicePreferences.voiceConversationEnabled); }}>
                         <span className="voice-mode-icon">◖</span><strong>Voice Conversation</strong><small>Hands-free, multi-turn conversation</small><span className="voice-mode-state">{voicePreferences.voiceConversationEnabled ? "Preferred" : "Off"}</span>
                       </button>
-                      <button type="button" role="switch" aria-checked={voicePreferences.pushToTalkEnabled} disabled={!nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}>
+                      <button type="button" role="switch" aria-checked={voicePreferences.pushToTalkEnabled} disabled={isSleeping || !nativePrivacyGateReady || (!voicePreferences.microphonePrivacyEnabled && !voicePreferences.pushToTalkEnabled)} className={voicePreferences.pushToTalkEnabled ? "voice-mode-chip selected" : "voice-mode-chip"} onClick={() => { void updateNativeVoiceMode("pushToTalk", !voicePreferences.pushToTalkEnabled); }}>
                         <span className="voice-mode-icon">⌁</span><strong>Push-to-Talk</strong><small>Speak only when you deliberately start</small><span className="voice-mode-state">{voicePreferences.pushToTalkEnabled ? "Preferred" : "Off"}</span>
                       </button>
                     </div>
@@ -3360,7 +3419,7 @@ export default function App() {
                       <div className="voice-home-awareness-actions">
                         {awarenessCaptureStatus?.status === "listening"
                           ? <button type="button" className="ptt-stop-button" onClick={() => void stopAwarenessCapture()} disabled={awarenessCaptureBusy}>Stop Awareness</button>
-                          : <button type="button" className="primary-action" onClick={() => void startAwarenessCapture()} disabled={awarenessCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.awarenessEnabled}>Start Awareness</button>}
+                          : <button type="button" className="primary-action" onClick={() => void startAwarenessCapture()} disabled={isSleeping || awarenessCaptureBusy || !nativePrivacyGateReady || !voicePreferences.microphonePrivacyEnabled || !voicePreferences.awarenessEnabled}>Start Awareness</button>}
                       </div>
                       <p className="voice-home-awareness-feedback" role="status" aria-live="polite">{awarenessCaptureNotice || awarenessCaptureStatus?.message || (!voicePreferences.awarenessEnabled ? "Enable Awareness above before starting a session." : !voicePreferences.microphonePrivacyEnabled ? "The master microphone privacy gate is off." : "Microphone capture begins only after you press Start Awareness.")}</p>
                     </div>

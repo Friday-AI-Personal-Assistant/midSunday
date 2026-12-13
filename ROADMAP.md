@@ -617,19 +617,21 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Avoid repetitive greetings: define per-session and per-daypart suppression so reopening a window or resuming the desktop does not produce an intrusive stream of greetings.
 
 **Launch, startup, and greeting delivery**
-- [ ] Reuse the existing cross-platform **Launch at sign-in** control (implemented in Batch #229) for Windows, Linux, and macOS; do not create a duplicate startup mechanism. It remains opt-in and user-disableable.
-- [ ] When enabled, launch midSunday after the user's operating-system sign-in; when disabled, never register or launch it automatically. Explain that this starts the app only and does not automatically start a model, enable microphone capture, or connect to the internet.
+- [ ] Reuse the existing cross-platform **Launch at sign-in** control (implemented in Batch #229) for Windows, Linux, and macOS; do not create a duplicate startup mechanism.
+- [ ] Enable Launch at sign-in by default on a genuinely fresh installation. Preserve the current operating-system choice for existing installations, and let every user turn startup off or back on in Settings.
+- [ ] Startup launches the midSunday application only. It must not start an AI model, enable Awareness or any microphone mode, or connect to the internet.
 - [ ] Greet after the interface is ready when the user opens midSunday manually or it starts through the user's enabled sign-in preference. If the local model is stopped, use a lightweight local template rather than silently starting a model just to say hello.
 - [ ] Make spoken greetings separately configurable from on-screen/text greetings. Never speak unexpectedly in a shared environment; honour the selected local voice, language support, volume/mute controls, and voice permissions.
 
-**Sleep, wake, and privacy**
-- [ ] Define explicit Active, Sleeping/Standby, and Fully Stopped states. Sleeping should stop unnecessary model generation and background work; Fully Stopped must not retain wake detection.
-- [ ] Permit wake by manual interaction or a configurable keyboard shortcut. A local wake phrase such as “Hey Sunday” may be offered only as an explicit opt-in, with a clear microphone indicator and immediate disable control.
-- [ ] Keep wake-phrase processing on-device; do not record or upload ambient audio, and do not enable Awareness, Voice Conversation, or Push-to-Talk implicitly.
-- [ ] Allow users to configure idle-to-sleep timing, resume behaviour, greeting-on-wake, and whether greetings are text-only or spoken. If wake detection is disabled, the companion must not listen for a wake phrase.
-- [ ] Test sign-in launch, manual launch, sleep/resume, wake triggers, local clock/time-zone changes, greeting suppression, microphone privacy, and shutdown on Windows 10/11, Linux desktop environments, and macOS.
+**Sleep and privacy**
+- [ ] Keep Sleep as one simple, clearly visible control; do not add a maze of Active/Standby/Stopped switches, idle timers, or a separate wake-word subsystem.
+- [ ] Sleep must stop active Awareness, Voice Conversation, Push-to-Talk capture, speech output, and current generation/background work by reusing the existing microphone coordinator and voice controls.
+- [ ] Sleep must not erase or silently change the user's saved Awareness, Voice Conversation, Push-to-Talk, or microphone permission preferences. While asleep, prevent new capture and do not listen for a wake phrase.
+- [ ] Wake through ordinary manual interaction. Restore only modes the user had already enabled and consented to; microphone capture must still require an explicit start action after waking.
+- [ ] Fully closing the application must stop capture and leave no wake detection running.
+- [ ] Test sleep/wake, capture shutdown, preserved preferences, manual restart, startup launch, and microphone privacy on Windows 10/11, Linux desktop environments, and macOS.
 
-**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229, but the companion nickname editor is only the initial implementation foundation in this batch. The greeting editor, daypart scheduler, automatic greeting delivery, and sleep/wake lifecycle remain planned until separately implemented and verified.
+**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229. Batch #1021 adds the validated companion nickname foundation. Batch #1022 adds the first simplified Sleep control and fresh-install startup default; these changes remain subject to all four CI checks. The Greetings Editor, daypart scheduler, and automatic greeting delivery remain planned.
 
 **Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup, sleep, wake, and microphone use independently.
 

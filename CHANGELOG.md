@@ -1,3 +1,9 @@
+## 2026-12-13 — #1021 companion nickname foundation
+
+- Added a device-local companion nickname with **Sunday** as the default, independent of the permanent midSunday product name.
+- Added a validated nickname editor in Companions and backward-compatible loading for existing settings files that do not contain a nickname.
+- Added regression tests for the default nickname, legacy settings compatibility, and invalid nickname rejection. Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1018 shared local model catalogue file I/O
 
 - Reused the established bounded UTF-8 reader and same-directory atomic writer for the local GGUF and speech-model catalogues. Their separate size limits, schema checks, validation, state updates, and user-facing error boundaries remain intact.

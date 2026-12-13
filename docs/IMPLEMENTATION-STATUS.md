@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1018 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1021 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: shared file I/O, fingerprinting, and worker dispatch
+## Latest implementation: companion identity and shared file I/O
+
+- #1021 adds the device-local companion nickname editor, defaults the companion nickname to Sunday, preserves legacy settings compatibility, and validates nickname input. Windows, Linux, macOS, and Gitleaks passed.
+
+## Previous implementation: shared file I/O, fingerprinting, and worker dispatch
 
 - #1014 consolidates file discovery and preview, local benchmarking, local runtime lifecycle and generation, and Awareness analysis/suggestion storage through the shared blocking-worker helper. All four checks passed.
 - #1018 reuses the bounded UTF-8 reader and atomic writer for the GGUF and speech-model catalogues, retaining their separate size limits, schema checks, validation, and error boundaries. All four checks passed.
