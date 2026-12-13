@@ -56,13 +56,13 @@ export function renderGreetingTemplate(template: CompanionGreetingTemplate, nick
     subtitle: render(template.subtitle).replace(/\s{2,}/g, " ").trim()
   };
 }
-export function buildLocalGreeting(companionNickname: string = "Sunday", personality: string = "best-friend", preferredName: string = "", includePreferredName: boolean = false, now: Date = new Date(), locale: string = "en", templates: CompanionGreetingTemplate[] = []) {
+export function buildLocalGreeting(companionNickname: string = "Sunday", personality: string = "best-friend", preferredName: string = "", includePreferredName: boolean = false, now: Date = new Date(), locale: string = "en", templates: CompanionGreetingTemplate[] = [], firstLaunch = false) {
   const nickname = cleanDisplayName(companionNickname, "Sunday");
   const language: GreetingLanguage = String(locale).toLowerCase().startsWith("ur") ? "ur" : "en";
-  const daypart = getDaypart(now instanceof Date ? now.getHours() : NaN);
+  const daypart: GreetingDaypart = firstLaunch ? "first-launch" : getDaypart(now instanceof Date ? now.getHours() : NaN);
   const override = templates.find((item) => item.personalityId === personality && item.language === language && item.daypart === daypart);
   if (override) return { ...renderGreetingTemplate(override, nickname, preferredName, includePreferredName), daypart, language };
-  const greeting = DAYPARTS[daypart][language];
+  const greeting = DAYPARTS[daypart as Exclude<GreetingDaypart, "first-launch">][language];
   const userName = includePreferredName ? cleanDisplayName(preferredName, "") : "";
   const addressed = userName ? greeting + (language === "ur" ? "، " : ", ") + userName : greeting;
   const affectionate = personality === "girlfriend" || personality === "boyfriend";

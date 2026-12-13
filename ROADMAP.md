@@ -597,16 +597,16 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 ### Companion identity, greetings, local time, and startup experience
 
 **Identity and naming**
-- [ ] Keep **midSunday** as the permanent product name and use **Sunday** as the default companion nickname; users may rename the companion independently without changing the product identity.
-- [ ] Store the nickname in device-local companion settings, validate it, and preserve existing installations by supplying the Sunday default when older settings do not contain a nickname.
-- [ ] Keep the nickname independent from personality, custom-character names, and user profile details.
+- [x] Keep **midSunday** as the permanent product name and use **Sunday** as the default companion nickname; users may rename the companion independently without changing the product identity.
+- [x] Store the nickname in device-local companion settings, validate it, and preserve existing installations by supplying the Sunday default when older settings do not contain a nickname.
+- [x] Keep the nickname independent from personality, custom-character names, and user profile details.
 
 **Personality- and language-aware greeting editor**
-- [ ] Add a dedicated Greetings Editor under Companions or Settings, with editable greeting templates for Best Friend, Girlfriend, Boyfriend, Mentor, Professional Assistant, and each Custom Character.
-- [ ] Support separate greetings by language (initial priorities: English and Pakistani Urdu; later installed languages and Roman Urdu/code-switching where validated) and by context: first app launch, morning, afternoon, evening, night,.
+- [x] Add a dedicated Greetings Editor under Companions with editable local text templates for built-in companions and each Custom Character.
+- [x] Support separate English and Urdu text greetings for first app launch, morning, afternoon, evening, and night. Additional installed languages and Roman Urdu/code-switching remain future work.
 - [ ] Provide sensible personality-aware defaults, such as “Hey Sunday” for a neutral companion, “Hey Love” in English and “Hey Jaan” in Urdu for a Girlfriend/Boyfriend style, and suitable friendly, mentor-like, or professional alternatives for the other personalities. These are editable examples, not fixed or mandatory phrases.
-- [ ] Let users customise every greeting, add or reset individual templates, and preview text and supported voice output before saving.
-- [ ] Changing personality, nickname, or language must update only untouched defaults; never overwrite a user-customised greeting without explicit consent. A custom character may have its own greeting.
+- [ ] Let users customise every greeting, add or reset individual templates, and preview text and supported voice output before saving. Text editing, per-template reset, and text preview are implemented; voice preview remains future work.
+- [x] Changing personality, nickname, or language updates only untouched defaults; saved custom wording remains intact. A custom character may have its own greeting.
 - [ ] Allow a user to choose a preferred greeting language or follow the application's/system language. Do not infer language from sensitive personal attributes.
 - [ ] Optionally include the user's saved preferred name in greetings (for example, “Good morning, Ahmad”); use only a name the user has supplied in the local profile, provide an include-name toggle, and omit it cleanly when no name is configured.
 
@@ -621,7 +621,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Enable Launch at sign-in by default on a genuinely fresh installation. Preserve the current operating-system choice for existing installations, and let every user turn startup off or back on in Settings.
 - [ ] Startup launches the midSunday application only. It must not start an AI model, enable Awareness or any microphone mode, or connect to the internet.
 - [ ] Greet after the interface is ready when the user opens midSunday manually or it starts through the user's enabled sign-in preference. If the local model is stopped, use a lightweight local template rather than silently starting a model just to say hello.
-- [ ] Show a lightweight, text-only welcome greeting in the empty-conversation state using the saved nickname, device-local daypart, selected personality, and system Urdu locale when available. Include the saved preferred name only when the existing include-name preference is enabled. This does not start a model or microphone; configurable templates and automatic greeting delivery remain separate work.
+- [x] Show a lightweight, text-only greeting in the empty-conversation state. A one-time first-launch template is shown only for a genuinely new local profile; returning sessions use the local daypart. The saved nickname and selected personality are used, and the preferred name appears only when its existing consent toggle is enabled. This does not start a model or microphone.
 - [ ] Make spoken greetings separately configurable from on-screen/text greetings. Never speak unexpectedly in a shared environment; honour the selected local voice, language support, volume/mute controls, and voice permissions.
 
 **Independent voice controls and privacy**
@@ -630,7 +630,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Require an explicit user action to begin microphone capture; closing the application must stop active capture.
 - [ ] Do not add a separate Sleep/Wake control to the initial release. Reconsider only if real user feedback demonstrates a distinct need that the existing voice controls and master privacy gate do not cover.
 
-**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229. Batch #1021 adds the validated companion nickname foundation. Batch #1022 adds the fresh-install startup default. The editable Greetings Editor, configurable daypart scheduler, and automatic greeting delivery remain planned.
+**Evidence boundary:** Batch #1021 adds the validated companion nickname foundation; #1026 connects it to both local generation prompt paths; #1029 adds the text-only empty-conversation greeting; #1031 adds the editable local English/Urdu Greetings Editor; #1032 completes one-time first-launch delivery and removes custom-profile greeting templates when that profile is deleted. Configurable daypart boundaries, additional languages, voice preview, and automatic spoken greeting delivery remain planned.
 
 **Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup and microphone use independently.
 

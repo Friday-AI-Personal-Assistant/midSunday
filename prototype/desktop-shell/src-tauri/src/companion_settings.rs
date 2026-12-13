@@ -41,10 +41,17 @@ pub struct CompanionSettings {
     pub profiles: Vec<CompanionProfile>,
     #[serde(default)]
     pub greeting_templates: Vec<CompanionGreetingTemplate>,
+    #[serde(default = "default_first_launch_greeting_shown")]
+    pub first_launch_greeting_shown: bool,
 }
 
 fn default_companion_nickname() -> String {
     "Sunday".to_owned()
+}
+
+// Existing installations predate first-launch greetings and must not receive a surprise replay.
+fn default_first_launch_greeting_shown() -> bool {
+    true
 }
 
 impl Default for CompanionSettings {
@@ -56,6 +63,7 @@ impl Default for CompanionSettings {
             custom_instructions: String::new(),
             profiles: Vec::new(),
             greeting_templates: Vec::new(),
+            first_launch_greeting_shown: false,
         }
     }
 }
@@ -222,6 +230,19 @@ mod tests {
         let settings = CompanionSettings::default();
         assert_eq!(settings.selected_personality, "best-friend");
         assert_eq!(settings.companion_nickname, "Sunday");
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn fresh_install_defaults_to_first_launch_greeting_pending() {
+        assert!(!CompanionSettings::default().first_launch_greeting_shown);
+    }
+
+    #[test]
+    fn older_settings_without_first_launch_flag_do_not_replay_welcome() {
+        let legacy = r#"{ "schemaVersion":1, "companionNickname":"Sunday", "selectedPersonality":"best-friend", "customInstructions":"", "profiles":[], "greetingTemplates":[] }"#;
+        let settings: CompanionSettings = serde_json::from_str(legacy).unwrap();
+        assert!(settings.first_launch_greeting_shown);
         assert!(settings.validate().is_ok());
     }
 

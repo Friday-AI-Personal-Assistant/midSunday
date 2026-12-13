@@ -1,3 +1,24 @@
+## 2026-12-13 — #1032 complete first-launch greeting lifecycle
+
+- Selects a dedicated first-launch template only for a fresh local profile, displays it in the empty conversation state, and persists a one-time marker. Older settings files default to already-seen, preventing an unexpected first-launch replay after upgrading.
+- Deleting a custom character now removes its greeting templates in the same settings save, preserving Rust-side profile-reference validation.
+- Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1031 local Greetings Editor
+
+- Adds editable, device-local English and Urdu text templates for built-in and custom companions across first launch, morning, afternoon, evening, and night.
+- Includes live text preview, save, individual reset, preferred-name consent handling, and bounded Rust-side validation. Built-in defaults remain available for untouched templates.
+- Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1029–#1030 local companion welcome greeting and strict TypeScript correction
+
+- #1029 adds the local text-only empty-conversation greeting using the saved companion nickname, local daypart, selected personality, system Urdu locale, and existing preferred-name consent toggle. It does not start a model or microphone.
+- #1029 initially failed on implicit TypeScript parameter types; #1030 adds explicit types and passed Windows, Linux, macOS, and Gitleaks, verifying the greeting implementation.
+
+## 2026-12-13 — #1026–#1028 companion nickname in local generation prompts
+
+- #1026 connects the configured companion nickname to both local generation prompt paths. Initial attempts exposed a source typo and then an invalid regression-test assertion; #1028 corrected the test and passed all four checks.
+
 ## 2026-12-13 — #1024–#1025 native fresh-install startup detection correction
 
 - #1024 replaces the unreliable browser-localStorage heuristic with a one-time native app-data marker. Existing app data preserves the user's operating-system startup choice; a genuinely empty install receives the default once. Transient instance/restore artifacts do not make a fresh install appear established. The first workflow exposed a Tauri async-command signature incompatibility.

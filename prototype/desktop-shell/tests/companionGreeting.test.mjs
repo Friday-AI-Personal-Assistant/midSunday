@@ -57,3 +57,19 @@ test("applies only the exact companion, language, and daypart override", () => {
   assert.equal(otherLanguage.language, "ur");
   assert.match(otherLanguage.title, /صبح بخیر/);
 });
+
+test("uses the first-launch template only for a genuinely new local profile", () => {
+  const templates = [{ personalityId: "best-friend", language: "en", daypart: "first-launch", title: "Welcome, {name}!", subtitle: "I'm {companion}. Glad you're here." }];
+  const first = buildLocalGreeting("Nova", "best-friend", "Ahmad", true, at(9), "en", templates, true);
+  const returning = buildLocalGreeting("Nova", "best-friend", "Ahmad", true, at(9), "en", templates, false);
+  assert.equal(first.daypart, "first-launch");
+  assert.equal(first.title, "Welcome, Ahmad!");
+  assert.equal(first.subtitle, "I'm Nova. Glad you're here.");
+  assert.equal(returning.daypart, "morning");
+  assert.equal(returning.title, "Good morning, Ahmad!");
+});
+test("first-launch greeting omits an unapproved preferred name", () => {
+  const first = buildLocalGreeting("Sunday", "best-friend", "Ahmad", false, at(9), "ur-PK", [], true);
+  assert.equal(first.daypart, "first-launch");
+  assert.equal(first.title, "خوش آمدید!");
+});

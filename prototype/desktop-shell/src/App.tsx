@@ -203,7 +203,7 @@ type AwarenessSuppression = { category: string | null; sourceType: string; creat
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
 type CompanionProfile = { id: string; name: string; instructions: string };
-type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[] };
+type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[]; firstLaunchGreetingShown: boolean };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
 
@@ -235,7 +235,7 @@ function saveConversationCompanions(value: ConversationCompanionMap) {
   catch { return false; }
 }
 
-const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", customInstructions: "", profiles: [], greetingTemplates: [] };
+const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", customInstructions: "", profiles: [], greetingTemplates: [], firstLaunchGreetingShown: false };
 
 const MAX_HISTORY_MESSAGES = 64;
 const MAX_HISTORY_MESSAGE_BYTES = 32_768;
@@ -358,6 +358,10 @@ export default function App() {
   const [privacyGateNotice, setPrivacyGateNotice] = useState("Synchronizing microphone privacy with the local core…");
   const [companionSettings, setCompanionSettings] = useState<CompanionSettings>(DEFAULT_COMPANION_SETTINGS);
   const [companionLoaded, setCompanionLoaded] = useState(false);
+  const [companionLoadSucceeded, setCompanionLoadSucceeded] = useState(false);
+  const [conversationHistoryLoaded, setConversationHistoryLoaded] = useState(false);
+  const [hasConversationHistory, setHasConversationHistory] = useState(false);
+  const firstLaunchGreetingClaimRef = useRef(false);
   const [companionNotice, setCompanionNotice] = useState("");
   const [greetingEditorPersonality, setGreetingEditorPersonality] = useState("best-friend");
   const [greetingEditorLanguage, setGreetingEditorLanguage] = useState<GreetingLanguage>("en");
@@ -830,7 +834,10 @@ export default function App() {
     };
     invoke<ConversationSummary[]>("list_conversations")
       .then(async (items) => {
-        if (!active || items.length === 0) return;
+        if (!active) return;
+        setConversationHistoryLoaded(true);
+        setHasConversationHistory(items.length > 0);
+        if (items.length === 0) return;
         setConversations(items);
         const latest = items[0];
         const saved = await invoke<StoredMessage[]>("get_conversation_messages", { conversationId: latest.id });
@@ -839,7 +846,7 @@ export default function App() {
         setConversationName(latest.title);
         setMessages(saved.map((message) => ({ id: message.id, role: message.role, text: message.content })));
       })
-      .catch(() => { if (active) setRuntimeError("Could not load local conversations."); });
+      .catch(() => { if (active) { setConversationHistoryLoaded(true); setRuntimeError("Could not load local conversations."); } });
     invoke<LocalModel[]>("list_local_models").then((items) => { if (active) setLocalModels(items); }).catch(() => { if (active) setRuntimeError("Could not load the local model library."); });
     invoke<SpeechModelCatalogSnapshot>("get_speech_model_catalog").then((snapshot) => { if (active) setSpeechModelCatalog(snapshot); }).catch((error) => { if (active) setSpeechModelNotice("Could not load the speech-model manager: " + String(error)); });
     invoke<SpeechModelDownloadStatus>("get_speech_model_download_status").then((status) => { if (active) setSpeechModelDownloadStatus(status); }).catch(() => { if (active) setSpeechModelNotice("Speech-model download status is unavailable."); });
@@ -891,6 +898,7 @@ export default function App() {
         }
         if (!active) return;
         setCompanionSettings(resolvedSettings);
+        setCompanionLoadSucceeded(true);
         const selectedProfile = settings.profiles.find((profile) => settings.selectedPersonality === "profile:" + profile.id);
         if (selectedProfile) {
           setProfileDraftName(selectedProfile.name);
@@ -930,6 +938,16 @@ export default function App() {
       return false;
     }
   }
+
+  useEffect(() => {
+    if (!companionLoadSucceeded || !conversationHistoryLoaded || companionSettings.firstLaunchGreetingShown) return;
+    const shouldConsumeFirstLaunch = hasConversationHistory || (section === "chat" && messages.length === 0 && activeConversationId === null);
+    if (!shouldConsumeFirstLaunch || firstLaunchGreetingClaimRef.current) return;
+    firstLaunchGreetingClaimRef.current = true;
+    void persistCompanionSettings({ ...companionSettings, firstLaunchGreetingShown: true }).then((saved) => {
+      if (!saved) firstLaunchGreetingClaimRef.current = false;
+    });
+  }, [companionLoadSucceeded, conversationHistoryLoaded, hasConversationHistory, companionSettings, section, messages.length, activeConversationId]);
 
   async function selectPersonality(id: string) {
     if (!companionLoaded) return;
@@ -1000,10 +1018,11 @@ export default function App() {
     const id = personality.startsWith("profile:") ? personality.slice(8) : "";
     if (!id) return;
     const profiles = companionSettings.profiles.filter((profile) => profile.id !== id);
+    const greetingTemplates = (companionSettings.greetingTemplates ?? []).filter((template) => template.personalityId !== "profile:" + id);
     const nextCompanions = Object.fromEntries(Object.entries(conversationCompanions).map(([key, value]) => [key, value === "profile:" + id ? "best-friend" : value]));
     saveConversationCompanions(nextCompanions);
     setConversationCompanions(nextCompanions);
-    if (await persistCompanionSettings({ ...companionSettings, profiles, selectedPersonality: "best-friend" })) {
+    if (await persistCompanionSettings({ ...companionSettings, profiles, greetingTemplates, selectedPersonality: "best-friend" })) {
       setProfileDraftName("");
       setProfileDraftInstructions("");
     }
@@ -3297,7 +3316,8 @@ export default function App() {
     .filter((conversation) => conversationOrganization.archived.includes(conversation.id) === showArchivedConversations)
     .sort((left, right) => Number(conversationOrganization.pinned.includes(right.id)) - Number(conversationOrganization.pinned.includes(left.id)) || right.updatedAt - left.updatedAt);
 
-  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? []);
+  const showFirstLaunchGreeting = companionLoadSucceeded && conversationHistoryLoaded && !hasConversationHistory && !companionSettings.firstLaunchGreetingShown;
+  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? [], showFirstLaunchGreeting);
 
   return (
     <main className="workspace">
