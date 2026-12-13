@@ -2,9 +2,14 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1039 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1041 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: grouped Awareness identifier screening
+## Latest implementation: Pakistani Roman Urdu conversation foundation
+
+- #1040 adds prompt guidance for common Pakistani Roman Urdu spelling variation, informal chat phrasing, and natural Urdu-English code-switching. It directs the companion to infer intent without correcting spelling or forcing formal Urdu or a particular script. #1040 initially exposed a TypeScript array syntax error; #1041 corrected it and passed all four checks, verifying the combined implementation.
+- Automated prompt tests cover the Roman Urdu and mixed-language guidance. This is text-prompt support, not proof of Urdu speech recognition or speech synthesis quality; voice evaluation remains separate.
+
+## Previous implementation: grouped Awareness identifier screening
 
 - #1039 extends Urdu-aware privacy screening to catch long numeric identifiers split into whitespace-separated groups, including international phone-number formats. Regression tests cover Eastern Arabic-Indic digits and ensure ordinary spaced dates remain acceptable. Windows, Linux, macOS, and Gitleaks passed.
 
@@ -18,6 +23,8 @@
 - #1036 adds source viewing from conversation-linked Learning activity entries using the existing read-only evidence viewer. Rust regression tests cover the observed/learned/excluded lifecycle and verify that clearing activity leaves suggestions, Awareness items, and conversations intact. Windows, Linux, macOS, and Gitleaks passed.
 
 - #1035 adds source-linked, metadata-only Awareness learning activity for suggestion creation, approval, and rejection, plus independent list/clear controls. Clearing the log leaves suggestions, Awareness items, and conversations intact; the UI displays the latest 500 events. Windows, Linux, macOS, and Gitleaks passed.
+
+- #1034 adds a configurable desktop-wide Awareness start/stop shortcut, preserves the native microphone privacy gates, and makes active microphone status explicit in Home and Settings. All four checks passed.
 
 - #1034 adds a configurable desktop-wide Awareness start/stop shortcut, preserves the native microphone privacy gates, and makes active microphone status explicit in Home and Settings. All four checks passed.
 - #1032 adds the one-time first-launch greeting lifecycle for fresh local profiles, preserves returning/legacy installations, and removes greeting templates when a custom character is deleted. #1032 exposed a missing built-in fallback; #1033 adds the English/Urdu fallback and fails closed when conversation history cannot be read. Workflow #1033 passed Windows, Linux, macOS, and Gitleaks, verifying the combined change.

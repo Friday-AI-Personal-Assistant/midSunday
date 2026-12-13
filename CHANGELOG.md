@@ -1,3 +1,9 @@
+## 2026-12-13 — #1040–#1041 Pakistani Roman Urdu conversation foundation
+
+- Extend the local companion prompt to understand common Pakistani Roman Urdu spelling variation and natural Urdu-English code-switching without correcting informal spelling or forcing a script.
+- Add prompt regression coverage for casual Roman Urdu and mixed-language conversation. #1040 exposed a missing array comma; #1041 corrected it and passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+- Text-language prompt guidance does not establish Urdu speech-recognition or text-to-speech quality; those require separate evaluation.
+
 ## 2026-12-13 — #1039 whitespace-grouped Awareness identifier screening
 
 - Extend the existing Awareness privacy screening to reject long numeric identifiers split into whitespace-separated groups, including international phone-number formats.
