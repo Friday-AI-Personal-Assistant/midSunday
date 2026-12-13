@@ -77,5 +77,6 @@ export function buildLocalGreeting(companionNickname: string = "Sunday", persona
   const userName = includePreferredName ? cleanDisplayName(preferredName, "") : "";
   const addressed = userName ? greeting + (language === "ur" ? "، " : ", ") + userName : greeting;
   const subtitle = defaultSubtitle(personality, nickname, language);
+  const affectionate = personality === "girlfriend" || personality === "boyfriend";
   return { title: addressed + (affectionate && language === "en" && !userName ? ", love!" : "!"), subtitle, daypart, language };
 }

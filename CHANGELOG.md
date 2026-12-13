@@ -1,9 +1,3 @@
-## 2026-12-13 — #1046 Roman Urdu greetings and language-preference integration
-
-- Add Roman Urdu as a third language/script in the local Greetings Editor, with built-in daypart and first-launch greeting defaults.
-- Apply the saved English, Urdu-script, or Roman Urdu preference to local first-launch and welcome greetings; Automatic continues to follow the operating-system locale.
-- Validate the new template language in Rust and add regression coverage for locale overrides, first-launch copy, and custom Roman Urdu templates.
-
 ## 2026-12-13 — #1045 local reply language and script preferences
 
 - Add device-local Automatic, English, Urdu-script, and Roman Urdu reply preferences and pass the selected guidance into standard chat and Voice Conversation prompts.

@@ -21,7 +21,11 @@ test("uses Urdu copy for an Urdu system locale", () => {
   assert.equal(g.language,"ur"); assert.equal(g.title,"صبح بخیر!");
 });
 test("adapts copy to companion personality", () => {
-  assert.match(buildLocalGreeting("Sunday","girlfriend","",false,at(9)).subtitle,/love/);
+  const girlfriend = buildLocalGreeting("Sunday","girlfriend","",false,at(9));
+  assert.match(girlfriend.title,/love/);
+  assert.match(girlfriend.subtitle,/love/);
+  const bestFriend = buildLocalGreeting("Sunday","best-friend","",false,at(9));
+  assert.equal(bestFriend.title,"Good morning!");
   assert.match(buildLocalGreeting("Sunday","mentor","",false,at(9)).subtitle,/learn/);
   assert.match(buildLocalGreeting("Sunday","professional","",false,at(9)).subtitle,/How can I help/);
   assert.match(buildLocalGreeting("Sunday","profile:study","",false,at(9)).subtitle,/explore/);
