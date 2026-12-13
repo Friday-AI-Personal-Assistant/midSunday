@@ -1,4 +1,5 @@
 //! Device-local companion preferences and named character profiles.
+use crate::settings_file_io;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 

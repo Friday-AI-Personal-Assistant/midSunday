@@ -1,5 +1,6 @@
 //! Device-local, user-controlled permissions for the allow-listed PC actions.
 use crate::pc_control::{PcActionKind, PcControlPermissions};
+use crate::settings_file_io;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 

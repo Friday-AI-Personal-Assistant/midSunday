@@ -1,4 +1,5 @@
 //! User-controlled local inference settings persisted on this device.
+use crate::settings_file_io;
 use serde::{Deserialize, Serialize};
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
 

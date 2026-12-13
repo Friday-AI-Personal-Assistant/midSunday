@@ -1,5 +1,5 @@
 #[allow(dead_code)]
-mod settings_file_io;
+pub(crate) mod settings_file_io;
 mod pc_control;
 mod pc_control_settings;
 mod pc_folder_scopes;
