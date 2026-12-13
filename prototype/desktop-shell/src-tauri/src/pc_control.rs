@@ -363,9 +363,9 @@ struct ApprovalState {
 /// Native-only consent broker. It creates no OS side effects and deliberately
 /// exposes no generic executor. An approval is exact-action, short-lived,
 /// one-use, and rechecked against current permissions at consumption time.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PcApprovalBroker {
-    state: Mutex<ApprovalState>,
+    state: std::sync::Arc<Mutex<ApprovalState>>,
 }
 
 impl PcApprovalBroker {
@@ -1016,6 +1016,23 @@ mod tests {
                 || (matches!(consumed, Err(PcApprovalError::ApprovalNotFound)) && invalidated == 1)
         );
         assert_eq!(broker.pending_count(), 0);
+    }
+
+    #[test]
+    fn cloned_brokers_share_pending_approvals_and_invalidation() {
+        let broker = PcApprovalBroker::default();
+        let worker = broker.clone();
+        let action = website_action("https://example.com");
+        let prepared = broker.prepare(action.clone(), &website_permissions()).unwrap();
+        worker.approve(&prepared.approval_id).unwrap();
+        let consumed = broker.consume(&prepared.approval_id, &action, &website_permissions()).unwrap();
+        assert_eq!(consumed, action);
+        assert_eq!(worker.pending_count(), 0);
+
+        let second = broker.prepare(website_action("https://example.org"), &website_permissions()).unwrap();
+        worker.invalidate_all().unwrap();
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.approve(&second.approval_id).unwrap_err(), PcApprovalError::ApprovalNotFound);
     }
 
     #[test]

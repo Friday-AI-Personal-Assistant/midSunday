@@ -58,8 +58,8 @@ use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
 use benchmark_history::{BenchmarkHistoryEntry, BenchmarkHistoryStore};
 
-#[derive(Default)]
-struct PcControlActionGate(std::sync::Mutex<()>);
+#[derive(Clone, Default)]
+struct PcControlActionGate(std::sync::Arc<std::sync::Mutex<()>>);
 
 impl PcControlActionGate {
     fn acquire(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
@@ -1242,24 +1242,30 @@ async fn save_companion_settings(
 }
 
 #[tauri::command]
-fn get_pc_control_settings(store: State<'_, PcControlSettingsStore>) -> Result<PcControlSettings, String> {
-    store.get()
+async fn get_pc_control_settings(store: State<'_, PcControlSettingsStore>) -> Result<PcControlSettings, String> {
+    let store = store.inner().clone();
+    run_blocking_operation(move || store.get(), "PC Control settings read").await
 }
 
 #[tauri::command]
-fn save_pc_control_settings(
+async fn save_pc_control_settings(
     store: State<'_, PcControlSettingsStore>,
     broker: State<'_, PcApprovalBroker>,
     gate: State<'_, PcControlActionGate>,
     value: PcControlSettings,
 ) -> Result<PcControlSettings, String> {
-    // Serialize permission changes with execution so a revocation cannot race
-    // between the final permission check and dispatch to the OS opener.
-    let _guard = gate.acquire()?;
-    let saved = store.save(value)?;
-    // Any permission edit invalidates every outstanding preview/approval.
-    broker.invalidate_all().map_err(|_| "PC-control approvals are unavailable; pending approvals were not retained.".to_owned())?;
-    Ok(saved)
+    let store = store.inner().clone();
+    let broker = broker.inner().clone();
+    let gate = gate.inner().clone();
+    run_blocking_operation(move || {
+        // Serialize permission changes with execution so a revocation cannot race
+        // between the final permission check and dispatch to the OS opener.
+        let _guard = gate.acquire()?;
+        let saved = store.save(value)?;
+        // Any permission edit invalidates every outstanding preview/approval.
+        broker.invalidate_all().map_err(|_| "PC-control approvals are unavailable; pending approvals were not retained.".to_owned())?;
+        Ok(saved)
+    }, "PC Control settings save").await
 }
 
 fn validate_pc_approval_id(approval_id: &str) -> Result<(), String> {
@@ -1394,7 +1400,7 @@ async fn preview_pc_file(
 /// Prepares a display-only preview. The returned approval identifier belongs
 /// only to the native UI flow and must never be added to model context.
 #[tauri::command]
-fn prepare_pc_action(
+async fn prepare_pc_action(
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
     gate: State<'_, PcControlActionGate>,
@@ -1402,28 +1408,35 @@ fn prepare_pc_action(
     catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
     request_json: String,
 ) -> Result<PreparedPcAction, String> {
-    // Serialize preparation with permission saves and execution. Otherwise a
-    // request could read old permissions, wait through a save/invalidation,
-    // and insert a stale approval after the invalidation has completed.
-    let _guard = gate.acquire()?;
-    let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
-    let target = match &action {
-        pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
-            Some(folder_scopes.resolve(scope_id)?.to_string_lossy().into_owned())
+    let broker = broker.inner().clone();
+    let store = store.inner().clone();
+    let gate = gate.inner().clone();
+    let folder_scopes = folder_scopes.inner().clone();
+    let catalog = catalog.inner().clone();
+    run_blocking_operation(move || {
+        // Serialize preparation with permission saves and execution. Otherwise a
+        // request could read old permissions, wait through a save/invalidation,
+        // and insert a stale approval after the invalidation has completed.
+        let _guard = gate.acquire()?;
+        let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+        let target = match &action {
+            pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
+                Some(folder_scopes.resolve(scope_id)?.to_string_lossy().into_owned())
+            }
+            pc_control::ValidatedPcAction::OpenApplication { application_id } => {
+                let application = catalog.resolve_current(application_id)?;
+                Some(format!("{} — {}", application.name, application.source))
+            }
+            _ => None,
+        };
+        let settings = store.get()?;
+        let mut prepared = broker.prepare(action, &settings.permissions())
+            .map_err(|error| pc_approval_error_message(error).to_owned())?;
+        if let Some(target) = target {
+            prepared.preview.target = target;
         }
-        pc_control::ValidatedPcAction::OpenApplication { application_id } => {
-            let application = catalog.resolve_current(application_id)?;
-            Some(format!("{} — {}", application.name, application.source))
-        }
-        _ => None,
-    };
-    let settings = store.get()?;
-    let mut prepared = broker.prepare(action, &settings.permissions())
-        .map_err(|error| pc_approval_error_message(error).to_owned())?;
-    if let Some(target) = target {
-        prepared.preview.target = target;
-    }
-    Ok(prepared)
+        Ok(prepared)
+    }, "PC action preparation").await
 }
 
 /// Records consent only. This command has no OS side effects.
@@ -1473,7 +1486,7 @@ fn cancel_pc_action(
 /// validated HTTP(S) URL to the operating-system default browser. The gate
 /// serializes this final permission check/dispatch with permission changes.
 #[tauri::command]
-fn execute_approved_pc_action(
+async fn execute_approved_pc_action(
     app: AppHandle,
     broker: State<'_, PcApprovalBroker>,
     store: State<'_, PcControlSettingsStore>,
@@ -1483,31 +1496,39 @@ fn execute_approved_pc_action(
     approval_id: String,
     request_json: String,
 ) -> Result<PcActionPreview, String> {
-    validate_pc_approval_id(&approval_id)?;
-    let _guard = gate.acquire()?;
-    let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
-    let settings = store.get()?;
-    let consumed = broker.consume(&approval_id, &action, &settings.permissions())
-        .map_err(|error| pc_approval_error_message(error).to_owned())?;
-    let mut preview = consumed.preview();
-    match consumed {
-        pc_control::ValidatedPcAction::OpenWebsite { url, .. } => {
-            app.opener().open_url(url, None::<&str>)
-                .map_err(|_| "The default browser could not be opened. Check your default browser settings and try again.".to_owned())?;
+    let app = app.clone();
+    let broker = broker.inner().clone();
+    let store = store.inner().clone();
+    let gate = gate.inner().clone();
+    let folder_scopes = folder_scopes.inner().clone();
+    let catalog = catalog.inner().clone();
+    run_blocking_operation(move || {
+        validate_pc_approval_id(&approval_id)?;
+        let _guard = gate.acquire()?;
+        let action = validate_request_json(&request_json).map_err(pc_action_validation_message)?;
+        let settings = store.get()?;
+        let consumed = broker.consume(&approval_id, &action, &settings.permissions())
+            .map_err(|error| pc_approval_error_message(error).to_owned())?;
+        let mut preview = consumed.preview();
+        match consumed {
+            pc_control::ValidatedPcAction::OpenWebsite { url, .. } => {
+                app.opener().open_url(url, None::<&str>)
+                    .map_err(|_| "The default browser could not be opened. Check your default browser settings and try again.".to_owned())?;
+            }
+            pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
+                let path = folder_scopes.resolve(&scope_id)?;
+                preview.target = path.to_string_lossy().into_owned();
+                app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>)
+                    .map_err(|_| "The selected folder could not be opened. Check that it is still available and try again.".to_owned())?;
+            }
+            pc_control::ValidatedPcAction::OpenApplication { application_id } => {
+                let application = catalog.resolve_current_for_launch(&application_id)?;
+                preview.target = format!("{} — {}", application.public.name, application.public.source);
+                pc_application_launcher::launch(&application.locator)?;
+            }
         }
-        pc_control::ValidatedPcAction::OpenFolder { scope_id } => {
-            let path = folder_scopes.resolve(&scope_id)?;
-            preview.target = path.to_string_lossy().into_owned();
-            app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>)
-                .map_err(|_| "The selected folder could not be opened. Check that it is still available and try again.".to_owned())?;
-        }
-        pc_control::ValidatedPcAction::OpenApplication { application_id } => {
-            let application = catalog.resolve_current_for_launch(&application_id)?;
-            preview.target = format!("{} — {}", application.public.name, application.public.source);
-            pc_application_launcher::launch(&application.locator)?;
-        }
-    }
-    Ok(preview)
+        Ok(preview)
+    }, "Approved PC action execution").await
 }
 
 #[tauri::command]
@@ -2491,6 +2512,25 @@ mod pc_control_action_gate_tests {
         started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         assert!(finished_rx.recv_timeout(Duration::from_millis(50)).is_err());
         drop(preparation_guard);
+        finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn cloned_action_gates_share_the_same_serialization_lock() {
+        let gate = PcControlActionGate::default();
+        let cloned_gate = gate.clone();
+        let guard = gate.acquire().unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            entered_tx.send(()).unwrap();
+            let _guard = cloned_gate.acquire().unwrap();
+            finished_tx.send(()).unwrap();
+        });
+        entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(finished_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        drop(guard);
         finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         worker.join().unwrap();
     }

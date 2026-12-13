@@ -1,7 +1,9 @@
-## 2026-12-13 — #1001/#1002 verified permission and responsiveness improvements
+## 2026-12-13 — #1001–#1003 verified permission, responsiveness, and microphone coordination improvements
 
-- #1001 serializes PC folder-scope registration with permission changes, shares the session-only folder registry safely across worker clones, and adds permission-revocation race regressions. Windows, Linux, macOS, and Gitleaks passed.
-- #1002 moves Engine Settings and Companion Settings reads/saves to blocking workers, preserves shared store state across worker clones, and moves GGUF verification plus settings persistence during runtime startup into the existing worker. Windows, Linux, macOS, and Gitleaks passed.
+- #1001 serializes PC folder-scope registration with permission changes and shares session-only folder capability state safely across worker clones. Windows, Linux, macOS, and Gitleaks passed.
+- #1002 moves Engine Settings and Companion Settings reads/saves to blocking workers and moves GGUF verification plus runtime-start settings persistence into the existing worker. Windows, Linux, macOS, and Gitleaks passed.
+- #1003 serializes microphone privacy changes, mode transitions, and capture stops with one shared coordinator; #1004 corrected the duplicate test-module integration and passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
 
 ## 2026-12-12 — #978–#980 macOS bundle path identity verification
 

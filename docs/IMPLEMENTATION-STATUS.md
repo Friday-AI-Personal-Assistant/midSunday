@@ -819,3 +819,10 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Dispatch diagnostic report file creation and managed runtime process-memory sampling through blocking workers.
 - [x] Preserve existing validation, file handling, and runtime snapshot semantics.
 - [x] Workflow #1000 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-13 — Batches #1001–#1003: permission serialization, settings responsiveness, and microphone coordination
+- [x] #1001 serializes PC folder-scope registration with permission changes and shares the session-only folder registry across worker clones.
+- [x] #1002 moves Engine Settings and Companion Settings reads/saves, plus GGUF verification during runtime startup, to blocking workers.
+- [x] #1003 serializes microphone privacy changes, mode transitions, and capture stops through one shared coordinator.
+- [x] #1004 corrected the duplicate microphone test-module integration; Windows, Linux, macOS, and Gitleaks passed, verifying the combined #1003 implementation.
