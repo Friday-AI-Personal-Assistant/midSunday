@@ -2386,7 +2386,7 @@ fn clean_awareness_category(category: &str) -> Result<String, String> {
 fn awareness_decimal_digit(ch: char) -> bool {
     matches!(
         ch,
-        '0'..='9' | '\\u{0660}'..='\\u{0669}' | '\\u{06F0}'..='\\u{06F9}'
+        '0'..='9' | '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}'
     )
 }
 
