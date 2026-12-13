@@ -2,10 +2,12 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1002 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1013 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: background database and model-file operations
+## Latest implementation: shared native blocking-worker dispatch
 
+- #1011 consolidated native command work through the shared blocking-worker helper. Its first workflow exposed a System Monitor return-type mismatch; #1012 corrected the result adaptation and passed all four checks, verifying the combined implementation.
+- #1013 moved remaining audio-device discovery, microphone starts, local transcription, file diagnostics, backup/restore, hardware detection, and local setup checks through the shared helper. All four checks passed.
 - #987 verifies that replacing Info.plist, Contents/MacOS, and executable paths with symlinks to byte-identical targets is rejected.
 - #988 verifies that replacing the bundle root and Contents directory with symlinks to separate, byte-identical fixtures is rejected. Its Windows, Linux, macOS, and Gitleaks checks all passed.
 - #989 added a no-follow descriptor walk for canonical bundle-root ancestors; its macOS test initially failed because of a missing trait import. #990 corrected the import and passed all four checks.

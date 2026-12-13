@@ -1,3 +1,8 @@
+## 2026-12-13 — #1011–#1013 shared blocking-worker dispatch
+
+- #1011 moved native command work onto the shared blocking-worker helper. Its first workflow exposed a System Monitor return-type mismatch; #1012 adapted the sampler result and passed Windows, Linux, macOS, and Gitleaks, verifying the combined change.
+- #1013 standardized the remaining audio-device, microphone-start, transcription, file-diagnostic, backup/restore, hardware-detection, and local-setup worker paths. Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1001–#1003 verified permission, responsiveness, and microphone coordination improvements
 
 - #1001 serializes PC folder-scope registration with permission changes and shares session-only folder capability state safely across worker clones. Windows, Linux, macOS, and Gitleaks passed.

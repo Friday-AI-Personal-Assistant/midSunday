@@ -1345,14 +1345,12 @@ async fn search_pc_files(
     }
     let directory = folder_scopes.resolve_directory(&scope_id)?;
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         store.with_file_discovery_permission(|| {
             pc_file_catalog::search_names_in_directory(&directory, &query)
                 .map_err(|error| pc_file_search_error_message(error).to_owned())
         })
-    })
-    .await
-    .map_err(|_| background_worker_failure("File discovery"))?
+    }, "File discovery").await
 }
 /// Manually previews one text file from the active selected-folder capability.
 /// Requires the separate File preview opt-in and enforces a process-session byte budget.
@@ -1367,14 +1365,12 @@ async fn preview_pc_file(
     let directory = folder_scopes.resolve_directory(&scope_id)?;
     let budget = budget.inner().clone();
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         store.with_file_preview_permission(|| {
             budget.preview(&directory, &relative_path)
                 .map_err(|error| pc_file_search_error_message(error).to_owned())
         })
-    })
-    .await
-    .map_err(|_| background_worker_failure("File preview"))?
+    }, "File preview").await
 }
 
 /// Prepares a display-only preview. The returned approval identifier belongs
@@ -1542,9 +1538,9 @@ async fn run_local_benchmark(
     on_progress: Channel<benchmark::BenchmarkProgress>,
 ) -> Result<benchmark::BenchmarkRunReport, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         manager.run_benchmark(options, |progress| { let _ = on_progress.send(progress); })
-    }).await.map_err(|_| background_worker_failure("Local performance benchmark"))?
+    }, "Local performance benchmark").await
 }
 
 #[tauri::command]
@@ -1616,7 +1612,7 @@ async fn start_local_runtime(
     let manager = manager.inner().clone();
     let settings = settings.inner().clone();
     let catalog = catalog.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         let verification = catalog.verify_path(&model_path)?;
         if !verification.valid {
             return Err(format!("Model verification failed ({}): {}", verification.status, verification.detail));
@@ -1631,9 +1627,7 @@ async fn start_local_runtime(
             std::time::Duration::from_secs(15),
         )?;
         manager.snapshot()
-    })
-    .await
-    .map_err(|_| background_worker_failure("Local runtime start"))?
+    }, "Local runtime start").await
 }
 
 #[tauri::command]
@@ -1648,24 +1642,22 @@ async fn generate_local_response(
     on_delta: Channel<String>,
 ) -> Result<RuntimeGenerationMemoryReport, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         manager.generate_with_callback(GenerationRequest { system_prompt, prompt, history, max_tokens, temperature, top_p }, |delta| {
             let _ = on_delta.send(delta.to_owned());
         })
-    })
-    .await
-    .map_err(|_| background_worker_failure("Local generation"))?
+    }, "Local generation").await
 }
 
 #[tauri::command]
 async fn analyze_conversation_for_awareness(manager: State<'_, RuntimeManager>, store: State<'_, ConversationStore>, conversation_id: i64) -> Result<usize, String> {
     let store = store.inner().clone();
     let read_store = store.clone();
-    let (settings, messages) = tauri::async_runtime::spawn_blocking(move || {
+    let (settings, messages) = run_blocking_operation(move || {
         let settings = read_store.get_awareness_settings()?;
         let messages = read_store.messages(conversation_id)?;
-        Ok::<_, String>((settings, messages))
-    }).await.map_err(|_| background_worker_failure("Awareness conversation read"))??;
+        Ok((settings, messages))
+    }, "Awareness conversation read").await?;
 
     if !settings.enabled || !settings.learn_conversations { return Err("Enable Awareness and conversation learning before analysing a conversation.".to_owned()); }
     if manager.snapshot()?.status != "ready" { return Err("Start the local model before analysing a conversation.".to_owned()); }
@@ -1694,9 +1686,9 @@ async fn analyze_conversation_for_awareness(manager: State<'_, RuntimeManager>, 
         prompt, history: Vec::new(), max_tokens: 768, temperature: 0.2, top_p: 0.9,
     };
     let manager = manager.inner().clone();
-    let response = tauri::async_runtime::spawn_blocking(move || manager.generate(request)).await.map_err(|_| background_worker_failure("Local Awareness analysis"))??;
+    let response = run_blocking_operation(move || manager.generate(request), "Local Awareness analysis").await?;
     let candidates = parse_awareness_analysis_response(&response)?;
-    let created = tauri::async_runtime::spawn_blocking(move || {
+    let created = run_blocking_operation(move || {
         let mut created = 0usize;
         for candidate in candidates.into_iter().take(10) {
             if !source_message_ids.contains(&candidate.source_message_id) { continue; }
@@ -1711,8 +1703,8 @@ async fn analyze_conversation_for_awareness(manager: State<'_, RuntimeManager>, 
                 Err(_) => {},
             }
         }
-        Ok::<_, String>(created)
-    }).await.map_err(|_| background_worker_failure("Awareness suggestion storage"))??;
+        Ok(created)
+    }, "Awareness suggestion storage").await?;
     Ok(created)
 }
 #[tauri::command]
@@ -1725,12 +1717,10 @@ async fn stop_local_runtime(
     manager: State<'_, RuntimeManager>,
 ) -> Result<RuntimeStatusSnapshot, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         manager.stop()?;
         manager.snapshot()
-    })
-    .await
-    .map_err(|_| background_worker_failure("Local runtime stop"))?
+    }, "Local runtime stop").await
 }
 
 #[tauri::command]
@@ -1740,7 +1730,7 @@ async fn recover_local_runtime(
     model_path: String,
 ) -> Result<RuntimeStatusSnapshot, String> {
     let manager = manager.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking_operation(move || {
         manager.recover(
             &executable_path,
             &model_path,
@@ -1748,9 +1738,7 @@ async fn recover_local_runtime(
             std::time::Duration::from_millis(250),
         )?;
         manager.snapshot()
-    })
-    .await
-    .map_err(|_| background_worker_failure("Local runtime recovery"))?
+    }, "Local runtime recovery").await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
