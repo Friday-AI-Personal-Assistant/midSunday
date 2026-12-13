@@ -92,6 +92,26 @@ mod microphone_mode_coordinator_tests {
         entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         worker.join().unwrap();
     }
+
+
+    use super::microphone_mode_conflict;
+    #[test]
+    fn every_microphone_mode_rejects_each_other_active_mode() {
+        assert!(microphone_mode_conflict("awareness", "listening", "idle", "idle").is_some());
+        assert!(microphone_mode_conflict("awareness", "idle", "processing", "idle").is_some());
+        assert!(microphone_mode_conflict("voiceConversation", "listening", "idle", "idle").is_some());
+        assert!(microphone_mode_conflict("voiceConversation", "idle", "idle", "listening").is_some());
+        assert!(microphone_mode_conflict("pushToTalk", "idle", "transcribing", "idle").is_some());
+        assert!(microphone_mode_conflict("pushToTalk", "idle", "idle", "listening").is_some());
+    }
+    #[test]
+    fn idle_and_terminal_modes_do_not_block_another_mode() {
+        for status in ["idle", "failed", "transcribed", "transcription_failed"] {
+            assert!(microphone_mode_conflict("pushToTalk", "idle", status, "idle").is_none());
+            assert!(microphone_mode_conflict("voiceConversation", "idle", "idle", status).is_none());
+        }
+    }
+
 }
 
 fn microphone_mode_conflict(requested: &str, ptt: &str, voice: &str, awareness: &str) -> Option<&'static str> {
@@ -146,26 +166,7 @@ mod worker_error_boundary_tests {
     }
 }
 
-#[cfg(test)]
-mod microphone_mode_coordinator_tests {
-    use super::microphone_mode_conflict;
-    #[test]
-    fn every_microphone_mode_rejects_each_other_active_mode() {
-        assert!(microphone_mode_conflict("awareness", "listening", "idle", "idle").is_some());
-        assert!(microphone_mode_conflict("awareness", "idle", "processing", "idle").is_some());
-        assert!(microphone_mode_conflict("voiceConversation", "listening", "idle", "idle").is_some());
-        assert!(microphone_mode_conflict("voiceConversation", "idle", "idle", "listening").is_some());
-        assert!(microphone_mode_conflict("pushToTalk", "idle", "transcribing", "idle").is_some());
-        assert!(microphone_mode_conflict("pushToTalk", "idle", "idle", "listening").is_some());
-    }
-    #[test]
-    fn idle_and_terminal_modes_do_not_block_another_mode() {
-        for status in ["idle", "failed", "transcribed", "transcription_failed"] {
-            assert!(microphone_mode_conflict("pushToTalk", "idle", status, "idle").is_none());
-            assert!(microphone_mode_conflict("voiceConversation", "idle", "idle", status).is_none());
-        }
-    }
-}
+
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
