@@ -603,11 +603,11 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 
 **Personality- and language-aware greeting editor**
 - [x] Add a dedicated Greetings Editor under Companions with editable local text templates for built-in companions and each Custom Character.
-- [x] Support separate English and Urdu text greetings for first app launch, morning, afternoon, evening, and night. Additional installed languages and Roman Urdu/code-switching remain future work.
-- [ ] Provide sensible personality-aware defaults, such as “Hey Sunday” for a neutral companion, “Hey Love” in English and “Hey Jaan” in Urdu for a Girlfriend/Boyfriend style, and suitable friendly, mentor-like, or professional alternatives for the other personalities. These are editable examples, not fixed or mandatory phrases.
+- [x] Support English, Urdu-script, and Roman Urdu text greetings for first app launch, morning, afternoon, evening, and night. Additional installed languages remain future work.
+- [x] Provide sensible personality-aware defaults for first launch and daypart greetings across English, Urdu script, and Roman Urdu. Wording remains editable and is not a fixed response.
 - [ ] Let users customise every greeting, add or reset individual templates, and preview text and supported voice output before saving. Text editing, per-template reset, and text preview are implemented; voice preview remains future work.
 - [x] Changing personality, nickname, or language updates only untouched defaults; saved custom wording remains intact. A custom character may have its own greeting.
-- [ ] Allow a user to choose a preferred greeting language or follow the application's/system language. Do not infer language from sensitive personal attributes.
+- [x] Apply the saved reply-language preference to greetings when explicitly selected; Automatic follows the operating-system locale. Do not infer language from sensitive personal attributes.
 - [ ] Optionally include the user's saved preferred name in greetings (for example, “Good morning, Ahmad”); use only a name the user has supplied in the local profile, provide an include-name toggle, and omit it cleanly when no name is configured.
 
 **Local date, time, and daypart awareness**
@@ -5408,6 +5408,6 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 - Avoid exaggerated slang, unnatural imitation, or unsolicited correction of informal spelling. Preserve Urdu script when the user writes in Urdu script unless they request transliteration.
 - Evaluate text understanding and generation separately from speech recognition and speech synthesis. Include spelling variation, abbreviations, regional vocabulary, mixed-language turns, and conversational tone in the benchmark dataset, with fluent Pakistani Urdu reviewers.
 - [x] Expose clear language/script preferences (Automatic, English, Urdu script, and Roman Urdu) for generated replies; #1045 passed all four CI checks. Voice input/output support must be validated independently; Roman Urdu text support does not prove speech recognition or TTS quality.
-- [ ] Extend the Greetings Editor and local first-launch/daypart greetings to Roman Urdu, using the saved reply-language preference when it is explicitly selected; verify custom-template validation and all four CI checks.
+- [x] Extend the Greetings Editor and local first-launch/daypart greetings to Roman Urdu, using the saved reply-language preference when explicitly selected; #1047 passed all four CI checks.
 - Do not claim quality or dialect coverage based only on a model's multilingual label; record native-speaker and real-device evaluation evidence.
 

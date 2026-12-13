@@ -115,3 +115,19 @@ test("supports custom Roman Urdu greeting templates independently", async () => 
   assert.equal(custom.title, "Tayyar ho, Ahmad?");
   assert.equal(custom.subtitle, "Chalo Nova ke saath seekhte hain.");
 });
+
+test("first-launch defaults reflect the selected personality in all supported languages", async () => {
+  const { getDefaultGreetingTemplate } = await import("../src/companionGreeting.ts");
+  const cases = [
+    ["girlfriend", "love", "جان", "jaan"],
+    ["boyfriend", "love", "جان", "jaan"],
+    ["mentor", "learn", "سیکھنا", "seekhna"],
+    ["professional", "How can I help", "مدد", "madad"],
+    ["best-friend", "good to have you here", "مل کر خوشی", "mil kar khushi"]
+  ];
+  for (const [personality, english, urdu, romanUrdu] of cases) {
+    assert.ok(getDefaultGreetingTemplate(personality, "en", "first-launch", "Nova").subtitle.includes(english), personality + " English");
+    assert.ok(getDefaultGreetingTemplate(personality, "ur", "first-launch", "Nova").subtitle.includes(urdu), personality + " Urdu");
+    assert.ok(getDefaultGreetingTemplate(personality, "roman-ur", "first-launch", "Nova").subtitle.toLowerCase().includes(romanUrdu.toLowerCase()), personality + " Roman Urdu");
+  }
+});

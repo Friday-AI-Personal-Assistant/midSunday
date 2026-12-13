@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1045 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1047 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: local reply language and script preferences
+## Latest implementation: Roman Urdu greeting integration
+
+- #1046 adds Roman Urdu built-in first-launch/daypart greetings, exposes Roman Urdu in the local Greetings Editor, and applies the saved explicit reply-language preference. #1046 exposed a TypeScript scope error in the affectionate title check; #1047 corrected it and passed all four checks, verifying the combined change.
+
+## Previous implementation: local reply language and script preferences
 
 - #1045 adds device-local Automatic, English, Urdu-script, and Roman Urdu defaults for generated replies, including Voice Conversation. Existing installations safely default to Automatic; Rust validates the supported values. All four checks passed.
 

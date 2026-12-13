@@ -1,3 +1,8 @@
+## 2026-12-13 — #1046–#1047 Roman Urdu greeting integration and correction
+
+- Add Roman Urdu to the local Greetings Editor and built-in first-launch/daypart greetings; apply the saved explicit reply-language preference while Automatic continues to follow the operating-system locale.
+- #1046 exposed an out-of-scope personality variable in the greeting title path. #1047 corrected the scope and added regression coverage; workflow #1047 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
 ## 2026-12-13 — #1045 local reply language and script preferences
 
 - Add device-local Automatic, English, Urdu-script, and Roman Urdu reply preferences and pass the selected guidance into standard chat and Voice Conversation prompts.

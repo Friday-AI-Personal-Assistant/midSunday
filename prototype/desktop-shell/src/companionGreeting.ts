@@ -37,6 +37,27 @@ function defaultSubtitle(personality: string, nickname: string, language: Greeti
     : custom ? "I'm " + nickname + ". What would you like to explore today?"
     : "I'm " + nickname + ". What's on your mind?";
 }
+function defaultFirstLaunchSubtitle(personality: string, nickname: string, language: GreetingLanguage) {
+  const affectionate = personality === "girlfriend" || personality === "boyfriend";
+  const mentor = personality === "mentor";
+  const professional = personality === "professional";
+  const custom = personality === "custom" || String(personality).startsWith("profile:");
+  if (language === "ur") return affectionate ? "میں " + nickname + " ہوں جان۔ آپ سے مل کر خوشی ہوئی۔ آج کیا بات کرنا چاہیں گے؟"
+    : mentor ? "میں " + nickname + " ہوں۔ آپ سے مل کر خوشی ہوئی۔ آج کیا سیکھنا چاہیں گے؟"
+    : professional ? "میں " + nickname + " ہوں۔ خوش آمدید۔ آج میں آپ کی کس کام میں مدد کر سکتا ہوں؟"
+    : custom ? "میں " + nickname + " ہوں۔ خوش آمدید۔ آپ کس بارے میں بات کرنا چاہیں گے؟"
+    : "میں " + nickname + " ہوں۔ آپ سے مل کر خوشی ہوئی۔ آج کس بات سے شروع کریں؟";
+  if (language === "roman-ur") return affectionate ? "Main " + nickname + " hoon jaan. Aap se mil kar bohat khushi hui. Aaj kya baat karein?"
+    : mentor ? "Main " + nickname + " hoon. Aap se mil kar khushi hui. Aaj kya seekhna chahenge?"
+    : professional ? "Main " + nickname + " hoon. Khush aamdeed. Aaj main aap ki kis kaam mein madad kar sakta hoon?"
+    : custom ? "Main " + nickname + " hoon. Khush aamdeed. Aap kis baare mein baat karna chahenge?"
+    : "Main " + nickname + " hoon. Aap se mil kar khushi hui. Aaj kis baat se shuru karein?";
+  return affectionate ? "I'm " + nickname + ", love. It's lovely to meet you. What's on your mind?"
+    : mentor ? "I'm " + nickname + ". It's good to meet you. What would you like to learn?"
+    : professional ? "I'm " + nickname + ". Welcome. How can I help you today?"
+    : custom ? "I'm " + nickname + ". It's good to have you here. What would you like to explore?"
+    : "I'm " + nickname + ". It's good to have you here.";
+}
 export function getDefaultGreetingTemplate(personalityId: string, language: GreetingLanguage, daypart: GreetingDaypart, nickname = "Sunday"): CompanionGreetingTemplate {
   const safeNickname = cleanDisplayName(nickname, "Sunday");
   const title = daypart === "first-launch"
@@ -44,7 +65,7 @@ export function getDefaultGreetingTemplate(personalityId: string, language: Gree
     : (language === "ur" ? DAYPARTS[daypart][language] + "، {name}!" : DAYPARTS[daypart][language] + ", {name}!");
   return { personalityId, language, daypart, title,
     subtitle: daypart === "first-launch"
-      ? (language === "ur" ? "میں " + safeNickname + " ہوں۔ آپ سے مل کر خوشی ہوئی۔" : language === "roman-ur" ? "Main " + safeNickname + " hoon. Aap se mil kar khushi hui." : "I'm " + safeNickname + ". It's good to have you here.")
+      ? defaultFirstLaunchSubtitle(personalityId, safeNickname, language)
       : defaultSubtitle(personalityId, safeNickname, language) };
 }
 export function getGreetingTemplate(templates: CompanionGreetingTemplate[], personalityId: string, language: GreetingLanguage, daypart: GreetingDaypart, nickname = "Sunday"): CompanionGreetingTemplate {
