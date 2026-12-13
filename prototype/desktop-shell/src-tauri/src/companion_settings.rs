@@ -37,6 +37,8 @@ pub struct CompanionSettings {
     #[serde(default = "default_companion_nickname")]
     pub companion_nickname: String,
     pub selected_personality: String,
+    #[serde(default = "default_reply_language_preference")]
+    pub reply_language_preference: String,
     pub custom_instructions: String,
     pub profiles: Vec<CompanionProfile>,
     #[serde(default)]
@@ -47,6 +49,10 @@ pub struct CompanionSettings {
 
 fn default_companion_nickname() -> String {
     "Sunday".to_owned()
+}
+
+fn default_reply_language_preference() -> String {
+    "auto".to_owned()
 }
 
 // Existing installations predate first-launch greetings and must not receive a surprise replay.
@@ -60,6 +66,7 @@ impl Default for CompanionSettings {
             schema_version: SCHEMA_VERSION,
             companion_nickname: default_companion_nickname(),
             selected_personality: "best-friend".to_owned(),
+            reply_language_preference: default_reply_language_preference(),
             custom_instructions: String::new(),
             profiles: Vec::new(),
             greeting_templates: Vec::new(),
@@ -76,6 +83,9 @@ impl CompanionSettings {
         let nickname = self.companion_nickname.trim();
         if nickname.is_empty() || nickname.chars().count() > 48 || nickname.chars().any(char::is_control) {
             return Err("Companion nicknames must contain 1 to 48 printable characters.".to_owned());
+        }
+        if !["auto", "english", "urdu", "roman-urdu"].contains(&self.reply_language_preference.as_str()) {
+            return Err("The reply language preference is unsupported.".to_owned());
         }
         if self.custom_instructions.len() > MAX_INSTRUCTIONS_BYTES {
             return Err("Custom companion instructions exceed the 16 KiB limit.".to_owned());
@@ -230,6 +240,7 @@ mod tests {
         let settings = CompanionSettings::default();
         assert_eq!(settings.selected_personality, "best-friend");
         assert_eq!(settings.companion_nickname, "Sunday");
+        assert_eq!(settings.reply_language_preference, "auto");
         assert!(settings.validate().is_ok());
     }
 
@@ -243,6 +254,7 @@ mod tests {
         let legacy = r#"{ "schemaVersion":1, "companionNickname":"Sunday", "selectedPersonality":"best-friend", "customInstructions":"", "profiles":[], "greetingTemplates":[] }"#;
         let settings: CompanionSettings = serde_json::from_str(legacy).unwrap();
         assert!(settings.first_launch_greeting_shown);
+        assert_eq!(settings.reply_language_preference, "auto");
         assert!(settings.validate().is_ok());
     }
 
@@ -327,6 +339,17 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.profiles.truncate(1);
         settings.custom_instructions = "x".repeat(MAX_INSTRUCTIONS_BYTES + 1);
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_reply_language_preferences() {
+        let mut settings = CompanionSettings::default();
+        for preference in ["auto", "english", "urdu", "roman-urdu"] {
+            settings.reply_language_preference = preference.to_owned();
+            assert!(settings.validate().is_ok(), "expected {preference} to be accepted");
+        }
+        settings.reply_language_preference = "automatic-english".to_owned();
         assert!(settings.validate().is_err());
     }
 

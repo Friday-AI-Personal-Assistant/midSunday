@@ -206,7 +206,7 @@ type AwarenessSuppression = { category: string | null; sourceType: string; creat
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
 type CompanionProfile = { id: string; name: string; instructions: string };
-type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[]; firstLaunchGreetingShown: boolean };
+type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; replyLanguagePreference: "auto" | "english" | "urdu" | "roman-urdu"; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[]; firstLaunchGreetingShown: boolean };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
 
@@ -238,7 +238,7 @@ function saveConversationCompanions(value: ConversationCompanionMap) {
   catch { return false; }
 }
 
-const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", customInstructions: "", profiles: [], greetingTemplates: [], firstLaunchGreetingShown: false };
+const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", replyLanguagePreference: "auto", customInstructions: "", profiles: [], greetingTemplates: [], firstLaunchGreetingShown: false };
 
 const MAX_HISTORY_MESSAGES = 64;
 const MAX_HISTORY_MESSAGE_BYTES = 32_768;
@@ -1910,8 +1910,8 @@ export default function App() {
       }
     }
     const systemPrompt = selectedProfile
-      ? buildCompanionSystemPrompt("profile", selectedProfile.instructions, selectedProfile.name, memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname)
-      : buildCompanionSystemPrompt(personality, customPersonality, "", memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname);
+      ? buildCompanionSystemPrompt("profile", selectedProfile.instructions, selectedProfile.name, memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname, companionSettings.replyLanguagePreference)
+      : buildCompanionSystemPrompt(personality, customPersonality, "", memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname, companionSettings.replyLanguagePreference);
     if (new TextEncoder().encode(systemPrompt).byteLength > MAX_SYSTEM_PROMPT_BYTES) {
       rejectAutoVoiceTurn();
       setRuntimeError("The companion instructions and saved memory are too large together. Shorten custom style notes or disable/remove some saved memories.");
@@ -3559,7 +3559,12 @@ export default function App() {
               <div className="path-field"><label htmlFor="companion-nickname">Companion nickname</label><input id="companion-nickname" value={companionSettings.companionNickname} maxLength={48} onChange={(event) => setCompanionSettings((current) => ({ ...current, companionNickname: event.target.value }))} placeholder="Sunday" /><small>The product remains named midSunday. This is the name your companion uses in conversation and greetings.</small></div>
               <button className="primary-action" type="button" onClick={() => void saveCompanionNickname()} disabled={!companionLoaded}>Save companion name</button>
             </div>
-            <div className="personality-grid">
+            <div className="profile-editor">
+               <h2>Reply language & script</h2>
+               <div className="path-field"><label htmlFor="reply-language-preference">Default reply language</label><select id="reply-language-preference" value={companionSettings.replyLanguagePreference} onChange={(event) => setCompanionSettings((current) => ({ ...current, replyLanguagePreference: event.target.value as CompanionSettings["replyLanguagePreference"] }))} disabled={!companionLoaded}><option value="auto">Automatic — match the conversation</option><option value="english">English</option><option value="urdu">اردو — Urdu script</option><option value="roman-urdu">Roman Urdu</option></select><small>Sets the default language and script for typed and Voice Conversation replies. You can still ask for another language in any message. Speech recognition language remains a separate setting.</small></div>
+               <button className="primary-action" type="button" onClick={() => void persistCompanionSettings(companionSettings)} disabled={!companionLoaded}>Save reply preference</button>
+             </div>
+             <div className="personality-grid">
               {personalities.map((item) => <button className={personality === item.id ? "personality-card selected" : "personality-card"} key={item.id} onClick={() => void selectPersonality(item.id)} disabled={!companionLoaded}><span className="personality-mark">{item.mark}</span><strong>{item.name}</strong><small>{item.detail}</small><span className="select-state">{personality === item.id ? "Selected" : "Choose companion"}</span></button>)}
               {companionSettings.profiles.map((profile) => <button className={personality === "profile:" + profile.id ? "personality-card selected" : "personality-card"} key={profile.id} onClick={() => void selectPersonality("profile:" + profile.id)} disabled={!companionLoaded}><span className="personality-mark">✧</span><strong>{profile.name}</strong><small>Your custom character</small><span className="select-state">{personality === "profile:" + profile.id ? "Selected" : "Choose companion"}</span></button>)}
             </div>

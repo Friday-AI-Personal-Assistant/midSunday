@@ -1,3 +1,9 @@
+## 2026-12-13 — #1042–#1044 personality-aware everyday conversation
+
+- Make the selected companion personality shape ordinary replies as well as greetings, including natural familiar language in Roman Urdu where appropriate.
+- Keep personality styles consistent while preserving honesty, privacy, safety, and user boundaries; romantic styles remain transparent AI personas and must not encourage dependency or isolation.
+- #1042 exposed invalid regular-expression syntax in prompt tests; #1043 corrected the assertions, and #1044 corrected nickname sanitisation/newline handling. Workflow #1044 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
 ## 2026-12-13 — #1040–#1041 Pakistani Roman Urdu conversation foundation
 
 - Extend the local companion prompt to understand common Pakistani Roman Urdu spelling variation and natural Urdu-English code-switching without correcting informal spelling or forcing a script.
