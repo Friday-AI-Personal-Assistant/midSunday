@@ -62,7 +62,11 @@ export function buildLocalGreeting(companionNickname: string = "Sunday", persona
   const daypart: GreetingDaypart = firstLaunch ? "first-launch" : getDaypart(now instanceof Date ? now.getHours() : NaN);
   const override = templates.find((item) => item.personalityId === personality && item.language === language && item.daypart === daypart);
   if (override) return { ...renderGreetingTemplate(override, nickname, preferredName, includePreferredName), daypart, language };
-  const greeting = DAYPARTS[daypart as Exclude<GreetingDaypart, "first-launch">][language];
+  if (daypart === "first-launch") {
+    const firstLaunchTemplate = getDefaultGreetingTemplate(personality, language, daypart, nickname);
+    return { ...renderGreetingTemplate(firstLaunchTemplate, nickname, preferredName, includePreferredName), daypart, language };
+  }
+  const greeting = DAYPARTS[daypart][language];
   const userName = includePreferredName ? cleanDisplayName(preferredName, "") : "";
   const addressed = userName ? greeting + (language === "ur" ? "، " : ", ") + userName : greeting;
   const affectionate = personality === "girlfriend" || personality === "boyfriend";

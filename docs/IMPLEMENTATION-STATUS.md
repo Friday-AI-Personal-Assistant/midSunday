@@ -6,7 +6,6 @@
 
 ## Latest implementation: companion identity, greetings, and voice-control simplification
 
-- #1032 completes the first-launch greeting lifecycle: fresh profiles show the matching local text template once; legacy installations default to already-seen to avoid an unexpected welcome replay. Deleting a custom character also removes its greeting templates. Windows, Linux, macOS, and Gitleaks passed.
 - #1031 adds the device-local Greetings Editor with English/Urdu templates for built-in and custom companions, five occasions, live text preview, save/reset controls, and Rust-side validation. Windows, Linux, macOS, and Gitleaks passed.
 - #1029 adds the local text-only empty-conversation greeting using the saved nickname, local daypart, selected personality, system Urdu locale, and existing preferred-name consent toggle. It does not start a model or microphone. Verified by #1030 across all four checks.
 - #1026 connects the configured nickname to both local generation prompt paths. #1026 and #1027 failed intermediate attempts; #1028 corrected the test and passed all four checks, verifying the nickname prompt integration.

@@ -846,7 +846,7 @@ export default function App() {
         setConversationName(latest.title);
         setMessages(saved.map((message) => ({ id: message.id, role: message.role, text: message.content })));
       })
-      .catch(() => { if (active) { setConversationHistoryLoaded(true); setRuntimeError("Could not load local conversations."); } });
+      .catch(() => { if (active) setRuntimeError("Could not load local conversations."); });
     invoke<LocalModel[]>("list_local_models").then((items) => { if (active) setLocalModels(items); }).catch(() => { if (active) setRuntimeError("Could not load the local model library."); });
     invoke<SpeechModelCatalogSnapshot>("get_speech_model_catalog").then((snapshot) => { if (active) setSpeechModelCatalog(snapshot); }).catch((error) => { if (active) setSpeechModelNotice("Could not load the speech-model manager: " + String(error)); });
     invoke<SpeechModelDownloadStatus>("get_speech_model_download_status").then((status) => { if (active) setSpeechModelDownloadStatus(status); }).catch(() => { if (active) setSpeechModelNotice("Speech-model download status is unavailable."); });

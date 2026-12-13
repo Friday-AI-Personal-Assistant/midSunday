@@ -73,3 +73,14 @@ test("first-launch greeting omits an unapproved preferred name", () => {
   assert.equal(first.daypart, "first-launch");
   assert.equal(first.title, "خوش آمدید!");
 });
+
+test("uses safe built-in English and Urdu first-launch defaults without saved overrides", () => {
+  const english = buildLocalGreeting("Sunday", "best-friend", "", false, at(9), "en", [], true);
+  const urdu = buildLocalGreeting("Sunday", "best-friend", "", false, at(9), "ur-PK", [], true);
+  assert.equal(english.daypart, "first-launch");
+  assert.equal(english.title, "Welcome!");
+  assert.match(english.subtitle, /I'm Sunday/);
+  assert.equal(urdu.daypart, "first-launch");
+  assert.equal(urdu.title, "خوش آمدید!");
+  assert.match(urdu.subtitle, /Sunday/);
+});

@@ -621,7 +621,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Enable Launch at sign-in by default on a genuinely fresh installation. Preserve the current operating-system choice for existing installations, and let every user turn startup off or back on in Settings.
 - [ ] Startup launches the midSunday application only. It must not start an AI model, enable Awareness or any microphone mode, or connect to the internet.
 - [ ] Greet after the interface is ready when the user opens midSunday manually or it starts through the user's enabled sign-in preference. If the local model is stopped, use a lightweight local template rather than silently starting a model just to say hello.
-- [x] Show a lightweight, text-only greeting in the empty-conversation state. A one-time first-launch template is shown only for a genuinely new local profile; returning sessions use the local daypart. The saved nickname and selected personality are used, and the preferred name appears only when its existing consent toggle is enabled. This does not start a model or microphone.
+- [x] Show a lightweight, text-only greeting in the empty-conversation state using the saved nickname, local daypart, selected personality, and system language when available. Include the preferred name only when the existing consent toggle is enabled. This does not start a model or microphone. One-time first-launch delivery remains planned.
 - [ ] Make spoken greetings separately configurable from on-screen/text greetings. Never speak unexpectedly in a shared environment; honour the selected local voice, language support, volume/mute controls, and voice permissions.
 
 **Independent voice controls and privacy**
@@ -630,7 +630,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Require an explicit user action to begin microphone capture; closing the application must stop active capture.
 - [ ] Do not add a separate Sleep/Wake control to the initial release. Reconsider only if real user feedback demonstrates a distinct need that the existing voice controls and master privacy gate do not cover.
 
-**Evidence boundary:** Batch #1021 adds the validated companion nickname foundation; #1026 connects it to both local generation prompt paths; #1029 adds the text-only empty-conversation greeting; #1031 adds the editable local English/Urdu Greetings Editor; #1032 completes one-time first-launch delivery and removes custom-profile greeting templates when that profile is deleted. Configurable daypart boundaries, additional languages, voice preview, and automatic spoken greeting delivery remain planned.
+**Evidence boundary:** Batch #1021 adds the validated companion nickname foundation; #1026 connects it to both local generation prompt paths; #1029 adds the text-only empty-conversation greeting; #1031 adds the editable local English/Urdu Greetings Editor. One-time first-launch delivery, configurable daypart boundaries, additional languages, voice preview, and automatic spoken greeting delivery remain planned.
 
 **Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup and microphone use independently.
 
