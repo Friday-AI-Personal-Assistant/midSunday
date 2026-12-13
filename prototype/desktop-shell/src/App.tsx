@@ -3384,7 +3384,7 @@ export default function App() {
     .sort((left, right) => Number(conversationOrganization.pinned.includes(right.id)) - Number(conversationOrganization.pinned.includes(left.id)) || right.updatedAt - left.updatedAt);
 
   const showFirstLaunchGreeting = companionLoadSucceeded && conversationHistoryLoaded && !hasConversationHistory && !companionSettings.firstLaunchGreetingShown;
-  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? [], showFirstLaunchGreeting);
+  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? [], showFirstLaunchGreeting, companionSettings.replyLanguagePreference);
 
   return (
     <main className="workspace">
@@ -3576,7 +3576,7 @@ export default function App() {
                   {personalities.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                   {companionSettings.profiles.map((profile) => <option key={profile.id} value={"profile:" + profile.id}>{profile.name}</option>)}
                 </select></div>
-                <div className="path-field"><label htmlFor="greeting-language">Language</label><select id="greeting-language" value={greetingEditorLanguage} onChange={(event) => setGreetingEditorLanguage(event.target.value as GreetingLanguage)}><option value="en">English</option><option value="ur">اردو</option></select></div>
+                <div className="path-field"><label htmlFor="greeting-language">Language</label><select id="greeting-language" value={greetingEditorLanguage} onChange={(event) => setGreetingEditorLanguage(event.target.value as GreetingLanguage)}><option value="en">English</option><option value="ur">اردو</option><option value="roman-ur">Roman Urdu</option></select></div>
                 <div className="path-field"><label htmlFor="greeting-daypart">Occasion</label><select id="greeting-daypart" value={greetingEditorDaypart} onChange={(event) => setGreetingEditorDaypart(event.target.value as GreetingDaypart)}><option value="first-launch">First app launch</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option><option value="night">Night</option></select></div>
               </div>
               <div className="path-field"><label htmlFor="greeting-title">Greeting title</label><input id="greeting-title" value={greetingTitleDraft} maxLength={160} onChange={(event) => setGreetingTitleDraft(event.target.value)} placeholder="Good morning, {name}!" /><small>Use {"{companion}"} for the companion nickname and {"{name}"} for the optional preferred name.</small></div>

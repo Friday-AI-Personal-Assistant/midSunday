@@ -124,7 +124,7 @@ impl CompanionSettings {
             if !personality_valid {
                 return Err("A greeting template refers to an unavailable companion.".to_owned());
             }
-            if !["en", "ur"].contains(&template.language.as_str())
+            if !["en", "ur", "roman-ur"].contains(&template.language.as_str())
                 || !["first-launch", "morning", "afternoon", "evening", "night"].contains(&template.daypart.as_str()) {
                 return Err("A greeting template has an unsupported language or occasion.".to_owned());
             }
@@ -277,6 +277,8 @@ mod tests {
         settings.greeting_templates.push(valid.clone());
         assert!(settings.validate().is_err());
         settings.greeting_templates.truncate(1);
+        settings.greeting_templates[0].language = "roman-ur".to_owned();
+        assert!(settings.validate().is_ok());
         settings.greeting_templates[0].language = "xx".to_owned();
         assert!(settings.validate().is_err());
         settings.greeting_templates[0] = valid.clone();

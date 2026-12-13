@@ -1,11 +1,11 @@
 export type GreetingDaypart = "first-launch" | "morning" | "afternoon" | "evening" | "night";
-export type GreetingLanguage = "en" | "ur";
+export type GreetingLanguage = "en" | "ur" | "roman-ur";
 export type CompanionGreetingTemplate = { personalityId: string; language: GreetingLanguage; daypart: GreetingDaypart; title: string; subtitle: string };
 const DAYPARTS: Record<Exclude<GreetingDaypart, "first-launch">, Record<GreetingLanguage, string>> = {
-  morning: { en: "Good morning", ur: "صبح بخیر" },
-  afternoon: { en: "Good afternoon", ur: "دوپہر بخیر" },
-  evening: { en: "Good evening", ur: "شام بخیر" },
-  night: { en: "Good evening", ur: "شب بخیر" }
+  morning: { en: "Good morning", ur: "صبح بخیر", "roman-ur": "Subah bakhair" },
+  afternoon: { en: "Good afternoon", ur: "دوپہر بخیر", "roman-ur": "Dopehar bakhair" },
+  evening: { en: "Good evening", ur: "شام بخیر", "roman-ur": "Shaam bakhair" },
+  night: { en: "Good evening", ur: "شب بخیر", "roman-ur": "Shab bakhair" }
 };
 function getDaypart(hour: number): Exclude<GreetingDaypart, "first-launch"> {
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return "morning";
@@ -27,6 +27,10 @@ function defaultSubtitle(personality: string, nickname: string, language: Greeti
     : mentor ? "میں " + nickname + " ہوں۔ آج کیا سیکھنا یا سمجھنا چاہیں گے؟"
     : professional ? "میں " + nickname + " ہوں۔ آج میں آپ کی کس کام میں مدد کر سکتا ہوں؟"
     : "میں " + nickname + " ہوں۔ آج آپ کس بارے میں بات کرنا چاہیں گے؟";
+  if (language === "roman-ur") return affectionate ? "Main " + nickname + " hoon jaan, batao aaj kya chal raha hai?"
+    : mentor ? "Main " + nickname + " hoon. Aaj kya seekhna ya samajhna chahoge?"
+    : professional ? "Main " + nickname + " hoon. Aaj main aap ki kis kaam mein madad kar sakta hoon?"
+    : "Main " + nickname + " hoon. Aaj aap kis baare mein baat karna chahenge?";
   return affectionate ? "I'm " + nickname + ", love. What's on your mind?"
     : mentor ? "I'm " + nickname + ". What would you like to learn or work through?"
     : professional ? "I'm " + nickname + ". How can I help you today?"
@@ -36,11 +40,11 @@ function defaultSubtitle(personality: string, nickname: string, language: Greeti
 export function getDefaultGreetingTemplate(personalityId: string, language: GreetingLanguage, daypart: GreetingDaypart, nickname = "Sunday"): CompanionGreetingTemplate {
   const safeNickname = cleanDisplayName(nickname, "Sunday");
   const title = daypart === "first-launch"
-    ? (language === "ur" ? "خوش آمدید، {name}!" : "Welcome, {name}!")
+    ? (language === "ur" ? "خوش آمدید، {name}!" : language === "roman-ur" ? "Khush aamdeed, {name}!" : "Welcome, {name}!")
     : (language === "ur" ? DAYPARTS[daypart][language] + "، {name}!" : DAYPARTS[daypart][language] + ", {name}!");
   return { personalityId, language, daypart, title,
     subtitle: daypart === "first-launch"
-      ? (language === "ur" ? "میں " + safeNickname + " ہوں۔ آپ سے مل کر خوشی ہوئی۔" : "I'm " + safeNickname + ". It's good to have you here.")
+      ? (language === "ur" ? "میں " + safeNickname + " ہوں۔ آپ سے مل کر خوشی ہوئی۔" : language === "roman-ur" ? "Main " + safeNickname + " hoon. Aap se mil kar khushi hui." : "I'm " + safeNickname + ". It's good to have you here.")
       : defaultSubtitle(personalityId, safeNickname, language) };
 }
 export function getGreetingTemplate(templates: CompanionGreetingTemplate[], personalityId: string, language: GreetingLanguage, daypart: GreetingDaypart, nickname = "Sunday"): CompanionGreetingTemplate {
@@ -56,9 +60,12 @@ export function renderGreetingTemplate(template: CompanionGreetingTemplate, nick
     subtitle: render(template.subtitle).replace(/\s{2,}/g, " ").trim()
   };
 }
-export function buildLocalGreeting(companionNickname: string = "Sunday", personality: string = "best-friend", preferredName: string = "", includePreferredName: boolean = false, now: Date = new Date(), locale: string = "en", templates: CompanionGreetingTemplate[] = [], firstLaunch = false) {
+export function buildLocalGreeting(companionNickname: string = "Sunday", personality: string = "best-friend", preferredName: string = "", includePreferredName: boolean = false, now: Date = new Date(), locale: string = "en", templates: CompanionGreetingTemplate[] = [], firstLaunch = false, replyLanguagePreference = "auto") {
   const nickname = cleanDisplayName(companionNickname, "Sunday");
-  const language: GreetingLanguage = String(locale).toLowerCase().startsWith("ur") ? "ur" : "en";
+  const language: GreetingLanguage = replyLanguagePreference === "english" ? "en"
+    : replyLanguagePreference === "urdu" ? "ur"
+    : replyLanguagePreference === "roman-urdu" ? "roman-ur"
+    : String(locale).toLowerCase().startsWith("ur") ? "ur" : "en";
   const daypart: GreetingDaypart = firstLaunch ? "first-launch" : getDaypart(now instanceof Date ? now.getHours() : NaN);
   const override = templates.find((item) => item.personalityId === personality && item.language === language && item.daypart === daypart);
   if (override) return { ...renderGreetingTemplate(override, nickname, preferredName, includePreferredName), daypart, language };
@@ -69,19 +76,6 @@ export function buildLocalGreeting(companionNickname: string = "Sunday", persona
   const greeting = DAYPARTS[daypart][language];
   const userName = includePreferredName ? cleanDisplayName(preferredName, "") : "";
   const addressed = userName ? greeting + (language === "ur" ? "، " : ", ") + userName : greeting;
-  const affectionate = personality === "girlfriend" || personality === "boyfriend";
-  const mentor = personality === "mentor";
-  const professional = personality === "professional";
-  const custom = personality === "custom" || String(personality).startsWith("profile:");
-  let subtitle;
-  if (language === "ur") subtitle = affectionate ? "میں " + nickname + " ہوں، بتائیں آج آپ کے دل میں کیا ہے؟"
-    : mentor ? "میں " + nickname + " ہوں۔ آج کیا سیکھنا یا سمجھنا چاہیں گے؟"
-    : professional ? "میں " + nickname + " ہوں۔ آج میں آپ کی کس کام میں مدد کر سکتا ہوں؟"
-    : "میں " + nickname + " ہوں۔ آج آپ کس بارے میں بات کرنا چاہیں گے؟";
-  else subtitle = affectionate ? "I'm " + nickname + ", love. What's on your mind?"
-    : mentor ? "I'm " + nickname + ". What would you like to learn or work through?"
-    : professional ? "I'm " + nickname + ". How can I help you today?"
-    : custom ? "I'm " + nickname + ". What would you like to explore today?"
-    : "I'm " + nickname + ". What's on your mind?";
+  const subtitle = defaultSubtitle(personality, nickname, language);
   return { title: addressed + (affectionate && language === "en" && !userName ? ", love!" : "!"), subtitle, daypart, language };
 }

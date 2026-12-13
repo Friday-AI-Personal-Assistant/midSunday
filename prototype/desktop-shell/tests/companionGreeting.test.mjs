@@ -84,3 +84,30 @@ test("uses safe built-in English and Urdu first-launch defaults without saved ov
   assert.equal(urdu.title, "خوش آمدید!");
   assert.match(urdu.subtitle, /Sunday/);
 });
+
+test("supports explicit Roman Urdu greetings regardless of system locale", () => {
+  const g = buildLocalGreeting("Sunday", "girlfriend", "Ahmad", true, at(9), "ur-PK", [], false, "roman-urdu");
+  assert.equal(g.language, "roman-ur");
+  assert.equal(g.title, "Subah bakhair, Ahmad!");
+  assert.match(g.subtitle, /^Main Sunday hoon jaan/);
+});
+
+test("supports Roman Urdu first-launch defaults and explicit language overrides", () => {
+  const first = buildLocalGreeting("Nova", "best-friend", "", false, at(9), "en", [], true, "roman-urdu");
+  assert.equal(first.title, "Khush aamdeed!");
+  assert.match(first.subtitle, /^Main Nova hoon/);
+  assert.equal(buildLocalGreeting("Sunday", "best-friend", "", false, at(9), "ur-PK", [], false, "english").language, "en");
+  assert.equal(buildLocalGreeting("Sunday", "best-friend", "", false, at(9), "en", [], false, "urdu").language, "ur");
+});
+
+test("supports custom Roman Urdu greeting templates independently", async () => {
+  const { getGreetingTemplate } = await import("../src/companionGreeting.ts");
+  const template = getGreetingTemplate([], "mentor", "roman-ur", "morning", "Nova");
+  assert.equal(template.title, "Subah bakhair, {name}!");
+  assert.match(template.subtitle, /^Main Nova hoon/);
+  const custom = buildLocalGreeting("Nova", "mentor", "Ahmad", true, at(9), "en", [
+    { personalityId: "mentor", language: "roman-ur", daypart: "morning", title: "Tayyar ho, {name}?", subtitle: "Chalo {companion} ke saath seekhte hain." }
+  ], false, "roman-urdu");
+  assert.equal(custom.title, "Tayyar ho, Ahmad?");
+  assert.equal(custom.subtitle, "Chalo Nova ke saath seekhte hain.");
+});

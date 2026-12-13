@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1044 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1045 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: personality-aware Pakistani conversation
+## Latest implementation: local reply language and script preferences
+
+- #1045 adds device-local Automatic, English, Urdu-script, and Roman Urdu defaults for generated replies, including Voice Conversation. Existing installations safely default to Automatic; Rust validates the supported values. All four checks passed.
+
+## Previous implementation: personality-aware Pakistani conversation
 
 - #1042 extends the local system prompt so the selected personality shapes everyday responses, including natural affectionate or familiar Roman Urdu where appropriate. Honesty, privacy, safety, and user boundaries remain higher priority than persona style. #1042 and #1043 exposed test and prompt-sanitisation issues; the corrected implementation passed all four checks in #1044.
 - #1040 adds guidance for common Pakistani Roman Urdu spelling variation and natural Urdu-English code-switching without correcting informal spelling or forcing a script; verified by #1041. Prompt guidance does not prove Urdu speech-recognition or speech-synthesis quality; those require separate evaluation.
