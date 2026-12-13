@@ -350,13 +350,6 @@ type VoiceModePreferences = {
   pushToTalkEnabled: boolean;
 };
 const VOICE_MODE_STORAGE_KEY = "midsunday-voice-mode-preferences-v1";
-// Capture existing local app data before startup effects write defaults. A clean
-// first install enables sign-in launch once; existing installations keep their
-// current operating-system choice.
-const HAD_EXISTING_LOCAL_APP_DATA = (() => {
-  try { return window.localStorage.length > 0; }
-  catch { return true; }
-})();
 const DEFAULT_VOICE_MODE_PREFERENCES: VoiceModePreferences = {
   microphonePrivacyEnabled: false,
   awarenessEnabled: false,
@@ -831,10 +824,10 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    isAutostartEnabled()
-      .then(async (enabled) => {
+    Promise.all([isAutostartEnabled(), invoke<boolean>("should_enable_default_autostart")])
+      .then(async ([enabled, shouldEnableByDefault]) => {
         let resolved = enabled;
-        if (!HAD_EXISTING_LOCAL_APP_DATA && !enabled) {
+        if (shouldEnableByDefault && !enabled) {
           await enableAutostart();
           resolved = await isAutostartEnabled();
         }

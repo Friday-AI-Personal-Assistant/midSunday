@@ -1,3 +1,8 @@
+## 2026-12-13 — #1023 remove separate Sleep/Wake control
+
+- Removed the Sleep/Wake state, handlers, and interface control. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled, with microphone access governed by the master privacy gate.
+- Updated the Roadmap to defer a separate Sleep/Wake feature from the initial release. Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1022 fresh-install startup default and voice-control simplification
 
 - Added the fresh-install Launch at sign-in default while preserving the existing operating-system choice for installations with existing local app data. Startup launches the application only; it does not start a model, enable microphone capture/Awareness, or connect to the internet.

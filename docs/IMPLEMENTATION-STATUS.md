@@ -2,11 +2,11 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1022 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1023 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: startup defaults and companion identity
+## Latest implementation: companion voice-control simplification
 
-- #1022 adds the fresh-install Launch at sign-in default while preserving the existing operating-system choice for installations with existing local app data. Startup launches the application only; it does not start a model, enable microphone capture/Awareness, or connect to the internet. The separate Sleep/Wake control was removed from the initial-release design; the voice modes remain independently controlled behind the master microphone privacy gate. Windows, Linux, macOS, and Gitleaks passed.
+- #1023 removes the separate Sleep/Wake state, handlers, and interface control. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled; the master microphone privacy gate governs microphone access across modes. Windows, Linux, macOS, and Gitleaks passed.
 - #1021 adds the device-local companion nickname editor, defaults the companion nickname to Sunday, preserves legacy settings compatibility, and validates nickname input. Windows, Linux, macOS, and Gitleaks passed.
 
 ## Previous implementation: shared file I/O, fingerprinting, and worker dispatch

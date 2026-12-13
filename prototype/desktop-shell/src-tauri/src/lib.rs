@@ -39,6 +39,7 @@ mod voice_conversation;
 mod whisper_stt;
 mod speech_model_manager;
 mod speech_output;
+mod startup_defaults;
 
 use tauri::{ipc::Channel, AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -59,6 +60,7 @@ use speech_model_manager::{SpeechModelCatalogSnapshot, SpeechModelDownloadStatus
 use tauri::Manager;
 use setup_readiness::LocalSetupReadiness;
 use benchmark_history::{BenchmarkHistoryEntry, BenchmarkHistoryStore};
+use startup_defaults::StartupDefaults;
 
 #[derive(Clone, Default)]
 struct PcControlActionGate(std::sync::Arc<std::sync::Mutex<()>>);
@@ -1212,6 +1214,11 @@ async fn save_engine_settings(settings: State<'_, EngineSettingsStore>, value: E
 }
 
 #[tauri::command]
+async fn should_enable_default_autostart(state: State<'_, StartupDefaults>) -> bool {
+    state.should_enable_autostart_by_default()
+}
+
+#[tauri::command]
 async fn get_companion_settings(store: State<'_, CompanionSettingsStore>) -> Result<CompanionSettings, String> {
     let store = store.inner().clone();
     run_blocking_operation(move || store.get(), "Companion settings read").await
@@ -1758,6 +1765,11 @@ pub fn run() {
             // continuing would open SQLite during an active restore transaction.
             restore_workspace::prepare_startup(&data_dir)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            let startup_defaults = StartupDefaults::initialize(&data_dir)
+                .unwrap_or_else(|error| {
+                    eprintln!("Could not determine fresh-install startup defaults: {error}");
+                    StartupDefaults::preserve_existing()
+                });
             let database_path = data_dir.join("midsunday.sqlite3");
             let store = ConversationStore::open(&database_path)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
@@ -1773,6 +1785,7 @@ pub fn run() {
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             let pc_control_settings = PcControlSettingsStore::open(&data_dir.join("pc-control-settings.json"))
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            app.manage(startup_defaults);
             app.manage(instance_guard);
             app.manage(store);
             app.manage(benchmark_history);
@@ -1888,6 +1901,7 @@ pub fn run() {
             check_local_setup,
             get_engine_settings,
             save_engine_settings,
+            should_enable_default_autostart,
             get_companion_settings,
             save_companion_settings,
             get_pc_control_settings,
