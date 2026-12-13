@@ -1,7 +1,7 @@
 ## 2026-12-13 — #1014 native worker dispatch completion and shared file hashing
 
 - #1014 consolidated file discovery and preview, local benchmarking, runtime lifecycle and generation, and Awareness analysis/storage through the shared blocking-worker helper. Windows, Linux, macOS, and Gitleaks passed.
-- The current batch introduces one streaming SHA-256 reader used by local model fingerprinting, speech-model verification, and benchmark model/runtime fingerprints. Each caller retains its own file validation, metadata-stability checks, error wording, and best-effort versus required-verification behavior.
+- The #1015 attempt introduced a shared streaming SHA-256 reader for local model, speech-model, and benchmark fingerprints, but its first build exposed an incomplete adaptation in the GGUF fingerprint wrapper. The follow-up correction completes that adaptation and is pending CI verification.
 
 ## 2026-12-13 — #1011–#1013 shared blocking-worker dispatch
 

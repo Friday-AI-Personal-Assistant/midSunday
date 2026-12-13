@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::{fs::{self, File}, io::{Read, Seek, SeekFrom, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 const MAX_LABEL_BYTES: usize = 512;
 const MAX_CATALOGUE_BYTES: u64 = 64 * 1024 * 1024;
-const HASH_BUFFER_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -247,7 +246,7 @@ fn hash_open_model_file(file: &mut File) -> Result<String, String> {
     file.seek(SeekFrom::Start(0))
         .map_err(|e| format!("Could not rewind model file for fingerprinting: {e}"))?;
 
-    crate::file_fingerprint::sha256_reader_hex(file)
+    let digest = crate::file_fingerprint::sha256_reader_hex(file)
         .map_err(|error| format!("Could not read model file for fingerprinting: {error}"))?;
 
     let after = file.metadata()
@@ -256,11 +255,7 @@ fn hash_open_model_file(file: &mut File) -> Result<String, String> {
         return Err("The model file changed while its fingerprint was being calculated.".to_owned());
     }
 
-    let mut output = String::with_capacity(64);
-    for byte in hasher.finalize() {
-        write!(&mut output, "{byte:02x}").expect("String formatting cannot fail");
-    }
-    Ok(output)
+    Ok(digest)
 }
 
 fn verify_record(model: &LocalModel) -> ModelVerification {

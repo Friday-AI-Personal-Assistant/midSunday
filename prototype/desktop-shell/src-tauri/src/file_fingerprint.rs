@@ -24,6 +24,7 @@ pub(crate) fn sha256_reader_hex(reader: &mut impl Read) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::sha256_reader_hex;
+    use sha2::Digest;
     use std::io::Cursor;
 
     #[test]
