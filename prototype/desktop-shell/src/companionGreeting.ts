@@ -4,18 +4,18 @@ const DAYPARTS = {
   evening: { en: "Good evening", ur: "شام بخیر" },
   night: { en: "Good evening", ur: "شب بخیر" }
 };
-function getDaypart(hour) {
+function getDaypart(hour: number) {
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return "morning";
   if (hour >= 8 && hour < 12) return "morning";
   if (hour >= 12 && hour < 17) return "afternoon";
   if (hour >= 17 && hour < 21) return "evening";
   return "night";
 }
-function cleanDisplayName(value, fallback) {
+function cleanDisplayName(value: string, fallback: string) {
   const cleaned = Array.from(String(value ?? "").trim().replace(/[\u0000-\u001f\u007f]/g, " ")).slice(0, 48).join("").trim();
   return cleaned || fallback;
 }
-export function buildLocalGreeting(companionNickname = "Sunday", personality = "best-friend", preferredName = "", includePreferredName = false, now = new Date(), locale = "en") {
+export function buildLocalGreeting(companionNickname: string = "Sunday", personality: string = "best-friend", preferredName: string = "", includePreferredName: boolean = false, now: Date = new Date(), locale: string = "en") {
   const nickname = cleanDisplayName(companionNickname, "Sunday");
   const userName = includePreferredName ? cleanDisplayName(preferredName, "") : "";
   const language = String(locale).toLowerCase().startsWith("ur") ? "ur" : "en";

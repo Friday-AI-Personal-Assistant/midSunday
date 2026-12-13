@@ -1,10 +1,3 @@
-## 2026-12-13 — #1029 local companion welcome greeting
-
-- Adds a text-only welcome greeting to the empty-conversation screen. It uses the saved companion nickname, device-local hour, selected companion personality, and system Urdu locale when available.
-- Includes the user's saved preferred name only when the existing include-name preference is enabled. Display names are bounded and control characters are removed.
-- Greeting composition is local and does not start a model, activate a microphone, or trigger speech output. The editable Greetings Editor, broader language selection, configurable daypart boundaries, and spoken greeting controls remain planned.
-- #1026 connects the saved companion nickname to both local generation prompt paths; #1026 and #1027 were failed attempts, and #1028 corrected the regression test and passed Windows, Linux, macOS, and Gitleaks. #1029 verification is pending.
-
 ## 2026-12-13 — #1024–#1025 native fresh-install startup detection correction
 
 - #1024 replaces the unreliable browser-localStorage heuristic with a one-time native app-data marker. Existing app data preserves the user's operating-system startup choice; a genuinely empty install receives the default once. Transient instance/restore artifacts do not make a fresh install appear established. The first workflow exposed a Tauri async-command signature incompatibility.

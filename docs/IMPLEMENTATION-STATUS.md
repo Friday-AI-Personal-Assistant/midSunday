@@ -4,7 +4,7 @@
 **Audited branch:** `main`  
 **Latest verified cross-platform workflow:** Run #1028 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: companion identity and welcome greeting
+## Latest implementation: companion identity and voice-control simplification
 
 - #1029 adds a local, text-only empty-conversation greeting using the saved companion nickname, local daypart, selected personality, and system Urdu locale. It uses the existing preferred-name consent toggle and does not start a model or microphone. Verification is pending.\n- #1026 connects the configured nickname to both local generation prompt paths. #1026 and #1027 failed intermediate attempts; #1028 corrected the test and passed all four checks, verifying the nickname prompt integration.\n- #1023 removes the separate Sleep/Wake state, handlers, and interface control. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled; the master microphone privacy gate governs microphone access across modes. Windows, Linux, macOS, and Gitleaks passed.
 - #1021 adds the device-local companion nickname editor, defaults the companion nickname to Sunday, preserves legacy settings compatibility, and validates nickname input. Windows, Linux, macOS, and Gitleaks passed.
