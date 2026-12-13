@@ -1213,15 +1213,18 @@ fn pc_action_validation_message(error: PcActionValidationError) -> &'static str 
 /// Refreshes a bounded, read-only list of applications exposed by the OS application menu.
 /// It never reads executable command lines or launches any discovered item.
 #[tauri::command]
-fn refresh_pc_application_catalog(
-    catalog: State<'_, PcApplicationCatalog>,
+async fn refresh_pc_application_catalog(
+    catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
 ) -> Result<Vec<DiscoveredApplication>, String> {
-    catalog.refresh()
+    let catalog = catalog.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || catalog.refresh())
+        .await
+        .map_err(|_| background_worker_failure("PC application discovery"))?
 }
 
 #[tauri::command]
 fn get_pc_application_catalog(
-    catalog: State<'_, PcApplicationCatalog>,
+    catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
 ) -> Result<Vec<DiscoveredApplication>, String> {
     catalog.snapshot()
 }
@@ -1229,11 +1232,14 @@ fn get_pc_application_catalog(
 /// Resolves a selection only against the latest catalog and rechecks its native location.
 /// This command is informational; it does not grant permission or launch the application.
 #[tauri::command]
-fn resolve_pc_application(
-    catalog: State<'_, PcApplicationCatalog>,
+async fn resolve_pc_application(
+    catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
     application_id: String,
 ) -> Result<DiscoveredApplication, String> {
-    catalog.resolve_current(&application_id)
+    let catalog = catalog.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || catalog.resolve_current(&application_id))
+        .await
+        .map_err(|_| background_worker_failure("PC application verification"))?
 }
 
 /// Registers the exact directory returned by the native folder picker.
@@ -1306,7 +1312,7 @@ fn prepare_pc_action(
     store: State<'_, PcControlSettingsStore>,
     gate: State<'_, PcControlActionGate>,
     folder_scopes: State<'_, PcFolderScopeRegistry>,
-    catalog: State<'_, PcApplicationCatalog>,
+    catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
     request_json: String,
 ) -> Result<PreparedPcAction, String> {
     // Serialize preparation with permission saves and execution. Otherwise a
@@ -1386,7 +1392,7 @@ fn execute_approved_pc_action(
     store: State<'_, PcControlSettingsStore>,
     gate: State<'_, PcControlActionGate>,
     folder_scopes: State<'_, PcFolderScopeRegistry>,
-    catalog: State<'_, PcApplicationCatalog>,
+    catalog: State<'_, std::sync::Arc<PcApplicationCatalog>>,
     approval_id: String,
     request_json: String,
 ) -> Result<PcActionPreview, String> {
@@ -1696,7 +1702,7 @@ pub fn run() {
         .manage(PcApprovalBroker::default())
         .manage(PcFolderScopeRegistry::default())
         .manage(pc_file_preview_budget::PcFilePreviewBudget::default())
-        .manage(PcApplicationCatalog::default())
+        .manage(std::sync::Arc::new(PcApplicationCatalog::default()))
         .manage(PcControlActionGate::default())
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![

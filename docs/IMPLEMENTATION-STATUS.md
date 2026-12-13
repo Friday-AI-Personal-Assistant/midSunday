@@ -794,3 +794,9 @@ The Info.plist file descriptor and its initial metadata remain open through exec
 - [x] Dispatch benchmark-history listing, save, delete, clear, import, and export through the shared Tauri blocking-worker helper.
 - [x] Preserve existing report validation, SQLite operations, retention, and file-transfer behaviour.
 - [x] Workflow #997 passed Windows, Linux, macOS, and Gitleaks.
+
+
+### 2026-12-13 — Batch #998: background System Monitor sampling
+- [x] Share the existing stateful System Monitor safely through `Arc`.
+- [x] Dispatch live OS metric collection to Tauri's blocking-worker pool without changing the sampler or telemetry contract.
+- [x] Workflow #998 passed Windows, Linux, macOS, and Gitleaks.

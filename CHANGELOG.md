@@ -2066,3 +2066,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Move benchmark-history listing, save, delete, clear, import, and export operations into Tauri blocking workers.
 - Reuse the shared background-operation helper while preserving existing validation, SQLite semantics, retention, and import/export behaviour.
 - Workflow #997 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #998: move live System Monitor sampling off async execution threads
+- Share the System Monitor through `Arc` and dispatch each live operating-system sample through Tauri's blocking-worker pool.
+- Preserve the existing sampler state, sampling history, telemetry sources, and opt-in local-only behaviour.
+- Workflow #998 passed Windows, Linux, macOS, and Gitleaks.
