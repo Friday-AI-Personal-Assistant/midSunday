@@ -1,6 +1,6 @@
 //! Device-local companion preferences and named character profiles.
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::HashSet, io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_PROFILES: usize = 20;
@@ -111,9 +111,10 @@ fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// Stores only user-authored companion preferences; no chat messages or secrets.
+#[derive(Clone)]
 pub struct CompanionSettingsStore {
     path: PathBuf,
-    settings: Mutex<CompanionSettings>,
+    settings: Arc<Mutex<CompanionSettings>>,
 }
 
 impl CompanionSettingsStore {
@@ -131,7 +132,7 @@ impl CompanionSettingsStore {
             }
             None => CompanionSettings::default(),
         };
-        Ok(Self { path: path.to_path_buf(), settings: Mutex::new(settings) })
+        Ok(Self { path: path.to_path_buf(), settings: Arc::new(Mutex::new(settings)) })
     }
 
     pub fn get(&self) -> Result<CompanionSettings, String> {
@@ -168,6 +169,21 @@ mod tests {
     fn test_path() -> PathBuf {
         std::env::temp_dir().join(format!("midsunday-companions-{}-{}.json",
             std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+    }
+
+    #[test]
+    fn cloned_store_handles_share_saved_profiles() {
+        let path = test_path();
+        let store = CompanionSettingsStore::open(&path).unwrap();
+        let worker_store = store.clone();
+        let updated = CompanionSettings {
+            selected_personality: "mentor".to_owned(),
+            custom_instructions: "Explain carefully.".to_owned(),
+            ..CompanionSettings::default()
+        };
+        std::thread::spawn(move || worker_store.save(updated.clone()).unwrap()).join().unwrap();
+        assert_eq!(store.get().unwrap().selected_personality, "mentor");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! User-controlled local inference settings persisted on this device.
 use serde::{Deserialize, Serialize};
-use std::{io::{Read, Write}, path::{Path, PathBuf}, sync::Mutex};
+use std::{io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 const MAX_SETTINGS_BYTES: u64 = 32 * 1024;
 
@@ -88,9 +88,10 @@ fn read_settings_file(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// Stores only local file paths and inference tuning values; no prompts or secrets.
+#[derive(Clone)]
 pub struct EngineSettingsStore {
     path: PathBuf,
-    settings: Mutex<EngineSettings>,
+    settings: Arc<Mutex<EngineSettings>>,
 }
 
 impl EngineSettingsStore {
@@ -107,7 +108,7 @@ impl EngineSettingsStore {
             }
             None => EngineSettings::default(),
         };
-        Ok(Self { path: path.to_path_buf(), settings: Mutex::new(settings) })
+        Ok(Self { path: path.to_path_buf(), settings: Arc::new(Mutex::new(settings)) })
     }
 
     pub fn get(&self) -> Result<EngineSettings, String> {
@@ -141,6 +142,17 @@ mod tests {
 
     fn test_path() -> PathBuf {
         std::env::temp_dir().join(format!("midsunday-engine-settings-{}-{}.json", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+    }
+
+    #[test]
+    fn cloned_store_handles_share_saved_settings() {
+        let path = test_path();
+        let store = EngineSettingsStore::open(&path).unwrap();
+        let worker_store = store.clone();
+        let updated = EngineSettings { context_tokens: 4096, ..EngineSettings::default() };
+        std::thread::spawn(move || worker_store.save(updated.clone()).unwrap()).join().unwrap();
+        assert_eq!(store.get().unwrap().context_tokens, 4096);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -251,3 +263,4 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 }
+

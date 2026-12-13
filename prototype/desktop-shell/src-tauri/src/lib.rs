@@ -1138,27 +1138,33 @@ async fn check_local_setup(executable_path: String, model_path: String) -> Resul
 }
 
 #[tauri::command]
-fn get_engine_settings(settings: State<'_, EngineSettingsStore>) -> Result<EngineSettings, String> {
-    settings.get()
+async fn get_engine_settings(settings: State<'_, EngineSettingsStore>) -> Result<EngineSettings, String> {
+    let settings = settings.inner().clone();
+    run_blocking_operation(move || settings.get(), "Engine settings read").await
 }
 
 #[tauri::command]
-fn save_engine_settings(settings: State<'_, EngineSettingsStore>, value: EngineSettings) -> Result<EngineSettings, String> {
-    settings.save(value.clone())?;
-    Ok(value)
+async fn save_engine_settings(settings: State<'_, EngineSettingsStore>, value: EngineSettings) -> Result<EngineSettings, String> {
+    let settings = settings.inner().clone();
+    run_blocking_operation(move || {
+        settings.save(value.clone())?;
+        Ok(value)
+    }, "Engine settings save").await
 }
 
 #[tauri::command]
-fn get_companion_settings(store: State<'_, CompanionSettingsStore>) -> Result<CompanionSettings, String> {
-    store.get()
+async fn get_companion_settings(store: State<'_, CompanionSettingsStore>) -> Result<CompanionSettings, String> {
+    let store = store.inner().clone();
+    run_blocking_operation(move || store.get(), "Companion settings read").await
 }
 
 #[tauri::command]
-fn save_companion_settings(
+async fn save_companion_settings(
     store: State<'_, CompanionSettingsStore>,
     value: CompanionSettings,
 ) -> Result<CompanionSettings, String> {
-    store.save(value)
+    let store = store.inner().clone();
+    run_blocking_operation(move || store.save(value), "Companion settings save").await
 }
 
 #[tauri::command]
@@ -1519,13 +1525,15 @@ async fn start_local_runtime(
     temperature: f32,
     top_p: f32,
 ) -> Result<RuntimeStatusSnapshot, String> {
-    let verification = catalog.verify_path(&model_path)?;
-    if !verification.valid {
-        return Err(format!("Model verification failed ({}): {}", verification.status, verification.detail));
-    }
-    settings.save(EngineSettings { executable_path: executable_path.clone(), model_path: model_path.clone(), context_tokens, cpu_threads, max_tokens, temperature, top_p })?;
     let manager = manager.inner().clone();
+    let settings = settings.inner().clone();
+    let catalog = catalog.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let verification = catalog.verify_path(&model_path)?;
+        if !verification.valid {
+            return Err(format!("Model verification failed ({}): {}", verification.status, verification.detail));
+        }
+        settings.save(EngineSettings { executable_path: executable_path.clone(), model_path: model_path.clone(), context_tokens, cpu_threads, max_tokens, temperature, top_p })?;
         manager.start(
             RuntimeConfig { host, port, context_tokens, cpu_threads },
             &executable_path,
