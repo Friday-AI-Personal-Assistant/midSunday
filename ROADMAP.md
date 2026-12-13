@@ -621,6 +621,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Enable Launch at sign-in by default on a genuinely fresh installation. Preserve the current operating-system choice for existing installations, and let every user turn startup off or back on in Settings.
 - [ ] Startup launches the midSunday application only. It must not start an AI model, enable Awareness or any microphone mode, or connect to the internet.
 - [ ] Greet after the interface is ready when the user opens midSunday manually or it starts through the user's enabled sign-in preference. If the local model is stopped, use a lightweight local template rather than silently starting a model just to say hello.
+- [x] Show a lightweight, text-only welcome greeting in the empty-conversation state using the saved nickname, device-local daypart, selected personality, and system Urdu locale when available. Include the saved preferred name only when the existing include-name preference is enabled. This does not start a model or microphone; configurable templates and automatic greeting delivery remain separate work.
 - [ ] Make spoken greetings separately configurable from on-screen/text greetings. Never speak unexpectedly in a shared environment; honour the selected local voice, language support, volume/mute controls, and voice permissions.
 
 **Independent voice controls and privacy**
@@ -629,7 +630,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Require an explicit user action to begin microphone capture; closing the application must stop active capture.
 - [ ] Do not add a separate Sleep/Wake control to the initial release. Reconsider only if real user feedback demonstrates a distinct need that the existing voice controls and master privacy gate do not cover.
 
-**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229. Batch #1021 adds the validated companion nickname foundation. Batch #1022 adds the fresh-install startup default. The Greetings Editor, daypart scheduler, and automatic greeting delivery remain planned.
+**Evidence boundary:** Existing Launch at sign-in support is implemented and documented in Batch #229. Batch #1021 adds the validated companion nickname foundation. Batch #1022 adds the fresh-install startup default. Batch #1029 adds the first text-only local welcome greeting. The editable Greetings Editor, configurable daypart scheduler, and automatic greeting delivery remain planned.
 
 **Exit gate:** Users can name their companion, customise personality- and language-specific greetings, receive appropriate local-time greetings without cloud dependency or unexpected speech, and control startup and microphone use independently.
 

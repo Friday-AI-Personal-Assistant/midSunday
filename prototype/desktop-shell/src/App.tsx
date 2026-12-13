@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
+import { buildLocalGreeting } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
 import { appendFilePreviewToDraft } from "./filePreviewSharing";
@@ -3270,6 +3271,8 @@ export default function App() {
     .filter((conversation) => conversationOrganization.archived.includes(conversation.id) === showArchivedConversations)
     .sort((left, right) => Number(conversationOrganization.pinned.includes(right.id)) - Number(conversationOrganization.pinned.includes(left.id)) || right.updatedAt - left.updatedAt);
 
+  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language);
+
   return (
     <main className="workspace">
       <aside className="sidebar">
@@ -3357,8 +3360,8 @@ export default function App() {
               {messages.length === 0 ? (
                 <div className="empty-state">
                   <div className="orb-wrap"><div className="orb"><span>m</span></div><i className="orb-spark spark-one">✦</i><i className="orb-spark spark-two">✧</i></div>
-                  <h2>What’s on your mind?</h2>
-                  <p>Start with a thought, a question, or something you want to get done.</p>
+                  <h2>{welcomeGreeting.title}</h2>
+                  <p>{welcomeGreeting.subtitle}</p>
 
                   {runtimeStatus.status !== "ready" && <section className="setup-guide" aria-labelledby="setup-guide-title">
                     <div className="setup-guide-heading"><div><span className="eyebrow">FIRST STEPS</span><h3 id="setup-guide-title">Get your local companion ready</h3><p>midSunday runs models stored on your device. No account, cloud model, or automatic download is required.</p></div><span className="setup-guide-mark" aria-hidden="true">✦</span></div>
