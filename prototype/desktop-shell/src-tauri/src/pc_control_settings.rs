@@ -149,11 +149,11 @@ impl PcControlSettingsStore {
         settings.validate()?;
         let mut current = self.settings.lock()
             .map_err(|_| "PC-control settings are unavailable.".to_owned())?;
-        let contents = serde_json::to_vec_pretty(&settings)
-            .map_err(|error| format!("Could not encode PC-control settings: {error}"))?;
-        if contents.len() as u64 > MAX_SETTINGS_BYTES {
-            return Err("PC-control settings exceed the supported size.".to_owned());
-        }
+        let contents = settings_file_io::encode_pretty_json(&settings, MAX_SETTINGS_BYTES)
+            .map_err(|error| match error {
+                settings_file_io::EncodeError::Serialize(error) => format!("Could not encode PC-control settings: {error}"),
+                settings_file_io::EncodeError::TooLarge => "PC-control settings exceed the supported size.".to_owned(),
+            })?;
         settings_file_io::write_atomically(&self.path, &contents).map_err(|error| match error {
             settings_file_io::WriteError::Prepare(error) => format!("Could not prepare a temporary temporary PC-control settings: {error}"),
             settings_file_io::WriteError::Write(error) => format!("Could not write PC-control settings: {error}"),

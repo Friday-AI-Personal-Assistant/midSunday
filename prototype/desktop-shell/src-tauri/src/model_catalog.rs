@@ -180,10 +180,11 @@ impl ModelCatalog {
         self.persist(&next)?; *models = next; Ok(true)
     }
     fn persist(&self, models: &[LocalModel]) -> Result<(), String> {
-        let contents = serde_json::to_vec_pretty(models).map_err(|e| format!("Could not encode local model catalogue: {e}"))?;
-        if contents.len() as u64 > MAX_CATALOGUE_BYTES {
-            return Err("The local model catalogue exceeds the supported size.".to_owned());
-        }
+        let contents = settings_file_io::encode_pretty_json(models, MAX_CATALOGUE_BYTES)
+            .map_err(|error| match error {
+                settings_file_io::EncodeError::Serialize(error) => format!("Could not encode local model catalogue: {error}"),
+                settings_file_io::EncodeError::TooLarge => "The local model catalogue exceeds the supported size.".to_owned(),
+            })?;
         settings_file_io::write_atomically(&self.path, &contents).map_err(|error| match error {
             settings_file_io::WriteError::Prepare(error) =>
                 format!("Could not prepare a temporary model catalogue: {error}"),

@@ -1,9 +1,52 @@
-//! Shared bounded UTF-8 settings reads and same-directory atomic file replacement.
+//! Shared bounded JSON encoding, UTF-8 reads, and same-directory atomic file replacement.
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+
+#[derive(Debug)]
+pub enum EncodeError {
+    Serialize(serde_json::Error),
+    TooLarge,
+}
+
+/// Pretty-encodes JSON without allowing the output buffer to exceed its byte budget.
+pub fn encode_pretty_json<T: serde::Serialize>(
+    value: &T,
+    max_bytes: u64,
+) -> Result<Vec<u8>, EncodeError> {
+    struct BoundedWriter {
+        bytes: Vec<u8>,
+        max_bytes: usize,
+        exceeded: bool,
+    }
+
+    impl Write for BoundedWriter {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            let remaining = self.max_bytes.saturating_sub(self.bytes.len());
+            if buffer.len() > remaining {
+                self.exceeded = true;
+                return Err(io::Error::new(io::ErrorKind::WriteZero, "JSON output exceeds its byte limit"));
+            }
+            self.bytes.extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    }
+
+    let mut writer = BoundedWriter {
+        bytes: Vec::new(),
+        max_bytes: usize::try_from(max_bytes).unwrap_or(usize::MAX),
+        exceeded: false,
+    };
+    match serde_json::to_writer_pretty(&mut writer, value) {
+        Ok(()) => Ok(writer.bytes),
+        Err(_) if writer.exceeded => Err(EncodeError::TooLarge),
+        Err(error) => Err(EncodeError::Serialize(error)),
+    }
+}
 
 #[derive(Debug)]
 pub enum ReadError {
@@ -93,6 +136,14 @@ mod tests {
         fs::write(&path, b"123456789").unwrap();
         assert!(matches!(read_bounded_utf8(&path, 8), Err(ReadError::TooLarge)));
         assert!(matches!(read_bounded_utf8(directory.path(), 8), Err(ReadError::NotRegularFile)));
+    }
+
+    #[test]
+    fn pretty_json_encoder_enforces_the_exact_output_byte_limit() {
+        let value = serde_json::json!({"enabled": true});
+        let expected = serde_json::to_vec_pretty(&value).unwrap();
+        assert_eq!(encode_pretty_json(&value, expected.len() as u64).unwrap(), expected);
+        assert!(matches!(encode_pretty_json(&value, expected.len() as u64 - 1), Err(EncodeError::TooLarge)));
     }
 
     #[test]

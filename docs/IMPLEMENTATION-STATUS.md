@@ -2,11 +2,12 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1017 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1018 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: shared file I/O, fingerprinting, and worker dispatch
 
 - #1014 consolidates file discovery and preview, local benchmarking, local runtime lifecycle and generation, and Awareness analysis/suggestion storage through the shared blocking-worker helper. All four checks passed.
+- #1018 reuses the bounded UTF-8 reader and atomic writer for the GGUF and speech-model catalogues, retaining their separate size limits, schema checks, validation, and error boundaries. All four checks passed.
 - #1017 reuses the bounded UTF-8 reader and atomic writer for benchmark-history JSON import/export, retaining the 1 MiB cap and import validation. Windows, Linux, macOS, and Gitleaks passed.
 - #1015 introduced the shared streaming SHA-256 reader for model, speech-model, and benchmark fingerprints but failed because the GGUF wrapper integration was incomplete. #1016 corrected the integration and passed Windows, Linux, macOS, and Gitleaks, verifying the combined fingerprinting change.
 - #1011 consolidated native command work through the shared blocking-worker helper. Its first workflow exposed a System Monitor return-type mismatch; #1012 corrected the result adaptation and passed all four checks, verifying the combined implementation.

@@ -810,11 +810,11 @@ fn persist(state: &ManagerState) -> Result<(), String> {
         selected_model_id: state.selected_model_id.clone(),
         models: state.models.clone(),
     };
-    let bytes = serde_json::to_vec_pretty(&file)
-        .map_err(|error| format!("Could not encode the speech-model catalogue: {error}"))?;
-    if bytes.len() as u64 > MAX_CATALOGUE_BYTES {
-        return Err("The speech-model catalogue exceeds the supported size.".to_owned());
-    }
+    let bytes = settings_file_io::encode_pretty_json(&file, MAX_CATALOGUE_BYTES)
+        .map_err(|error| match error {
+            settings_file_io::EncodeError::Serialize(error) => format!("Could not encode the speech-model catalogue: {error}"),
+            settings_file_io::EncodeError::TooLarge => "The speech-model catalogue exceeds the supported size.".to_owned(),
+        })?;
     settings_file_io::write_atomically(&state.catalogue_path, &bytes).map_err(|error| match error {
         settings_file_io::WriteError::Prepare(error) =>
             format!("Could not prepare the speech-model catalogue: {error}"),

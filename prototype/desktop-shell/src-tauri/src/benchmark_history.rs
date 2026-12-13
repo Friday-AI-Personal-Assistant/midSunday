@@ -92,8 +92,10 @@ impl BenchmarkHistoryStore{
   if reports.is_empty(){return Err("There are no saved benchmark reports to export.".into());}
   let exported_at_unix_seconds=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"System time is unavailable for the benchmark export.".to_owned())?.as_secs();
   let document=BenchmarkHistoryExport{format:"midsunday-benchmark-history",format_version:1,exported_at_unix_seconds,reports:&reports};
-  let encoded=serde_json::to_vec_pretty(&document).map_err(|_|"Could not encode benchmark history export.".to_owned())?;
-  if encoded.len()>MAX_EXPORT_BYTES{return Err("Benchmark history export exceeds the 1 MiB safety limit.".into());}
+  let encoded=settings_file_io::encode_pretty_json(&document,MAX_EXPORT_BYTES as u64).map_err(|error|match error{
+   settings_file_io::EncodeError::Serialize(_)=>"Could not encode benchmark history export.".to_owned(),
+   settings_file_io::EncodeError::TooLarge=>"Benchmark history export exceeds the 1 MiB safety limit.".to_owned(),
+  })?;
   settings_file_io::write_atomically(destination,&encoded).map_err(|_|"Could not write benchmark history export to the selected location.".to_owned())?;
   Ok(reports.len())
  }
