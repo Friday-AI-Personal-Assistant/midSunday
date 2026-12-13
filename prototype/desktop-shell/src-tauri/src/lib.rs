@@ -47,7 +47,7 @@ use system_info::{HardwareSnapshot, LiveSystemMetrics, SystemMonitor};
 use serde::Deserialize;
 use runtime::{ConversationMessage, GenerationRequest, RuntimeConfig};
 use runtime_manager::{RuntimeGenerationMemoryReport, RuntimeManager, RuntimeStatusSnapshot};
-use conversation_store::{AwarenessHistoryEntry, AwarenessItem, AwarenessSettings, AwarenessSuggestion, AwarenessSuppression, ConversationStore, ConversationSummary, DatabaseHealth, ImportResult, MemoryImportResult, MemorySearchPage, SavedMemory, StoredMessage, UserProfile};
+use conversation_store::{AwarenessActivityEntry, AwarenessHistoryEntry, AwarenessItem, AwarenessSettings, AwarenessSuggestion, AwarenessSuppression, ConversationStore, ConversationSummary, DatabaseHealth, ImportResult, MemoryImportResult, MemorySearchPage, SavedMemory, StoredMessage, UserProfile};
 use engine_settings::{EngineSettings, EngineSettingsStore};
 use gguf_metadata::{GgufMetadata, KvCacheEstimate};
 use companion_settings::{CompanionSettings, CompanionSettingsStore};
@@ -521,6 +521,14 @@ async fn import_saved_memories(store: State<'_, ConversationStore>, json: String
     run_store_operation(store, move |store| store.import_memories(&json), "Memory import").await
 }
 
+#[tauri::command]
+async fn list_awareness_activity(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessActivityEntry>, String> {
+    run_store_operation(store, |store| store.list_awareness_activity(), "Awareness learning activity listing").await
+}
+#[tauri::command]
+async fn clear_awareness_activity(store: State<'_, ConversationStore>) -> Result<usize, String> {
+    run_store_operation(store, |store| store.clear_awareness_activity(), "Awareness learning activity clearing").await
+}
 #[tauri::command]
 async fn list_awareness_history(store: State<'_, ConversationStore>) -> Result<Vec<AwarenessHistoryEntry>, String> {
     run_store_operation(store, |store| store.list_awareness_history(), "Awareness history listing").await
@@ -1889,6 +1897,8 @@ pub fn run() {
             reject_awareness_suggestion,
             list_awareness_history,
             clear_awareness_history,
+            list_awareness_activity,
+            clear_awareness_activity,
             list_awareness_suppressions,
             clear_awareness_suppressions,
             create_awareness_item,

@@ -2,10 +2,11 @@
 
 **Audit date:** 2026-12-13  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1033 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1034 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: companion identity, greetings, and voice-control simplification
+## Latest implementation: Awareness shortcut and companion identity
 
+- #1034 adds a configurable desktop-wide Awareness start/stop shortcut, preserves the native microphone privacy gates, and makes active microphone status explicit in Home and Settings. All four checks passed.
 - #1032 adds the one-time first-launch greeting lifecycle for fresh local profiles, preserves returning/legacy installations, and removes greeting templates when a custom character is deleted. #1032 exposed a missing built-in fallback; #1033 adds the English/Urdu fallback and fails closed when conversation history cannot be read. Workflow #1033 passed Windows, Linux, macOS, and Gitleaks, verifying the combined change.
 - #1031 adds the device-local Greetings Editor with English/Urdu templates for built-in and custom companions, five occasions, live text preview, save/reset controls, and Rust-side validation. Windows, Linux, macOS, and Gitleaks passed.
 - #1029 adds the local text-only empty-conversation greeting using the saved nickname, local daypart, selected personality, system Urdu locale, and existing preferred-name consent toggle. It does not start a model or microphone. Verified by #1030 across all four checks.

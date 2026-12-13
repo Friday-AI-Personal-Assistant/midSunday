@@ -1,3 +1,8 @@
+## 2026-12-13 — #1034 configurable global Awareness shortcut
+
+- Adds a desktop-wide Awareness start/stop shortcut with a cross-platform default, two alternatives, and a disable option. Shortcut actions reuse the existing native capture lifecycle and microphone privacy gates; Home and Settings identify an active microphone session.
+- Added regression tests for shortcut identifiers, accelerator uniqueness, disabled state, and invalid stored values. Windows, Linux, macOS, and Gitleaks passed.
+
 ## 2026-12-13 — #1032–#1033 first-launch greeting lifecycle and fallback correction
 
 - #1032 adds a dedicated one-time first-launch greeting for fresh local profiles, persists the shown marker, treats legacy settings as already greeted, and removes a deleted custom character’s greeting templates in the same settings save.

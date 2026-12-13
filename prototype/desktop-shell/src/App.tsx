@@ -201,6 +201,7 @@ type AwarenessSettings = { enabled: boolean; learnConversations: boolean; learnS
 type AwarenessSuggestion = { id: number; content: string; category: string; sourceType: string; knowledgeType: string; confidence: number; sourceRecordId: number | null; createdAt: number };
 type AwarenessItem = { id: number; content: string; category: string; sourceType: string; knowledgeType: string; confidence: number; sourceRecordId: number | null; createdAt: number; updatedAt: number };
 type AwarenessHistoryEntry = { id: number; eventType: string; awarenessItemId: number | null; category: string | null; occurredAt: number };
+type AwarenessActivityEntry = { id: number; sourceType: string; sourceRecordId: number | null; activityType: string; awarenessItemId: number | null; occurredAt: number };
 type AwarenessSuppression = { category: string | null; sourceType: string; createdAt: number };
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
@@ -412,6 +413,7 @@ export default function App() {
   const [awarenessSourceMessage, setAwarenessSourceMessage] = useState<StoredMessage | null>(null);
   const [awarenessSourceItemId, setAwarenessSourceItemId] = useState<number | null>(null);
   const [awarenessHistory, setAwarenessHistory] = useState<AwarenessHistoryEntry[]>([]);
+  const [awarenessActivity, setAwarenessActivity] = useState<AwarenessActivityEntry[]>([]);
   const [awarenessSuppressions, setAwarenessSuppressions] = useState<AwarenessSuppression[]>([]);
   const [awarenessDraft, setAwarenessDraft] = useState("");
   const [awarenessCategory, setAwarenessCategory] = useState("interests");
@@ -867,7 +869,8 @@ export default function App() {
       invoke<AwarenessSettings>("get_awareness_settings"),
       invoke<AwarenessItem[]>("list_awareness_items"),
       invoke<AwarenessHistoryEntry[]>("list_awareness_history"),
-    ]).then(([items, enabled, profile, awareness, awarenessRecords, history]) => {
+      invoke<AwarenessActivityEntry[]>("list_awareness_activity"),
+    ]).then(([items, enabled, profile, awareness, awarenessRecords, history, activity]) => {
       if (!active) return;
       setMemories(items);
       setMemoryEnabled(enabled);
@@ -876,6 +879,7 @@ export default function App() {
       setAwarenessSettings(awareness);
       setAwarenessItems(awarenessRecords);
       setAwarenessHistory(history);
+      setAwarenessActivity(activity);
     }).catch(() => { if (active) setMemoryNotice("Could not load saved memory, Awareness, or profile settings."); });
     invoke<CompanionSettings>("get_companion_settings")
       .then(async (settings) => {
@@ -1178,16 +1182,18 @@ export default function App() {
   }
 
   async function refreshAwarenessItems() {
-    const [items, history, suppressions, suggestions] = await Promise.all([
+    const [items, history, suppressions, suggestions, activity] = await Promise.all([
       invoke<AwarenessItem[]>("list_awareness_items"),
       invoke<AwarenessHistoryEntry[]>("list_awareness_history"),
       invoke<AwarenessSuppression[]>("list_awareness_suppressions"),
       invoke<AwarenessSuggestion[]>("list_awareness_suggestions"),
+      invoke<AwarenessActivityEntry[]>("list_awareness_activity"),
     ]);
     setAwarenessItems(items);
     setAwarenessHistory(history);
     setAwarenessSuppressions(suppressions);
     setAwarenessSuggestions(suggestions);
+    setAwarenessActivity(activity);
   }
 
   async function analyzeCurrentConversation() {
@@ -1277,6 +1283,21 @@ export default function App() {
       await invoke<void>("reject_awareness_suggestion", { id: suggestion.id });
       await refreshAwarenessItems();
       setAwarenessNotice("Suggestion rejected. Matching information is now excluded from future automatic learning.");
+    } catch (error) {
+      setAwarenessNotice(String(error));
+    } finally {
+      setAwarenessBusy(false);
+    }
+  }
+
+  async function clearAwarenessActivity() {
+    if (awarenessBusy || awarenessActivity.length === 0) return;
+    if (!window.confirm("Clear the learning activity log? This will not delete suggestions, Awareness items, or conversations.")) return;
+    setAwarenessBusy(true);
+    try {
+      await invoke<number>("clear_awareness_activity");
+      setAwarenessActivity([]);
+      setAwarenessNotice("Learning activity log cleared. Your suggestions, Awareness items, and conversations remain.");
     } catch (error) {
       setAwarenessNotice(String(error));
     } finally {
@@ -3983,7 +4004,12 @@ export default function App() {
                   {awarenessSuppressions.length === 0 ? <p className="settings-footnote">No relearning exclusions yet.</p> : awarenessSuppressions.map((entry, index) => <div className="awareness-history-entry" key={index}><span><strong>Matching information blocked</strong><small>{entry.category ? entry.category[0].toUpperCase() + entry.category.slice(1) : "General"} · {entry.sourceType}</small></span><time>{new Date(entry.createdAt * 1000).toLocaleString()}</time></div>)}
                 </div>
                 <div className="awareness-history">
-                  <div className="memory-list-heading"><strong>Activity history ({awarenessHistory.length})</strong><button className="danger-action" type="button" onClick={() => void clearAwarenessHistory()} disabled={awarenessBusy || awarenessHistory.length === 0}>Clear history</button></div>
+                  <div className="memory-list-heading"><strong>Learning activity ({awarenessActivity.length})</strong><button className="danger-action" type="button" onClick={() => void clearAwarenessActivity()} disabled={awarenessBusy || awarenessActivity.length === 0}>Clear activity</button></div>
+                  <p className="settings-footnote">Shows when an approved in-app source produced a review suggestion, when you approved it, or when you rejected it. Only source type, source record ID, item ID, and time are stored here—never the conversation or search text. Up to the latest 500 events are displayed.</p>
+                  {awarenessActivity.length === 0 ? <p className="settings-footnote">No learning activity recorded yet.</p> : awarenessActivity.map((entry) => <div className="awareness-history-entry" key={entry.id}><span><strong>{({ observed: "Suggestion created", learned: "Suggestion approved", excluded: "Suggestion rejected", blocked: "Learning blocked" } as Record<string, string>)[entry.activityType] ?? "Learning activity"}</strong><small>{entry.sourceType === "conversation" ? "Conversation" : "In-app search"}{entry.sourceRecordId !== null ? ` #${entry.sourceRecordId}` : ""}{entry.awarenessItemId !== null ? ` · Awareness item #${entry.awarenessItemId}` : ""}</small></span><time>{new Date(entry.occurredAt * 1000).toLocaleString()}</time></div>)}
+                </div>
+                <div className="awareness-history">
+                  <div className="memory-list-heading"><strong>Management history ({awarenessHistory.length})</strong><button className="danger-action" type="button" onClick={() => void clearAwarenessHistory()} disabled={awarenessBusy || awarenessHistory.length === 0}>Clear history</button></div>
                   <p className="settings-footnote">This history records actions and metadata only. It never stores the text of your Awareness items or raw conversations/searches. Deleted or replaced item fingerprints are managed separately above.</p>
                   {awarenessHistory.length === 0 ? <p className="settings-footnote">No Awareness activity recorded yet.</p> : awarenessHistory.map((entry) => <div className="awareness-history-entry" key={entry.id}><span><strong>{({ added: "Added item", updated: "Edited item", deleted: "Deleted item", cleared: "Cleared all items", exported: "Exported backup" } as Record<string, string>)[entry.eventType] ?? "Awareness activity"}</strong><small>{entry.category ? entry.category[0].toUpperCase() + entry.category.slice(1) : "General"}{entry.awarenessItemId ? ` · Item #${entry.awarenessItemId}` : ""}</small></span><time>{new Date(entry.occurredAt * 1000).toLocaleString()}</time></div>)}
                 </div>

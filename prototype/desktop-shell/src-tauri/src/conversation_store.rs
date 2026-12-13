@@ -66,6 +66,17 @@ pub struct AwarenessSuppression {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct AwarenessActivityEntry {
+    pub id: i64,
+    pub source_type: String,
+    pub source_record_id: Option<i64>,
+    pub activity_type: String,
+    pub awareness_item_id: Option<i64>,
+    pub occurred_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct AwarenessHistoryEntry {
     pub id: i64,
     pub event_type: String,
@@ -1292,22 +1303,25 @@ impl ConversationStore {
         }
 
         let connection = self.lock()?;
-        validate_awareness_source(&connection, source_type, source_record_id)?;
+        let transaction = connection.unchecked_transaction().map_err(|error| format!("Could not prepare Awareness learning: {error}"))?;
+        validate_awareness_source(&transaction, source_type, source_record_id)?;
         let fingerprint = awareness_content_fingerprint(&content);
-        let suppressed: bool = connection.query_row(
+        let suppressed: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM awareness_suppressions WHERE content_hash = ?1)",
             params![fingerprint], |row| row.get(0),
         ).map_err(|error| format!("Could not check Awareness exclusion: {error}"))?;
         if suppressed { return Ok(None); }
 
         let now = unix_time();
-        connection.execute(
+        transaction.execute(
             "INSERT INTO awareness_items(content, category, source_type, knowledge_type, confidence, source_record_id, created_at, updated_at)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
             params![content, category, source_type, knowledge_type, confidence, source_record_id, now],
         ).map_err(|error| format!("Could not save learned Awareness item: {error}"))?;
-        let id = connection.last_insert_rowid();
-        Self::record_awareness_history(&connection, "added", Some(id), Some(&category))?;
+        let id = transaction.last_insert_rowid();
+        Self::record_awareness_history(&transaction, "added", Some(id), Some(&category))?;
+        Self::record_awareness_activity(&transaction, source_type, source_record_id, "learned", Some(id))?;
+        transaction.commit().map_err(|error| format!("Could not commit learned Awareness item: {error}"))?;
         Ok(Some(AwarenessItem {
             id, content, category, source_type: source_type.to_owned(),
             knowledge_type: knowledge_type.to_owned(), confidence, source_record_id,
@@ -1344,28 +1358,32 @@ impl ConversationStore {
         if !settings.enabled || !source_enabled || settings.excluded_categories.contains(&category) {
             return Ok(None);
         }
-        let connection = self.lock()?;
-        validate_awareness_source(&connection, source_type, source_record_id)?;
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction().map_err(|error| format!("Could not prepare Awareness suggestion: {error}"))?;
+        validate_awareness_source(&transaction, source_type, source_record_id)?;
         let fingerprint = awareness_content_fingerprint(&content);
-        let suppressed: bool = connection.query_row(
+        let suppressed: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM awareness_suppressions WHERE content_hash = ?1)",
             params![fingerprint], |row| row.get(0),
         ).map_err(|error| format!("Could not check Awareness exclusion: {error}"))?;
         if suppressed { return Ok(None); }
-        let already_present: bool = connection.query_row(
+        let already_present: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM awareness_suggestions WHERE content = ?1 AND category = ?2)
                 OR EXISTS(SELECT 1 FROM awareness_items WHERE content = ?1 AND category = ?2)",
             params![content, category], |row| row.get(0),
         ).map_err(|error| format!("Could not check for duplicate Awareness suggestions: {error}"))?;
         if already_present { return Ok(None); }
         let now = unix_time();
-        connection.execute(
+        transaction.execute(
             "INSERT INTO awareness_suggestions(content, category, source_type, knowledge_type, confidence, source_record_id, created_at)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![content, category, source_type, knowledge_type, confidence, source_record_id, now],
         ).map_err(|error| format!("Could not save Awareness suggestion: {error}"))?;
+        let suggestion_id = transaction.last_insert_rowid();
+        Self::record_awareness_activity(&transaction, source_type, source_record_id, "observed", None)?;
+        transaction.commit().map_err(|error| format!("Could not commit Awareness suggestion: {error}"))?;
         Ok(Some(AwarenessSuggestion {
-            id: connection.last_insert_rowid(), content, category,
+            id: suggestion_id, content, category,
             source_type: source_type.to_owned(), knowledge_type: knowledge_type.to_owned(),
             confidence, source_record_id, created_at: now,
         }))
@@ -1429,6 +1447,7 @@ impl ConversationStore {
              VALUES('added', ?1, ?2, ?3)",
             params![item_id, category, now],
         ).map_err(|error| format!("Could not record Awareness approval history: {error}"))?;
+        Self::record_awareness_activity(&transaction, &suggestion.2, suggestion.5, "learned", Some(item_id))?;
         transaction.execute("DELETE FROM awareness_suggestions WHERE id = ?1", params![id])
             .map_err(|error| format!("Could not finish Awareness approval: {error}"))?;
         transaction.commit().map_err(|error| format!("Could not commit Awareness approval: {error}"))?;
@@ -1444,9 +1463,9 @@ impl ConversationStore {
         let mut connection = self.lock()?;
         let transaction = connection.transaction().map_err(|error| format!("Could not begin Awareness rejection: {error}"))?;
         let suggestion = transaction.query_row(
-            "SELECT content, category, source_type FROM awareness_suggestions WHERE id = ?1",
+            "SELECT content, category, source_type, source_record_id FROM awareness_suggestions WHERE id = ?1",
             params![id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<i64>>(3)?)),
         ).optional().map_err(|error| format!("Could not read Awareness suggestion: {error}"))?
          .ok_or_else(|| "This Awareness suggestion no longer exists.".to_owned())?;
         let fingerprint = awareness_content_fingerprint(&suggestion.0);
@@ -1457,6 +1476,7 @@ impl ConversationStore {
         ).map_err(|error| format!("Could not protect rejected Awareness information: {error}"))?;
         transaction.execute("DELETE FROM awareness_suggestions WHERE id = ?1", params![id])
             .map_err(|error| format!("Could not remove rejected Awareness suggestion: {error}"))?;
+        Self::record_awareness_activity(&transaction, &suggestion.2, suggestion.3, "excluded", None)?;
         transaction.commit().map_err(|error| format!("Could not commit Awareness rejection: {error}"))
     }
 
@@ -1469,6 +1489,37 @@ impl ConversationStore {
             params![event_type, item_id, category, unix_time()],
         ).map_err(|error| format!("Could not record Awareness history: {error}"))?;
         Ok(())
+    }
+
+    fn record_awareness_activity(
+        connection: &Connection, source_type: &str, source_record_id: Option<i64>,
+        activity_type: &str, awareness_item_id: Option<i64>,
+    ) -> Result<(), String> {
+        connection.execute(
+            "INSERT INTO awareness_activity(source_type, source_record_id, activity_type, awareness_item_id, occurred_at)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![source_type, source_record_id, activity_type, awareness_item_id, unix_time()],
+        ).map_err(|error| format!("Could not record Awareness learning activity: {error}"))?;
+        Ok(())
+    }
+
+    pub fn list_awareness_activity(&self) -> Result<Vec<AwarenessActivityEntry>, String> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT id, source_type, source_record_id, activity_type, awareness_item_id, occurred_at
+             FROM awareness_activity ORDER BY occurred_at DESC, id DESC LIMIT 500"
+        ).map_err(|error| format!("Could not read Awareness learning activity: {error}"))?;
+        let rows = statement.query_map([], |row| Ok(AwarenessActivityEntry {
+            id: row.get(0)?, source_type: row.get(1)?, source_record_id: row.get(2)?,
+            activity_type: row.get(3)?, awareness_item_id: row.get(4)?, occurred_at: row.get(5)?,
+        })).map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())
+    }
+
+    pub fn clear_awareness_activity(&self) -> Result<usize, String> {
+        let connection = self.lock()?;
+        connection.execute("DELETE FROM awareness_activity", [])
+            .map_err(|error| format!("Could not clear Awareness learning activity: {error}"))
     }
 
     pub fn list_awareness_history(&self) -> Result<Vec<AwarenessHistoryEntry>, String> {
