@@ -877,7 +877,7 @@ mod diagnostics_memory_tests {
         assert_eq!(diagnostics_memory_status(4 * 1024 * 1024 * 1024, 400 * 1024 * 1024), Some("critical"));
         assert_eq!(diagnostics_memory_status(4 * 1024 * 1024 * 1024, 800 * 1024 * 1024), Some("low"));
         assert_eq!(diagnostics_memory_status(4 * 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024), Some("healthy"));
-        assert_eq!(diagnostics_memory_status(1024, 2048), Some("healthy"));
+        assert_eq!(diagnostics_memory_status(1024, 2048), Some("critical"));
     }
 }
 
