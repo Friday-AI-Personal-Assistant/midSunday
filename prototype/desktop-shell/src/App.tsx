@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { persistConversationCompanionMap, persistConversationCompanionSelection, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
+import { persistCompanionSettingsCandidate, persistConversationCompanionMap, persistConversationCompanionSelection, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
@@ -366,6 +366,7 @@ export default function App() {
   const [nativePrivacyGateReady, setNativePrivacyGateReady] = useState(false);
   const [privacyGateNotice, setPrivacyGateNotice] = useState("Synchronizing microphone privacy with the local core…");
   const [companionSettings, setCompanionSettings] = useState<CompanionSettings>(DEFAULT_COMPANION_SETTINGS);
+  const companionSettingsSavedRef = useRef<CompanionSettings>(DEFAULT_COMPANION_SETTINGS);
   const [companionLoaded, setCompanionLoaded] = useState(false);
   const [companionLoadSucceeded, setCompanionLoadSucceeded] = useState(false);
   const [conversationHistoryLoaded, setConversationHistoryLoaded] = useState(false);
@@ -914,6 +915,7 @@ export default function App() {
           // The global companion setting remains available if per-chat restoration cannot be read.
         }
         if (!active) return;
+        companionSettingsSavedRef.current = resolvedSettings;
         setCompanionSettings(resolvedSettings);
         setCompanionLoadSucceeded(true);
         const selectedProfile = settings.profiles.find((profile) => settings.selectedPersonality === "profile:" + profile.id);
@@ -945,15 +947,23 @@ export default function App() {
   }, []);
 
   async function persistCompanionSettings(next: CompanionSettings) {
-    try {
-      const saved = await invoke<CompanionSettings>("save_companion_settings", { value: next });
-      setCompanionSettings(saved);
+    const result = await persistCompanionSettingsCandidate(
+      next,
+      companionSettingsSavedRef.current,
+      (value) => invoke<CompanionSettings>("save_companion_settings", { value })
+    );
+    if (result.saved) {
+      companionSettingsSavedRef.current = result.settings;
+      setCompanionSettings(result.settings);
       setCompanionNotice("Companion settings saved on this device.");
       return true;
-    } catch (error) {
-      setCompanionNotice("Could not save companion settings: " + String(error));
-      return false;
     }
+    setCompanionSettings(result.settings);
+    const selectedProfile = result.settings.profiles.find((profile) => result.settings.selectedPersonality === "profile:" + profile.id);
+    setProfileDraftName(selectedProfile?.name ?? "");
+    setProfileDraftInstructions(selectedProfile?.instructions ?? "");
+    setCompanionNotice("Could not save companion settings. Unsaved changes were discarded and the last saved settings were restored.");
+    return false;
   }
 
   useEffect(() => {

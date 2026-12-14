@@ -1,3 +1,7 @@
+## 2026-12-14 — #1055 coordinated companion selection persistence
+
+- Coordinates the global personality setting and active conversation mapping. If the per-chat write fails, attempts to restore the prior global selection and reports rollback failure. Workflow #1055 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — #1054 startup conversation-personality reconciliation
 
 - Reconciles every saved conversation's personality selection at startup, removes mappings for deleted conversations, and safely repairs unknown or unavailable selections. Workflow #1054 passed Windows, Linux, macOS, and Gitleaks.

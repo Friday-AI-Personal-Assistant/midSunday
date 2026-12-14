@@ -179,3 +179,22 @@ test("reports when a failed per-chat write cannot roll back the global selection
   assert.equal(result.settings, nextSettings);
   assert.deepEqual(result.companions, {});
 });
+
+
+test("keeps the last saved companion settings when a draft save fails", async () => {
+  const { persistCompanionSettingsCandidate } = await import("../src/conversationCompanions.ts");
+  const saved = { companionNickname: "Sunday", selectedPersonality: "best-friend" };
+  const draft = { ...saved, companionNickname: "Changed locally" };
+  const result = await persistCompanionSettingsCandidate(draft, saved, async () => {
+    throw new Error("disk write failed");
+  });
+  assert.deepEqual(result, { saved: false, settings: saved });
+});
+
+test("publishes the native persisted settings returned by a successful save", async () => {
+  const { persistCompanionSettingsCandidate } = await import("../src/conversationCompanions.ts");
+  const draft = { companionNickname: "Sunday 2" };
+  const canonical = { companionNickname: "Sunday 2" };
+  const result = await persistCompanionSettingsCandidate(draft, { companionNickname: "Sunday" }, async () => canonical);
+  assert.deepEqual(result, { saved: true, settings: canonical });
+});

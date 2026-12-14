@@ -107,3 +107,17 @@ export async function persistConversationCompanionSelection<T>(options: {
   }
   return { status: "rollback-failed", settings: nextSettings, companions };
 }
+
+
+/** Restore the last confirmed settings snapshot when a draft cannot be persisted. */
+export async function persistCompanionSettingsCandidate<T>(
+  candidate: T,
+  lastSaved: T,
+  persist: (value: T) => Promise<T>
+): Promise<{ saved: true; settings: T } | { saved: false; settings: T }> {
+  try {
+    return { saved: true, settings: await persist(candidate) };
+  } catch {
+    return { saved: false, settings: lastSaved };
+  }
+}

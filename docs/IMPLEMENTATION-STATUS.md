@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1054 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1055 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: startup conversation-personality reconciliation
+## Latest implementation: coordinated companion selection persistence
+
+- #1055 coordinates global and per-chat personality writes, attempts to roll back the global setting if the per-chat write fails, and reports when rollback fails. All four workflow checks passed.
+
+## Previous implementation: startup conversation-personality reconciliation
 
 - #1054 reconciles all saved conversation selections at startup, removes stale conversation IDs, and repairs invalid or unavailable personality IDs. All four workflow checks passed.
 
