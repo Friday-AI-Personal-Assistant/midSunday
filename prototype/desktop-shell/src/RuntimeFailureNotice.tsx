@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   createDiagnosticIncident,
   getDiagnosticErrorDefinition,
   getRuntimeDiagnosticCode,
 } from "./diagnosticErrors";
+import { recordDiagnosticHistoryIncident } from "./diagnosticHistory";
 
 /** Presents a recognised runtime failure without exposing raw native error strings or paths. */
 export function RuntimeFailureNotice() {
@@ -14,6 +15,7 @@ export function RuntimeFailureNotice() {
       : null;
   });
   const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => { if (incident) recordDiagnosticHistoryIncident(incident); }, [incident]);
   if (!incident) return null;
   const incidentCode = incident.code;
   const incidentReportId = incident.reportId;

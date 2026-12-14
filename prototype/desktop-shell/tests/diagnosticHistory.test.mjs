@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
+  normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
+} from "../src/diagnosticHistory.ts";
+
+const now = 1_797_000_000_000;
+const incident = (n) => ({ code: "MS-DB-001", reportId: "MSR-" + n.toString(36).toUpperCase() + "-ABC123" });
+
+test("history stores only allowlisted incident metadata and sorts newest first", () => {
+  const entries = appendDiagnosticHistoryEntry([], incident(1), now - 1000);
+  const next = appendDiagnosticHistoryEntry(entries, incident(2), now);
+  assert.deepEqual(next.map((item) => item.reportId), [incident(2).reportId, incident(1).reportId]);
+  assert.deepEqual(Object.keys(next[0]).sort(), ["code", "occurredAtUnixMs", "reportId"]);
+});
+
+test("history rejects unknown codes, malformed IDs, future dates, and expired entries", () => {
+  const entries = normalizeDiagnosticHistory([
+    { ...incident(1), occurredAtUnixMs: now },
+    { code: "MS-UNKNOWN-001", reportId: incident(2).reportId, occurredAtUnixMs: now },
+    { code: "MS-DB-001", reportId: "not-a-report", occurredAtUnixMs: now },
+    { ...incident(3), occurredAtUnixMs: now + 10 * 60 * 1000 },
+    { ...incident(4), occurredAtUnixMs: now - DIAGNOSTIC_HISTORY_RETENTION_MS - 1 },
+  ], now);
+  assert.deepEqual(entries.map((item) => item.reportId), [incident(1).reportId]);
+});
+
+test("history deduplicates report IDs and enforces the bounded entry limit", () => {
+  const many = Array.from({ length: DIAGNOSTIC_HISTORY_LIMIT + 5 }, (_, i) => ({ ...incident(i + 1), occurredAtUnixMs: now - i }));
+  const normalized = normalizeDiagnosticHistory([...many, many[0]], now);
+  assert.equal(normalized.length, DIAGNOSTIC_HISTORY_LIMIT);
+  assert.equal(new Set(normalized.map((item) => item.reportId)).size, normalized.length);
+});
+
+test("history parser safely handles invalid JSON and unsupported versions", () => {
+  assert.deepEqual(parseDiagnosticHistory("{broken", now), []);
+  assert.deepEqual(parseDiagnosticHistory(JSON.stringify({ version: 2, entries: [incident(1)] }), now), []);
+});
+
+test("serialized history round-trips only sanitized entries", () => {
+  const raw = serializeDiagnosticHistory([{ ...incident(5), occurredAtUnixMs: now, message: "private text", path: "/private/file" }], now);
+  const parsed = parseDiagnosticHistory(raw, now);
+  assert.deepEqual(parsed, [{ ...incident(5), occurredAtUnixMs: now }]);
+  assert.doesNotMatch(raw, /private text|private\/file/);
+});

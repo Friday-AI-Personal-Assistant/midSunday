@@ -737,6 +737,7 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Present clear native-style dialogs that explain what happened, its severity, what the user can do next, and whether retry or a safe repair is available.
 - [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
 - [x] Give each coded health finding its own report ID and copy action; construct copied summaries only from trusted catalogue text, never raw health messages or local paths.
+- [ ] Keep a bounded recent-incident history on the device using only stable error codes, report IDs, and timestamps; provide an explicit clear-history control and exclude it from exports.
 - [ ] Extend severity-aware presentation to every runtime and native error surface; current health findings distinguish coded warnings/errors/critical database issues from informational setup notes.
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.

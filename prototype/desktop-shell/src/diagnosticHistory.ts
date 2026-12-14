@@ -1,0 +1,74 @@
+import { getDiagnosticErrorDefinition } from "./diagnosticErrors";
+
+export type DiagnosticHistoryEntry = { code: string; reportId: string; occurredAtUnixMs: number };
+export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
+export const DIAGNOSTIC_HISTORY_CHANGED_EVENT = "midsunday-diagnostic-history-changed";
+export const DIAGNOSTIC_HISTORY_LIMIT = 50;
+export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/;
+
+function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHistoryEntry {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.code === "string" && getDiagnosticErrorDefinition(entry.code) !== null
+    && typeof entry.reportId === "string" && REPORT_ID_PATTERN.test(entry.reportId)
+    && Number.isSafeInteger(entry.occurredAtUnixMs)
+    && (entry.occurredAtUnixMs as number) >= Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
+    && (entry.occurredAtUnixMs as number) <= nowUnixMs + 5 * 60 * 1000;
+}
+
+/** Keeps only known codes and identifier/time metadata; all free-form text is discarded. */
+export function normalizeDiagnosticHistory(value: unknown, nowUnixMs: number): DiagnosticHistoryEntry[] {
+  if (!Array.isArray(value) || !Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) return [];
+  const seen = new Set<string>();
+  const entries: DiagnosticHistoryEntry[] = [];
+  for (const item of value) {
+    if (!isValidEntry(item, nowUnixMs) || seen.has(item.reportId)) continue;
+    seen.add(item.reportId);
+    entries.push({ code: item.code, reportId: item.reportId, occurredAtUnixMs: item.occurredAtUnixMs });
+  }
+  return entries.sort((a, b) => b.occurredAtUnixMs - a.occurredAtUnixMs).slice(0, DIAGNOSTIC_HISTORY_LIMIT);
+}
+
+export function parseDiagnosticHistory(raw: string | null, nowUnixMs: number): DiagnosticHistoryEntry[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    const envelope = parsed as { version?: unknown; entries?: unknown };
+    return envelope.version === 1 ? normalizeDiagnosticHistory(envelope.entries, nowUnixMs) : [];
+  } catch { return []; }
+}
+
+export function appendDiagnosticHistoryEntry(current: unknown, incident: { code: string; reportId: string }, occurredAtUnixMs: number): DiagnosticHistoryEntry[] {
+  return normalizeDiagnosticHistory([...(Array.isArray(current) ? current : []), {
+    code: incident.code, reportId: incident.reportId, occurredAtUnixMs,
+  }], occurredAtUnixMs);
+}
+
+export function serializeDiagnosticHistory(entries: unknown, nowUnixMs: number): string {
+  return JSON.stringify({ version: 1, entries: normalizeDiagnosticHistory(entries, nowUnixMs) });
+}
+
+export function readDiagnosticHistory(): DiagnosticHistoryEntry[] {
+  try { return parseDiagnosticHistory(window.localStorage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY), Date.now()); }
+  catch { return []; }
+}
+
+export function recordDiagnosticHistoryIncident(incident: { code: string; reportId: string }): boolean {
+  try {
+    const now = Date.now();
+    const next = appendDiagnosticHistoryEntry(readDiagnosticHistory(), incident, now);
+    window.localStorage.setItem(DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory(next, now));
+    window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
+    return true;
+  } catch { return false; }
+}
+
+export function clearDiagnosticHistory(): boolean {
+  try {
+    window.localStorage.removeItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
+    window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
+    return true;
+  } catch { return false; }
+}

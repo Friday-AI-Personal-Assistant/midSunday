@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { RuntimeFailureNotice } from "./RuntimeFailureNotice";
 import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
+import { DiagnosticIncidentHistory } from "./DiagnosticIncidentHistory";
 import { getDiagnosticHealthCode } from "./diagnosticErrors";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
@@ -4583,6 +4584,7 @@ export default function App() {
                 <div className="diagnostic-item"><span>App data volume</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.appDataVolume.status}>{diagnosticsSnapshot.appDataVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.appDataVolume)?.label ?? diagnosticsSnapshot.appDataVolume.detail}</small><DiagnosticStorageMeter volume={diagnosticsSnapshot.appDataVolume} /></div>
                 <div className="diagnostic-item"><span>Model volume</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.modelVolume.status}>{diagnosticsSnapshot.modelVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.modelVolume)?.label ?? diagnosticsSnapshot.modelVolume.detail}</small><DiagnosticStorageMeter volume={diagnosticsSnapshot.modelVolume} /></div>
               </div>}
+              <DiagnosticIncidentHistory />
               <p className="settings-footnote">The server check verifies file type and platform execute permission without launching it. A configured registered model is checked against its saved size and SHA-256 fingerprint; an unregistered model receives only a GGUF header check. Large model fingerprint checks may take time. No model is launched, repaired, or changed. Reports are never uploaded automatically.</p>
             </section>
             <div className="settings-footnote">Local memory is stored separately from conversation history. Clearing chats does not delete memories; use the memory controls above to manage them.</div>

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   createDiagnosticIncident,
   formatDiagnosticIncidentSummary,
   getDiagnosticErrorDefinition,
 } from "./diagnosticErrors";
+import { recordDiagnosticHistoryIncident } from "./diagnosticHistory";
 
 type Props = {
   title: string;
@@ -21,6 +22,7 @@ export function DiagnosticHealthFinding({ title, level, message, code, actionLab
     return createDiagnosticIncident(code, Date.now(), Math.random().toString(36).slice(2, 8));
   });
   const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => { if (incident) recordDiagnosticHistoryIncident(incident); }, [incident]);
   const definition = code ? getDiagnosticErrorDefinition(code) : null;
 
   async function copyDetails() {
