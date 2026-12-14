@@ -14,6 +14,14 @@ export type DiagnosticErrorDefinition = {
  * Only codes wired to a real detection path should be shown to users.
  */
 export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDefinition>> = Object.freeze({
+  "MS-APP-001": {
+    code: "MS-APP-001",
+    category: "application",
+    title: "Unexpected application error",
+    severity: "error",
+    userMessage: "An unexpected application operation failed. The app may still be usable.",
+    recovery: "Dismiss this notice and retry the action once. If the problem repeats, share the error code and report ID with support. Do not include private conversation content.",
+  },
   "MS-UI-001": {
     code: "MS-UI-001",
     category: "interface",
@@ -146,4 +154,10 @@ export function formatDiagnosticIncidentSummary(code: string, reportId: string):
     `Description: ${definition.userMessage}`,
     `Suggested action: ${definition.recovery}`,
   ].join("\n");
+}
+
+
+/** Maps only global uncaught failures to the safe application-level category. */
+export function getAsyncApplicationDiagnosticCode(kind: string): string | null {
+  return kind === "window-error" || kind === "unhandled-rejection" ? "MS-APP-001" : null;
 }

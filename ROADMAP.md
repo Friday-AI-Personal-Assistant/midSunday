@@ -111,7 +111,7 @@
 > **Product:** midSunday  
 > **Descriptor:** AI Personal Companion  
 > **Roadmap version:** 0.1  
-> **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for implementation evidence and validation boundaries; roadmap reconciled through verified workflow #1033  
+> **Status:** Active prototype / feature development; see [current implementation status audit](docs/IMPLEMENTATION-STATUS.md) for implementation evidence and validation boundaries; roadmap reconciled through verified workflow #1077  
 > **Repository:** `Friday-AI-Personal-Assistant/midSunday`  
 > **Last updated:** 2026-12-13  
 > **Decision rule:** User-confirmed requirements are binding. Technical choices in this roadmap are proposals until validated and approved.
@@ -730,6 +730,7 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Run a startup health check for required application files, runtime components, database/schema state, model registration and file integrity, permissions, and available disk space.
 - [x] Monitor the managed local engine process during status refresh and detect an unexpected child-process exit; show a recoverable, actionable status without enumerating unrelated processes.
 - [ ] Monitor other important runtime conditions and detect recoverable failures such as missing/corrupt model files, database failures, microphone/speaker problems, and optional network-feature failures.
+- [ ] Capture uncaught application errors and unhandled promise rejections with a safe in-app notice, stable code, and local incident ID; never persist raw exception text or rejection values.
 - [x] Add a root-level React error boundary so an unexpected render/lifecycle failure shows a recovery screen instead of leaving the desktop window blank.
 - [x] Define the initial stable diagnostic error-code catalogue by component and severity; keep each code distinct from a unique per-occurrence report ID. Integrate each code only when its detection path is implemented and tested.
 - [x] Attach stable codes and severity labels to concrete database, configured server/model, and low-storage health findings; keep unconfigured setup items informational and uncoded.
@@ -737,7 +738,7 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Present clear native-style dialogs that explain what happened, its severity, what the user can do next, and whether retry or a safe repair is available.
 - [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
 - [x] Give each coded health finding its own report ID and copy action; construct copied summaries only from trusted catalogue text, never raw health messages or local paths.
-- [ ] Keep a bounded recent-incident history on the device using only stable error codes, report IDs, and timestamps; provide an explicit clear-history control and exclude it from exports.
+- [x] Keep a bounded recent-incident history on the device using only stable error codes, report IDs, and timestamps; provide an explicit clear-history control and exclude it from exports.
 - [ ] Extend severity-aware presentation to every runtime and native error surface; current health findings distinguish coded warnings/errors/critical database issues from informational setup notes.
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.

@@ -1361,3 +1361,12 @@ button:disabled { cursor: not-allowed; }
 .diagnostic-history-list li code { color:var(--soft); font:600 9px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap:anywhere; }
 .diagnostic-history-list li time { grid-column:1 / -1; }
 @media (max-width:560px) { .diagnostic-history-list li { grid-template-columns:1fr; } }
+
+
+/* Safe notice for uncaught asynchronous application failures. */
+.async-application-error { display:grid; gap:7px; margin:12px; padding:12px; border:1px solid rgba(230,165,155,.3); border-radius:10px; background:rgba(230,165,155,.07); color:var(--text); }
+.async-application-error > div { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.async-application-error strong { color:#e6a59b; font-size:11px; }
+.async-application-error p { margin:0; font-size:10px; line-height:1.55; }
+.async-application-error small { color:var(--muted); font:600 9px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap:anywhere; }
+.async-application-error button { justify-self:start; }

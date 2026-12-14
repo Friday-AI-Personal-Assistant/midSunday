@@ -2339,3 +2339,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add a guided local custom-personality builder with bounded structured choices, safe user-authored notes, and an instruction preview.
 - Add persistent structured editing while preserving legacy profiles and their existing instructions; generated instructions remain directly editable and regeneration is explicit.
 - Resolve TypeScript, test-syntax, control-character, and Rust fixture issues found during the initial attempts. #1062 verified the guided builder; #1064 verified the structured editor and compatibility correction across Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batches #1076–#1077: local diagnostic incident history
+- Add a device-local recent incident list containing only stable error codes, report IDs, and timestamps; retain at most 50 incidents for 30 days and provide an explicit clear-history control.
+- Exclude incident history from diagnostic exports and discard unknown codes, malformed IDs, expired entries, duplicates, and free-form content.
+- Correct the diagnostic-history test import issue; workflow #1077 passed Windows, Linux, macOS, and Gitleaks, verifying the combined #1076 implementation.

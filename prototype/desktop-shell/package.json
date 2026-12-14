@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
-    "test": "node --experimental-strip-types --test tests/filePreviewSharing.test.mjs tests/benchmarkComparison.test.mjs tests/benchmarkComparisonView.test.mjs tests/benchmarkHistoryView.test.mjs tests/appearance.test.mjs tests/companionPrompt.test.mjs tests/companionGreeting.test.mjs tests/conversationCompanions.test.mjs tests/regionLanguage.test.mjs tests/customPersonalityBuilder.test.mjs tests/awarenessShortcut.test.mjs tests/runtimeDiagnostic.test.mjs tests/diagnosticErrors.test.mjs tests/diagnosticHistory.test.mjs"
+    "test": "node --experimental-strip-types --test tests/filePreviewSharing.test.mjs tests/benchmarkComparison.test.mjs tests/benchmarkComparisonView.test.mjs tests/benchmarkHistoryView.test.mjs tests/appearance.test.mjs tests/companionPrompt.test.mjs tests/companionGreeting.test.mjs tests/conversationCompanions.test.mjs tests/regionLanguage.test.mjs tests/customPersonalityBuilder.test.mjs tests/awarenessShortcut.test.mjs tests/runtimeDiagnostic.test.mjs tests/diagnosticErrors.test.mjs tests/diagnosticHistory.test.mjs tests/asyncApplicationErrors.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

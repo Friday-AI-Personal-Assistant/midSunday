@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { RuntimeFailureNotice } from "./RuntimeFailureNotice";
 import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
 import { DiagnosticIncidentHistory } from "./DiagnosticIncidentHistory";
+import { AsyncApplicationErrorMonitor } from "./AsyncApplicationErrorMonitor";
 import { getDiagnosticHealthCode } from "./diagnosticErrors";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
@@ -3598,6 +3599,7 @@ export default function App() {
 
   return (
     <main className="workspace">
+      <AsyncApplicationErrorMonitor />
       <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-mark">m</div>
