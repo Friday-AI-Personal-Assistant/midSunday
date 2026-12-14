@@ -2,7 +2,12 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1087 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1090 — Windows, Linux, macOS, and the repository secret scan passed.
+
+## Latest verified verification correction: microphone diagnostics export
+
+- #1088 failed because the Rust export-test snapshot omitted the microphone diagnostic field; #1089 corrected the fixture but exposed a JSON-key ordering mismatch.
+- #1090 corrected the expected key ordering and passed Windows, Linux, macOS, and Gitleaks. The microphone check is passive and does not capture audio.
 
 ## Latest verified implementation: lightweight startup health diagnostics
 

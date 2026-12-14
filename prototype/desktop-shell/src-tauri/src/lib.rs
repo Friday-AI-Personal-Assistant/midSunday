@@ -785,6 +785,7 @@ struct DiagnosticsSnapshot {
     app_data_volume: DiskSpaceCheck,
     model_volume: DiskSpaceCheck,
     audio_input: audio_devices::AudioInputDiagnosticCheck,
+    audio_output: audio_devices::AudioOutputDiagnosticCheck,
 }
 
 fn path_is_within_mount(path: &std::path::Path, mount: &std::path::Path) -> bool {
@@ -925,9 +926,10 @@ async fn get_diagnostics_snapshot(
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
     let app_data_path = app.path().app_data_dir().ok();
-    let (server_executable, model_file, app_data_volume, model_volume, audio_input) = run_blocking_operation(move || {
+    let (server_executable, model_file, app_data_volume, model_volume, audio_input, audio_output) = run_blocking_operation(move || {
         let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
         let audio_input = audio_devices::diagnostic_input_check();
+        let audio_output = audio_devices::diagnostic_output_check();
         let model_file = if readiness.model.status != "ready" {
             ModelVerification {
                 valid: false,
@@ -948,7 +950,7 @@ async fn get_diagnostics_snapshot(
         } else {
             collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
         };
-        Ok((readiness.executable, model_file, app_data_volume, model_volume, audio_input))
+        Ok((readiness.executable, model_file, app_data_volume, model_volume, audio_input, audio_output))
     }, "File diagnostics").await?;
     Ok(DiagnosticsSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -966,6 +968,7 @@ async fn get_diagnostics_snapshot(
         app_data_volume,
         model_volume,
         audio_input,
+        audio_output,
     })
 }
 
@@ -2126,6 +2129,7 @@ mod diagnostics_export_tests {
             app_data_volume: DiskSpaceCheck { status: "healthy".to_owned(), total_bytes: Some(100), available_bytes: Some(80), detail: "Test volume.".to_owned() },
             model_volume: DiskSpaceCheck { status: "not_configured".to_owned(), total_bytes: None, available_bytes: None, detail: "No model location is configured.".to_owned() },
             audio_input: audio_devices::AudioInputDiagnosticCheck { status: "available".to_owned(), detail: "One or more audio input devices were detected. No audio was captured.".to_owned() },
+            audio_output: audio_devices::AudioOutputDiagnosticCheck { status: "available".to_owned(), detail: "One or more audio output devices were detected. No audio was played.".to_owned() },
         }
     }
     #[test]
@@ -2145,7 +2149,7 @@ mod diagnostics_export_tests {
         assert_eq!(report_keys, vec!["formatVersion", "generatedAtUnixSeconds", "snapshot"]);
         let snapshot_keys: Vec<&str> = value["snapshot"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(snapshot_keys, vec![
-            "appDataVolume", "appVersion", "architecture", "audioInput", "checkedAtUnixSeconds",
+            "appDataVolume", "appVersion", "architecture", "audioInput", "audioOutput", "checkedAtUnixSeconds",
             "database", "modelCount", "modelFile", "modelVolume", "operatingSystem",
             "runtimeStatus", "serverExecutable",
         ]);

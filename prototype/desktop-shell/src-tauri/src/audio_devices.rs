@@ -166,3 +166,48 @@ mod tests {
         assert!(device.device_id.is_some());
     }
 }
+
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputDiagnosticCheck {
+    pub status: String,
+    pub detail: String,
+}
+
+/// Enumerates output devices without opening a playback stream or exposing device identity.
+pub fn diagnostic_output_check() -> AudioOutputDiagnosticCheck {
+    let host = cpal::default_host();
+    match host.output_devices() {
+        Ok(mut devices) if devices.next().is_some() => AudioOutputDiagnosticCheck {
+            status: "available".to_owned(),
+            detail: "One or more audio output devices were detected. No audio was played.".to_owned(),
+        },
+        Ok(_) => AudioOutputDiagnosticCheck {
+            status: "no_output_devices".to_owned(),
+            detail: "No audio output device was detected. Connect or enable speakers or headphones if you plan to use voice features.".to_owned(),
+        },
+        Err(_) => AudioOutputDiagnosticCheck {
+            status: "unavailable".to_owned(),
+            detail: "Audio output devices could not be listed. Check that an output device is connected and the operating-system audio service is available.".to_owned(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod output_diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn output_diagnostic_contract_contains_only_safe_summary_fields() {
+        let check = AudioOutputDiagnosticCheck {
+            status: "available".to_owned(),
+            detail: "One or more audio output devices were detected. No audio was played.".to_owned(),
+        };
+        let json = serde_json::to_string(&check).unwrap();
+        assert!(json.contains("available"));
+        assert!(json.contains("No audio was played."));
+        assert!(!json.contains("device_id"));
+        assert!(!json.contains("device name"));
+    }
+}

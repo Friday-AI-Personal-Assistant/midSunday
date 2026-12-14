@@ -1,3 +1,8 @@
+## 2026-12-14 — Batch #1088–#1090 microphone diagnostics test correction (verified)
+
+- #1088 initially failed because the Rust diagnostics export fixture omitted the new microphone-check field. #1089 added the field but its expected JSON key order did not match the serializer's sorted output.
+- #1090 corrected the expected key order and passed Windows, Linux, macOS, and Gitleaks. Microphone diagnostics enumerate availability only and do not capture audio.
+
 ## 2026-12-14 — Batch #1087 lightweight startup health diagnostics (verified)
 
 - Added a non-blocking startup snapshot for database health, managed engine state, configured server/model readiness, and app/model storage headroom.
