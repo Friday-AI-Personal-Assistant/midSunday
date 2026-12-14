@@ -151,14 +151,14 @@ mod tests {
         fs::create_dir_all(&diagnostics).unwrap();
         fs::write(
             diagnostics.join(LOG_FILE),
-            "MS-NATIVE-001|1800000000|MSR-U7PSPC-1|rust-panic\\nMS-NATIVE-001|1800000001|MSR-U7PSPD-2|rust-panic\\nMS-APP-001|1800000002|MSR-U7PSPE-3|rust-panic\\nMS-NATIVE-001|1800000003|MSR-U7PSPF-4|private payload\\ninvalid\\n",
+            "MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\nMS-NATIVE-001|1800000001|MSR-TRO8W1-2|rust-panic\nMS-APP-001|1800000002|MSR-U7PSPE-3|rust-panic\nMS-NATIVE-001|1800000003|MSR-U7PSPF-4|private payload\ninvalid\n",
         ).unwrap();
         let markers = read_panic_markers(dir.path());
         assert_eq!(markers.len(), 2);
         assert_eq!(markers[0].code, "MS-NATIVE-001");
-        assert_eq!(markers[0].report_id, "MSR-U7PSPC-1");
+        assert_eq!(markers[0].report_id, "MSR-TRO8W0-1");
         assert_eq!(markers[0].occurred_at_unix_ms, 1_800_000_000_000);
-        assert_eq!(markers[1].report_id, "MSR-U7PSPD-2");
+        assert_eq!(markers[1].report_id, "MSR-TRO8W1-2");
     }
 
     #[test]
