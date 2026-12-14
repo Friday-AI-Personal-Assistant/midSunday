@@ -5422,4 +5422,3 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 
 
 - Follow-up companion review: keep in-memory conversation/personality selections aligned with durable local storage. When persistence fails, do not publish an unsaved selection to React state; when restoring a conversation requires changing the active personality, abort opening if the native settings save fails. Keep the local-storage failure visible to the user rather than silently treating it as saved.
-- #1052 extends the same persistence boundary to startup repair, custom-profile deletion, conversation deletion/import, and clearing history. The shared `persistConversationCompanionMap` helper returns a publishable map only after the supplied local write succeeds; failed writes retain the previous in-memory map and surface a notice. Startup recovery also validates unknown built-in IDs, not only missing custom profiles.

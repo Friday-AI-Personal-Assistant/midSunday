@@ -7,7 +7,6 @@
 ## Latest implementation: companion selection recovery
 
 - #1051 validates persisted conversation personality IDs and safely falls back when a built-in ID is unknown or a custom profile no longer exists. Workflow #1051 passed all four checks.
-- #1052 applies the same validation during startup restoration and ensures in-memory conversation mappings change only after the corresponding local-storage write succeeds. Startup repair, profile deletion, conversation deletion/import, and history clearing surface persistence failures.
 
 ## Previous implementation: companion selection persistence
 

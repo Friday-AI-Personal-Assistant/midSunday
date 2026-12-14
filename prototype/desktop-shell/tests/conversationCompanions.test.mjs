@@ -87,7 +87,7 @@ test("publishes a companion map only when local persistence succeeds", async () 
 test("passes the exact candidate map to the persistence operation", async () => {
   const { persistConversationCompanionMap } = await import("../src/conversationCompanions.ts");
   const next = { "71": "mentor" };
-  let persisted: Record<string, string> | null = null;
+  let persisted = null;
   const result = persistConversationCompanionMap(next, (value) => { persisted = value; return true; });
   assert.equal(persisted, next);
   assert.equal(result, next);
