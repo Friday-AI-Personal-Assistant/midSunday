@@ -44,3 +44,11 @@ test("serialized history round-trips only sanitized entries", () => {
   assert.deepEqual(parsed, [{ ...incident(5), occurredAtUnixMs: now }]);
   assert.doesNotMatch(raw, /private text|private\/file/);
 });
+
+test("native incidents preserve their event time and are aged against the current time", () => {
+  const eventTime = now - 2 * 24 * 60 * 60 * 1000;
+  const retained = appendDiagnosticHistoryEntry([], incident(6), eventTime, now);
+  assert.equal(retained[0].occurredAtUnixMs, eventTime);
+  const expired = appendDiagnosticHistoryEntry([], incident(7), now - DIAGNOSTIC_HISTORY_RETENTION_MS - 1, now);
+  assert.deepEqual(expired, []);
+});

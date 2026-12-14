@@ -40,10 +40,16 @@ export function parseDiagnosticHistory(raw: string | null, nowUnixMs: number): D
   } catch { return []; }
 }
 
-export function appendDiagnosticHistoryEntry(current: unknown, incident: { code: string; reportId: string }, occurredAtUnixMs: number): DiagnosticHistoryEntry[] {
+/** Normalizes against the current time while preserving the incident's original occurrence time. */
+export function appendDiagnosticHistoryEntry(
+  current: unknown,
+  incident: { code: string; reportId: string },
+  occurredAtUnixMs: number,
+  nowUnixMs: number = occurredAtUnixMs,
+): DiagnosticHistoryEntry[] {
   return normalizeDiagnosticHistory([...(Array.isArray(current) ? current : []), {
     code: incident.code, reportId: incident.reportId, occurredAtUnixMs,
-  }], occurredAtUnixMs);
+  }], nowUnixMs);
 }
 
 export function serializeDiagnosticHistory(entries: unknown, nowUnixMs: number): string {
@@ -55,10 +61,14 @@ export function readDiagnosticHistory(): DiagnosticHistoryEntry[] {
   catch { return []; }
 }
 
-export function recordDiagnosticHistoryIncident(incident: { code: string; reportId: string }): boolean {
+/** Records a validated incident, optionally retaining its original event timestamp. */
+export function recordDiagnosticHistoryIncident(
+  incident: { code: string; reportId: string },
+  occurredAtUnixMs: number = Date.now(),
+): boolean {
   try {
     const now = Date.now();
-    const next = appendDiagnosticHistoryEntry(readDiagnosticHistory(), incident, now);
+    const next = appendDiagnosticHistoryEntry(readDiagnosticHistory(), incident, occurredAtUnixMs, now);
     window.localStorage.setItem(DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory(next, now));
     window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
     return true;
