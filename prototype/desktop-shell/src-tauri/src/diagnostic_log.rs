@@ -88,7 +88,9 @@ mod tests {
     fn repeated_markers_rotate_and_keep_the_log_bounded() {
         let dir = tempdir().unwrap();
         let large_directory = dir.path();
-        for sequence in 0..900 {
+        // Generate enough records to cross the active-log limit more than twice,
+        // so both configured rotated files are exercised on every platform.
+        for sequence in 0..2_000 {
             append_marker_to_directory(large_directory, 1_800_000_000 + sequence, sequence + 1).unwrap();
         }
         let current = fs::metadata(large_directory.join(LOG_FILE)).unwrap().len();
