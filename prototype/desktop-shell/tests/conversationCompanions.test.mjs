@@ -75,3 +75,20 @@ test("does not accept an unavailable custom profile as the fallback", async () =
   const { resolveConversationCompanion } = await import("../src/conversationCompanions.ts");
   assert.equal(resolveConversationCompanion("unknown", [], "profile:missing"), "best-friend");
 });
+
+
+test("publishes a companion map only when local persistence succeeds", async () => {
+  const { persistConversationCompanionMap } = await import("../src/conversationCompanions.ts");
+  const next = { "61": "girlfriend" };
+  assert.equal(persistConversationCompanionMap(next, () => true), next);
+  assert.equal(persistConversationCompanionMap(next, () => false), null);
+});
+
+test("passes the exact candidate map to the persistence operation", async () => {
+  const { persistConversationCompanionMap } = await import("../src/conversationCompanions.ts");
+  const next = { "71": "mentor" };
+  let persisted: Record<string, string> | null = null;
+  const result = persistConversationCompanionMap(next, (value) => { persisted = value; return true; });
+  assert.equal(persisted, next);
+  assert.equal(result, next);
+});

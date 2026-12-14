@@ -49,3 +49,12 @@ export function resolveConversationCompanion(
   }
   return fallback;
 }
+
+
+/** Publish a new in-memory map only after its durable local write succeeds. */
+export function persistConversationCompanionMap(
+  next: ConversationCompanionMap,
+  persist: (value: ConversationCompanionMap) => boolean
+): ConversationCompanionMap | null {
+  return persist(next) ? next : null;
+}

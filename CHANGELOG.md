@@ -1,3 +1,8 @@
+## 2026-12-14 — #1051–#1052 validated companion recovery and persistence
+
+- #1051 validates persisted per-conversation personality IDs against supported built-ins and existing custom profiles, falling back safely when a selection is invalid. Workflow #1051 passed Windows, Linux, macOS, and Gitleaks.
+- #1052 applies the same validation when restoring the latest conversation at startup and centralizes the rule that in-memory companion mappings are updated only after local persistence succeeds. Startup repair, custom-profile deletion, conversation deletion/import, and clearing history now preserve that boundary and surface failed writes.
+
 ## 2026-12-14 — #1049–#1050 companion selection persistence reliability
 
 - #1049 persists custom-character removal before updating per-conversation personality mappings, avoiding a partially updated mapping when native settings persistence fails.
