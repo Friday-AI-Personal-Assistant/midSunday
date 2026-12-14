@@ -127,3 +127,55 @@ test("reconciles malformed selections and safely handles an empty conversation l
   );
   assert.deepEqual(reconcileConversationCompanionMap({ "91": "girlfriend" }, [], []), {});
 });
+
+
+test("persists global and per-chat selection together when both stores succeed", async () => {
+  const { persistConversationCompanionSelection } = await import("../src/conversationCompanions.ts");
+  const currentSettings = { selectedPersonality: "best-friend" };
+  const nextSettings = { selectedPersonality: "girlfriend" };
+  let savedSettings = currentSettings;
+  let savedMap = { "101": "best-friend" };
+  const result = await persistConversationCompanionSelection({
+    currentSettings, nextSettings, conversationId: 101, personalityId: "girlfriend",
+    companions: savedMap,
+    persistSettings: async (value) => { savedSettings = value; return true; },
+    persistCompanions: (value) => { savedMap = value; return true; }
+  });
+  assert.equal(result.status, "saved");
+  assert.equal(savedSettings, nextSettings);
+  assert.deepEqual(savedMap, { "101": "girlfriend" });
+  assert.deepEqual(result.companions, savedMap);
+});
+
+test("restores the previous global selection when per-chat persistence fails", async () => {
+  const { persistConversationCompanionSelection } = await import("../src/conversationCompanions.ts");
+  const currentSettings = { selectedPersonality: "best-friend" };
+  const nextSettings = { selectedPersonality: "girlfriend" };
+  const settingsWrites = [];
+  const result = await persistConversationCompanionSelection({
+    currentSettings, nextSettings, conversationId: 102, personalityId: "girlfriend",
+    companions: { "102": "best-friend" },
+    persistSettings: async (value) => { settingsWrites.push(value); return true; },
+    persistCompanions: () => false
+  });
+  assert.equal(result.status, "mapping-failed");
+  assert.deepEqual(settingsWrites, [nextSettings, currentSettings]);
+  assert.equal(result.settings, currentSettings);
+  assert.deepEqual(result.companions, { "102": "best-friend" });
+});
+
+test("reports when a failed per-chat write cannot roll back the global selection", async () => {
+  const { persistConversationCompanionSelection } = await import("../src/conversationCompanions.ts");
+  const currentSettings = { selectedPersonality: "best-friend" };
+  const nextSettings = { selectedPersonality: "mentor" };
+  let writes = 0;
+  const result = await persistConversationCompanionSelection({
+    currentSettings, nextSettings, conversationId: 103, personalityId: "mentor",
+    companions: {},
+    persistSettings: async () => { writes += 1; return writes === 1; },
+    persistCompanions: () => false
+  });
+  assert.equal(result.status, "rollback-failed");
+  assert.equal(result.settings, nextSettings);
+  assert.deepEqual(result.companions, {});
+});

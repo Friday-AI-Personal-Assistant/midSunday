@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1053 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1054 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: companion selection recovery
+## Latest implementation: startup conversation-personality reconciliation
+
+- #1054 reconciles all saved conversation selections at startup, removes stale conversation IDs, and repairs invalid or unavailable personality IDs. All four workflow checks passed.
+
+## Previous implementation: companion selection recovery
 
 - #1053 corrects a JavaScript test syntax error in the #1052 regression tests. All four workflow checks passed, verifying the correction.
 

@@ -75,3 +75,35 @@ export function reconcileConversationCompanionMap(
   }
   return reconciled;
 }
+
+
+/** Keep the global personality and the active chat's selection in sync across both stores. */
+export async function persistConversationCompanionSelection<T>(options: {
+  currentSettings: T;
+  nextSettings: T;
+  conversationId: number | null;
+  personalityId: string;
+  companions: ConversationCompanionMap;
+  persistSettings: (value: T) => Promise<boolean>;
+  persistCompanions: (value: ConversationCompanionMap) => boolean;
+}): Promise<{
+  status: "saved" | "settings-failed" | "mapping-failed" | "rollback-failed";
+  settings: T;
+  companions: ConversationCompanionMap;
+}> {
+  const { currentSettings, nextSettings, conversationId, personalityId, companions, persistSettings, persistCompanions } = options;
+  if (!await persistSettings(nextSettings)) {
+    return { status: "settings-failed", settings: currentSettings, companions };
+  }
+  if (conversationId === null) {
+    return { status: "saved", settings: nextSettings, companions };
+  }
+  const nextCompanions = setConversationCompanion(companions, conversationId, personalityId);
+  if (persistCompanions(nextCompanions)) {
+    return { status: "saved", settings: nextSettings, companions: nextCompanions };
+  }
+  if (await persistSettings(currentSettings)) {
+    return { status: "mapping-failed", settings: currentSettings, companions };
+  }
+  return { status: "rollback-failed", settings: nextSettings, companions };
+}

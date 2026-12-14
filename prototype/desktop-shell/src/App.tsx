@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { persistConversationCompanionMap, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
+import { persistConversationCompanionMap, persistConversationCompanionSelection, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
@@ -970,12 +970,25 @@ export default function App() {
     if (!companionLoaded) return;
     const profile = companionSettings.profiles.find((item) => id === "profile:" + item.id);
     const next = { ...companionSettings, selectedPersonality: id };
-    if (await persistCompanionSettings(next)) {
-      if (activeConversationId !== null) rememberConversationCompanion(activeConversationId, id);
+    const result = await persistConversationCompanionSelection({
+      currentSettings: companionSettings,
+      nextSettings: next,
+      conversationId: activeConversationId,
+      personalityId: id,
+      companions: conversationCompanions,
+      persistSettings: persistCompanionSettings,
+      persistCompanions: saveConversationCompanions
+    });
+    if (result.status === "saved") {
+      if (activeConversationId !== null) setConversationCompanions(result.companions);
       if (profile) {
         setProfileDraftName(profile.name);
         setProfileDraftInstructions(profile.instructions);
       }
+    } else if (result.status === "mapping-failed") {
+      setCompanionNotice("The chat's companion preference could not be saved. The previous selection was restored; please try again.");
+    } else if (result.status === "rollback-failed") {
+      setCompanionNotice("The chat preference could not be saved, and the previous global selection could not be restored. The selected personality remains active, but this chat may need its preference repaired.");
     }
   }
 
@@ -1012,13 +1025,27 @@ export default function App() {
     }
     const id = "profile-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     const profile = { id, name, instructions };
-    const next = { ...companionSettings, selectedPersonality: "profile:" + id, profiles: [...companionSettings.profiles, profile] };
-    if (await persistCompanionSettings(next)) {
-      if (activeConversationId !== null) rememberConversationCompanion(activeConversationId, "profile:" + id);
+    const selectedId = "profile:" + id;
+    const next = { ...companionSettings, selectedPersonality: selectedId, profiles: [...companionSettings.profiles, profile] };
+    const result = await persistConversationCompanionSelection({
+      currentSettings: companionSettings,
+      nextSettings: next,
+      conversationId: activeConversationId,
+      personalityId: selectedId,
+      companions: conversationCompanions,
+      persistSettings: persistCompanionSettings,
+      persistCompanions: saveConversationCompanions
+    });
+    if (result.status === "saved") {
+      if (activeConversationId !== null) setConversationCompanions(result.companions);
       setProfileDraftName(name);
       setProfileDraftInstructions(instructions);
       setNewProfileName("");
       setNewProfileInstructions("");
+    } else if (result.status === "mapping-failed") {
+      setCompanionNotice("The new character could not be assigned to this chat. The previous settings were restored; please try creating it again.");
+    } else if (result.status === "rollback-failed") {
+      setCompanionNotice("The new character was saved, but its chat preference could not be saved and the previous settings could not be restored. Review the selected character before continuing.");
     }
   }
 
@@ -1734,8 +1761,23 @@ export default function App() {
       const restoredPersonality = storedPersonality
         ? resolveConversationCompanion(storedPersonality, companionSettings.profiles.map((profile) => profile.id))
         : personality;
-      if (restoredPersonality !== personality && !await persistCompanionSettings({ ...companionSettings, selectedPersonality: restoredPersonality })) return;
-      if (!storedPersonality || restoredPersonality !== storedPersonality) rememberConversationCompanion(conversation.id, restoredPersonality);
+      if (!storedPersonality || restoredPersonality !== storedPersonality || restoredPersonality !== personality) {
+        const result = await persistConversationCompanionSelection({
+          currentSettings: companionSettings,
+          nextSettings: { ...companionSettings, selectedPersonality: restoredPersonality },
+          conversationId: conversation.id,
+          personalityId: restoredPersonality,
+          companions: conversationCompanions,
+          persistSettings: persistCompanionSettings,
+          persistCompanions: saveConversationCompanions
+        });
+        if (result.status !== "saved") {
+          if (result.status === "mapping-failed") setCompanionNotice("This conversation's companion preference could not be repaired. Its previous selection was restored; try opening it again.");
+          else if (result.status === "rollback-failed") setCompanionNotice("This conversation's companion preference could not be repaired, and the previous global selection could not be restored. The conversation was not opened.");
+          return;
+        }
+        setConversationCompanions(result.companions);
+      }
       setActiveConversationId(conversation.id);
       setConversationName(conversation.title);
       setMessages(saved.map((message) => ({ id: message.id, role: message.role, text: message.content })));

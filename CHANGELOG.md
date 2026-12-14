@@ -1,3 +1,7 @@
+## 2026-12-14 — #1054 startup conversation-personality reconciliation
+
+- Reconciles every saved conversation's personality selection at startup, removes mappings for deleted conversations, and safely repairs unknown or unavailable selections. Workflow #1054 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — #1053 companion persistence correction
 
 - Corrects a JavaScript test syntax error in the #1052 persistence regression tests. Workflow #1053 passed Windows, Linux, macOS, and Gitleaks, verifying the correction.
