@@ -1310,3 +1310,11 @@ button:disabled { cursor: not-allowed; }
 .greeting-preview h3 { margin: 8px 0 5px; color: var(--text-strong); font-size: 15px; }
 .greeting-preview p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
 @media (max-width: 700px) { .greeting-editor-selectors { grid-template-columns: 1fr; gap: 0; } }
+
+.profile-sample-preview { display: grid; gap: 10px; }
+.profile-sample-preview > p { margin: 0; }
+.profile-sample-message { max-width: 92%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow-wrap: anywhere; }
+.profile-sample-message strong { display: block; margin-bottom: 5px; color: var(--text-strong); font-size: 9px; }
+.profile-sample-message p { margin: 0; color: var(--soft); font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
+.profile-sample-user { justify-self: end; }
+.profile-sample-assistant { justify-self: start; }

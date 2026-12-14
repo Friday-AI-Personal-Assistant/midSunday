@@ -49,6 +49,7 @@ const LIGHT_APPEARANCE_PREVIEWS: Record<string, Record<string, string>> = {
 };
 type Section = "chat" | "characters" | "settings";
 type Message = { id: number; role: "user" | "assistant" | "system"; text: string };
+type ProfileSampleMessage = { id: number; role: "user" | "assistant"; content: string };
 type RuntimeStartupMemoryReport = { status: string; startupDurationMs: number; initialResidentBytes: number | null; initialVirtualBytes: number | null; peakResidentBytes: number | null; peakVirtualBytes: number | null; peakResidentGrowthBytes: number | null; peakVirtualGrowthBytes: number | null; sampleCount: number; samplingIntervalMs: number; capturedAtUnixSeconds: number };
 type RuntimeSessionSnapshot = { modelFileSizeBytes: number | null; contextTokens: number; cpuThreads: number | null; uptimeSeconds: number };
 type RuntimeStatusSnapshot = { status: string; detail: string | null; startupMemory: RuntimeStartupMemoryReport | null; session: RuntimeSessionSnapshot | null; usage: { completedGenerations: number; cancelledGenerations: number; failedGenerations: number; totalGenerationDurationMs: number; totalResponseBytes: number; lastGenerationAtUnixSeconds: number | null } };
@@ -382,6 +383,10 @@ export default function App() {
   const [greetingSubtitleDraft, setGreetingSubtitleDraft] = useState("");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileDraft, setNewProfileDraft] = useState<CustomPersonalityDraft>(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+  const [profileSampleMessages, setProfileSampleMessages] = useState<ProfileSampleMessage[]>([]);
+  const [profileSampleTitle, setProfileSampleTitle] = useState("");
+  const [profileSampleError, setProfileSampleError] = useState("");
+  const [profileSampleBusy, setProfileSampleBusy] = useState(false);
   const [profileDraftName, setProfileDraftName] = useState("");
   const [profileDraftInstructions, setProfileDraftInstructions] = useState("");
   const [profilePersonalityDraft, setProfilePersonalityDraft] = useState<CustomPersonalityDraft>(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
@@ -1101,6 +1106,103 @@ export default function App() {
     setProfileDraftInstructions(built.instructions);
     setProfileDraftIsLegacy(false);
     setCompanionNotice("Generated instructions refreshed from the structured personality choices. Review them before saving.");
+  }
+
+  async function runCustomPersonalitySample(name: string, instructions: string) {
+    const safeName = name.trim();
+    const safeInstructions = instructions.trim();
+    if (!safeName || !safeInstructions) {
+      setProfileSampleError("Add a character name and personality instructions before generating a sample.");
+      return;
+    }
+    if (runtimeStatus.status !== "ready") {
+      setProfileSampleError("Start your selected local model in Settings before generating a sample. No cloud model will be used.");
+      return;
+    }
+    if (benchmarkBusy || isGenerating || profileSampleBusy) {
+      setProfileSampleError("Finish the current generation or benchmark before starting a personality sample.");
+      return;
+    }
+    const effectiveReplyLanguage = resolveReplyLanguagePreference(
+      companionSettings.replyLanguagePreference,
+      companionSettings.regionPreference,
+      navigator.language,
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    const systemPrompt = buildCompanionSystemPrompt(
+      "profile", safeInstructions, safeName, "", userProfile.preferredName,
+      userProfile.useName, "", companionSettings.companionNickname, effectiveReplyLanguage,
+    );
+    if (new TextEncoder().encode(systemPrompt).byteLength > MAX_SYSTEM_PROMPT_BYTES) {
+      setProfileSampleError("These character instructions are too large for a sample. Shorten them and try again.");
+      return;
+    }
+
+    const sampleTurns = [
+      "Hi! What kinds of things can you help me with?",
+      "I've had a stressful day. Could you help me think through it?",
+    ];
+    const history: Array<{ role: "user" | "assistant"; content: string }> = [];
+    setProfileSampleTitle(safeName);
+    setProfileSampleMessages([]);
+    setProfileSampleError("");
+    setProfileSampleBusy(true);
+    try {
+      for (let index = 0; index < sampleTurns.length; index += 1) {
+        const prompt = sampleTurns[index];
+        const userMessageId = Date.now() + index * 2;
+        const assistantMessageId = userMessageId + 1;
+        setProfileSampleMessages((current) => [
+          ...current,
+          { id: userMessageId, role: "user", content: prompt },
+          { id: assistantMessageId, role: "assistant", content: "" },
+        ]);
+        let responseText = "";
+        const channel = new Channel<string>();
+        channel.onmessage = (delta) => {
+          responseText += delta;
+          setProfileSampleMessages((current) => current.map((message) =>
+            message.id === assistantMessageId ? { ...message, content: message.content + delta } : message
+          ));
+        };
+        await invoke<RuntimeGenerationMemoryReport>("generate_local_response", {
+          systemPrompt,
+          prompt,
+          history,
+          maxTokens: Math.min(192, Math.max(16, Number(maxTokens) || 192)),
+          temperature: Number(temperature),
+          topP: Number(topP),
+          onDelta: channel,
+        });
+        if (!responseText.trim()) throw new Error("The local model returned an empty sample reply.");
+        history.push({ role: "user", content: prompt }, { role: "assistant", content: responseText });
+      }
+    } catch (error) {
+      const detail = String(error);
+      setProfileSampleError(detail.toLowerCase().includes("cancel")
+        ? "Sample generation was stopped."
+        : "Could not complete the local sample: " + detail);
+    } finally {
+      setProfileSampleBusy(false);
+    }
+  }
+
+  async function previewNewCustomProfile() {
+    const built = buildCustomPersonalityInstructions(newProfileDraft);
+    if ("error" in built) {
+      setProfileSampleError(built.error);
+      return;
+    }
+    await runCustomPersonalitySample(newProfileName, built.instructions);
+  }
+
+  async function stopCustomPersonalitySample() {
+    if (!profileSampleBusy) return;
+    try {
+      await invoke<boolean>("cancel_local_generation");
+    } catch (error) {
+      setProfileSampleError("Could not stop sample generation: " + String(error));
+    }
   }
 
   async function updateCustomProfile() {
@@ -1992,6 +2094,7 @@ export default function App() {
       }
     };
     const text = (pendingVoiceTranscript ?? draft).trim();
+    if (profileSampleBusy) { rejectAutoVoiceTurn(); setRuntimeError("Finish or stop the custom personality sample before starting a chat reply."); return; }
     if (benchmarkBusy) { rejectAutoVoiceTurn(); setRuntimeError("A local performance benchmark is running. Finish or cancel it before sending a chat message."); return; }
     if (!text || isGenerating) { rejectAutoVoiceTurn(); return; }
     if (runtimeStatus.status !== "ready") {
@@ -3714,7 +3817,7 @@ export default function App() {
               <div className="path-field"><label htmlFor="edit-profile-extra-notes">Additional style notes {dirtyProfileFields.includes("additionalNotes") && <small className="profile-field-dirty">Unsaved</small>}</label><textarea id="edit-profile-extra-notes" value={profilePersonalityDraft.additionalNotes} maxLength={1600} rows={3} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, additionalNotes: event.target.value }))} /></div>
               <button className="secondary-action" type="button" onClick={regenerateProfileInstructions}>Regenerate instructions from choices</button>
               <div className="path-field"><label htmlFor="profile-instructions">Character style instructions (editable) {dirtyProfileFields.includes("instructions") && <small className="profile-field-dirty">Unsaved</small>}</label><textarea id="profile-instructions" value={profileDraftInstructions} maxLength={4000} rows={6} onChange={(event) => setProfileDraftInstructions(event.target.value)} /><small>{profileDraftInstructions.length.toLocaleString()} / 4,000 characters · Changes are saved only when you press Save changes.</small></div>
-              <div className="profile-actions"><button className="primary-action" type="button" onClick={() => void updateCustomProfile()} disabled={!profileHasUnsavedChanges}>Save changes</button><button className="secondary-action" type="button" onClick={discardCustomProfileChanges} disabled={!profileHasUnsavedChanges}>Discard changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div>
+              <div className="profile-actions"><button className="secondary-action" type="button" onClick={() => void runCustomPersonalitySample(profileDraftName, profileDraftInstructions)} disabled={profileSampleBusy || benchmarkBusy || isGenerating || !profileDraftName.trim() || !profileDraftInstructions.trim()}>Preview with local model</button><button className="primary-action" type="button" onClick={() => void updateCustomProfile()} disabled={!profileHasUnsavedChanges}>Save changes</button><button className="secondary-action" type="button" onClick={discardCustomProfileChanges} disabled={!profileHasUnsavedChanges}>Discard changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div>
             </div>}
             <div className="profile-editor custom-character-builder">
               <h2>Create a character</h2>
@@ -3731,9 +3834,10 @@ export default function App() {
               <div className="path-field"><label htmlFor="profile-boundaries">Conversation preferences or boundaries (optional)</label><textarea id="profile-boundaries" value={newProfileDraft.boundaries} maxLength={400} rows={2} onChange={(event) => setNewProfileDraft((current) => ({ ...current, boundaries: event.target.value }))} placeholder="e.g. Avoid teasing; ask before giving advice." /></div>
               <div className="path-field"><label htmlFor="profile-extra-notes">Anything else? (optional)</label><textarea id="profile-extra-notes" value={newProfileDraft.additionalNotes} maxLength={1600} rows={3} onChange={(event) => setNewProfileDraft((current) => ({ ...current, additionalNotes: event.target.value }))} placeholder="Add a few extra style preferences. Do not include private information." /></div>
               <details className="builder-preview"><summary>Preview generated personality instructions</summary><pre>{previewCustomPersonalityInstructions(newProfileDraft)}</pre></details>
-              <button className="primary-action" type="button" onClick={() => void createCustomProfile()} disabled={companionSettings.profiles.length >= 20 || !companionLoaded}>Create character</button>
+              <div className="profile-actions"><button className="secondary-action" type="button" onClick={() => void previewNewCustomProfile()} disabled={profileSampleBusy || benchmarkBusy || isGenerating || !newProfileName.trim()}>Preview with local model</button><button className="primary-action" type="button" onClick={() => void createCustomProfile()} disabled={companionSettings.profiles.length >= 20 || !companionLoaded}>Create character</button></div>
               <small>{companionSettings.profiles.length} / 20 custom characters · Stored only on this device. You can edit the generated instructions after creation.</small>
             </div>
+            {profileSampleTitle && <div className="profile-editor profile-sample-preview" aria-live="polite"><div className="profile-editor-heading"><h2>Sample conversation · {profileSampleTitle}</h2>{profileSampleBusy && <span className="profile-save-state">Generating locally…</span>}</div><p className="settings-footnote">Generated by the selected local model using the current character instructions. This sample is temporary: it is not added to chat history or memory and is not sent to a cloud service.</p>{profileSampleMessages.map((message) => <div className={"profile-sample-message profile-sample-" + message.role} key={message.id}><strong>{message.role === "user" ? "Example user" : profileSampleTitle}</strong><p>{message.content || (profileSampleBusy && message.role === "assistant" ? "Thinking…" : "")}</p></div>)}{profileSampleError && <p className="hardware-error" role="alert">{profileSampleError}</p>}{profileSampleBusy && <button className="secondary-action" type="button" onClick={() => void stopCustomPersonalitySample()}>Stop sample</button>}</div>}
             <div className="info-strip"><span>✧</span><p>Companion choices and custom characters are saved locally. They guide new replies and are not inserted into your conversation transcript. Romantic styles remain respectful and never encourage isolation or dependency.</p></div>
             {companionNotice && <p className="companion-notice" role="status">{companionNotice}</p>}
           </div>
