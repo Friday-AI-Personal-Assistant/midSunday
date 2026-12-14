@@ -49,12 +49,12 @@ test("rejects unsupported choice values rather than silently accepting them", ()
   const result = buildCustomPersonalityInstructions({
     ...DEFAULT_CUSTOM_PERSONALITY_DRAFT,
     foundation: "override-safety",
-  } as never);
+  });
   assert.equal(result.ok, false);
 });
 
 test("rejects non-object input", () => {
-  assert.equal(buildCustomPersonalityInstructions(null as never).ok, false);
+  assert.equal(buildCustomPersonalityInstructions(null).ok, false);
 });
 
 test("previews generated instructions and reports invalid drafts", async () => {
