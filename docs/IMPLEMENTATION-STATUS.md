@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1055 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified workflow:** Run #1056 — Windows, Linux, macOS, and the repository history secret scan passed.
 
-## Latest implementation: coordinated companion selection persistence
+## Latest implementation: companion settings recovery
+
+- #1056 restores the last confirmed companion-settings snapshot after a failed native write, discarding unsaved drafts instead of leaving them active. All four workflow checks passed.
+
+## Previous implementation: coordinated companion selection persistence
 
 - #1055 coordinates global and per-chat personality writes, attempts to roll back the global setting if the per-chat write fails, and reports when rollback fails. All four workflow checks passed.
 

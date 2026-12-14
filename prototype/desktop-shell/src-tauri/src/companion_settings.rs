@@ -37,6 +37,8 @@ pub struct CompanionSettings {
     #[serde(default = "default_companion_nickname")]
     pub companion_nickname: String,
     pub selected_personality: String,
+    #[serde(default = "default_region_preference")]
+    pub region_preference: String,
     #[serde(default = "default_reply_language_preference")]
     pub reply_language_preference: String,
     pub custom_instructions: String,
@@ -49,6 +51,10 @@ pub struct CompanionSettings {
 
 fn default_companion_nickname() -> String {
     "Sunday".to_owned()
+}
+
+fn default_region_preference() -> String {
+    "auto".to_owned()
 }
 
 fn default_reply_language_preference() -> String {
@@ -66,7 +72,8 @@ impl Default for CompanionSettings {
             schema_version: SCHEMA_VERSION,
             companion_nickname: default_companion_nickname(),
             selected_personality: "best-friend".to_owned(),
-            reply_language_preference: default_reply_language_preference(),
+            region_preference: default_region_preference(),
+            reply_language_preference: "region-default".to_owned(),
             custom_instructions: String::new(),
             profiles: Vec::new(),
             greeting_templates: Vec::new(),
@@ -84,7 +91,10 @@ impl CompanionSettings {
         if nickname.is_empty() || nickname.chars().count() > 48 || nickname.chars().any(char::is_control) {
             return Err("Companion nicknames must contain 1 to 48 printable characters.".to_owned());
         }
-        if !["auto", "english", "urdu", "roman-urdu"].contains(&self.reply_language_preference.as_str()) {
+        if !["auto", "pakistan", "international"].contains(&self.region_preference.as_str()) {
+            return Err("The region preference is unsupported.".to_owned());
+        }
+        if !["region-default", "auto", "english", "urdu", "roman-urdu"].contains(&self.reply_language_preference.as_str()) {
             return Err("The reply language preference is unsupported.".to_owned());
         }
         if self.custom_instructions.len() > MAX_INSTRUCTIONS_BYTES {
@@ -240,7 +250,8 @@ mod tests {
         let settings = CompanionSettings::default();
         assert_eq!(settings.selected_personality, "best-friend");
         assert_eq!(settings.companion_nickname, "Sunday");
-        assert_eq!(settings.reply_language_preference, "auto");
+        assert_eq!(settings.region_preference, "auto");
+        assert_eq!(settings.reply_language_preference, "region-default");
         assert!(settings.validate().is_ok());
     }
 
@@ -347,11 +358,17 @@ mod tests {
     #[test]
     fn rejects_unsupported_reply_language_preferences() {
         let mut settings = CompanionSettings::default();
-        for preference in ["auto", "english", "urdu", "roman-urdu"] {
+        for preference in ["region-default", "auto", "english", "urdu", "roman-urdu"] {
             settings.reply_language_preference = preference.to_owned();
             assert!(settings.validate().is_ok(), "expected {preference} to be accepted");
         }
         settings.reply_language_preference = "automatic-english".to_owned();
+        assert!(settings.validate().is_err());
+        for preference in ["auto", "pakistan", "international"] {
+            settings.region_preference = preference.to_owned();
+            assert!(settings.validate().is_ok(), "expected region {preference} to be accepted");
+        }
+        settings.region_preference = "unknown".to_owned();
         assert!(settings.validate().is_err());
     }
 

@@ -1,3 +1,7 @@
+## 2026-12-14 — #1056 companion settings recovery
+
+- Restores the last confirmed local companion-settings snapshot when a native settings write fails, preventing unsaved drafts from remaining active. Workflow #1056 passed Windows, Linux, macOS, and the repository history secret scan.
+
 ## 2026-12-14 — #1055 coordinated companion selection persistence
 
 - Coordinates the global personality setting and active conversation mapping. If the per-chat write fails, attempts to restore the prior global selection and reports rollback failure. Workflow #1055 passed Windows, Linux, macOS, and Gitleaks.

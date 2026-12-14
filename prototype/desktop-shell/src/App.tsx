@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
+import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
 import { persistCompanionSettingsCandidate, persistConversationCompanionMap, persistConversationCompanionSelection, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
@@ -207,7 +208,7 @@ type AwarenessSuppression = { category: string | null; sourceType: string; creat
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
 type CompanionProfile = { id: string; name: string; instructions: string };
-type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; replyLanguagePreference: "auto" | "english" | "urdu" | "roman-urdu"; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[]; firstLaunchGreetingShown: boolean };
+type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; regionPreference: RegionPreference; replyLanguagePreference: ReplyLanguagePreference; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[]; firstLaunchGreetingShown: boolean };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
 
@@ -239,7 +240,7 @@ function saveConversationCompanions(value: ConversationCompanionMap) {
   catch { return false; }
 }
 
-const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", replyLanguagePreference: "auto", customInstructions: "", profiles: [], greetingTemplates: [], firstLaunchGreetingShown: false };
+const DEFAULT_COMPANION_SETTINGS: CompanionSettings = { schemaVersion: 1, companionNickname: "Sunday", selectedPersonality: "best-friend", regionPreference: "auto", replyLanguagePreference: "region-default", customInstructions: "", profiles: [], greetingTemplates: [], firstLaunchGreetingShown: false };
 
 const MAX_HISTORY_MESSAGES = 64;
 const MAX_HISTORY_MESSAGE_BYTES = 32_768;
@@ -1971,9 +1972,10 @@ export default function App() {
         return;
       }
     }
+    const effectiveReplyLanguage = resolveReplyLanguagePreference(companionSettings.replyLanguagePreference, companionSettings.regionPreference, navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone);
     const systemPrompt = selectedProfile
-      ? buildCompanionSystemPrompt("profile", selectedProfile.instructions, selectedProfile.name, memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname, companionSettings.replyLanguagePreference)
-      : buildCompanionSystemPrompt(personality, customPersonality, "", memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname, companionSettings.replyLanguagePreference);
+      ? buildCompanionSystemPrompt("profile", selectedProfile.instructions, selectedProfile.name, memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname, effectiveReplyLanguage)
+      : buildCompanionSystemPrompt(personality, customPersonality, "", memoryContext, userProfile.preferredName, userProfile.useName, awarenessContext, companionSettings.companionNickname, effectiveReplyLanguage);
     if (new TextEncoder().encode(systemPrompt).byteLength > MAX_SYSTEM_PROMPT_BYTES) {
       rejectAutoVoiceTurn();
       setRuntimeError("The companion instructions and saved memory are too large together. Shorten custom style notes or disable/remove some saved memories.");
@@ -3446,7 +3448,8 @@ export default function App() {
     .sort((left, right) => Number(conversationOrganization.pinned.includes(right.id)) - Number(conversationOrganization.pinned.includes(left.id)) || right.updatedAt - left.updatedAt);
 
   const showFirstLaunchGreeting = companionLoadSucceeded && conversationHistoryLoaded && !hasConversationHistory && !companionSettings.firstLaunchGreetingShown;
-  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? [], showFirstLaunchGreeting, companionSettings.replyLanguagePreference);
+  const effectiveGreetingLanguage = resolveReplyLanguagePreference(companionSettings.replyLanguagePreference, companionSettings.regionPreference, navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const welcomeGreeting = buildLocalGreeting(companionSettings.companionNickname, personality, userProfile.preferredName, userProfile.useName, new Date(), navigator.language, companionSettings.greetingTemplates ?? [], showFirstLaunchGreeting, effectiveGreetingLanguage);
 
   return (
     <main className="workspace">
@@ -3622,9 +3625,10 @@ export default function App() {
               <button className="primary-action" type="button" onClick={() => void saveCompanionNickname()} disabled={!companionLoaded}>Save companion name</button>
             </div>
             <div className="profile-editor">
-               <h2>Reply language & script</h2>
-               <div className="path-field"><label htmlFor="reply-language-preference">Default reply language</label><select id="reply-language-preference" value={companionSettings.replyLanguagePreference} onChange={(event) => setCompanionSettings((current) => ({ ...current, replyLanguagePreference: event.target.value as CompanionSettings["replyLanguagePreference"] }))} disabled={!companionLoaded}><option value="auto">Automatic — match the conversation</option><option value="english">English</option><option value="urdu">اردو — Urdu script</option><option value="roman-urdu">Roman Urdu</option></select><small>Sets the default language and script for typed and Voice Conversation replies. You can still ask for another language in any message. Speech recognition language remains a separate setting.</small></div>
-               <button className="primary-action" type="button" onClick={() => void persistCompanionSettings(companionSettings)} disabled={!companionLoaded}>Save reply preference</button>
+               <h2>Region & reply language</h2>
+               <div className="path-field"><label htmlFor="companion-region-preference">Country / region profile</label><select id="companion-region-preference" value={companionSettings.regionPreference} onChange={(event) => setCompanionSettings((current) => ({ ...current, regionPreference: event.target.value as RegionPreference }))} disabled={!companionLoaded}><option value="auto">Automatic — use device locale and time zone</option><option value="pakistan">Pakistan</option><option value="international">Other / international</option></select><small>Automatic detection runs locally using the device language/region and time zone. The time zone is only a supporting hint. No IP address or network location lookup is used.</small></div>
+               <div className="path-field"><label htmlFor="reply-language-preference">Default reply language</label><select id="reply-language-preference" value={companionSettings.replyLanguagePreference} onChange={(event) => setCompanionSettings((current) => ({ ...current, replyLanguagePreference: event.target.value as ReplyLanguagePreference }))} disabled={!companionLoaded}><option value="region-default">Use region default</option><option value="auto">Automatic — match the conversation</option><option value="english">English</option><option value="urdu">Urdu script</option><option value="roman-urdu">Roman Urdu</option></select><small>For Pakistan, the region default is Roman Urdu, even when you write in English or Urdu script. Other regions use Automatic. A clear language request applies to that reply only and never changes this saved preference. Applies to typed chat and Voice Conversation. Speech recognition language remains separate.</small></div>
+               <button className="primary-action" type="button" onClick={() => void persistCompanionSettings(companionSettings)} disabled={!companionLoaded}>Save region & language</button>
              </div>
              <div className="personality-grid">
               {personalities.map((item) => <button className={personality === item.id ? "personality-card selected" : "personality-card"} key={item.id} onClick={() => void selectPersonality(item.id)} disabled={!companionLoaded}><span className="personality-mark">{item.mark}</span><strong>{item.name}</strong><small>{item.detail}</small><span className="select-state">{personality === item.id ? "Selected" : "Choose companion"}</span></button>)}

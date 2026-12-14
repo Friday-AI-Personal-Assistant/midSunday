@@ -5398,6 +5398,17 @@ Before a public release, repeat the whole-codebase audit with release-specific c
 **Evidence boundary:** A source audit and hosted CI do not certify physical hardware compatibility, installer behaviour, real microphone/GPU operation, or production readiness. Record those validations only after they have actually been performed.
 
 
+## Region-aware default response language
+
+- Keep the user's country/region and response-language choice separate. The region profile may be Automatic, Pakistan, or Other / international; the user can override automatic detection at any time.
+- Automatic region detection is local only: use the operating-system/browser locale and region as the strongest hint, with the device time zone as a supporting hint (including Asia/Karachi). Never use IP geolocation or a network lookup.
+- On a fresh installation, "Use region default" selects Roman Urdu for a detected or manually selected Pakistan profile, including when the user writes in English or Urdu script. Other / international keeps Automatic message matching unless the user chooses a language.
+- Preserve existing installations' saved reply-language choices; adding region support must not silently change an existing user's preference.
+- Provide user-controlled response choices: region default, Automatic (match the conversation), English, Urdu script, and Roman Urdu. Apply the same response-language preference to typed chat and Voice Conversation; speech recognition language remains separate.
+- A clear language request in the current message (for example, "Reply in English") overrides the saved default for that reply only. It must not modify or persistently replace the user's Settings choice.
+- [ ] Validate locale/time-zone detection and manual region override on Windows, Linux, and macOS; verify no network or IP-based lookup is introduced.
+- [ ] Evaluate per-message language overrides across typed chat and Voice Conversation, including Roman Urdu, Urdu script, English, and mixed-language messages.
+
 ## Natural Pakistani Roman Urdu and Urdu-English conversation
 
 midSunday must support the informal Roman Urdu style commonly used in everyday Pakistani internet and chat conversations, alongside Urdu script and English. This is a language and interaction requirement, not merely a translation feature.

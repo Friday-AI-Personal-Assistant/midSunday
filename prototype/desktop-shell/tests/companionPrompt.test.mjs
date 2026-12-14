@@ -73,3 +73,12 @@ test("unknown reply language preferences safely fall back to automatic matching"
   const prompt = buildCompanionSystemPrompt("best-friend", "", "", "", "", false, "", "Sunday", "unexpected");
   assert.ok(prompt.includes("Automatically match the language, script"));
 });
+
+
+test("a direct language instruction overrides the saved default for one reply only", () => {
+  const prompt = buildCompanionSystemPrompt("best-friend", "", "", "", "", false, "", "Sunday", "roman-urdu");
+  assert.ok(prompt.includes("Reply in English"));
+  assert.ok(prompt.includes("overrides the saved default for that response only"));
+  assert.ok(prompt.includes("Do not change"));
+  assert.ok(prompt.includes("Understand English, Urdu script, Roman Urdu"));
+});
