@@ -1,10 +1,14 @@
 # midSunday — Implementation Status Audit
 
-**Audit date:** 2026-12-13  
+**Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1047 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1050 — Windows, Linux, macOS, and Gitleaks passed.
 
-## Latest implementation: Roman Urdu greeting integration
+## Latest implementation: companion selection persistence
+
+- #1049 persists custom-character removal before updating per-conversation personality mappings. #1050 keeps in-memory selections aligned with local storage, aborts a conversation restore when the required native settings save fails, and surfaces mapping-cleanup failures. Workflow #1050 passed all four checks.
+
+## Previous implementation: Roman Urdu greeting integration
 
 - #1046 adds Roman Urdu built-in first-launch/daypart greetings, exposes Roman Urdu in the local Greetings Editor, and applies the saved explicit reply-language preference. #1046 exposed a TypeScript scope error in the affectionate title check; #1047 corrected it and passed all four checks, verifying the combined change.
 

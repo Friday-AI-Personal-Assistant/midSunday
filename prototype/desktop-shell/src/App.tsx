@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { reassignDeletedConversationCompanion, removeConversationCompanion, setConversationCompanion } from "./conversationCompanions";
+import { reassignDeletedConversationCompanion, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
@@ -1729,12 +1729,11 @@ export default function App() {
     try {
       const saved = await invoke<StoredMessage[]>("get_conversation_messages", { conversationId: conversation.id });
       const storedPersonality = conversationCompanions[String(conversation.id)];
-      const profileExists = storedPersonality?.startsWith("profile:")
-        ? companionSettings.profiles.some((profile) => storedPersonality === "profile:" + profile.id)
-        : true;
-      const restoredPersonality = storedPersonality && profileExists ? storedPersonality : storedPersonality?.startsWith("profile:") ? "best-friend" : storedPersonality ?? personality;
+      const restoredPersonality = storedPersonality
+        ? resolveConversationCompanion(storedPersonality, companionSettings.profiles.map((profile) => profile.id))
+        : personality;
       if (restoredPersonality !== personality && !await persistCompanionSettings({ ...companionSettings, selectedPersonality: restoredPersonality })) return;
-      if (!storedPersonality || !profileExists) rememberConversationCompanion(conversation.id, restoredPersonality);
+      if (!storedPersonality || restoredPersonality !== storedPersonality) rememberConversationCompanion(conversation.id, restoredPersonality);
       setActiveConversationId(conversation.id);
       setConversationName(conversation.title);
       setMessages(saved.map((message) => ({ id: message.id, role: message.role, text: message.content })));

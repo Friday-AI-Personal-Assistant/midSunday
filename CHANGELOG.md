@@ -1,3 +1,8 @@
+## 2026-12-14 — #1049–#1050 companion selection persistence reliability
+
+- #1049 persists custom-character removal before updating per-conversation personality mappings, avoiding a partially updated mapping when native settings persistence fails.
+- #1050 keeps in-memory conversation selections aligned with local storage, aborts a conversation restore when its required native settings save fails, and surfaces mapping-cleanup failures. Workflow #1050 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-13 — #1046–#1047 Roman Urdu greeting integration and correction
 
 - Add Roman Urdu to the local Greetings Editor and built-in first-launch/daypart greetings; apply the saved explicit reply-language preference while Automatic continues to follow the operating-system locale.

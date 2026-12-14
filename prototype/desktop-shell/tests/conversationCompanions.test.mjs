@@ -48,3 +48,30 @@ test("removes only the requested conversation selection", async () => {
   assert.deepEqual(removeConversationCompanion(original, 51), { "52": "girlfriend" });
   assert.deepEqual(original, { "51": "mentor", "52": "girlfriend" });
 });
+
+
+test("accepts every supported built-in personality", async () => {
+  const { resolveConversationCompanion } = await import("../src/conversationCompanions.ts");
+  for (const personality of ["best-friend", "girlfriend", "boyfriend", "mentor", "professional", "custom"]) {
+    assert.equal(resolveConversationCompanion(personality, []), personality);
+  }
+});
+
+test("restores only custom profiles that still exist", async () => {
+  const { resolveConversationCompanion } = await import("../src/conversationCompanions.ts");
+  assert.equal(resolveConversationCompanion("profile:study-buddy", ["study-buddy"]), "profile:study-buddy");
+  assert.equal(resolveConversationCompanion("profile:deleted-profile", ["study-buddy"]), "best-friend");
+});
+
+test("falls back safely for unknown, malformed, and non-string stored selections", async () => {
+  const { resolveConversationCompanion } = await import("../src/conversationCompanions.ts");
+  assert.equal(resolveConversationCompanion("administrator", []), "best-friend");
+  assert.equal(resolveConversationCompanion("profile:", ["study-buddy"]), "best-friend");
+  assert.equal(resolveConversationCompanion(null, []), "best-friend");
+  assert.equal(resolveConversationCompanion(42, [], "mentor"), "mentor");
+});
+
+test("does not accept an unavailable custom profile as the fallback", async () => {
+  const { resolveConversationCompanion } = await import("../src/conversationCompanions.ts");
+  assert.equal(resolveConversationCompanion("unknown", [], "profile:missing"), "best-friend");
+});

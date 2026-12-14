@@ -29,3 +29,23 @@ export function removeConversationCompanion(
   delete next[String(conversationId)];
   return next;
 }
+
+
+const BUILT_IN_PERSONALITIES = new Set(["best-friend", "girlfriend", "boyfriend", "mentor", "professional", "custom"]);
+
+/** Resolve persisted chat selections against the personalities that still exist. */
+export function resolveConversationCompanion(
+  personalityId: unknown,
+  availableProfileIds: readonly string[],
+  fallbackPersonalityId = "best-friend"
+): string {
+  const fallbackIsAvailable = BUILT_IN_PERSONALITIES.has(fallbackPersonalityId)
+    || (fallbackPersonalityId.startsWith("profile:") && availableProfileIds.includes(fallbackPersonalityId.slice("profile:".length)));
+  const fallback = fallbackIsAvailable ? fallbackPersonalityId : "best-friend";
+  if (typeof personalityId !== "string") return fallback;
+  if (BUILT_IN_PERSONALITIES.has(personalityId)) return personalityId;
+  if (personalityId.startsWith("profile:") && availableProfileIds.includes(personalityId.slice("profile:".length))) {
+    return personalityId;
+  }
+  return fallback;
+}
