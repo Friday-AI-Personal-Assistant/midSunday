@@ -133,3 +133,17 @@ export function createDiagnosticIncident(
 export function getRuntimeDiagnosticCode(status: string): string | null {
   return status === "failed" ? "MS-ENGINE-001" : null;
 }
+
+/** Builds a copyable summary from trusted catalogue text only; caller-supplied messages and paths are excluded. */
+export function formatDiagnosticIncidentSummary(code: string, reportId: string): string | null {
+  const definition = getDiagnosticErrorDefinition(code);
+  if (!definition || !/^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/.test(reportId)) return null;
+  return [
+    "midSunday diagnostic incident",
+    `Error code: ${definition.code}`,
+    `Report ID: ${reportId}`,
+    `Issue: ${definition.title}`,
+    `Description: ${definition.userMessage}`,
+    `Suggested action: ${definition.recovery}`,
+  ].join("\n");
+}

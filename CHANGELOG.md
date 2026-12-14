@@ -1,3 +1,9 @@
+## 2026-12-14 — Batch #1074 per-finding diagnostic summaries
+
+- Added a separate report ID and copy action to each coded Settings → Diagnostics health finding.
+- Copied summaries use only trusted catalogue descriptions and recovery guidance; raw health messages, local paths, conversation content, and other private details are excluded.
+- #1073 health-finding code/severity integration is reconciled here after its verified Windows, Linux, macOS, and Gitleaks pass. #1074 verification is pending.
+
 ## 2026-12-14 — Batch #1070 runtime failure diagnostics (verified by #1072)
 
 - Connected the runtime manager's actual failed state to the stable local-engine code MS-ENGINE-001 and a user-facing recovery notice.

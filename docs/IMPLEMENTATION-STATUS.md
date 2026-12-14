@@ -2,11 +2,10 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1072 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1073 — Windows, Linux, macOS, and the repository secret scan passed.
 
-## Latest verified implementation: runtime failure diagnostics
+## Latest verified implementation: diagnostic identification and health findings
 
-- #1069 adds the initial diagnostic catalogue, with stable component error codes, severity, user-facing explanations, and recovery guidance.
-- The React recovery screen now shows `MS-UI-001` and a separate per-occurrence report ID; users can copy a concise diagnostic summary without raw stack traces or private data.
-- #1070 connects the runtime manager failed state to MS-ENGINE-001, with a privacy-safe notice and separate incident report ID. The initial build exposed a TypeScript callback-narrowing issue; correction run #1072 passed all four checks.
-
+- #1069 establishes stable component error codes, severity, user-facing explanations, and separate per-occurrence report IDs; the React recovery screen exposes a privacy-safe copy summary.
+- #1070 connects the runtime manager's actual failed state to MS-ENGINE-001 with a user-facing recovery notice and a separate report ID; correction run #1072 passed all four checks.
+- #1073 connects concrete database, configured server/model, and low-storage health findings to stable codes and catalogue severity. Unconfigured setup remains informational and uncoded. The diagnostics catalogue tests are included in the standard desktop-shell test command.

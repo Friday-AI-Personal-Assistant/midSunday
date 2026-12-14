@@ -736,6 +736,7 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Capture native application crashes and Rust panics safely; the React boundary does not catch asynchronous event-handler failures, Rust panics, native crashes, or process termination.
 - [ ] Present clear native-style dialogs that explain what happened, its severity, what the user can do next, and whether retry or a safe repair is available.
 - [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
+- [x] Give each coded health finding its own report ID and copy action; construct copied summaries only from trusted catalogue text, never raw health messages or local paths.
 - [ ] Extend severity-aware presentation to every runtime and native error surface; current health findings distinguish coded warnings/errors/critical database issues from informational setup notes.
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.

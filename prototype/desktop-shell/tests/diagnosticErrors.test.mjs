@@ -5,6 +5,7 @@ import {
   DIAGNOSTIC_ERROR_CATALOG,
   getDiagnosticErrorDefinition,
   getDiagnosticHealthCode,
+  formatDiagnosticIncidentSummary,
 } from "../src/diagnosticErrors.ts";
 
 test("diagnostic catalogue uses unique stable codes and supported severities", () => {
@@ -55,4 +56,16 @@ test("storage health has a warning-level recovery definition", () => {
   assert.equal(definition?.category, "storage");
   assert.equal(definition?.severity, "warning");
   assert.match(definition?.recovery ?? "", /Free space carefully/);
+});
+
+test("copyable incident summaries use catalogue text and exclude caller-supplied details", () => {
+  const reportId = "MSR-ABC123-ABCDEF";
+  const summary = formatDiagnosticIncidentSummary("MS-DB-001", reportId);
+  assert.ok(summary);
+  assert.match(summary, /Error code: MS-DB-001/);
+  assert.match(summary, /Report ID: MSR-ABC123-ABCDEF/);
+  assert.match(summary, /Local database problem/);
+  assert.doesNotMatch(summary, /private-path|conversation text|password/i);
+  assert.equal(formatDiagnosticIncidentSummary("MS-UNKNOWN-999", reportId), null);
+  assert.equal(formatDiagnosticIncidentSummary("MS-DB-001", "invalid"), null);
 });

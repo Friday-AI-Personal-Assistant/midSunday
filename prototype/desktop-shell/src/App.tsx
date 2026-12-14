@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { RuntimeFailureNotice } from "./RuntimeFailureNotice";
+import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
 import { getDiagnosticErrorDefinition, getDiagnosticHealthCode } from "./diagnosticErrors";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
@@ -4553,7 +4554,7 @@ export default function App() {
                   </div>
                   {findings.length === 0
                     ? <p>Database integrity, configured local files, and checked storage volumes look healthy. The AI engine may still be stopped; that is normal when you are not using it.</p>
-                    : <ul>{findings.map((finding) => { const definition = finding.code ? getDiagnosticErrorDefinition(finding.code) : null; return <li key={finding.id} className={"diagnostics-finding diagnostics-finding-" + finding.level}><span>{finding.level === "attention" ? "Review" : "Note"}</span><div><strong>{finding.title}</strong>{finding.code && <small className="diagnostics-finding-code">{finding.code} · {definition?.severity ?? "info"}</small>}<p>{finding.message}</p>{finding.actionLabel && finding.actionTarget && <button className="diagnostic-finding-action" type="button" onClick={() => jumpToDiagnosticSetting(finding.actionTarget!)}>{finding.actionLabel} <span aria-hidden="true">→</span></button>}</div></li>; })}</ul>}
+                    : <ul>{findings.map((finding) => <DiagnosticHealthFinding key={finding.id} title={finding.title} level={finding.level} message={finding.message} code={finding.code} actionLabel={finding.actionLabel} onAction={finding.actionLabel && finding.actionTarget ? () => jumpToDiagnosticSetting(finding.actionTarget!) : undefined} />)}</ul>}
                   <small>This is guidance from a read-only snapshot, not an automatic repair. Unconfigured items are informational; a stopped engine is not treated as a fault.</small>
                 </div>;
               })()}
