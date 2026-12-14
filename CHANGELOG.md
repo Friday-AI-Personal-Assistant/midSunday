@@ -1,8 +1,8 @@
-## 2026-12-14 — Batch #1091–#1093 passive speaker diagnostics and severity presentation (verification pending)
+## 2026-12-14 — Batch #1091–#1094 passive speaker diagnostics and severity presentation (verified)
 
 - #1091 adds passive speaker/output-device availability checks to the local Diagnostics snapshot and reviewed report preview; it does not play audio or expose device identities. Its initial workflow failed across the platform builds because the output iterator was advanced in a Rust match guard.
 - #1092 moves the iterator check into the match arm and passed Windows, Linux, macOS, and Gitleaks, verifying the speaker diagnostic correction.
-- #1093 adds consistent catalogue-driven severity labels to coded runtime, native panic, uncaught application, interface recovery, and health-finding notices. This batch is not yet CI-verified.
+- #1093 adds consistent catalogue-driven severity labels to coded runtime, native panic, uncaught application, interface recovery, and health-finding notices. Its first workflow failed because adjacent JSX elements were not grouped; #1094 corrected the JSX and passed Windows, Linux, macOS, and Gitleaks.
 
 ## 2026-12-14 — Batch #1088–#1090 microphone diagnostics test correction (verified)
 

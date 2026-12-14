@@ -1,19 +1,15 @@
-## Latest verified implementation: passive speaker diagnostics
+## Latest verified implementation: consistent diagnostic severity presentation
 
 - #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview. It does not play audio or expose device names/identifiers.
-- #1091 initially failed on Windows, Linux, and macOS because Rust does not permit advancing the mutable iterator in a match guard. Correction #1092 moves the iterator check into the match arm and passed all four checks.
-- Physical speaker availability, device permissions, and playback behaviour remain unvalidated on physical devices.
-
-## Latest implementation: consistent diagnostic severity presentation (verification pending)
-
-- #1093 adds one shared text-first severity label sourced from the trusted catalogue and uses it on coded health findings, runtime failure, native panic recovery, uncaught application errors, and the React recovery screen.
-- The label does not infer severity from raw error text or alter recovery behaviour. Workflow verification is pending.
+- #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview; it does not play audio or expose device names/identifiers. Its initial workflow failed on Windows, Linux, and macOS because Rust does not permit advancing the mutable iterator in a match guard. Correction #1092 moves the iterator check into the match arm and passed all four checks.
+- #1093 adds one shared text-first severity label sourced from the trusted catalogue and uses it on coded health findings, runtime failure, native panic recovery, uncaught application errors, and the React recovery screen. #1093 initially failed because adjacent JSX elements were not grouped; #1094 corrected the JSX and passed all four checks.
+- The label does not infer severity from raw error text or alter recovery behaviour. Physical audio-device availability and permission behaviour remain unvalidated on physical devices.
 
 # Implementation status
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1092 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1094 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest verified verification correction: microphone diagnostics export
 

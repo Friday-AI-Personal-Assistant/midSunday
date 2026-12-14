@@ -1,4 +1,4 @@
-import { getDiagnosticErrorDefinition } from "./diagnosticErrors.ts";
+import { getDiagnosticErrorDefinition, type DiagnosticSeverity } from "./diagnosticErrors.ts";
 
 export type DiagnosticHistoryEntry = { code: string; reportId: string; occurredAtUnixMs: number };
 export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
@@ -81,4 +81,21 @@ export function clearDiagnosticHistory(): boolean {
     window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
     return true;
   } catch { return false; }
+}
+
+
+/** Filters the bounded incident list using only trusted catalogue metadata and stable identifiers. */
+export function filterDiagnosticHistoryEntries(
+  entries: readonly DiagnosticHistoryEntry[],
+  query: string,
+  severity: "all" | DiagnosticSeverity = "all",
+): DiagnosticHistoryEntry[] {
+  const needle = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    const definition = getDiagnosticErrorDefinition(entry.code);
+    if (!definition || (severity !== "all" && definition.severity !== severity)) return false;
+    if (!needle) return true;
+    return [definition.title, entry.code, entry.reportId]
+      .some((value) => value.toLowerCase().includes(needle));
+  });
 }

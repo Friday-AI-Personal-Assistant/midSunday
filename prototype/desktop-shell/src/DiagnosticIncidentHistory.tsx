@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getDiagnosticErrorDefinition } from "./diagnosticErrors";
+import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
+import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 import {
-  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, readDiagnosticHistory, recordDiagnosticHistoryIncident,
+  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, filterDiagnosticHistoryEntries, readDiagnosticHistory, recordDiagnosticHistoryIncident,
   type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
 
 export function DiagnosticIncidentHistory() {
   const [entries, setEntries] = useState<DiagnosticHistoryEntry[]>([]);
   const [status, setStatus] = useState("");
+  const [query, setQuery] = useState("");
+  const [severity, setSeverity] = useState<"all" | "info" | "warning" | "error" | "critical">("all");
+  const visibleEntries = filterDiagnosticHistoryEntries(entries, query, severity);
   useEffect(() => {
     let active = true;
     const refresh = () => setEntries(readDiagnosticHistory());
@@ -33,6 +37,16 @@ export function DiagnosticIncidentHistory() {
       window.removeEventListener("storage", refresh);
     };
   }, []);
+  async function copyIncidentSummary(entry: DiagnosticHistoryEntry) {
+    const summary = formatDiagnosticIncidentSummary(entry.code, entry.reportId);
+    if (!summary) { setStatus("This incident cannot be copied because its diagnostic details are unavailable."); return; }
+    try {
+      await navigator.clipboard.writeText(summary);
+      setStatus("Privacy-safe incident summary copied. No raw error details were included.");
+    } catch {
+      setStatus("Clipboard access is unavailable. The incident remains stored locally.");
+    }
+  }
   function clearHistory() {
     if (clearDiagnosticHistory()) { setStatus("Local diagnostic history cleared."); setEntries([]); }
     else setStatus("Could not clear diagnostic history from local storage.");
@@ -42,15 +56,24 @@ export function DiagnosticIncidentHistory() {
       <div><strong>Recent diagnostic history</strong><small>Stored on this device only. Keeps up to 50 incidents for 30 days.</small></div>
       <button type="button" className="secondary-action" onClick={clearHistory} disabled={entries.length === 0}>Clear history</button>
     </div>
+    {entries.length > 0 && <div className="diagnostic-history-filters">
+      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, error code, or report ID" aria-label="Search diagnostic history" />
+      <select value={severity} onChange={(event) => setSeverity(event.target.value as typeof severity)} aria-label="Filter diagnostic history by severity">
+        <option value="all">All severities</option><option value="info">Informational</option><option value="warning">Warning</option><option value="error">Error</option><option value="critical">Critical</option>
+      </select>
+    </div>}
     {entries.length === 0
       ? <p className="settings-footnote">No recorded diagnostic incidents. Only stable error codes, report IDs, and dates are stored.</p>
-      : <ul className="diagnostic-history-list">{entries.map((entry) => {
+      : visibleEntries.length === 0
+        ? <p className="settings-footnote">No incidents match this search or severity filter.</p>
+        : <ul className="diagnostic-history-list">{visibleEntries.map((entry) => {
         const definition = getDiagnosticErrorDefinition(entry.code);
         if (!definition) return null;
         return <li key={entry.reportId}>
-          <div><strong>{definition.title}</strong><small>{entry.code} · {definition.severity}</small></div>
+          <div><strong>{definition.title}</strong><small>{entry.code}</small><DiagnosticSeverityLabel severity={definition.severity} /></div>
           <code>{entry.reportId}</code>
           <time dateTime={new Date(entry.occurredAtUnixMs).toISOString()}>{new Date(entry.occurredAtUnixMs).toLocaleString()}</time>
+          <button type="button" className="secondary-action" onClick={() => void copyIncidentSummary(entry)}>Copy safe summary</button>
         </li>;
       })}</ul>}
     {status && <small role="status">{status}</small>}

@@ -1398,3 +1398,11 @@ button:disabled { cursor: not-allowed; }
 .diagnostic-severity-warning { color: var(--soft); }
 .diagnostic-severity-error { color: #e6a59b; }
 .diagnostic-severity-critical { color: #f08f86; }
+
+
+/* Searchable, severity-filtered diagnostic incident history. */
+.diagnostic-history-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(130px,180px); gap:8px; }
+.diagnostic-history-filters input,.diagnostic-history-filters select { min-width:0; width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:8px; background:var(--surface-raised); color:var(--text); font:inherit; font-size:10px; }
+.diagnostic-history-list li .diagnostic-severity-label { justify-self:start; }
+.diagnostic-history-list li > button { justify-self:start; }
+@media (max-width:560px) { .diagnostic-history-filters { grid-template-columns:1fr; } }

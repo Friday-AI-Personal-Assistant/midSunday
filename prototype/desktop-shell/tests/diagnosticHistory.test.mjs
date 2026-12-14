@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
-  normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
+  filterDiagnosticHistoryEntries, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
 const now = 1_797_000_000_000;
@@ -51,4 +51,27 @@ test("native incidents preserve their event time and are aged against the curren
   assert.equal(retained[0].occurredAtUnixMs, eventTime);
   const expired = appendDiagnosticHistoryEntry([], incident(7), now - DIAGNOSTIC_HISTORY_RETENTION_MS - 1, now);
   assert.deepEqual(expired, []);
+});
+
+
+test("history search matches trusted title, stable code, and report ID", () => {
+  const entries = [
+    { ...incident(8), occurredAtUnixMs: now },
+    { code: "MS-APP-001", reportId: "MSR-ABC-APP8", occurredAtUnixMs: now - 1 },
+  ];
+  assert.deepEqual(filterDiagnosticHistoryEntries(entries, "database").map((item) => item.code), ["MS-DB-001"]);
+  assert.deepEqual(filterDiagnosticHistoryEntries(entries, "ms-app").map((item) => item.code), ["MS-APP-001"]);
+  assert.deepEqual(filterDiagnosticHistoryEntries(entries, "APP8").map((item) => item.reportId), ["MSR-ABC-APP8"]);
+  assert.deepEqual(filterDiagnosticHistoryEntries(entries, "missing"), []);
+});
+
+test("history severity filtering uses the trusted catalogue and supports all severities", () => {
+  const entries = [
+    { ...incident(9), occurredAtUnixMs: now },
+    { code: "MS-APP-001", reportId: "MSR-ABC-APP9", occurredAtUnixMs: now - 1 },
+    { code: "MS-NET-001", reportId: "MSR-ABC-NET9", occurredAtUnixMs: now - 2 },
+  ];
+  assert.deepEqual(filterDiagnosticHistoryEntries(entries, "", "critical").map((item) => item.code), ["MS-DB-001"]);
+  assert.deepEqual(filterDiagnosticHistoryEntries(entries, "", "error").map((item) => item.code), ["MS-APP-001"]);
+  assert.equal(filterDiagnosticHistoryEntries(entries, "", "all").length, 3);
 });
