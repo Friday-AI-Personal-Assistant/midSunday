@@ -594,6 +594,19 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Consider optional 3D characters only after performance and product value are demonstrated.
 - [ ] Test personality consistency across sessions without overriding user control.
 
+### Custom personality creation and behaviour
+
+A custom personality must be a working conversational profile, not merely a name, avatar, or greeting label. Its configuration must shape the local model's behaviour throughout the companion experience.
+
+- [ ] Provide a guided creation/editing flow that helps users define the character's identity, personality traits, tone, warmth, humour, formality, verbosity, interests, and conversational boundaries. Keep the name separate from the actual personality instructions.
+- [ ] Convert the user's choices into clear, bounded personality instructions using the existing companion prompt system; do not create a second prompt engine or require cloud generation.
+- [ ] Apply the selected custom personality consistently to ordinary replies, follow-up questions, explanations, and Voice Conversation—not only to first-launch or daypart greetings.
+- [ ] Generate sensible first-launch and daypart greeting defaults from the custom profile and selected response language. Keep every greeting editable, and preserve user-authored wording when the profile or language changes.
+- [ ] Let users preview the profile and try a sample conversation before saving; make it clear that a greeting preview is not proof of consistent conversational behaviour.
+- [ ] Preserve custom profiles and their settings locally across restarts. Editing, renaming, deleting, or selecting a profile must keep conversation-to-personality mappings consistent and use the established safe fallback when a profile is removed.
+- [ ] Test custom personalities across ordinary chat, multi-turn consistency, typed and spoken conversations, supported response languages, and safety/privacy boundaries. Safety, honesty, privacy, and user instructions always take priority over character roleplay.
+- [ ] Ensure a custom personality never claims to be a real human or encourages dependency, possessiveness, isolation, guilt, or manipulative pressure.
+
 ### Companion identity, greetings, local time, and startup experience
 
 **Identity and naming**

@@ -364,6 +364,9 @@ mod tests {
         }
         settings.reply_language_preference = "automatic-english".to_owned();
         assert!(settings.validate().is_err());
+
+        // Keep the region validation cases independent of the deliberately invalid language above.
+        settings.reply_language_preference = "region-default".to_owned();
         for preference in ["auto", "pakistan", "international"] {
             settings.region_preference = preference.to_owned();
             assert!(settings.validate().is_ok(), "expected region {preference} to be accepted");
