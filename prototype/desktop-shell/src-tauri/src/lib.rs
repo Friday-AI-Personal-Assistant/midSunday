@@ -2206,6 +2206,7 @@ mod diagnostics_export_tests {
             model_volume: DiskSpaceCheck { status: "not_configured".to_owned(), total_bytes: None, available_bytes: None, detail: "No model location is configured.".to_owned() },
             audio_input: audio_devices::AudioInputDiagnosticCheck { status: "available".to_owned(), detail: "One or more audio input devices were detected. No audio was captured.".to_owned() },
             audio_output: audio_devices::AudioOutputDiagnosticCheck { status: "available".to_owned(), detail: "One or more audio output devices were detected. No audio was played.".to_owned() },
+            memory: MemoryHeadroomCheck { status: "healthy".to_owned(), total_bytes: 100, available_bytes: 80, detail: "Test memory headroom.".to_owned() },
         }
     }
     #[test]
@@ -2226,7 +2227,7 @@ mod diagnostics_export_tests {
         let snapshot_keys: Vec<&str> = value["snapshot"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(snapshot_keys, vec![
             "appDataVolume", "appVersion", "architecture", "audioInput", "audioOutput", "checkedAtUnixSeconds",
-            "database", "modelCount", "modelFile", "modelVolume", "operatingSystem",
+            "database", "memory", "modelCount", "modelFile", "modelVolume", "operatingSystem",
             "runtimeStatus", "serverExecutable",
         ]);
         let _ = fs::remove_dir_all(directory);
