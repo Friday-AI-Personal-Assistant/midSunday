@@ -1111,6 +1111,9 @@ export default function App() {
   async function runCustomPersonalitySample(name: string, instructions: string) {
     const safeName = name.trim();
     const safeInstructions = instructions.trim();
+    setProfileSampleTitle(safeName || "Character preview");
+    setProfileSampleMessages([]);
+    setProfileSampleError("");
     if (!safeName || !safeInstructions) {
       setProfileSampleError("Add a character name and personality instructions before generating a sample.");
       return;
@@ -1143,9 +1146,6 @@ export default function App() {
       "I've had a stressful day. Could you help me think through it?",
     ];
     const history: Array<{ role: "user" | "assistant"; content: string }> = [];
-    setProfileSampleTitle(safeName);
-    setProfileSampleMessages([]);
-    setProfileSampleError("");
     setProfileSampleBusy(true);
     try {
       for (let index = 0; index < sampleTurns.length; index += 1) {
@@ -1190,6 +1190,8 @@ export default function App() {
   async function previewNewCustomProfile() {
     const built = buildCustomPersonalityInstructions(newProfileDraft);
     if ("error" in built) {
+      setProfileSampleTitle(newProfileName.trim() || "New character");
+      setProfileSampleMessages([]);
       setProfileSampleError(built.error);
       return;
     }

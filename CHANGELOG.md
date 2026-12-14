@@ -1,4 +1,9 @@
-## 2026-12-14 — Batch #1065 custom personality unsaved-change safeguards\n\n- Added field-level unsaved markers and an overall save state to the custom personality editor. Users can save only when changes exist, discard edits to restore the saved profile, and confirm before switching away from an edited character.\n- Legacy profiles without structured settings remain clean until the user changes a field. #1065 passed Windows, Linux, macOS, and Gitleaks.\n\n## 2026-12-14 — #1063 structured custom personality editing
+## 2026-12-14 — Batch #1065 custom personality unsaved-change safeguards
+
+- Added field-level unsaved markers and an overall save state to the custom personality editor. Users can save only when changes exist, discard edits to restore the saved profile, and confirm before switching away from an edited character.
+- Legacy profiles without structured settings remain clean until the user changes a field. #1065 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — #1063 structured custom personality editing
 
 - Custom profiles now retain their structured personality choices and can edit foundation, warmth, humour, formality, response detail, interests, boundaries, and additional notes after creation.
 - Generated instructions remain directly editable; regenerating them from structured choices is an explicit action, so existing hand-edited instructions are not silently replaced.
