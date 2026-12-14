@@ -732,10 +732,11 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Monitor other important runtime conditions and detect recoverable failures such as missing/corrupt model files, database failures, microphone/speaker problems, and optional network-feature failures.
 - [x] Add a root-level React error boundary so an unexpected render/lifecycle failure shows a recovery screen instead of leaving the desktop window blank.
 - [x] Define the initial stable diagnostic error-code catalogue by component and severity; keep each code distinct from a unique per-occurrence report ID. Integrate each code only when its detection path is implemented and tested.
+- [x] Attach stable codes and severity labels to concrete database, configured server/model, and low-storage health findings; keep unconfigured setup items informational and uncoded.
 - [ ] Capture native application crashes and Rust panics safely; the React boundary does not catch asynchronous event-handler failures, Rust panics, native crashes, or process termination.
 - [ ] Present clear native-style dialogs that explain what happened, its severity, what the user can do next, and whether retry or a safe repair is available.
 - [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
-- [ ] Distinguish informational messages, warnings, and critical errors; never label a recoverable issue as a fatal app failure.
+- [ ] Extend severity-aware presentation to every runtime and native error surface; current health findings distinguish coded warnings/errors/critical database issues from informational setup notes.
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.
 - [x] Allow users to review and explicitly export the current sanitized health-check report to a user-selected JSON file; never upload reports or enable telemetry automatically.

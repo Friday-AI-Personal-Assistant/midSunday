@@ -4,6 +4,7 @@ import {
   createDiagnosticIncident,
   DIAGNOSTIC_ERROR_CATALOG,
   getDiagnosticErrorDefinition,
+  getDiagnosticHealthCode,
 } from "../src/diagnosticErrors.ts";
 
 test("diagnostic catalogue uses unique stable codes and supported severities", () => {
@@ -37,4 +38,21 @@ test("incident IDs reject unknown codes, invalid timestamps, and empty entropy",
   assert.throws(() => createDiagnosticIncident("MS-UI-001", -1, "abc"));
   assert.throws(() => createDiagnosticIncident("MS-UI-001", 1.5, "abc"));
   assert.throws(() => createDiagnosticIncident("MS-UI-001", 1, "***"));
+});
+
+test("health findings map only to matching stable diagnostic categories", () => {
+  assert.equal(getDiagnosticHealthCode("database"), "MS-DB-001");
+  assert.equal(getDiagnosticHealthCode("server"), "MS-ENGINE-001");
+  assert.equal(getDiagnosticHealthCode("model"), "MS-MODEL-001");
+  assert.equal(getDiagnosticHealthCode("app-storage"), "MS-STORAGE-001");
+  assert.equal(getDiagnosticHealthCode("model-storage"), "MS-STORAGE-001");
+  assert.equal(getDiagnosticHealthCode("catalogue"), null);
+  assert.equal(getDiagnosticHealthCode("unknown"), null);
+});
+
+test("storage health has a warning-level recovery definition", () => {
+  const definition = getDiagnosticErrorDefinition("MS-STORAGE-001");
+  assert.equal(definition?.category, "storage");
+  assert.equal(definition?.severity, "warning");
+  assert.match(definition?.recovery ?? "", /Free space carefully/);
 });

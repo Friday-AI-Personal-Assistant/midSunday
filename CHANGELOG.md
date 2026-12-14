@@ -1,3 +1,9 @@
+## 2026-12-14 — Batch #1070 runtime failure diagnostics (verified by #1072)
+
+- Connected the runtime manager's actual failed state to the stable local-engine code MS-ENGINE-001 and a user-facing recovery notice.
+- The notice displays a separate incident report ID and copies only privacy-safe explanatory details; raw native error strings and local paths are not exposed.
+- #1070's initial run failed on TypeScript callback narrowing; correction run #1072 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — Batch #1069 diagnostic identification foundation
 
 - Added the initial stable diagnostic catalogue with component categories, severity, plain-language explanations, and recovery guidance.

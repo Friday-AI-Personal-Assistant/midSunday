@@ -1339,3 +1339,6 @@ button:disabled { cursor: not-allowed; }
 .runtime-diagnostic-notice dd { margin:0; color:var(--text-strong); font:600 10px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap:anywhere; }
 .runtime-diagnostic-notice .runtime-diagnostic-recovery { color:var(--soft); }
 .runtime-diagnostic-notice small { color:var(--muted); font-size:9px; }
+
+/* Stable codes and catalogue severity shown beside actionable health findings. */
+.diagnostics-finding-code { display:block; margin-top:4px; color:var(--muted); font:600 9px ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.02em; }

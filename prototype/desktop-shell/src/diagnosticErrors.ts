@@ -38,6 +38,14 @@ export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDe
     userMessage: "The selected local model could not be opened or verified.",
     recovery: "Check that the model file still exists and is readable, then run its verification again.",
   },
+  "MS-STORAGE-001": {
+    code: "MS-STORAGE-001",
+    category: "storage",
+    title: "Low local storage space",
+    severity: "warning",
+    userMessage: "A storage volume used by midSunday is running low on free space.",
+    recovery: "Free space carefully or choose another suitable storage location. Do not delete application data or model files unless you know they are no longer needed.",
+  },
   "MS-DB-001": {
     code: "MS-DB-001",
     category: "database",
@@ -87,6 +95,15 @@ export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDe
     recovery: "Use the official installer or repair process. Do not download replacement DLL files from unofficial websites.",
   },
 });
+
+/** Maps concrete read-only health findings to their stable diagnostic categories. */
+export function getDiagnosticHealthCode(findingId: string): string | null {
+  const codes: Readonly<Record<string, string>> = {
+    database: "MS-DB-001", server: "MS-ENGINE-001", model: "MS-MODEL-001",
+    "app-storage": "MS-STORAGE-001", "model-storage": "MS-STORAGE-001",
+  };
+  return codes[findingId] ?? null;
+}
 
 export function getDiagnosticErrorDefinition(code: string): DiagnosticErrorDefinition | null {
   return DIAGNOSTIC_ERROR_CATALOG[code] ?? null;

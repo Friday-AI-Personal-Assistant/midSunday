@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { RuntimeFailureNotice } from "./RuntimeFailureNotice";
+import { getDiagnosticErrorDefinition, getDiagnosticHealthCode } from "./diagnosticErrors";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
 import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
@@ -163,26 +164,26 @@ function DiagnosticStorageMeter({ volume }: { volume: DiskSpaceCheck }) {
   return <div className="diagnostic-storage-meter" aria-hidden="true"><span style={{ width: `${summary.usedPercent}%` }} /></div>;
 }
 type DiagnosticsSnapshot = { appVersion: string; operatingSystem: string; architecture: string; checkedAtUnixSeconds: number; database: { status: string; schemaVersion: number; detail: string }; modelCount: number | null; runtimeStatus: string; serverExecutable: SetupFileCheck; modelFile: ModelVerification; appDataVolume: DiskSpaceCheck; modelVolume: DiskSpaceCheck };
-type DiagnosticFinding = { id: string; title: string; level: "attention" | "info"; message: string; actionLabel?: string; actionTarget?: "local-ai-settings" | "model-library-settings" };
+type DiagnosticFinding = { id: string; title: string; level: "attention" | "info"; message: string; code?: string; actionLabel?: string; actionTarget?: "local-ai-settings" | "model-library-settings" };
 function getDiagnosticFindings(snapshot: DiagnosticsSnapshot): DiagnosticFinding[] {
   const findings: DiagnosticFinding[] = [];
   if (snapshot.database.status !== "healthy") {
-    findings.push({ id: "database", title: "Conversation database", level: "attention", message: snapshot.database.detail });
+    findings.push({ id: "database", title: "Conversation database", level: "attention", message: snapshot.database.detail, code: getDiagnosticHealthCode("database") ?? undefined });
   }
   if (snapshot.serverExecutable.status !== "ready") {
     const configured = snapshot.serverExecutable.status !== "not_configured";
-    findings.push({ id: "server", title: "Local server executable", level: configured ? "attention" : "info", message: configured ? snapshot.serverExecutable.detail : "No server executable is configured yet. Choose a compatible llama-server file in Local AI settings when you are ready to set up offline chat.", actionLabel: "Open Local AI settings", actionTarget: "local-ai-settings" });
+    findings.push({ id: "server", title: "Local server executable", level: configured ? "attention" : "info", message: configured ? snapshot.serverExecutable.detail : "No server executable is configured yet. Choose a compatible llama-server file in Local AI settings when you are ready to set up offline chat.", code: configured ? getDiagnosticHealthCode("server") ?? undefined : undefined, actionLabel: "Open Local AI settings", actionTarget: "local-ai-settings" });
   }
   if (!snapshot.modelFile.valid) {
     const configured = snapshot.modelFile.status !== "not_configured";
-    findings.push({ id: "model", title: "Configured GGUF model", level: configured ? "attention" : "info", message: configured ? snapshot.modelFile.detail : "No GGUF model is configured yet. Select a model in Local AI settings to enable local inference.", actionLabel: "Open Local AI settings", actionTarget: "local-ai-settings" });
+    findings.push({ id: "model", title: "Configured GGUF model", level: configured ? "attention" : "info", message: configured ? snapshot.modelFile.detail : "No GGUF model is configured yet. Select a model in Local AI settings to enable local inference.", code: configured ? getDiagnosticHealthCode("model") ?? undefined : undefined, actionLabel: "Open Local AI settings", actionTarget: "local-ai-settings" });
   }
   for (const [id, title, volume] of [
     ["app-storage", "App-data storage", snapshot.appDataVolume],
     ["model-storage", "Model storage", snapshot.modelVolume],
   ] as const) {
     if (volume.status === "critical" || volume.status === "low") {
-      findings.push({ id, title, level: "attention", message: volume.detail });
+      findings.push({ id, title, level: "attention", message: volume.detail, code: getDiagnosticHealthCode(id) ?? undefined });
     } else if (volume.status === "unavailable") {
       findings.push({ id, title, level: "info", message: volume.detail });
     }
@@ -4552,7 +4553,7 @@ export default function App() {
                   </div>
                   {findings.length === 0
                     ? <p>Database integrity, configured local files, and checked storage volumes look healthy. The AI engine may still be stopped; that is normal when you are not using it.</p>
-                    : <ul>{findings.map((finding) => <li key={finding.id} className={"diagnostics-finding diagnostics-finding-" + finding.level}><span>{finding.level === "attention" ? "Review" : "Note"}</span><div><strong>{finding.title}</strong><p>{finding.message}</p>{finding.actionLabel && finding.actionTarget && <button className="diagnostic-finding-action" type="button" onClick={() => jumpToDiagnosticSetting(finding.actionTarget!)}>{finding.actionLabel} <span aria-hidden="true">→</span></button>}</div></li>)}</ul>}
+                    : <ul>{findings.map((finding) => { const definition = finding.code ? getDiagnosticErrorDefinition(finding.code) : null; return <li key={finding.id} className={"diagnostics-finding diagnostics-finding-" + finding.level}><span>{finding.level === "attention" ? "Review" : "Note"}</span><div><strong>{finding.title}</strong>{finding.code && <small className="diagnostics-finding-code">{finding.code} · {definition?.severity ?? "info"}</small>}<p>{finding.message}</p>{finding.actionLabel && finding.actionTarget && <button className="diagnostic-finding-action" type="button" onClick={() => jumpToDiagnosticSetting(finding.actionTarget!)}>{finding.actionLabel} <span aria-hidden="true">→</span></button>}</div></li>; })}</ul>}
                   <small>This is guidance from a read-only snapshot, not an automatic repair. Unconfigured items are informational; a stopped engine is not treated as a fault.</small>
                 </div>;
               })()}
