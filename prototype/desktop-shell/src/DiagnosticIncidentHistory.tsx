@@ -46,6 +46,14 @@ export function DiagnosticIncidentHistory() {
       return next;
     });
   }
+  async function openDiagnosticLogFolder() {
+    try {
+      await invoke("open_diagnostic_log_folder");
+      setStatus("Opened the local diagnostic folder. It may be empty until a native panic marker is recorded.");
+    } catch {
+      setStatus("The local diagnostic folder could not be opened. No files were changed.");
+    }
+  }
   async function copyIncidentSummary(entry: DiagnosticHistoryEntry) {
     const summary = formatDiagnosticIncidentSummary(entry.code, entry.reportId);
     if (!summary) { setStatus("This incident cannot be copied because its diagnostic details are unavailable."); return; }
@@ -63,7 +71,10 @@ export function DiagnosticIncidentHistory() {
   return <div className="diagnostic-history" aria-label="Recent diagnostic incidents">
     <div className="diagnostic-history-heading">
       <div><strong>Recent diagnostic history</strong><small>Stored on this device only. Keeps up to 50 incidents for 30 days.</small></div>
-      <button type="button" className="secondary-action" onClick={clearHistory} disabled={entries.length === 0}>Clear history</button>
+      <div className="diagnostic-history-heading-actions">
+        <button type="button" className="secondary-action" onClick={() => void openDiagnosticLogFolder()}>Open log folder</button>
+        <button type="button" className="secondary-action" onClick={clearHistory} disabled={entries.length === 0}>Clear history</button>
+      </div>
     </div>
     {entries.length > 0 && <div className="diagnostic-history-filters">
       <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, error code, or report ID" aria-label="Search diagnostic history" />
@@ -89,6 +100,6 @@ export function DiagnosticIncidentHistory() {
         </li>;
       })}</ul>}
     {status && <small role="status">{status}</small>}
-    <small className="settings-footnote">Native panic markers are read from the bounded local log when this panel opens. Only validated error codes, report IDs, and timestamps are added. History excludes messages, stack traces, file paths, model names, credentials, and private content. It is not uploaded or included in diagnostic exports.</small>
+    <small className="settings-footnote">Native panic markers are read from the bounded local log when this panel opens. Use Open log folder to inspect the device-local diagnostic files; no files are uploaded or changed by opening the folder. Only validated error codes, report IDs, and timestamps are added. History excludes messages, stack traces, file paths, model names, credentials, and private content. It is not uploaded or included in diagnostic exports.</small>
   </div>;
 }

@@ -1415,3 +1415,8 @@ button:disabled { cursor: not-allowed; }
 .diagnostic-history-details strong { color:var(--text-strong); font-size:10px; }
 .diagnostic-history-details p { margin:0; color:var(--text); font-size:10px; line-height:1.55; }
 .diagnostic-history-details > small { color:var(--muted); font-size:9px; line-height:1.5; }
+
+
+/* Explicit, user-initiated access to the app-owned diagnostic log folder. */
+.diagnostic-history-heading-actions { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+@media (max-width:560px) { .diagnostic-history-heading { align-items:flex-start; flex-direction:column; } }

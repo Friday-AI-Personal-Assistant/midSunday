@@ -1,15 +1,18 @@
-## Latest verified implementation: searchable diagnostic incident history\n\n- #1095 adds local incident-history search by trusted title, stable error code, and report ID; severity filtering; consistent severity labels; and privacy-safe summary copy. The bounded history remains local and excluded from health-report exports.
+## Latest verified implementation: diagnostic incident history and local log access
 
-- #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview. It does not play audio or expose device names/identifiers.
-- #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview; it does not play audio or expose device names/identifiers. Its initial workflow failed on Windows, Linux, and macOS because Rust does not permit advancing the mutable iterator in a match guard. Correction #1092 moves the iterator check into the match arm and passed all four checks.
-- #1093 adds one shared text-first severity label sourced from the trusted catalogue and uses it on coded health findings, runtime failure, native panic recovery, uncaught application errors, and the React recovery screen. #1093 initially failed because adjacent JSX elements were not grouped; #1094 corrected the JSX and passed all four checks.
-- The label does not infer severity from raw error text or alter recovery behaviour. Physical audio-device availability and permission behaviour remain unvalidated on physical devices.
+- #1095 adds local incident-history search by trusted title, stable error code, and report ID; severity filtering; and privacy-safe summary copy.
+- #1096 adds expandable catalogue-based explanations and recovery guidance, plus a user-triggered action to open the app-owned local diagnostic log folder. The folder is opened through the operating system without showing its path in the interface.
+- Both #1095 and #1096 passed Windows, Linux, macOS, and Gitleaks.
+
+- #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview. It does not play audio or expose device names/identifiers. Its initial workflow failed on the platform builds because the Rust output iterator was advanced in a match guard; #1092 corrected the iterator handling and passed all four checks.
+- #1093 adds one shared text-first severity label sourced from the trusted catalogue across coded health findings, runtime failure, native panic recovery, uncaught application errors, and the React recovery screen. #1093 initially failed because adjacent JSX elements were not grouped; #1094 corrected the JSX and passed all four checks.
+- Physical audio-device availability and permission behaviour remain unvalidated on physical devices.
 
 # Implementation status
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1095 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified workflow:** Run #1096 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest verified verification correction: microphone diagnostics export
 

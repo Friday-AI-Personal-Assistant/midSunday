@@ -18,6 +18,13 @@ pub(crate) struct NativeDiagnosticMarker {
     occurred_at_unix_ms: u64,
 }
 
+/// Creates and returns only the app-owned diagnostic directory for an explicit user request.
+pub(crate) fn ensure_diagnostic_log_directory(app_data_directory: &Path) -> std::io::Result<PathBuf> {
+    let directory = app_data_directory.join(LOG_DIRECTORY);
+    fs::create_dir_all(&directory)?;
+    Ok(directory)
+}
+
 pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnosticMarker> {
     let directory = app_data_directory.join(LOG_DIRECTORY);
     let mut markers = Vec::new();
@@ -110,6 +117,14 @@ pub(crate) fn install_panic_marker(app_data_directory: &Path) {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn diagnostic_directory_is_created_inside_app_data() {
+        let dir = tempdir().unwrap();
+        let diagnostics = ensure_diagnostic_log_directory(dir.path()).unwrap();
+        assert_eq!(diagnostics, dir.path().join(LOG_DIRECTORY));
+        assert!(diagnostics.is_dir());
+    }
 
     #[test]
     fn panic_marker_contains_only_fixed_safe_fields() {

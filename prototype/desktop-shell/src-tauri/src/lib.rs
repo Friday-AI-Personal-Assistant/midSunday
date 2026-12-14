@@ -860,6 +860,19 @@ async fn get_native_diagnostic_markers(app: tauri::AppHandle) -> Result<Vec<diag
 }
 
 #[tauri::command]
+async fn open_diagnostic_log_folder(app: tauri::AppHandle) -> Result<(), String> {
+    let app_data_directory = app.path().app_data_dir()
+        .map_err(|_| "The local diagnostic folder is unavailable.".to_owned())?;
+    let directory = run_blocking_operation(
+        move || diagnostic_log::ensure_diagnostic_log_directory(&app_data_directory)
+            .map_err(|_| "The local diagnostic folder could not be prepared.".to_owned()),
+        "Diagnostic folder preparation",
+    ).await?;
+    app.opener().open_path(directory.to_string_lossy().into_owned(), None)
+        .map_err(|_| "The local diagnostic folder could not be opened.".to_owned())
+}
+
+#[tauri::command]
 async fn get_startup_diagnostics_snapshot(
     app: tauri::AppHandle,
     store: State<'_, ConversationStore>,
@@ -1898,6 +1911,7 @@ pub fn run() {
             get_startup_diagnostics_snapshot,
             get_diagnostics_snapshot,
             get_native_diagnostic_markers,
+            open_diagnostic_log_folder,
             export_diagnostics_report,
             backup_local_database,
             verify_local_database_backup,
