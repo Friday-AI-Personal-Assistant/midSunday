@@ -377,7 +377,7 @@ mod tests {
         settings.selected_personality = "best-friend".to_owned();
         settings.profiles = vec![
             CompanionProfile { id: "one".to_owned(), name: "Same".to_owned(), instructions: "Helpful".to_owned(), personality_draft: None },
-            CompanionProfile { id: "two".to_owned(), name: " same ".to_owned(), instructions: "Helpful".to_owned() },
+            CompanionProfile { id: "two".to_owned(), name: " same ".to_owned(), instructions: "Helpful".to_owned(), personality_draft: None },
         ];
         assert!(settings.validate().is_err());
         settings.profiles.truncate(1);
