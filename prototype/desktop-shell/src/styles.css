@@ -1318,3 +1318,12 @@ button:disabled { cursor: not-allowed; }
 .profile-sample-message p { margin: 0; color: var(--soft); font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
 .profile-sample-user { justify-self: end; }
 .profile-sample-assistant { justify-self: start; }
+
+
+/* Stable diagnostic code and per-occurrence incident reference on the recovery screen. */
+.app-crash-incident { display:grid; gap:8px; width:100%; margin:0; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
+.app-crash-incident div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
+.app-crash-incident dt { color:var(--muted); font-size:10px; }
+.app-crash-incident dd { margin:0; color:var(--text-strong); font:600 11px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap:anywhere; }
+.app-crash-actions { display:flex; flex-wrap:wrap; gap:9px; }
+.app-crash-actions button + button { border:1px solid var(--line); background:var(--surface-raised); color:var(--text-strong); }

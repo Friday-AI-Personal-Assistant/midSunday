@@ -1,3 +1,9 @@
+## 2026-12-14 — Batch #1068 companion preview cancellation safety
+
+- Removed the custom-personality preview Stop action because the native cancellation command targets the active local generation globally, not the preview request. This avoids allowing a preview control to cancel unrelated local work.
+- Completed a focused companion/local-generation module review; no duplicate prompt or greeting engine was found. Request-scoped cancellation remains a prerequisite before restoring an individual Stop action.
+- #1068 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — #1066–#1067 local custom personality sample preview
 
 - Added a two-turn sample conversation for new and existing custom characters using the selected local model and the current personality instructions, including unsaved edits.

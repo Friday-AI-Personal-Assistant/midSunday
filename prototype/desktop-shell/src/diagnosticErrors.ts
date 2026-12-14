@@ -1,0 +1,112 @@
+export type DiagnosticSeverity = "info" | "warning" | "error" | "critical";
+
+export type DiagnosticErrorDefinition = {
+  code: string;
+  category: string;
+  title: string;
+  severity: DiagnosticSeverity;
+  userMessage: string;
+  recovery: string;
+};
+
+/**
+ * Stable codes identify a class of problem. They are not unique incident IDs.
+ * Only codes wired to a real detection path should be shown to users.
+ */
+export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDefinition>> = Object.freeze({
+  "MS-UI-001": {
+    code: "MS-UI-001",
+    category: "interface",
+    title: "Interface rendering failure",
+    severity: "error",
+    userMessage: "The interface could not finish rendering. Reloading midSunday may restore the screen.",
+    recovery: "Reload midSunday. If the issue returns, share the error code and report ID with support.",
+  },
+  "MS-ENGINE-001": {
+    code: "MS-ENGINE-001",
+    category: "local-engine",
+    title: "Local AI engine unavailable",
+    severity: "error",
+    userMessage: "The local AI engine could not start or continue running.",
+    recovery: "Check the selected server executable and engine status in Settings. Preserve your model and conversation data.",
+  },
+  "MS-MODEL-001": {
+    code: "MS-MODEL-001",
+    category: "model",
+    title: "Model unavailable",
+    severity: "warning",
+    userMessage: "The selected local model could not be opened or verified.",
+    recovery: "Check that the model file still exists and is readable, then run its verification again.",
+  },
+  "MS-DB-001": {
+    code: "MS-DB-001",
+    category: "database",
+    title: "Local database problem",
+    severity: "critical",
+    userMessage: "midSunday could not safely complete a local database operation.",
+    recovery: "Do not delete the database. Check available disk space and permissions, and preserve a backup before attempting repair.",
+  },
+  "MS-VOICE-001": {
+    code: "MS-VOICE-001",
+    category: "voice",
+    title: "Voice service unavailable",
+    severity: "warning",
+    userMessage: "A required voice component is unavailable.",
+    recovery: "Check the selected speech model and voice settings. Text chat may remain available.",
+  },
+  "MS-AUDIO-001": {
+    code: "MS-AUDIO-001",
+    category: "audio-device",
+    title: "Audio device unavailable",
+    severity: "warning",
+    userMessage: "midSunday could not access the selected microphone or speaker.",
+    recovery: "Check the selected device, operating-system permissions, and whether another application is using it.",
+  },
+  "MS-NET-001": {
+    code: "MS-NET-001",
+    category: "optional-network",
+    title: "Optional internet feature unavailable",
+    severity: "info",
+    userMessage: "An optional internet feature could not connect. Local features may continue to work.",
+    recovery: "Check your connection and retry the optional feature. Local chat does not require this connection.",
+  },
+  "MS-PERM-001": {
+    code: "MS-PERM-001",
+    category: "permission",
+    title: "Permission required",
+    severity: "warning",
+    userMessage: "midSunday does not have permission to complete this action.",
+    recovery: "Review the relevant operating-system permission or selected-folder access, then retry.",
+  },
+  "MS-INSTALL-001": {
+    code: "MS-INSTALL-001",
+    category: "installation",
+    title: "Required application component missing",
+    severity: "critical",
+    userMessage: "A required application component could not be found or loaded.",
+    recovery: "Use the official installer or repair process. Do not download replacement DLL files from unofficial websites.",
+  },
+});
+
+export function getDiagnosticErrorDefinition(code: string): DiagnosticErrorDefinition | null {
+  return DIAGNOSTIC_ERROR_CATALOG[code] ?? null;
+}
+
+/** Creates a local correlation ID; it is an identifier, not a secret or security token. */
+export function createDiagnosticIncident(
+  code: string,
+  timestampMs: number,
+  entropy: string,
+): { code: string; reportId: string } {
+  if (!getDiagnosticErrorDefinition(code)) {
+    throw new Error("Unknown diagnostic error code.");
+  }
+  if (!Number.isSafeInteger(timestampMs) || timestampMs < 0) {
+    throw new Error("Diagnostic incident timestamp is invalid.");
+  }
+  const suffix = entropy.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase();
+  if (!suffix) {
+    throw new Error("Diagnostic incident identifier requires a non-empty suffix.");
+  }
+  return { code, reportId: `MSR-${timestampMs.toString(36).toUpperCase()}-${suffix}` };
+}
