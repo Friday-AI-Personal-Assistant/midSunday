@@ -29,8 +29,11 @@ export function NativePanicRecoveryNotice() {
   if (!currentMarker) return null;
   const definition = getDiagnosticErrorDefinition(currentMarker.code);
   if (!definition) return null;
+  // Capture narrowed primitive values so the async clipboard callback never closes over a nullable state value.
+  const markerCode = currentMarker.code;
+  const markerReportId = currentMarker.reportId;
   async function copyDetails() {
-    const summary = formatDiagnosticIncidentSummary(currentMarker.code, currentMarker.reportId);
+    const summary = formatDiagnosticIncidentSummary(markerCode, markerReportId);
     if (!summary) return;
     try {
       await navigator.clipboard.writeText(summary);
