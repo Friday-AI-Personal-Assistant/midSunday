@@ -208,7 +208,7 @@ type AwarenessActivityEntry = { id: number; sourceType: string; sourceRecordId: 
 type AwarenessSuppression = { category: string | null; sourceType: string; createdAt: number };
 const DEFAULT_AWARENESS_SETTINGS: AwarenessSettings = { enabled: false, learnConversations: false, learnSearches: false, useInChat: false, excludedCategories: [] };
 const AWARENESS_CATEGORIES = ["interests", "preferences", "communication", "projects", "goals", "other"];
-type CompanionProfile = { id: string; name: string; instructions: string };
+type CompanionProfile = { id: string; name: string; instructions: string; personalityDraft?: CustomPersonalityDraft };
 type CompanionSettings = { schemaVersion: number; companionNickname: string; selectedPersonality: string; regionPreference: RegionPreference; replyLanguagePreference: ReplyLanguagePreference; customInstructions: string; profiles: CompanionProfile[]; greetingTemplates: CompanionGreetingTemplate[]; firstLaunchGreetingShown: boolean };
 const CONVERSATION_COMPANION_STORAGE_KEY = "midsunday-conversation-companions-v1";
 type ConversationCompanionMap = Record<string, string>;
@@ -384,6 +384,8 @@ export default function App() {
   const [newProfileDraft, setNewProfileDraft] = useState<CustomPersonalityDraft>(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
   const [profileDraftName, setProfileDraftName] = useState("");
   const [profileDraftInstructions, setProfileDraftInstructions] = useState("");
+  const [profilePersonalityDraft, setProfilePersonalityDraft] = useState<CustomPersonalityDraft>(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+  const [profileDraftIsLegacy, setProfileDraftIsLegacy] = useState(false);
   const personality = companionSettings.selectedPersonality;
   const customPersonality = companionSettings.customInstructions;
   const greetingEditorTemplate = getGreetingTemplate(companionSettings.greetingTemplates ?? [], greetingEditorPersonality, greetingEditorLanguage, greetingEditorDaypart, companionSettings.companionNickname);
@@ -924,6 +926,8 @@ export default function App() {
         if (selectedProfile) {
           setProfileDraftName(selectedProfile.name);
           setProfileDraftInstructions(selectedProfile.instructions);
+          setProfilePersonalityDraft(selectedProfile.personalityDraft ?? DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+          setProfileDraftIsLegacy(!selectedProfile.personalityDraft);
         }
         setCompanionLoaded(true);
       })
@@ -964,6 +968,8 @@ export default function App() {
     const selectedProfile = result.settings.profiles.find((profile) => result.settings.selectedPersonality === "profile:" + profile.id);
     setProfileDraftName(selectedProfile?.name ?? "");
     setProfileDraftInstructions(selectedProfile?.instructions ?? "");
+    setProfilePersonalityDraft(selectedProfile?.personalityDraft ?? DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+    setProfileDraftIsLegacy(Boolean(selectedProfile && !selectedProfile.personalityDraft));
     setCompanionNotice("Could not save companion settings. Unsaved changes were discarded and the last saved settings were restored.");
     return false;
   }
@@ -996,6 +1002,8 @@ export default function App() {
       if (profile) {
         setProfileDraftName(profile.name);
         setProfileDraftInstructions(profile.instructions);
+        setProfilePersonalityDraft(profile.personalityDraft ?? DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+        setProfileDraftIsLegacy(!profile.personalityDraft);
       }
     } else if (result.status === "mapping-failed") {
       setCompanionNotice("The chat's companion preference could not be saved. The previous selection was restored; please try again.");
@@ -1041,7 +1049,7 @@ export default function App() {
     }
     const id = "profile-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
     const instructions = built.instructions;
-    const profile = { id, name, instructions };
+    const profile = { id, name, instructions, personalityDraft: newProfileDraft };
     const selectedId = "profile:" + id;
     const next = { ...companionSettings, selectedPersonality: selectedId, profiles: [...companionSettings.profiles, profile] };
     const result = await persistConversationCompanionSelection({
@@ -1057,6 +1065,8 @@ export default function App() {
       if (activeConversationId !== null) setConversationCompanions(result.companions);
       setProfileDraftName(name);
       setProfileDraftInstructions(instructions);
+      setProfilePersonalityDraft(newProfileDraft);
+      setProfileDraftIsLegacy(false);
       setNewProfileName("");
       setNewProfileDraft(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
     } else if (result.status === "mapping-failed") {
@@ -1066,11 +1076,19 @@ export default function App() {
     }
   }
 
+  function regenerateProfileInstructions() {
+    const built = buildCustomPersonalityInstructions(profilePersonalityDraft);
+    if ("error" in built) { setCompanionNotice(built.error); return; }
+    setProfileDraftInstructions(built.instructions);
+    setProfileDraftIsLegacy(false);
+    setCompanionNotice("Generated instructions refreshed from the structured personality choices. Review them before saving.");
+  }
+
   async function updateCustomProfile() {
     const id = personality.startsWith("profile:") ? personality.slice(8) : "";
     if (!id) return;
     const profiles = companionSettings.profiles.map((profile) => profile.id === id
-      ? { ...profile, name: profileDraftName.trim(), instructions: profileDraftInstructions.trim() }
+      ? { ...profile, name: profileDraftName.trim(), instructions: profileDraftInstructions.trim(), personalityDraft: profilePersonalityDraft }
       : profile);
     await persistCompanionSettings({ ...companionSettings, profiles });
   }
@@ -1087,6 +1105,8 @@ export default function App() {
     else setCompanionNotice("The character was removed, but some conversation preferences could not be updated on this device. Those conversations will safely fall back to Best Friend when reopened.");
     setProfileDraftName("");
     setProfileDraftInstructions("");
+    setProfilePersonalityDraft(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+    setProfileDraftIsLegacy(false);
   }
 
   async function refreshMemories() {
@@ -3658,7 +3678,25 @@ export default function App() {
               <small>Templates are stored on this device. Built-in defaults remain available until you save an override.</small>
             </div>
             {personality === "custom" && <div className="profile-editor"><div className="path-field"><label htmlFor="custom-personality">Your companion's style instructions</label><textarea id="custom-personality" value={customPersonality} onChange={(event) => setCompanionSettings((current) => ({ ...current, customInstructions: event.target.value }))} maxLength={4000} rows={5} placeholder="Describe the tone, communication style, and helpful habits you want. Avoid adding private information." /><small>{customPersonality.length.toLocaleString()} / 4,000 characters · Saved locally when you press Save.</small></div><button className="primary-action" type="button" onClick={() => void saveCustomPersonality()}>Save custom style</button></div>}
-            {personality.startsWith("profile:") && <div className="profile-editor"><div className="path-field"><label htmlFor="profile-name">Character name</label><input id="profile-name" value={profileDraftName} maxLength={48} onChange={(event) => setProfileDraftName(event.target.value)} /></div><div className="path-field"><label htmlFor="profile-instructions">Character style instructions</label><textarea id="profile-instructions" value={profileDraftInstructions} maxLength={4000} rows={5} onChange={(event) => setProfileDraftInstructions(event.target.value)} /></div><div className="profile-actions"><button className="primary-action" type="button" onClick={() => void updateCustomProfile()}>Save changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div></div>}
+            {personality.startsWith("profile:") && <div className="profile-editor custom-character-builder">
+              <h2>Edit custom character</h2>
+              <div className="path-field"><label htmlFor="profile-name">Character name</label><input id="profile-name" value={profileDraftName} maxLength={48} onChange={(event) => setProfileDraftName(event.target.value)} /></div>
+              {profileDraftIsLegacy && <p className="settings-footnote">This character was created before structured editing was available. Its existing instructions are preserved. The structured choices below start with defaults; regenerate only if you want them to replace the current instructions.</p>}
+              <h3>Structured personality choices</h3>
+              <div className="builder-grid">
+                <div className="path-field"><label htmlFor="edit-profile-style">Personality foundation</label><select id="edit-profile-style" value={profilePersonalityDraft.foundation} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, foundation: event.target.value as CustomPersonalityDraft["foundation"] }))}><option value="supportive">Supportive and encouraging</option><option value="curious">Curious and thoughtful</option><option value="playful">Playful and energetic</option><option value="calm">Calm and reassuring</option><option value="creative">Creative and imaginative</option><option value="mentor">Patient mentor</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-warmth">Warmth</label><select id="edit-profile-warmth" value={profilePersonalityDraft.warmth} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, warmth: event.target.value as CustomPersonalityDraft["warmth"] }))}><option value="gentle">Gentle</option><option value="balanced">Balanced</option><option value="warm">Very warm</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-humour">Humour</label><select id="edit-profile-humour" value={profilePersonalityDraft.humour} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, humour: event.target.value as CustomPersonalityDraft["humour"] }))}><option value="none">Little or none</option><option value="light">Light humour</option><option value="playful">Playful humour</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-formality">Communication style</label><select id="edit-profile-formality" value={profilePersonalityDraft.formality} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, formality: event.target.value as CustomPersonalityDraft["formality"] }))}><option value="casual">Casual</option><option value="balanced">Balanced</option><option value="formal">Formal</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-verbosity">Response detail</label><select id="edit-profile-verbosity" value={profilePersonalityDraft.verbosity} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, verbosity: event.target.value as CustomPersonalityDraft["verbosity"] }))}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></div>
+              </div>
+              <div className="path-field"><label htmlFor="edit-profile-interests">Interests or topics</label><input id="edit-profile-interests" value={profilePersonalityDraft.interests} maxLength={240} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, interests: event.target.value }))} /></div>
+              <div className="path-field"><label htmlFor="edit-profile-boundaries">Conversation preferences or boundaries</label><textarea id="edit-profile-boundaries" value={profilePersonalityDraft.boundaries} maxLength={400} rows={2} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, boundaries: event.target.value }))} /></div>
+              <div className="path-field"><label htmlFor="edit-profile-extra-notes">Additional style notes</label><textarea id="edit-profile-extra-notes" value={profilePersonalityDraft.additionalNotes} maxLength={1600} rows={3} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, additionalNotes: event.target.value }))} /></div>
+              <button className="secondary-action" type="button" onClick={regenerateProfileInstructions}>Regenerate instructions from choices</button>
+              <div className="path-field"><label htmlFor="profile-instructions">Character style instructions (editable)</label><textarea id="profile-instructions" value={profileDraftInstructions} maxLength={4000} rows={6} onChange={(event) => setProfileDraftInstructions(event.target.value)} /><small>{profileDraftInstructions.length.toLocaleString()} / 4,000 characters · Changes are saved only when you press Save changes.</small></div>
+              <div className="profile-actions"><button className="primary-action" type="button" onClick={() => void updateCustomProfile()}>Save changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div>
+            </div>}
             <div className="profile-editor custom-character-builder">
               <h2>Create a character</h2>
               <p className="builder-intro">Choose how this character should feel and communicate. midSunday turns these choices into local companion instructions; you can still edit the finished instructions later.</p>

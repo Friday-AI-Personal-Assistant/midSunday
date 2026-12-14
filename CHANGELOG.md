@@ -1,3 +1,9 @@
+## 2026-12-14 — #1063 structured custom personality editing
+
+- Custom profiles now retain their structured personality choices and can edit foundation, warmth, humour, formality, response detail, interests, boundaries, and additional notes after creation.
+- Generated instructions remain directly editable; regenerating them from structured choices is an explicit action, so existing hand-edited instructions are not silently replaced.
+- Older profiles without structured data remain readable and keep their original instructions until the user chooses to regenerate. Rust validates structured values and note limits; CI verification is pending.
+
 ## 2026-12-14 — #1057–#1058 regional language defaults and validation correction
 
 - Add local country/region selection with automatic detection from the device locale and time zone, and region-based default reply language. Pakistan defaults to Roman Urdu; other regions use Automatic. Users can override region and language independently.

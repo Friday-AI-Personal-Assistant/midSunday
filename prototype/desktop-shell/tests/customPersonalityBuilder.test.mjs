@@ -67,3 +67,13 @@ test("previews generated instructions and reports invalid drafts", async () => {
   });
   assert.match(invalidPreview, /unsupported/i);
 });
+
+
+test("structured drafts can be copied without sharing mutable state", async () => {
+  const { cloneCustomPersonalityDraft } = await import("../src/customPersonalityBuilder.ts");
+  const copy = cloneCustomPersonalityDraft(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+  assert.deepEqual(copy, DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+  assert.notEqual(copy, DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+  copy.interests = "science";
+  assert.equal(DEFAULT_CUSTOM_PERSONALITY_DRAFT.interests, "");
+});

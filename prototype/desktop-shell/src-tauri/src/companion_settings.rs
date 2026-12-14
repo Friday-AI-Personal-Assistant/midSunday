@@ -14,10 +14,25 @@ const BUILT_INS: [&str; 6] = ["best-friend", "girlfriend", "boyfriend", "mentor"
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct CompanionPersonalityDraft {
+    pub foundation: String,
+    pub warmth: String,
+    pub humour: String,
+    pub formality: String,
+    pub verbosity: String,
+    pub interests: String,
+    pub boundaries: String,
+    pub additional_notes: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct CompanionProfile {
     pub id: String,
     pub name: String,
     pub instructions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personality_draft: Option<CompanionPersonalityDraft>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -122,6 +137,20 @@ impl CompanionSettings {
             }
             if profile.instructions.trim().is_empty() || profile.instructions.len() > MAX_INSTRUCTIONS_BYTES {
                 return Err("Each custom character needs instructions no longer than 16 KiB.".to_owned());
+            }
+            if let Some(draft) = &profile.personality_draft {
+                if !["supportive", "curious", "playful", "calm", "creative", "mentor"].contains(&draft.foundation.as_str())
+                    || !["gentle", "balanced", "warm"].contains(&draft.warmth.as_str())
+                    || !["none", "light", "playful"].contains(&draft.humour.as_str())
+                    || !["casual", "balanced", "formal"].contains(&draft.formality.as_str())
+                    || !["concise", "balanced", "detailed"].contains(&draft.verbosity.as_str()) {
+                    return Err("A custom character contains an unsupported structured personality choice.".to_owned());
+                }
+                if draft.interests.chars().count() > 240 || draft.boundaries.chars().count() > 400
+                    || draft.additional_notes.chars().count() > 1600
+                    || [&draft.interests, &draft.boundaries, &draft.additional_notes].iter().any(|value| value.chars().any(char::is_control)) {
+                    return Err("Custom character notes must be printable and within their supported limits.".to_owned());
+                }
             }
         }
         if self.greeting_templates.len() > MAX_GREETING_TEMPLATES {
@@ -329,6 +358,7 @@ mod tests {
                 id: "study-buddy".to_owned(),
                 name: "Study Buddy".to_owned(),
                 instructions: "Be patient and explain concepts with examples.".to_owned(),
+                personality_draft: None,
             }],
             ..CompanionSettings::default()
         };
@@ -346,7 +376,7 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.selected_personality = "best-friend".to_owned();
         settings.profiles = vec![
-            CompanionProfile { id: "one".to_owned(), name: "Same".to_owned(), instructions: "Helpful".to_owned() },
+            CompanionProfile { id: "one".to_owned(), name: "Same".to_owned(), instructions: "Helpful".to_owned(), personality_draft: None },
             CompanionProfile { id: "two".to_owned(), name: " same ".to_owned(), instructions: "Helpful".to_owned() },
         ];
         assert!(settings.validate().is_err());
@@ -383,6 +413,7 @@ mod tests {
                 id: format!("profile-{index}"),
                 name: format!("Profile {index}"),
                 instructions: "i".repeat(MAX_INSTRUCTIONS_BYTES),
+                personality_draft: None,
             }).collect(),
             ..CompanionSettings::default()
         };

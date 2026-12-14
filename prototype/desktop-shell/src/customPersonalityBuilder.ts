@@ -89,3 +89,7 @@ export function previewCustomPersonalityInstructions(draft: CustomPersonalityDra
   const result = buildCustomPersonalityInstructions(draft);
   return "instructions" in result ? result.instructions : result.error;
 }
+
+export function cloneCustomPersonalityDraft(draft: CustomPersonalityDraft): CustomPersonalityDraft {
+  return { ...draft };
+}
