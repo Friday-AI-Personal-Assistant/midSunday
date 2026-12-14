@@ -594,11 +594,13 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Consider optional 3D characters only after performance and product value are demonstrated.
 - [ ] Test personality consistency across sessions without overriding user control.
 
+> **2026-12-14 custom personality builder progress:** The guided creation foundation is being implemented in stages. The first increment adds bounded controls for personality foundation, warmth, humour, formality, response detail, interests, boundaries, and extra notes, plus a preview of the generated local instructions. Full guided editing of existing structured choices and a real local-model sample conversation remain future work.
+
 ### Custom personality creation and behaviour
 
 A custom personality must be a working conversational profile, not merely a name, avatar, or greeting label. Its configuration must shape the local model's behaviour throughout the companion experience.
 
-- [ ] Provide a guided creation/editing flow that helps users define the character's identity, personality traits, tone, warmth, humour, formality, verbosity, interests, and conversational boundaries. Keep the name separate from the actual personality instructions.
+- [x] Provide a guided creation flow for personality foundation, warmth, humour, formality, verbosity, interests, and conversational boundaries. Keep the name separate from generated instructions. Guided editing of structured choices remains future work.
 - [ ] Convert the user's choices into clear, bounded personality instructions using the existing companion prompt system; do not create a second prompt engine or require cloud generation.
 - [ ] Apply the selected custom personality consistently to ordinary replies, follow-up questions, explanations, and Voice Conversation—not only to first-launch or daypart greetings.
 - [ ] Generate sensible first-launch and daypart greeting defaults from the custom profile and selected response language. Keep every greeting editable, and preserve user-authored wording when the profile or language changes.

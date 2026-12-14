@@ -1,3 +1,9 @@
+## 2026-12-14 — #1057–#1058 regional language defaults and validation correction
+
+- Add local country/region selection with automatic detection from the device locale and time zone, and region-based default reply language. Pakistan defaults to Roman Urdu; other regions use Automatic. Users can override region and language independently.
+- Apply the effective saved language preference to typed chat, Voice Conversation, and local greetings. A clear language request in a single message overrides only that response.
+- #1057 exposed a test fixture that retained an intentionally invalid language value during region validation. #1058 isolated the test cases and passed all four workflow checks, verifying the implementation.
+
 ## 2026-12-14 — #1056 companion settings recovery
 
 - Restores the last confirmed local companion-settings snapshot when a native settings write fails, preventing unsaved drafts from remaining active. Workflow #1056 passed Windows, Linux, macOS, and the repository history secret scan.

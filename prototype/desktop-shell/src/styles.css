@@ -290,6 +290,15 @@ h1 { margin: 0; color: #eef5ef; font-size: clamp(25px, 3vw, 34px); font-weight: 
 
 
 /* Persistent companion profiles */
+
+.custom-character-builder .builder-intro { margin: -2px 0 14px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.custom-character-builder .builder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.custom-character-builder .path-field input, .custom-character-builder .path-field select, .custom-character-builder .path-field textarea { width: 100%; min-height: 34px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--control-bg, #111a14); color: var(--text-strong); font: inherit; font-size: 10px; }
+.custom-character-builder .path-field textarea { resize: vertical; line-height: 1.55; }
+.custom-character-builder .builder-preview { margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--soft); font-size: 10px; }
+.custom-character-builder .builder-preview summary { cursor: pointer; color: var(--text-strong); }
+.custom-character-builder .builder-preview pre { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: inherit; line-height: 1.55; }
+@media (max-width: 640px) { .custom-character-builder .builder-grid { grid-template-columns: 1fr; } }
 .profile-editor { margin-top: 20px; padding: 17px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.02); }
 .profile-editor h2 { margin: 0 0 12px; color: var(--text-strong); font-size: 13px; }
 .profile-editor .path-field textarea { width: 100%; min-height: 100px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; outline: 0; background: #111a14; color: var(--text-strong); font: inherit; font-size: 10px; line-height: 1.6; resize: vertical; }
