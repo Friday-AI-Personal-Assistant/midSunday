@@ -4,6 +4,7 @@ import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
 import { DiagnosticIncidentHistory } from "./DiagnosticIncidentHistory";
 import { AsyncApplicationErrorMonitor } from "./AsyncApplicationErrorMonitor";
 import { NativePanicRecoveryNotice } from "./NativePanicRecoveryNotice";
+import { StartupHealthCheckNotice } from "./StartupHealthCheckNotice";
 import { getDiagnosticHealthCode } from "./diagnosticErrors";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
@@ -3602,6 +3603,7 @@ export default function App() {
     <main className="workspace">
       <AsyncApplicationErrorMonitor />
       <NativePanicRecoveryNotice />
+      <StartupHealthCheckNotice />
       <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-mark">m</div>

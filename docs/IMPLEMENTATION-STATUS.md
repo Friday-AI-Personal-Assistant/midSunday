@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1084 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1086 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Latest verified implementation: diagnostic identification and health findings
 
@@ -24,6 +24,12 @@
 - #1078 detects uncaught global JavaScript errors and unhandled promise rejections without inspecting their raw payloads. It shows a safe notice with MS-APP-001 and a unique report ID and records only approved metadata locally.
 - #1078 passed Windows, Linux, macOS, and Gitleaks.
 
+
+## Latest verified implementation: next-launch native panic recovery notice
+
+- #1085 adds a safe in-app notice for the newest validated native panic marker not previously acknowledged on this installation.
+- The first workflow failed on TypeScript nullable-state narrowing in the asynchronous copy callback; #1086 captures the validated code and report ID before that callback and passed all four checks.
+- The notice shows only the stable code, report ID, timestamp, and trusted recovery guidance. Marker reads and local-storage failures do not block app startup. It does not detect hard crashes or establish their cause.
 
 ## Latest verified implementation: native panic marker capture
 

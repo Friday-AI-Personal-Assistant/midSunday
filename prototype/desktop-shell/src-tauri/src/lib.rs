@@ -759,6 +759,17 @@ struct DiskSpaceCheck {
     detail: String,
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupDiagnosticsSnapshot {
+    database: DatabaseHealth,
+    runtime_status: String,
+    server_executable: setup_readiness::SetupFileCheck,
+    model_file: setup_readiness::SetupFileCheck,
+    app_data_volume: DiskSpaceCheck,
+    model_volume: DiskSpaceCheck,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DiagnosticsSnapshot {
@@ -844,6 +855,49 @@ async fn get_native_diagnostic_markers(app: tauri::AppHandle) -> Result<Vec<diag
         move || Ok(diagnostic_log::read_panic_markers(&data_dir)),
         "Native diagnostic history read",
     ).await
+}
+
+#[tauri::command]
+async fn get_startup_diagnostics_snapshot(
+    app: tauri::AppHandle,
+    store: State<'_, ConversationStore>,
+    settings: State<'_, EngineSettingsStore>,
+    manager: State<'_, RuntimeManager>,
+) -> Result<StartupDiagnosticsSnapshot, String> {
+    let database = run_store_operation(store, |store| store.health_check(), "Startup database health check")
+        .await
+        .unwrap_or_else(|_| DatabaseHealth {
+            status: "unavailable".to_owned(),
+            schema_version: 0,
+            detail: "The local database integrity check could not complete. Preserve the database before attempting recovery.".to_owned(),
+        });
+    let runtime_status = manager.snapshot().map(|snapshot| snapshot.status)
+        .unwrap_or_else(|_| "unavailable".to_owned());
+    let engine_settings = settings.get()?;
+    let executable_path = engine_settings.executable_path;
+    let model_path = engine_settings.model_path;
+    let app_data_path = app.path().app_data_dir().ok();
+    // Startup checks intentionally inspect only file metadata and the GGUF header.
+    // Full catalogue SHA-256 verification remains in the user-triggered Diagnostics check.
+    let (server_executable, model_file, app_data_volume, model_volume) = run_blocking_operation(move || {
+        let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let app_data_volume = collect_diagnostics_disk_space(app_data_path.as_deref(), &disks);
+        let model_volume = if model_path.trim().is_empty() {
+            collect_diagnostics_disk_space(None, &disks)
+        } else {
+            collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
+        };
+        Ok((readiness.executable, readiness.model, app_data_volume, model_volume))
+    }, "Startup file diagnostics").await?;
+    Ok(StartupDiagnosticsSnapshot {
+        database,
+        runtime_status,
+        server_executable,
+        model_file,
+        app_data_volume,
+        model_volume,
+    })
 }
 
 #[tauri::command]
@@ -1835,6 +1889,7 @@ pub fn run() {
         .manage(speech_output::SpeechOutputManager::default())
         .invoke_handler(tauri::generate_handler![
             get_app_status,
+            get_startup_diagnostics_snapshot,
             get_diagnostics_snapshot,
             get_native_diagnostic_markers,
             export_diagnostics_report,
