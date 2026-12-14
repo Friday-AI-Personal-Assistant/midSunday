@@ -22,6 +22,37 @@ pub struct AudioDeviceInventory {
     pub audio_captured: bool,
 }
 
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioInputDiagnosticCheck {
+    pub status: String,
+    pub detail: String,
+}
+
+/// Return only a safe availability summary for Diagnostics.
+/// Device names, identifiers, and platform error text are intentionally discarded.
+fn summarize_input_inventory(result: Result<AudioDeviceInventory, String>) -> AudioInputDiagnosticCheck {
+    match result {
+        Ok(inventory) if !inventory.devices.is_empty() => AudioInputDiagnosticCheck {
+            status: "available".to_owned(),
+            detail: "One or more audio input devices were detected. No audio was captured.".to_owned(),
+        },
+        Ok(_) => AudioInputDiagnosticCheck {
+            status: "no_input_devices".to_owned(),
+            detail: "No audio input device was detected. Connect or enable a microphone if you plan to use voice features.".to_owned(),
+        },
+        Err(_) => AudioInputDiagnosticCheck {
+            status: "unavailable".to_owned(),
+            detail: "Audio input devices could not be listed. Check that an input device is connected and the operating-system audio service is available.".to_owned(),
+        },
+    }
+}
+
+/// Enumerates input devices only; it does not open a microphone stream or capture audio.
+pub fn diagnostic_input_check() -> AudioInputDiagnosticCheck {
+    summarize_input_inventory(list_input_devices())
+}
+
 pub fn list_input_devices() -> Result<AudioDeviceInventory, String> {
     let host = cpal::default_host();
     let default_id = host
@@ -88,6 +119,38 @@ mod tests {
         assert_eq!(inventory.status, "no_input_devices");
         assert!(inventory.devices.is_empty());
         assert!(!inventory.audio_captured);
+    }
+
+    #[test]
+    fn diagnostic_summary_reports_availability_without_device_identity() {
+        let inventory = AudioDeviceInventory {
+            status: "available".to_owned(),
+            devices: vec![AudioInputDevice {
+                device_id: Some("private-device-id".to_owned()),
+                name: "Private microphone name".to_owned(),
+                is_default: true,
+            }],
+            audio_captured: false,
+        };
+        let check = summarize_input_inventory(Ok(inventory));
+        assert_eq!(check.status, "available");
+        assert!(!check.detail.contains("private-device-id"));
+        assert!(!check.detail.contains("Private microphone name"));
+        assert!(check.detail.contains("No audio was captured."));
+    }
+
+    #[test]
+    fn diagnostic_summary_distinguishes_missing_and_unavailable_devices_safely() {
+        let missing = summarize_input_inventory(Ok(AudioDeviceInventory {
+            status: "no_input_devices".to_owned(),
+            devices: Vec::new(),
+            audio_captured: false,
+        }));
+        assert_eq!(missing.status, "no_input_devices");
+        let unavailable = summarize_input_inventory(Err("private OS path and backend error".to_owned()));
+        assert_eq!(unavailable.status, "unavailable");
+        assert!(!unavailable.detail.contains("private OS path"));
+        assert!(!unavailable.detail.contains("backend error"));
     }
 
     #[test]

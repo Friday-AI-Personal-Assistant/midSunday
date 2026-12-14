@@ -6,6 +6,7 @@ import { AsyncApplicationErrorMonitor } from "./AsyncApplicationErrorMonitor";
 import { NativePanicRecoveryNotice } from "./NativePanicRecoveryNotice";
 import { StartupHealthCheckNotice } from "./StartupHealthCheckNotice";
 import { getDiagnosticHealthCode } from "./diagnosticErrors";
+import { getAudioInputDiagnosticFinding } from "./audioInputDiagnostics";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
 import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
@@ -168,13 +169,15 @@ function DiagnosticStorageMeter({ volume }: { volume: DiskSpaceCheck }) {
   if (!summary) return null;
   return <div className="diagnostic-storage-meter" aria-hidden="true"><span style={{ width: `${summary.usedPercent}%` }} /></div>;
 }
-type DiagnosticsSnapshot = { appVersion: string; operatingSystem: string; architecture: string; checkedAtUnixSeconds: number; database: { status: string; schemaVersion: number; detail: string }; modelCount: number | null; runtimeStatus: string; serverExecutable: SetupFileCheck; modelFile: ModelVerification; appDataVolume: DiskSpaceCheck; modelVolume: DiskSpaceCheck };
+type DiagnosticsSnapshot = { appVersion: string; operatingSystem: string; architecture: string; checkedAtUnixSeconds: number; database: { status: string; schemaVersion: number; detail: string }; modelCount: number | null; runtimeStatus: string; serverExecutable: SetupFileCheck; modelFile: ModelVerification; appDataVolume: DiskSpaceCheck; modelVolume: DiskSpaceCheck; audioInput: { status: string; detail: string } };
 type DiagnosticFinding = { id: string; title: string; level: "attention" | "info"; message: string; code?: string; actionLabel?: string; actionTarget?: "local-ai-settings" | "model-library-settings" };
 function getDiagnosticFindings(snapshot: DiagnosticsSnapshot): DiagnosticFinding[] {
   const findings: DiagnosticFinding[] = [];
   if (snapshot.database.status !== "healthy") {
     findings.push({ id: "database", title: "Conversation database", level: "attention", message: snapshot.database.detail, code: getDiagnosticHealthCode("database") ?? undefined });
   }
+  const audioInputFinding = getAudioInputDiagnosticFinding(snapshot.audioInput);
+  if (audioInputFinding) findings.push(audioInputFinding);
   if (snapshot.serverExecutable.status !== "ready") {
     const configured = snapshot.serverExecutable.status !== "not_configured";
     findings.push({ id: "server", title: "Local server executable", level: configured ? "attention" : "info", message: configured ? snapshot.serverExecutable.detail : "No server executable is configured yet. Choose a compatible llama-server file in Local AI settings when you are ready to set up offline chat.", code: configured ? getDiagnosticHealthCode("server") ?? undefined : undefined, actionLabel: "Open Local AI settings", actionTarget: "local-ai-settings" });
@@ -4571,6 +4574,7 @@ export default function App() {
                 <div className="diagnostic-item"><span>Included: model catalogue</span><strong>{diagnosticsSnapshot.modelCount === null ? "Unavailable" : diagnosticsSnapshot.modelCount + " registered"}</strong></div>
                 <div className="diagnostic-item"><span>Included: server check</span><strong>{diagnosticsSnapshot.serverExecutable.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.serverExecutable.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: GGUF check</span><strong>{diagnosticsSnapshot.modelFile.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.modelFile.detail}</small></div>
+                <div className="diagnostic-item"><span>Included: microphone availability</span><strong>{diagnosticsSnapshot.audioInput.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.audioInput.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: engine state</span><strong>{diagnosticsSnapshot.runtimeStatus.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}</strong></div>
                 <div className="diagnostic-item"><span>Included: app data storage</span><strong>{diagnosticsSnapshot.appDataVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.appDataVolume)?.label ?? diagnosticsSnapshot.appDataVolume.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: model storage</span><strong>{diagnosticsSnapshot.modelVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.modelVolume)?.label ?? diagnosticsSnapshot.modelVolume.detail}</small></div>
@@ -4586,12 +4590,13 @@ export default function App() {
                 <div className="diagnostic-item"><span>Local model catalogue</span><strong>{diagnosticsSnapshot.modelCount === null ? "Unavailable" : diagnosticsSnapshot.modelCount + " registered"}</strong><small>Only catalogue metadata is counted here.</small></div>
                 <div className="diagnostic-item"><span>Server executable</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.serverExecutable.status}>{diagnosticsSnapshot.serverExecutable.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.serverExecutable.detail}</small></div>
                 <div className="diagnostic-item"><span>Configured GGUF model</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.modelFile.status}>{diagnosticsSnapshot.modelFile.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.modelFile.detail}</small></div>
+                <div className="diagnostic-item"><span>Microphone availability</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.audioInput.status}>{diagnosticsSnapshot.audioInput.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.audioInput.detail}</small></div>
                 <div className="diagnostic-item"><span>Local AI engine</span><strong>{diagnosticsSnapshot.runtimeStatus.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}</strong><small>Reports the current managed runtime state only.</small></div>
                 <div className="diagnostic-item"><span>App data volume</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.appDataVolume.status}>{diagnosticsSnapshot.appDataVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.appDataVolume)?.label ?? diagnosticsSnapshot.appDataVolume.detail}</small><DiagnosticStorageMeter volume={diagnosticsSnapshot.appDataVolume} /></div>
                 <div className="diagnostic-item"><span>Model volume</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.modelVolume.status}>{diagnosticsSnapshot.modelVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.modelVolume)?.label ?? diagnosticsSnapshot.modelVolume.detail}</small><DiagnosticStorageMeter volume={diagnosticsSnapshot.modelVolume} /></div>
               </div>}
               <DiagnosticIncidentHistory />
-              <p className="settings-footnote">The server check verifies file type and platform execute permission without launching it. A configured registered model is checked against its saved size and SHA-256 fingerprint; an unregistered model receives only a GGUF header check. Large model fingerprint checks may take time. No model is launched, repaired, or changed. Reports are never uploaded automatically.</p>
+              <p className="settings-footnote">The server check verifies file type and platform execute permission without launching it. A configured registered model is checked against its saved size and SHA-256 fingerprint; an unregistered model receives only a GGUF header check. Large model fingerprint checks may take time. Microphone diagnostics only enumerate input devices: they do not open the microphone, test recording permissions, or capture audio. Device names and identifiers are not included. No model is launched, repaired, or changed. Reports are never uploaded automatically.</p>
             </section>
             <div className="settings-footnote">Local memory is stored separately from conversation history. Clearing chats does not delete memories; use the memory controls above to manage them.</div>
           </div>

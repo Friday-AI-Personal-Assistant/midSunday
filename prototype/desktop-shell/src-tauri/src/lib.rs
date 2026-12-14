@@ -784,6 +784,7 @@ struct DiagnosticsSnapshot {
     model_file: ModelVerification,
     app_data_volume: DiskSpaceCheck,
     model_volume: DiskSpaceCheck,
+    audio_input: audio_devices::AudioInputDiagnosticCheck,
 }
 
 fn path_is_within_mount(path: &std::path::Path, mount: &std::path::Path) -> bool {
@@ -924,8 +925,9 @@ async fn get_diagnostics_snapshot(
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
     let app_data_path = app.path().app_data_dir().ok();
-    let (server_executable, model_file, app_data_volume, model_volume) = run_blocking_operation(move || {
+    let (server_executable, model_file, app_data_volume, model_volume, audio_input) = run_blocking_operation(move || {
         let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
+        let audio_input = audio_devices::diagnostic_input_check();
         let model_file = if readiness.model.status != "ready" {
             ModelVerification {
                 valid: false,
@@ -946,7 +948,7 @@ async fn get_diagnostics_snapshot(
         } else {
             collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
         };
-        Ok((readiness.executable, model_file, app_data_volume, model_volume))
+        Ok((readiness.executable, model_file, app_data_volume, model_volume, audio_input))
     }, "File diagnostics").await?;
     Ok(DiagnosticsSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -963,6 +965,7 @@ async fn get_diagnostics_snapshot(
         model_file,
         app_data_volume,
         model_volume,
+        audio_input,
     })
 }
 

@@ -2,7 +2,14 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1086 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1087 — Windows, Linux, macOS, and the repository secret scan passed.
+
+## Latest verified implementation: lightweight startup health diagnostics
+
+- #1087 adds a delayed, non-blocking startup snapshot for database health, managed runtime status, configured server/model readiness, and app/model storage headroom.
+- Startup checks use file metadata and GGUF header readiness only; they do not launch the engine, access the microphone, or perform full model SHA-256 verification. Full model verification remains a manual Diagnostics action.
+- Startup findings reuse the trusted diagnostic catalogue and per-incident history. The startup notice can be dismissed and does not block the app.
+- #1087 passed Windows, Linux, macOS, and Gitleaks.
 
 ## Latest verified implementation: diagnostic identification and health findings
 

@@ -1,3 +1,9 @@
+## 2026-12-14 — Batch #1087 lightweight startup health diagnostics (verified)
+
+- Added a non-blocking startup snapshot for database health, managed engine state, configured server/model readiness, and app/model storage headroom.
+- Startup checks use file metadata and GGUF header readiness only; full registered-model SHA-256 verification remains a user-triggered Diagnostics action.
+- The check does not launch the engine or access the microphone. Workflow #1087 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — Batch #1082–#1084 native panic marker retrieval (verified)
 
 - Added a Tauri command that reads only validated native panic marker codes, report IDs, and timestamps from the bounded current and rotated local logs.
