@@ -584,7 +584,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 
 - [ ] Define personality configuration format separate from application logic.
 - [ ] Implement initial personalities: best friend, mentor, professional assistant, girlfriend, and boyfriend.
-- [ ] Allow custom personality creation and editing.
+- [x] Provide guided custom personality creation and structured editing; sample conversation and advanced editing safeguards remain planned.
 - [ ] Define boundaries for romantic/flirtatious roleplay and adult-oriented character modes.
 - [ ] Clearly disclose that characters are AI, not human beings.
 - [ ] Prevent manipulative pressure, isolation, guilt, or dependency-maximising behaviour.
@@ -594,7 +594,7 @@ The desktop prototype now has a dedicated Settings section and home-screen quick
 - [ ] Consider optional 3D characters only after performance and product value are demonstrated.
 - [ ] Test personality consistency across sessions without overriding user control.
 
-> **2026-12-14 custom personality builder progress:** #1059–#1062 established the guided creation foundation. #1063 adds persistent structured editing and directly editable generated instructions. A real local-model sample conversation remains future work.
+> **2026-12-14 custom personality builder progress:** #1059–#1062 established the guided creation foundation. #1063 adds persistent structured editing and directly editable generated instructions; #1064 corrected its Rust test fixture and verified the combined change on all four CI checks. Field-level unsaved-change handling and a real local-model sample conversation remain future work.
 
 ### Custom personality creation and behaviour
 

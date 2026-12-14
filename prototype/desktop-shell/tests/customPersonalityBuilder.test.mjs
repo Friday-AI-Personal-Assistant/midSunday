@@ -77,3 +77,39 @@ test("structured drafts can be copied without sharing mutable state", async () =
   copy.interests = "science";
   assert.equal(DEFAULT_CUSTOM_PERSONALITY_DRAFT.interests, "");
 });
+
+
+test("tracks unsaved changes by field and treats untouched legacy defaults as saved", async () => {
+  const { getCustomPersonalityDirtyFields } = await import("../src/customPersonalityBuilder.ts");
+  const legacyProfile = { name: "Study Buddy", instructions: "Keep explanations clear." };
+  const unchanged = getCustomPersonalityDirtyFields(legacyProfile, {
+    name: "Study Buddy",
+    instructions: "Keep explanations clear.",
+    personalityDraft: DEFAULT_CUSTOM_PERSONALITY_DRAFT,
+  });
+  assert.deepEqual(unchanged, []);
+  const changed = getCustomPersonalityDirtyFields(legacyProfile, {
+    name: "Study Buddy 2",
+    instructions: "New instructions",
+    personalityDraft: { ...DEFAULT_CUSTOM_PERSONALITY_DRAFT, warmth: "warm", interests: "science" },
+  });
+  assert.deepEqual(changed, ["name", "instructions", "warmth", "interests"]);
+});
+
+test("restored editor values no longer appear dirty after discarding edits", async () => {
+  const { getCustomPersonalityDirtyFields } = await import("../src/customPersonalityBuilder.ts");
+  const savedDraft = { ...DEFAULT_CUSTOM_PERSONALITY_DRAFT, foundation: "mentor", interests: "history" };
+  const saved = { name: "Mentor", instructions: "Be a patient mentor.", personalityDraft: savedDraft };
+  const edited = getCustomPersonalityDirtyFields(saved, {
+    name: "Changed",
+    instructions: "Different",
+    personalityDraft: { ...savedDraft, humour: "none" },
+  });
+  assert.ok(edited.length > 0);
+  const restored = getCustomPersonalityDirtyFields(saved, {
+    name: saved.name,
+    instructions: saved.instructions,
+    personalityDraft: { ...savedDraft },
+  });
+  assert.deepEqual(restored, []);
+});

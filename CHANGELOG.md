@@ -2281,3 +2281,19 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Persist custom-profile removal before updating the conversation-to-character map.
 - Add focused regression coverage for remapping conversations that referenced a deleted profile.
 - Workflow #1049 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batches #1050–#1056: reliable companion settings and profile state
+- Keep conversation-to-personality mappings aligned with saved settings; surface failed local persistence instead of publishing unsaved state.
+- Validate stored personality IDs, reconcile stale conversation mappings at startup, and safely roll back cross-store selection changes when possible.
+- Restore the last saved companion-settings snapshot after a failed save so unsaved drafts cannot silently become active.
+- Work from #1050–#1055 was verified by their subsequent passing runs; #1056 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batches #1057–#1058: regional language defaults
+- Add a device-local region preference with locale/time-zone hints and manual Pakistan/International selection; keep country and response-language preferences independent.
+- Add the Pakistan region default of Roman Urdu while retaining Automatic, English, Urdu script, and Roman Urdu choices, plus per-message language overrides.
+- Correct an isolated Rust test fixture after #1057; #1058 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batches #1059–#1064: guided custom personality creation and editing
+- Add a guided local custom-personality builder with bounded structured choices, safe user-authored notes, and an instruction preview.
+- Add persistent structured editing while preserving legacy profiles and their existing instructions; generated instructions remain directly editable and regeneration is explicit.
+- Resolve TypeScript, test-syntax, control-character, and Rust fixture issues found during the initial attempts. #1062 verified the guided builder; #1064 verified the structured editor and compatibility correction across Windows, Linux, macOS, and Gitleaks.

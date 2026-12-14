@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
+import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
 import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
 import { persistCompanionSettingsCandidate, persistConversationCompanionMap, persistConversationCompanionSelection, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
@@ -388,6 +388,13 @@ export default function App() {
   const [profileDraftIsLegacy, setProfileDraftIsLegacy] = useState(false);
   const personality = companionSettings.selectedPersonality;
   const customPersonality = companionSettings.customInstructions;
+  const selectedCustomProfile = companionSettings.profiles.find((profile) => personality === "profile:" + profile.id) ?? null;
+  const dirtyProfileFields = getCustomPersonalityDirtyFields(selectedCustomProfile, {
+    name: profileDraftName,
+    instructions: profileDraftInstructions,
+    personalityDraft: profilePersonalityDraft,
+  });
+  const profileHasUnsavedChanges = dirtyProfileFields.length > 0;
   const greetingEditorTemplate = getGreetingTemplate(companionSettings.greetingTemplates ?? [], greetingEditorPersonality, greetingEditorLanguage, greetingEditorDaypart, companionSettings.companionNickname);
   useEffect(() => {
     setGreetingTitleDraft(greetingEditorTemplate.title);
@@ -986,6 +993,9 @@ export default function App() {
 
   async function selectPersonality(id: string) {
     if (!companionLoaded) return;
+    if (id !== personality && personality.startsWith("profile:") && profileHasUnsavedChanges) {
+      if (!window.confirm("This character has unsaved changes. Discard them and switch companions?")) return;
+    }
     const profile = companionSettings.profiles.find((item) => id === "profile:" + item.id);
     const next = { ...companionSettings, selectedPersonality: id };
     const result = await persistConversationCompanionSelection({
@@ -1074,6 +1084,15 @@ export default function App() {
     } else if (result.status === "rollback-failed") {
       setCompanionNotice("The new character was saved, but its chat preference could not be saved and the previous settings could not be restored. Review the selected character before continuing.");
     }
+  }
+
+  function discardCustomProfileChanges() {
+    if (!selectedCustomProfile) return;
+    setProfileDraftName(selectedCustomProfile.name);
+    setProfileDraftInstructions(selectedCustomProfile.instructions);
+    setProfilePersonalityDraft(selectedCustomProfile.personalityDraft ?? DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+    setProfileDraftIsLegacy(!selectedCustomProfile.personalityDraft);
+    setCompanionNotice("Unsaved character edits were discarded. The saved version is restored.");
   }
 
   function regenerateProfileInstructions() {
@@ -3679,23 +3698,23 @@ export default function App() {
             </div>
             {personality === "custom" && <div className="profile-editor"><div className="path-field"><label htmlFor="custom-personality">Your companion's style instructions</label><textarea id="custom-personality" value={customPersonality} onChange={(event) => setCompanionSettings((current) => ({ ...current, customInstructions: event.target.value }))} maxLength={4000} rows={5} placeholder="Describe the tone, communication style, and helpful habits you want. Avoid adding private information." /><small>{customPersonality.length.toLocaleString()} / 4,000 characters · Saved locally when you press Save.</small></div><button className="primary-action" type="button" onClick={() => void saveCustomPersonality()}>Save custom style</button></div>}
             {personality.startsWith("profile:") && <div className="profile-editor custom-character-builder">
-              <h2>Edit custom character</h2>
-              <div className="path-field"><label htmlFor="profile-name">Character name</label><input id="profile-name" value={profileDraftName} maxLength={48} onChange={(event) => setProfileDraftName(event.target.value)} /></div>
+              <div className="profile-editor-heading"><h2>Edit custom character</h2><span className={profileHasUnsavedChanges ? "profile-save-state is-dirty" : "profile-save-state"} aria-live="polite">{profileHasUnsavedChanges ? "Unsaved changes" : "All changes saved"}</span></div>
+              <div className="path-field"><label htmlFor="profile-name">Character name {dirtyProfileFields.includes("name") && <small className="profile-field-dirty">Unsaved</small>}</label><input id="profile-name" value={profileDraftName} maxLength={48} onChange={(event) => setProfileDraftName(event.target.value)} /></div>
               {profileDraftIsLegacy && <p className="settings-footnote">This character was created before structured editing was available. Its existing instructions are preserved. The structured choices below start with defaults; regenerate only if you want them to replace the current instructions.</p>}
               <h3>Structured personality choices</h3>
               <div className="builder-grid">
-                <div className="path-field"><label htmlFor="edit-profile-style">Personality foundation</label><select id="edit-profile-style" value={profilePersonalityDraft.foundation} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, foundation: event.target.value as CustomPersonalityDraft["foundation"] }))}><option value="supportive">Supportive and encouraging</option><option value="curious">Curious and thoughtful</option><option value="playful">Playful and energetic</option><option value="calm">Calm and reassuring</option><option value="creative">Creative and imaginative</option><option value="mentor">Patient mentor</option></select></div>
-                <div className="path-field"><label htmlFor="edit-profile-warmth">Warmth</label><select id="edit-profile-warmth" value={profilePersonalityDraft.warmth} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, warmth: event.target.value as CustomPersonalityDraft["warmth"] }))}><option value="gentle">Gentle</option><option value="balanced">Balanced</option><option value="warm">Very warm</option></select></div>
-                <div className="path-field"><label htmlFor="edit-profile-humour">Humour</label><select id="edit-profile-humour" value={profilePersonalityDraft.humour} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, humour: event.target.value as CustomPersonalityDraft["humour"] }))}><option value="none">Little or none</option><option value="light">Light humour</option><option value="playful">Playful humour</option></select></div>
-                <div className="path-field"><label htmlFor="edit-profile-formality">Communication style</label><select id="edit-profile-formality" value={profilePersonalityDraft.formality} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, formality: event.target.value as CustomPersonalityDraft["formality"] }))}><option value="casual">Casual</option><option value="balanced">Balanced</option><option value="formal">Formal</option></select></div>
-                <div className="path-field"><label htmlFor="edit-profile-verbosity">Response detail</label><select id="edit-profile-verbosity" value={profilePersonalityDraft.verbosity} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, verbosity: event.target.value as CustomPersonalityDraft["verbosity"] }))}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-style">Personality foundation {dirtyProfileFields.includes("foundation") && <small className="profile-field-dirty">Unsaved</small>}</label><select id="edit-profile-style" value={profilePersonalityDraft.foundation} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, foundation: event.target.value as CustomPersonalityDraft["foundation"] }))}><option value="supportive">Supportive and encouraging</option><option value="curious">Curious and thoughtful</option><option value="playful">Playful and energetic</option><option value="calm">Calm and reassuring</option><option value="creative">Creative and imaginative</option><option value="mentor">Patient mentor</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-warmth">Warmth {dirtyProfileFields.includes("warmth") && <small className="profile-field-dirty">Unsaved</small>}</label><select id="edit-profile-warmth" value={profilePersonalityDraft.warmth} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, warmth: event.target.value as CustomPersonalityDraft["warmth"] }))}><option value="gentle">Gentle</option><option value="balanced">Balanced</option><option value="warm">Very warm</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-humour">Humour {dirtyProfileFields.includes("humour") && <small className="profile-field-dirty">Unsaved</small>}</label><select id="edit-profile-humour" value={profilePersonalityDraft.humour} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, humour: event.target.value as CustomPersonalityDraft["humour"] }))}><option value="none">Little or none</option><option value="light">Light humour</option><option value="playful">Playful humour</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-formality">Communication style {dirtyProfileFields.includes("formality") && <small className="profile-field-dirty">Unsaved</small>}</label><select id="edit-profile-formality" value={profilePersonalityDraft.formality} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, formality: event.target.value as CustomPersonalityDraft["formality"] }))}><option value="casual">Casual</option><option value="balanced">Balanced</option><option value="formal">Formal</option></select></div>
+                <div className="path-field"><label htmlFor="edit-profile-verbosity">Response detail {dirtyProfileFields.includes("verbosity") && <small className="profile-field-dirty">Unsaved</small>}</label><select id="edit-profile-verbosity" value={profilePersonalityDraft.verbosity} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, verbosity: event.target.value as CustomPersonalityDraft["verbosity"] }))}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></div>
               </div>
-              <div className="path-field"><label htmlFor="edit-profile-interests">Interests or topics</label><input id="edit-profile-interests" value={profilePersonalityDraft.interests} maxLength={240} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, interests: event.target.value }))} /></div>
-              <div className="path-field"><label htmlFor="edit-profile-boundaries">Conversation preferences or boundaries</label><textarea id="edit-profile-boundaries" value={profilePersonalityDraft.boundaries} maxLength={400} rows={2} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, boundaries: event.target.value }))} /></div>
-              <div className="path-field"><label htmlFor="edit-profile-extra-notes">Additional style notes</label><textarea id="edit-profile-extra-notes" value={profilePersonalityDraft.additionalNotes} maxLength={1600} rows={3} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, additionalNotes: event.target.value }))} /></div>
+              <div className="path-field"><label htmlFor="edit-profile-interests">Interests or topics {dirtyProfileFields.includes("interests") && <small className="profile-field-dirty">Unsaved</small>}</label><input id="edit-profile-interests" value={profilePersonalityDraft.interests} maxLength={240} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, interests: event.target.value }))} /></div>
+              <div className="path-field"><label htmlFor="edit-profile-boundaries">Conversation preferences or boundaries {dirtyProfileFields.includes("boundaries") && <small className="profile-field-dirty">Unsaved</small>}</label><textarea id="edit-profile-boundaries" value={profilePersonalityDraft.boundaries} maxLength={400} rows={2} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, boundaries: event.target.value }))} /></div>
+              <div className="path-field"><label htmlFor="edit-profile-extra-notes">Additional style notes {dirtyProfileFields.includes("additionalNotes") && <small className="profile-field-dirty">Unsaved</small>}</label><textarea id="edit-profile-extra-notes" value={profilePersonalityDraft.additionalNotes} maxLength={1600} rows={3} onChange={(event) => setProfilePersonalityDraft((current) => ({ ...current, additionalNotes: event.target.value }))} /></div>
               <button className="secondary-action" type="button" onClick={regenerateProfileInstructions}>Regenerate instructions from choices</button>
-              <div className="path-field"><label htmlFor="profile-instructions">Character style instructions (editable)</label><textarea id="profile-instructions" value={profileDraftInstructions} maxLength={4000} rows={6} onChange={(event) => setProfileDraftInstructions(event.target.value)} /><small>{profileDraftInstructions.length.toLocaleString()} / 4,000 characters · Changes are saved only when you press Save changes.</small></div>
-              <div className="profile-actions"><button className="primary-action" type="button" onClick={() => void updateCustomProfile()}>Save changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div>
+              <div className="path-field"><label htmlFor="profile-instructions">Character style instructions (editable) {dirtyProfileFields.includes("instructions") && <small className="profile-field-dirty">Unsaved</small>}</label><textarea id="profile-instructions" value={profileDraftInstructions} maxLength={4000} rows={6} onChange={(event) => setProfileDraftInstructions(event.target.value)} /><small>{profileDraftInstructions.length.toLocaleString()} / 4,000 characters · Changes are saved only when you press Save changes.</small></div>
+              <div className="profile-actions"><button className="primary-action" type="button" onClick={() => void updateCustomProfile()} disabled={!profileHasUnsavedChanges}>Save changes</button><button className="secondary-action" type="button" onClick={discardCustomProfileChanges} disabled={!profileHasUnsavedChanges}>Discard changes</button><button className="danger-action" type="button" onClick={() => void deleteCustomProfile()}>Delete character</button></div>
             </div>}
             <div className="profile-editor custom-character-builder">
               <h2>Create a character</h2>

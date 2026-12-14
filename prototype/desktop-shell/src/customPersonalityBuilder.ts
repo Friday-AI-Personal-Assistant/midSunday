@@ -93,3 +93,25 @@ export function previewCustomPersonalityInstructions(draft: CustomPersonalityDra
 export function cloneCustomPersonalityDraft(draft: CustomPersonalityDraft): CustomPersonalityDraft {
   return { ...draft };
 }
+
+
+export type CustomPersonalityEditorField = "name" | "instructions" | keyof CustomPersonalityDraft;
+
+export function getCustomPersonalityDirtyFields(
+  profile: { name: string; instructions: string; personalityDraft?: CustomPersonalityDraft } | null,
+  editor: { name: string; instructions: string; personalityDraft: CustomPersonalityDraft },
+): CustomPersonalityEditorField[] {
+  if (!profile) return [];
+  const dirty: CustomPersonalityEditorField[] = [];
+  if (profile.name !== editor.name.trim()) dirty.push("name");
+  if (profile.instructions !== editor.instructions.trim()) dirty.push("instructions");
+  const savedDraft = profile.personalityDraft ?? DEFAULT_CUSTOM_PERSONALITY_DRAFT;
+  const fields: (keyof CustomPersonalityDraft)[] = [
+    "foundation", "warmth", "humour", "formality", "verbosity",
+    "interests", "boundaries", "additionalNotes",
+  ];
+  for (const field of fields) {
+    if (savedDraft[field] !== editor.personalityDraft[field]) dirty.push(field);
+  }
+  return dirty;
+}
