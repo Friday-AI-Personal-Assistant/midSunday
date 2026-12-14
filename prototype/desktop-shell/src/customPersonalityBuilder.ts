@@ -84,3 +84,8 @@ export function buildCustomPersonalityInstructions(draft: CustomPersonalityDraft
   }
   return { ok: true, instructions };
 }
+
+export function previewCustomPersonalityInstructions(draft: CustomPersonalityDraft): string {
+  const result = buildCustomPersonalityInstructions(draft);
+  return "instructions" in result ? result.instructions : result.error;
+}

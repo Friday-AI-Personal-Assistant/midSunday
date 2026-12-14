@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { buildCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
+import { buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
 import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
 import { persistCompanionSettingsCandidate, persistConversationCompanionMap, persistConversationCompanionSelection, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
@@ -1031,8 +1031,12 @@ export default function App() {
   async function createCustomProfile() {
     const name = newProfileName.trim();
     const built = buildCustomPersonalityInstructions(newProfileDraft);
-    if (!name || !built.ok) {
-      setCompanionNotice(!name ? "Add a character name before creating the profile." : built.error);
+    if (!name) {
+      setCompanionNotice("Add a character name before creating the profile.");
+      return;
+    }
+    if ("error" in built) {
+      setCompanionNotice(built.error);
       return;
     }
     const id = "profile-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
@@ -3669,7 +3673,7 @@ export default function App() {
               <div className="path-field"><label htmlFor="profile-interests">Interests or topics (optional)</label><input id="profile-interests" value={newProfileDraft.interests} maxLength={240} onChange={(event) => setNewProfileDraft((current) => ({ ...current, interests: event.target.value }))} placeholder="e.g. books, science, learning languages" /></div>
               <div className="path-field"><label htmlFor="profile-boundaries">Conversation preferences or boundaries (optional)</label><textarea id="profile-boundaries" value={newProfileDraft.boundaries} maxLength={400} rows={2} onChange={(event) => setNewProfileDraft((current) => ({ ...current, boundaries: event.target.value }))} placeholder="e.g. Avoid teasing; ask before giving advice." /></div>
               <div className="path-field"><label htmlFor="profile-extra-notes">Anything else? (optional)</label><textarea id="profile-extra-notes" value={newProfileDraft.additionalNotes} maxLength={1600} rows={3} onChange={(event) => setNewProfileDraft((current) => ({ ...current, additionalNotes: event.target.value }))} placeholder="Add a few extra style preferences. Do not include private information." /></div>
-              <details className="builder-preview"><summary>Preview generated personality instructions</summary><pre>{buildCustomPersonalityInstructions(newProfileDraft).ok ? buildCustomPersonalityInstructions(newProfileDraft).instructions : buildCustomPersonalityInstructions(newProfileDraft).error}</pre></details>
+              <details className="builder-preview"><summary>Preview generated personality instructions</summary><pre>{previewCustomPersonalityInstructions(newProfileDraft)}</pre></details>
               <button className="primary-action" type="button" onClick={() => void createCustomProfile()} disabled={companionSettings.profiles.length >= 20 || !companionLoaded}>Create character</button>
               <small>{companionSettings.profiles.length} / 20 custom characters · Stored only on this device. You can edit the generated instructions after creation.</small>
             </div>

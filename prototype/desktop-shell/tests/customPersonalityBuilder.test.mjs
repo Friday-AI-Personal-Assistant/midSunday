@@ -56,3 +56,14 @@ test("rejects unsupported choice values rather than silently accepting them", ()
 test("rejects non-object input", () => {
   assert.equal(buildCustomPersonalityInstructions(null as never).ok, false);
 });
+
+test("previews generated instructions and reports invalid drafts", async () => {
+  const { previewCustomPersonalityInstructions } = await import("../src/customPersonalityBuilder.ts");
+  const validPreview = previewCustomPersonalityInstructions(DEFAULT_CUSTOM_PERSONALITY_DRAFT);
+  assert.ok(validPreview.includes("Custom personality style:"));
+  const invalidPreview = previewCustomPersonalityInstructions({
+    ...DEFAULT_CUSTOM_PERSONALITY_DRAFT,
+    foundation: "unknown",
+  });
+  assert.match(invalidPreview, /unsupported/i);
+});
