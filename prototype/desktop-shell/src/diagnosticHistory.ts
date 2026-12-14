@@ -1,4 +1,4 @@
-import { getDiagnosticErrorDefinition } from "./diagnosticErrors";
+import { getDiagnosticErrorDefinition } from "./diagnosticErrors.ts";
 
 export type DiagnosticHistoryEntry = { code: string; reportId: string; occurredAtUnixMs: number };
 export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
