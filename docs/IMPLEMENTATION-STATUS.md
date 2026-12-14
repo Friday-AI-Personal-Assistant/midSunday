@@ -12,7 +12,7 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1096 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified workflow:** Run #1096 — Windows, Linux, macOS, and Gitleaks passed. Runs #1097 and #1098 exposed an untyped optional argument in the new folder-opening command; the correction is awaiting verification.
 
 ## Latest verified verification correction: microphone diagnostics export
 

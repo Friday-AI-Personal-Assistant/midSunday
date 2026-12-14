@@ -1,8 +1,7 @@
-## 2026-12-14 — Batch #1095–#1096 diagnostic incident history (verified)
+## 2026-12-14 — Batch #1097–#1098 local diagnostic folder opener correction (verification pending)
 
-- #1095 adds local incident-history search by trusted title, stable error code, and report ID; severity filtering; and privacy-safe summary copy.
-- #1096 adds expandable catalogue-based explanations and recovery guidance for each incident. Raw exception text and private paths are not stored or displayed.
-- #1096 passed Windows, Linux, macOS, and Gitleaks.
+- #1097 and #1098 exposed the same Rust type-inference error in the new Tauri folder-opening command: the optional open_path argument used an untyped None.
+- The correction explicitly types the optional argument as None::<&str>, matching the existing, already-compiled folder-opening call elsewhere in the application. The folder remains app-owned and opens only after explicit user action.
 
 ## 2026-12-14 — Batch #1091–#1094 passive speaker diagnostics and severity presentation (verified)
 

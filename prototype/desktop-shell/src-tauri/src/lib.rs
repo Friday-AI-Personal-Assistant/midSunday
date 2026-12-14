@@ -868,7 +868,7 @@ async fn open_diagnostic_log_folder(app: tauri::AppHandle) -> Result<(), String>
             .map_err(|_| "The local diagnostic folder could not be prepared.".to_owned()),
         "Diagnostic folder preparation",
     ).await?;
-    app.opener().open_path(directory.to_string_lossy().into_owned(), None)
+    app.opener().open_path(directory.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|_| "The local diagnostic folder could not be opened.".to_owned())
 }
 
