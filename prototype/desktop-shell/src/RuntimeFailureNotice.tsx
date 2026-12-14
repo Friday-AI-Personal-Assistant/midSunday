@@ -15,14 +15,16 @@ export function RuntimeFailureNotice() {
   });
   const [copyStatus, setCopyStatus] = useState("");
   if (!incident) return null;
-  const definition = getDiagnosticErrorDefinition(incident.code);
+  const incidentCode = incident.code;
+  const incidentReportId = incident.reportId;
+  const definition = getDiagnosticErrorDefinition(incidentCode);
   if (!definition) return null;
 
   async function copyDetails() {
     const details = [
       "midSunday diagnostic incident",
-      `Error code: ${incident.code}`,
-      `Report ID: ${incident.reportId}`,
+      `Error code: ${incidentCode}`,
+      `Report ID: ${incidentReportId}`,
       `Issue: ${definition.title}`,
       `Description: ${definition.userMessage}`,
       `Suggested action: ${definition.recovery}`,
@@ -44,8 +46,8 @@ export function RuntimeFailureNotice() {
       <strong>{definition.title}</strong>
       <p>{definition.userMessage}</p>
       <dl>
-        <div><dt>Error code</dt><dd>{incident.code}</dd></div>
-        <div><dt>Report ID</dt><dd>{incident.reportId}</dd></div>
+        <div><dt>Error code</dt><dd>{incidentCode}</dd></div>
+        <div><dt>Report ID</dt><dd>{incidentReportId}</dd></div>
       </dl>
       <p className="runtime-diagnostic-recovery">{definition.recovery}</p>
       <button type="button" className="secondary-action" onClick={() => void copyDetails()}>Copy error details</button>
