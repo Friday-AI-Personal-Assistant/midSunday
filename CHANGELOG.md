@@ -1,3 +1,10 @@
+## 2026-12-14 — Batch #1069 diagnostic identification foundation
+
+- Added the initial stable diagnostic catalogue with component categories, severity, plain-language explanations, and recovery guidance.
+- Distinguished stable error codes from unique per-occurrence report IDs.
+- Connected the React recovery screen to the interface error code and added privacy-safe copyable details.
+- #1069 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-14 — Batch #1068 companion preview cancellation safety
 
 - Removed the custom-personality preview Stop action because the native cancellation command targets the active local generation globally, not the preview request. This avoids allowing a preview control to cancel unrelated local work.

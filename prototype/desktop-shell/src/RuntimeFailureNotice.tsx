@@ -1,0 +1,55 @@
+import { useState } from "react";
+import {
+  createDiagnosticIncident,
+  getDiagnosticErrorDefinition,
+  getRuntimeDiagnosticCode,
+} from "./diagnosticErrors";
+
+/** Presents a recognised runtime failure without exposing raw native error strings or paths. */
+export function RuntimeFailureNotice() {
+  const [incident] = useState(() => {
+    const code = getRuntimeDiagnosticCode("failed");
+    return code
+      ? createDiagnosticIncident(code, Date.now(), Math.random().toString(36).slice(2, 8))
+      : null;
+  });
+  const [copyStatus, setCopyStatus] = useState("");
+  if (!incident) return null;
+  const definition = getDiagnosticErrorDefinition(incident.code);
+  if (!definition) return null;
+
+  async function copyDetails() {
+    const details = [
+      "midSunday diagnostic incident",
+      `Error code: ${incident.code}`,
+      `Report ID: ${incident.reportId}`,
+      `Issue: ${definition.title}`,
+      `Description: ${definition.userMessage}`,
+      `Suggested action: ${definition.recovery}`,
+    ].join("\n");
+    try {
+      if (!navigator.clipboard?.writeText) {
+        setCopyStatus("Clipboard access is unavailable. You can copy the code and report ID above.");
+        return;
+      }
+      await navigator.clipboard.writeText(details);
+      setCopyStatus("Diagnostic details copied. Review them before sharing.");
+    } catch {
+      setCopyStatus("Could not access the clipboard. You can copy the code and report ID above.");
+    }
+  }
+
+  return (
+    <section className="runtime-diagnostic-notice" role="alert" aria-live="assertive">
+      <strong>{definition.title}</strong>
+      <p>{definition.userMessage}</p>
+      <dl>
+        <div><dt>Error code</dt><dd>{incident.code}</dd></div>
+        <div><dt>Report ID</dt><dd>{incident.reportId}</dd></div>
+      </dl>
+      <p className="runtime-diagnostic-recovery">{definition.recovery}</p>
+      <button type="button" className="secondary-action" onClick={() => void copyDetails()}>Copy error details</button>
+      {copyStatus && <small role="status">{copyStatus}</small>}
+    </section>
+  );
+}

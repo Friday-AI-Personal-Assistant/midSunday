@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import { RuntimeFailureNotice } from "./RuntimeFailureNotice";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
 import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
@@ -3990,7 +3991,7 @@ export default function App() {
             </section>
             <section id="local-ai-settings" tabIndex={-1} className="settings-section runtime-settings"><div className="settings-section-title"><div><h2>Local AI engine</h2><p>Connect an existing llama.cpp server executable and a GGUF model stored on this device.</p></div><span className="settings-symbol">◈</span></div>
               <div className="runtime-status-line"><span className={runtimeStatus.status === "ready" || runtimeStatus.status === "generating" ? "core-dot good" : runtimeStatus.status === "failed" ? "core-dot bad" : "core-dot"} />Engine status: <strong>{runtimeStatus.status}</strong></div>
-              {runtimeStatus.status === "failed" && runtimeStatus.detail === "The local engine process exited unexpectedly. Check the configured server file and model, then start the engine again." && <p className="memory-notice" role="alert">{runtimeStatus.detail}</p>}
+              {runtimeStatus.status === "failed" && <RuntimeFailureNotice />}
               <div className="model-kv-estimate">
                 <strong>Local engine usage · this app session</strong>
                 <p className="settings-footnote">Content-free totals since midSunday was opened. Prompts and generated text are not stored in these counters; values reset when the app restarts.</p>

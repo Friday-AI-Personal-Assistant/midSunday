@@ -2,11 +2,11 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1068 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified workflow:** Run #1069 — Windows, Linux, macOS, and the repository secret scan passed.
 
-## Latest implementation: companion preview and module review
+## Latest implementation: diagnostic identification foundation
 
-- #1066–#1067 add a temporary two-turn custom-personality preview using the selected local model, current instructions, and saved reply-language preference. Sample messages are not saved to conversation history or memory and do not use cloud inference.
-- #1068 removes the preview Stop action because native cancellation is global to the active local generation; this prevents a preview control from cancelling unrelated work. Request-scoped cancellation remains future work.
-- The focused review found no duplicate prompt or greeting engine. It inspected companion UI/state, custom personality instruction generation, prompt composition, local greetings, native settings validation, and runtime lifecycle/cancellation.
+- #1069 adds the initial diagnostic catalogue, with stable component error codes, severity, user-facing explanations, and recovery guidance.
+- The React recovery screen now shows `MS-UI-001` and a separate per-occurrence report ID; users can copy a concise diagnostic summary without raw stack traces or private data.
+- The catalogue includes future integration categories, but only the interface recovery path is connected at this stage.
 

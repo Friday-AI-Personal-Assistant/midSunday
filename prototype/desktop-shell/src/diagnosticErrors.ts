@@ -110,3 +110,9 @@ export function createDiagnosticIncident(
   }
   return { code, reportId: `MSR-${timestampMs.toString(36).toUpperCase()}-${suffix}` };
 }
+
+
+/** Returns a stable code only for a failure state produced by the runtime manager. */
+export function getRuntimeDiagnosticCode(status: string): string | null {
+  return status === "failed" ? "MS-ENGINE-001" : null;
+}

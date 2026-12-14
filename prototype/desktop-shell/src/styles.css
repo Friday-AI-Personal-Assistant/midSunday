@@ -1327,3 +1327,15 @@ button:disabled { cursor: not-allowed; }
 .app-crash-incident dd { margin:0; color:var(--text-strong); font:600 11px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap:anywhere; }
 .app-crash-actions { display:flex; flex-wrap:wrap; gap:9px; }
 .app-crash-actions button + button { border:1px solid var(--line); background:var(--surface-raised); color:var(--text-strong); }
+
+
+/* User-facing, privacy-safe local-engine diagnostic notice. */
+.runtime-diagnostic-notice { display:grid; gap:8px; margin-top:12px; padding:12px; border:1px solid rgba(230,165,155,.28); border-radius:10px; background:rgba(230,165,155,.055); color:var(--text); }
+.runtime-diagnostic-notice > strong { color:#e6a59b; font-size:11px; }
+.runtime-diagnostic-notice p { margin:0; font-size:10px; line-height:1.55; }
+.runtime-diagnostic-notice dl { display:grid; gap:6px; margin:0; }
+.runtime-diagnostic-notice dl div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
+.runtime-diagnostic-notice dt { color:var(--muted); font-size:9px; }
+.runtime-diagnostic-notice dd { margin:0; color:var(--text-strong); font:600 10px ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap:anywhere; }
+.runtime-diagnostic-notice .runtime-diagnostic-recovery { color:var(--soft); }
+.runtime-diagnostic-notice small { color:var(--muted); font-size:9px; }

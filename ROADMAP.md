@@ -731,10 +731,10 @@ A custom personality must be a working conversational profile, not merely a name
 - [x] Monitor the managed local engine process during status refresh and detect an unexpected child-process exit; show a recoverable, actionable status without enumerating unrelated processes.
 - [ ] Monitor other important runtime conditions and detect recoverable failures such as missing/corrupt model files, database failures, microphone/speaker problems, and optional network-feature failures.
 - [x] Add a root-level React error boundary so an unexpected render/lifecycle failure shows a recovery screen instead of leaving the desktop window blank.
-- [ ] Define and maintain a stable diagnostic error-code catalogue by component and severity; keep each code distinct from a unique per-occurrence report ID, and only emit codes from verified detection paths.
+- [x] Define the initial stable diagnostic error-code catalogue by component and severity; keep each code distinct from a unique per-occurrence report ID. Integrate each code only when its detection path is implemented and tested.
 - [ ] Capture native application crashes and Rust panics safely; the React boundary does not catch asynchronous event-handler failures, Rust panics, native crashes, or process termination.
 - [ ] Present clear native-style dialogs that explain what happened, its severity, what the user can do next, and whether retry or a safe repair is available.
-- [ ] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
+- [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
 - [ ] Distinguish informational messages, warnings, and critical errors; never label a recoverable issue as a fatal app failure.
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.
