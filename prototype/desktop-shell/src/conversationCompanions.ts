@@ -58,3 +58,20 @@ export function persistConversationCompanionMap(
 ): ConversationCompanionMap | null {
   return persist(next) ? next : null;
 }
+
+
+/** Remove mappings for deleted conversations and repair selections against current profiles. */
+export function reconcileConversationCompanionMap(
+  companions: ConversationCompanionMap,
+  conversationIds: readonly number[],
+  availableProfileIds: readonly string[],
+  fallbackPersonalityId = "best-friend"
+): ConversationCompanionMap {
+  const existingIds = new Set(conversationIds.filter((id) => Number.isSafeInteger(id) && id > 0).map(String));
+  const reconciled: ConversationCompanionMap = {};
+  for (const [conversationId, personalityId] of Object.entries(companions)) {
+    if (!existingIds.has(conversationId)) continue;
+    reconciled[conversationId] = resolveConversationCompanion(personalityId, availableProfileIds, fallbackPersonalityId);
+  }
+  return reconciled;
+}

@@ -92,3 +92,38 @@ test("passes the exact candidate map to the persistence operation", async () => 
   assert.equal(persisted, next);
   assert.equal(result, next);
 });
+
+
+test("reconciles every saved selection and removes mappings for deleted conversations", async () => {
+  const { reconcileConversationCompanionMap } = await import("../src/conversationCompanions.ts");
+  const original = {
+    "81": "girlfriend",
+    "82": "profile:missing",
+    "83": "profile:available",
+    "84": "unknown",
+    "999": "mentor"
+  };
+  const reconciled = reconcileConversationCompanionMap(original, [81, 82, 83, 84], ["available"]);
+  assert.deepEqual(reconciled, {
+    "81": "girlfriend",
+    "82": "best-friend",
+    "83": "profile:available",
+    "84": "best-friend"
+  });
+  assert.deepEqual(original, {
+    "81": "girlfriend",
+    "82": "profile:missing",
+    "83": "profile:available",
+    "84": "unknown",
+    "999": "mentor"
+  });
+});
+
+test("reconciles malformed selections and safely handles an empty conversation list", async () => {
+  const { reconcileConversationCompanionMap } = await import("../src/conversationCompanions.ts");
+  assert.deepEqual(
+    reconcileConversationCompanionMap({ "91": "", "92": "mentor" }, [91], []),
+    { "91": "best-friend" }
+  );
+  assert.deepEqual(reconcileConversationCompanionMap({ "91": "girlfriend" }, [], []), {});
+});

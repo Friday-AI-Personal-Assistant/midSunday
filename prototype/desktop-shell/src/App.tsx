@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
-import { persistConversationCompanionMap, reassignDeletedConversationCompanion, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
+import { persistConversationCompanionMap, reassignDeletedConversationCompanion, reconcileConversationCompanionMap, removeConversationCompanion, resolveConversationCompanion, setConversationCompanion } from "./conversationCompanions";
 import { buildLocalGreeting, getGreetingTemplate, renderGreetingTemplate, type CompanionGreetingTemplate, type GreetingDaypart, type GreetingLanguage } from "./companionGreeting";
 import { PcControlSettingsPanel } from "./PcControlSettings";
 import { PcActionConfirmationPanel } from "./PcActionConfirmationPanel";
@@ -891,19 +891,23 @@ export default function App() {
         try {
           const savedChats = await invoke<ConversationSummary[]>("list_conversations");
           const latest = savedChats[0];
-          const remembered = latest ? savedMap[String(latest.id)] : undefined;
+          const reconciledMap = reconcileConversationCompanionMap(
+            savedMap,
+            savedChats.map((conversation) => conversation.id),
+            settings.profiles.map((profile) => profile.id)
+          );
+          const mapChanged = JSON.stringify(reconciledMap) !== JSON.stringify(savedMap);
+          if (mapChanged) {
+            const persisted = persistConversationCompanionMap(reconciledMap, saveConversationCompanions);
+            if (persisted) setConversationCompanions(persisted);
+            else if (active) setCompanionNotice("Saved conversation companion preferences could not be fully repaired in local storage. Existing preferences remain available for this session.");
+          }
+          const remembered = latest ? reconciledMap[String(latest.id)] : undefined;
           if (remembered) {
-            const restored = resolveConversationCompanion(remembered, settings.profiles.map((profile) => profile.id));
-            if (restored !== settings.selectedPersonality) {
+            if (remembered !== settings.selectedPersonality) {
               resolvedSettings = await invoke<CompanionSettings>("save_companion_settings", {
-                value: { ...settings, selectedPersonality: restored },
+                value: { ...settings, selectedPersonality: remembered },
               });
-            }
-            if (restored !== remembered) {
-              const repaired = { ...savedMap, [String(latest.id)]: restored };
-              const persisted = persistConversationCompanionMap(repaired, saveConversationCompanions);
-              if (persisted) setConversationCompanions(persisted);
-              else if (active) setCompanionNotice("A saved conversation companion was invalid and could not be repaired in local storage. It will safely use Best Friend when reopened.");
             }
           }
         } catch {

@@ -5422,3 +5422,5 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 
 
 - Follow-up companion review: keep in-memory conversation/personality selections aligned with durable local storage. When persistence fails, do not publish an unsaved selection to React state; when restoring a conversation requires changing the active personality, abort opening if the native settings save fails. Keep the local-storage failure visible to the user rather than silently treating it as saved.
+
+- Startup companion recovery previously validated only the most recently opened conversation. Reconcile the complete persisted map against the current conversation IDs and available custom profiles, removing stale conversation entries and repairing invalid selections in one bounded startup pass.

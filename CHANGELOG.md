@@ -1,3 +1,7 @@
+## 2026-12-14 — #1053 companion persistence correction
+
+- Corrects a JavaScript test syntax error in the #1052 persistence regression tests. Workflow #1053 passed Windows, Linux, macOS, and Gitleaks, verifying the correction.
+
 ## 2026-12-14 — #1051 companion selection recovery
 
 - Validates persisted per-conversation personality IDs against supported built-ins and existing custom profiles, falling back safely when a selection is invalid. Workflow #1051 passed Windows, Linux, macOS, and Gitleaks.

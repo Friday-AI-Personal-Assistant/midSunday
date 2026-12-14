@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified cross-platform workflow:** Run #1051 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified cross-platform workflow:** Run #1053 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest implementation: companion selection recovery
+
+- #1053 corrects a JavaScript test syntax error in the #1052 regression tests. All four workflow checks passed, verifying the correction.
 
 - #1051 validates persisted conversation personality IDs and safely falls back when a built-in ID is unknown or a custom profile no longer exists. Workflow #1051 passed all four checks.
 
