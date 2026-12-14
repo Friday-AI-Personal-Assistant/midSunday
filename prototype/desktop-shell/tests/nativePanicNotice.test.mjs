@@ -1,0 +1,39 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getUnseenNativePanicMarker } from "../src/nativePanicNotice.ts";
+
+const now = 1_800_000_000_000;
+const marker = (sequence, occurredAtUnixMs = now) => ({
+  code: "MS-NATIVE-001",
+  reportId: "MSR-" + Math.floor(occurredAtUnixMs / 1000).toString(36).toUpperCase() + "-" + sequence,
+  occurredAtUnixMs,
+});
+
+test("selects the newest valid recent marker and returns only approved fields", () => {
+  const older = marker("A", now - 1000);
+  const newest = marker("B", now);
+  const result = getUnseenNativePanicMarker([
+    older, newest,
+    { ...marker("C"), code: "MS-APP-001", payload: "private" },
+    { ...marker("D"), reportId: "invalid" },
+  ], null, now);
+  assert.deepEqual(result, newest);
+  assert.deepEqual(Object.keys(result).sort(), ["code", "occurredAtUnixMs", "reportId"]);
+});
+
+test("does not show the same marker again after it has been acknowledged", () => {
+  const latest = marker("SEEN");
+  assert.equal(getUnseenNativePanicMarker([latest], latest.reportId, now), null);
+});
+
+test("ignores expired, future-dated, malformed and unknown markers", () => {
+  const expired = marker("OLD", now - 31 * 24 * 60 * 60 * 1000);
+  const future = marker("FUTURE", now + 10 * 60 * 1000);
+  const unknown = { ...marker("UNKNOWN"), code: "MS-UNKNOWN-001" };
+  assert.equal(getUnseenNativePanicMarker([expired, future, unknown, null], null, now), null);
+});
+
+test("invalid marker collections or clocks fail closed", () => {
+  assert.equal(getUnseenNativePanicMarker(null, null, now), null);
+  assert.equal(getUnseenNativePanicMarker([marker("A")], null, -1), null);
+});

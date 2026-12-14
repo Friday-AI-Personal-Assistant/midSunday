@@ -1,14 +1,14 @@
+## 2026-12-14 — Batch #1082–#1084 native panic marker retrieval (verified)
+
+- Added a Tauri command that reads only validated native panic marker codes, report IDs, and timestamps from the bounded current and rotated local logs.
+- #1082 and #1083 initially failed because the frontend passed an occurrence timestamp to a history function that did not yet accept it. #1084 corrected the history API and added retention/timestamp regression coverage.
+- #1084 passed Windows, Linux, macOS, and Gitleaks. Raw panic payloads, paths, and stack traces remain excluded.
+
 ## 2026-12-14 — Batch #1074–#1075 per-finding diagnostic summaries (verified)
 
 - Added a separate report ID and copy action to each coded Settings → Diagnostics health finding.
 - Copied summaries use only trusted catalogue descriptions and recovery guidance; raw health messages, local paths, conversation content, and other private details are excluded.
 - #1074 initially failed because App.tsx retained an unused TypeScript import; correction #1075 removed it. #1075 passed Windows, Linux, macOS, and Gitleaks.
-
-## 2026-12-14 — Batch #1074 per-finding diagnostic summaries
-
-- Added a separate report ID and copy action to each coded Settings → Diagnostics health finding.
-- Copied summaries use only trusted catalogue descriptions and recovery guidance; raw health messages, local paths, conversation content, and other private details are excluded.
-- #1073 health-finding code/severity integration is reconciled here after its verified Windows, Linux, macOS, and Gitleaks pass. #1074 verification is pending.
 
 ## 2026-12-14 — Batch #1070 runtime failure diagnostics (verified by #1072)
 

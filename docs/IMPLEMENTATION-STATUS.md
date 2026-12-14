@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1081 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1084 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Latest verified implementation: diagnostic identification and health findings
 
@@ -29,5 +29,7 @@
 
 - #1079 installs a Rust panic hook that writes only a fixed MS-NATIVE-001 code, timestamp, and report ID to a bounded device-local log with two rotated files.
 - #1080 corrects the rotation boundary; #1081 increases regression coverage to exercise both rotated files. #1081 passed Windows, Linux, macOS, and Gitleaks.
+- #1082 adds the native marker reader and Tauri command. #1082/#1083 initially failed because the history recorder did not accept the event timestamp; #1084 corrects the API and verifies timestamp preservation and current-time retention.
 - The Diagnostics history panel reads only validated marker codes, report IDs, and timestamps from the current and rotated logs and adds them to the existing 50-entry/30-day local history. Panic payloads, paths, and stack traces are not read or displayed.
+- #1084 passed Windows, Linux, macOS, and Gitleaks.
 - A Rust panic hook does not detect hard native crashes, forced termination, or power loss. Physical-device validation remains outstanding.
