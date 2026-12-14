@@ -99,3 +99,17 @@ export function filterDiagnosticHistoryEntries(
       .some((value) => value.toLowerCase().includes(needle));
   });
 }
+
+
+/** Resolves incident explanation and recovery steps exclusively from the trusted catalogue. */
+export function getDiagnosticIncidentDetails(code: string) {
+  const definition = getDiagnosticErrorDefinition(code);
+  if (!definition) return null;
+  return {
+    title: definition.title,
+    category: definition.category,
+    severity: definition.severity,
+    description: definition.userMessage,
+    recovery: definition.recovery,
+  };
+}

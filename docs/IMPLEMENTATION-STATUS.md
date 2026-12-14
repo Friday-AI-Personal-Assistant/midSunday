@@ -1,4 +1,4 @@
-## Latest verified implementation: consistent diagnostic severity presentation
+## Latest verified implementation: searchable diagnostic incident history\n\n- #1095 adds local incident-history search by trusted title, stable error code, and report ID; severity filtering; consistent severity labels; and privacy-safe summary copy. The bounded history remains local and excluded from health-report exports.
 
 - #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview. It does not play audio or expose device names/identifiers.
 - #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview; it does not play audio or expose device names/identifiers. Its initial workflow failed on Windows, Linux, and macOS because Rust does not permit advancing the mutable iterator in a match guard. Correction #1092 moves the iterator check into the match arm and passed all four checks.
@@ -9,7 +9,7 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1094 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified workflow:** Run #1095 — Windows, Linux, macOS, and Gitleaks passed.
 
 ## Latest verified verification correction: microphone diagnostics export
 

@@ -1,4 +1,4 @@
-## 2026-12-14 — Batch #1091–#1094 passive speaker diagnostics and severity presentation (verified)
+## 2026-12-14 — Batch #1095 diagnostic incident guidance (verification pending)\n\n- Added expandable per-incident explanations and recommended next steps, sourced only from the trusted diagnostic catalogue. Raw exception text and private paths are not stored or displayed.\n- Added regression coverage for trusted incident guidance and unknown-code rejection.\n\n## 2026-12-14 — Batch #1091–#1094 passive speaker diagnostics and severity presentation (verified)
 
 - #1091 adds passive speaker/output-device availability checks to the local Diagnostics snapshot and reviewed report preview; it does not play audio or expose device identities. Its initial workflow failed across the platform builds because the output iterator was advanced in a Rust match guard.
 - #1092 moves the iterator check into the match arm and passed Windows, Linux, macOS, and Gitleaks, verifying the speaker diagnostic correction.

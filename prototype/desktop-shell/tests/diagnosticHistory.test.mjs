@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
-  filterDiagnosticHistoryEntries, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
+  filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
 const now = 1_797_000_000_000;
@@ -74,4 +74,14 @@ test("history severity filtering uses the trusted catalogue and supports all sev
   assert.deepEqual(filterDiagnosticHistoryEntries(entries, "", "critical").map((item) => item.code), ["MS-DB-001"]);
   assert.deepEqual(filterDiagnosticHistoryEntries(entries, "", "error").map((item) => item.code), ["MS-APP-001"]);
   assert.equal(filterDiagnosticHistoryEntries(entries, "", "all").length, 3);
+});
+
+
+test("incident details use only the trusted catalogue and include recovery guidance", () => {
+  const database = getDiagnosticIncidentDetails("MS-DB-001");
+  assert.equal(database.title, "Local database problem");
+  assert.equal(database.severity, "critical");
+  assert.match(database.description, /database operation/);
+  assert.match(database.recovery, /Do not delete the database/);
+  assert.equal(getDiagnosticIncidentDetails("MS-UNKNOWN-001"), null);
 });

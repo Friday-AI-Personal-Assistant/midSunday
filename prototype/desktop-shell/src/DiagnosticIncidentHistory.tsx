@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 import {
-  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, filterDiagnosticHistoryEntries, readDiagnosticHistory, recordDiagnosticHistoryIncident,
+  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, readDiagnosticHistory, recordDiagnosticHistoryIncident,
   type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
 
@@ -12,6 +12,7 @@ export function DiagnosticIncidentHistory() {
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [severity, setSeverity] = useState<"all" | "info" | "warning" | "error" | "critical">("all");
+  const [expandedReportIds, setExpandedReportIds] = useState<Set<string>>(() => new Set());
   const visibleEntries = filterDiagnosticHistoryEntries(entries, query, severity);
   useEffect(() => {
     let active = true;
@@ -37,6 +38,14 @@ export function DiagnosticIncidentHistory() {
       window.removeEventListener("storage", refresh);
     };
   }, []);
+  function toggleIncidentDetails(reportId: string) {
+    setExpandedReportIds((current) => {
+      const next = new Set(current);
+      if (next.has(reportId)) next.delete(reportId);
+      else next.add(reportId);
+      return next;
+    });
+  }
   async function copyIncidentSummary(entry: DiagnosticHistoryEntry) {
     const summary = formatDiagnosticIncidentSummary(entry.code, entry.reportId);
     if (!summary) { setStatus("This incident cannot be copied because its diagnostic details are unavailable."); return; }
@@ -68,12 +77,15 @@ export function DiagnosticIncidentHistory() {
         ? <p className="settings-footnote">No incidents match this search or severity filter.</p>
         : <ul className="diagnostic-history-list">{visibleEntries.map((entry) => {
         const definition = getDiagnosticErrorDefinition(entry.code);
-        if (!definition) return null;
+        const details = getDiagnosticIncidentDetails(entry.code);
+        if (!definition || !details) return null;
+        const detailsId = "diagnostic-incident-" + entry.reportId;
+        const expanded = expandedReportIds.has(entry.reportId);
         return <li key={entry.reportId}>
           <div><strong>{definition.title}</strong><small>{entry.code}</small><DiagnosticSeverityLabel severity={definition.severity} /></div>
           <code>{entry.reportId}</code>
           <time dateTime={new Date(entry.occurredAtUnixMs).toISOString()}>{new Date(entry.occurredAtUnixMs).toLocaleString()}</time>
-          <button type="button" className="secondary-action" onClick={() => void copyIncidentSummary(entry)}>Copy safe summary</button>
+          <div className="diagnostic-history-item-actions">\n            <button type="button" className="secondary-action" aria-expanded={expanded} aria-controls={detailsId} onClick={() => toggleIncidentDetails(entry.reportId)}>{expanded ? "Hide details" : "What happened?"}</button>\n            <button type="button" className="secondary-action" onClick={() => void copyIncidentSummary(entry)}>Copy safe summary</button>\n          </div>\n          {expanded && <div className="diagnostic-history-details" id={detailsId}>\n            <div><strong>What happened</strong><p>{details.description}</p></div>\n            <div><strong>What to try next</strong><p>{details.recovery}</p></div>\n            <small>Guidance comes from the built-in diagnostic catalogue. It does not use private error text or inspect your files.</small>\n          </div>}
         </li>;
       })}</ul>}
     {status && <small role="status">{status}</small>}

@@ -1406,3 +1406,12 @@ button:disabled { cursor: not-allowed; }
 .diagnostic-history-list li .diagnostic-severity-label { justify-self:start; }
 .diagnostic-history-list li > button { justify-self:start; }
 @media (max-width:560px) { .diagnostic-history-filters { grid-template-columns:1fr; } }
+
+
+/* Expandable incident explanations use only the trusted diagnostic catalogue. */
+.diagnostic-history-item-actions { display:flex; flex-wrap:wrap; gap:7px; grid-column:1 / -1; }
+.diagnostic-history-details { display:grid; gap:10px; grid-column:1 / -1; padding:11px; border:1px solid var(--line); border-radius:8px; background:var(--surface-raised); }
+.diagnostic-history-details > div { display:grid; gap:4px; }
+.diagnostic-history-details strong { color:var(--text-strong); font-size:10px; }
+.diagnostic-history-details p { margin:0; color:var(--text); font-size:10px; line-height:1.55; }
+.diagnostic-history-details > small { color:var(--muted); font-size:9px; line-height:1.5; }
