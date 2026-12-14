@@ -2145,8 +2145,8 @@ mod diagnostics_export_tests {
         assert_eq!(report_keys, vec!["formatVersion", "generatedAtUnixSeconds", "snapshot"]);
         let snapshot_keys: Vec<&str> = value["snapshot"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(snapshot_keys, vec![
-            "appDataVolume", "appVersion", "architecture", "checkedAtUnixSeconds",
-            "audioInput", "database", "modelCount", "modelFile", "modelVolume", "operatingSystem",
+            "appDataVolume", "appVersion", "architecture", "audioInput", "checkedAtUnixSeconds",
+            "database", "modelCount", "modelFile", "modelVolume", "operatingSystem",
             "runtimeStatus", "serverExecutable",
         ]);
         let _ = fs::remove_dir_all(directory);
