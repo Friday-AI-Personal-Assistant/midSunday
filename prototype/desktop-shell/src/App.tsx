@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { RuntimeFailureNotice } from "./RuntimeFailureNotice";
 import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
-import { getDiagnosticErrorDefinition, getDiagnosticHealthCode } from "./diagnosticErrors";
+import { getDiagnosticHealthCode } from "./diagnosticErrors";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
 import { resolveReplyLanguagePreference, type RegionPreference, type ReplyLanguagePreference } from "./regionLanguage";
