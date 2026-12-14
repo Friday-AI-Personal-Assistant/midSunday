@@ -1,8 +1,19 @@
+## Latest verified implementation: passive speaker diagnostics
+
+- #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview. It does not play audio or expose device names/identifiers.
+- #1091 initially failed on Windows, Linux, and macOS because Rust does not permit advancing the mutable iterator in a match guard. Correction #1092 moves the iterator check into the match arm and passed all four checks.
+- Physical speaker availability, device permissions, and playback behaviour remain unvalidated on physical devices.
+
+## Latest implementation: consistent diagnostic severity presentation (verification pending)
+
+- #1093 adds one shared text-first severity label sourced from the trusted catalogue and uses it on coded health findings, runtime failure, native panic recovery, uncaught application errors, and the React recovery screen.
+- The label does not infer severity from raw error text or alter recovery behaviour. Workflow verification is pending.
+
 # Implementation status
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1090 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1092 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Latest verified verification correction: microphone diagnostics export
 

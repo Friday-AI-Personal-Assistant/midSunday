@@ -6,6 +6,7 @@ import {
   getDiagnosticErrorDefinition,
 } from "./diagnosticErrors";
 import { recordDiagnosticHistoryIncident } from "./diagnosticHistory";
+import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 type Notice = { code: string; reportId: string };
 
@@ -57,6 +58,7 @@ export function AsyncApplicationErrorMonitor() {
       </div>
       <p>{definition.userMessage}</p>
       <small>{notice.code} · {notice.reportId}</small>
+      <DiagnosticSeverityLabel severity={definition.severity} />
       <p>{definition.recovery}</p>
       {summary && <button type="button" className="secondary-action" onClick={() => {
         void navigator.clipboard?.writeText(summary).catch(() => undefined);

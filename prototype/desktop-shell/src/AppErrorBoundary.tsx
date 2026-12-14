@@ -1,5 +1,6 @@
 import React from "react";
 import { createDiagnosticIncident, getDiagnosticErrorDefinition } from "./diagnosticErrors";
+import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 type DiagnosticIncident = { code: string; reportId: string };
 type AppErrorBoundaryState = {
@@ -57,6 +58,7 @@ export default class AppErrorBoundary extends React.Component<
             <div className="app-crash-mark" aria-hidden="true">m</div>
             <p className="app-crash-eyebrow">midSunday · Recovery</p>
             <h1 id="app-crash-title">This screen ran into a problem</h1>
+            {definition && <DiagnosticSeverityLabel severity={definition.severity} />}
             <p>{definition?.userMessage ?? "The interface could not finish rendering. Reloading midSunday may restore the screen."}</p>
             {incident && (
               <dl className="app-crash-incident">

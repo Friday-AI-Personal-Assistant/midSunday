@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import { recordDiagnosticHistoryIncident } from "./diagnosticHistory";
 import { getUnseenNativePanicMarker, NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, type NativePanicMarker } from "./nativePanicNotice";
+import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 export function NativePanicRecoveryNotice() {
   const [marker, setMarker] = useState<NativePanicMarker | null>(null);
@@ -46,6 +47,7 @@ export function NativePanicRecoveryNotice() {
   return <aside className="native-panic-recovery" role="alert" aria-live="assertive">
     <div className="native-panic-recovery-heading">
       <strong>midSunday closed unexpectedly</strong>
+      <DiagnosticSeverityLabel severity={definition.severity} />
       <button type="button" className="secondary-action" onClick={() => setMarker(null)}>Dismiss</button>
     </div>
     <p>A previous session recorded a native application failure. Your conversations and model files have not been changed by this notice.</p>

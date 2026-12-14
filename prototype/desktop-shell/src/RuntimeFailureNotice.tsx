@@ -5,6 +5,7 @@ import {
   getRuntimeDiagnosticCode,
 } from "./diagnosticErrors";
 import { recordDiagnosticHistoryIncident } from "./diagnosticHistory";
+import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 /** Presents a recognised runtime failure without exposing raw native error strings or paths. */
 export function RuntimeFailureNotice() {
@@ -50,6 +51,7 @@ export function RuntimeFailureNotice() {
   return (
     <section className="runtime-diagnostic-notice" role="alert" aria-live="assertive">
       <strong>{incidentTitle}</strong>
+      <DiagnosticSeverityLabel severity={definition.severity} />
       <p>{incidentMessage}</p>
       <dl>
         <div><dt>Error code</dt><dd>{incidentCode}</dd></div>

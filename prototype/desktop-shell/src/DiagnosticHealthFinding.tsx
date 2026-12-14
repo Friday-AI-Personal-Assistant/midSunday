@@ -5,6 +5,7 @@ import {
   getDiagnosticErrorDefinition,
 } from "./diagnosticErrors";
 import { recordDiagnosticHistoryIncident } from "./diagnosticHistory";
+import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 type Props = {
   title: string;
@@ -49,7 +50,7 @@ export function DiagnosticHealthFinding({ title, level, message, code, actionLab
       <span>{level === "attention" ? "Review" : "Note"}</span>
       <div>
         <strong>{title}</strong>
-        {code && definition && <small className="diagnostics-finding-code">{code} · {definition.severity}</small>}
+        {code && definition && <small className="diagnostics-finding-code">{code}</small><DiagnosticSeverityLabel severity={definition.severity} />}
         <p>{message}</p>
         {incident && <div className="diagnostic-finding-incident">
           <small>Report ID: <code>{incident.reportId}</code></small>
