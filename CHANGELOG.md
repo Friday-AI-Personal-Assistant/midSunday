@@ -1,3 +1,9 @@
+## 2026-12-14 — #1066–#1067 local custom personality sample preview
+
+- Added a two-turn sample conversation for new and existing custom characters using the selected local model and the current personality instructions, including unsaved edits.
+- Sample turns are temporary and are not written to conversation history or memory. The preview respects the saved reply-language preference and never falls back to cloud inference. The no-local-model state is explained to the user.
+- #1066 and its correction run #1067 passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — Batch #1065 custom personality unsaved-change safeguards
 
 - Added field-level unsaved markers and an overall save state to the custom personality editor. Users can save only when changes exist, discard edits to restore the saved profile, and confirm before switching away from an edited character.
