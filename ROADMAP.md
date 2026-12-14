@@ -752,7 +752,7 @@ A custom personality must be a working conversational profile, not merely a name
 - [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
 - [x] Give each coded health finding its own report ID and copy action; construct copied summaries only from trusted catalogue text, never raw health messages or local paths.
 - [x] Keep a bounded recent-incident history on the device using only stable error codes, report IDs, and timestamps; provide an explicit clear-history control and exclude it from exports.
-- [x] Provide a user-triggered way to open the app-owned local diagnostic log folder without displaying or transmitting its filesystem path.\n- [x] Show catalogue-based explanations and safe recovery guidance for each incident without storing or displaying raw exception text, private paths, or other free-form diagnostics.
+- [x] Show catalogue-based explanations and safe recovery guidance for each incident without storing or displaying raw exception text, private paths, or other free-form diagnostics.
 - [x] Extend severity-aware presentation to coded runtime, native panic, uncaught application, interface recovery, health findings, and incident history with consistent text labels sourced from the trusted diagnostic catalogue.
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.

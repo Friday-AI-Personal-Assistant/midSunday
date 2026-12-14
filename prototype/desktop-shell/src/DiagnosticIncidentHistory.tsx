@@ -96,7 +96,15 @@ export function DiagnosticIncidentHistory() {
           <div><strong>{definition.title}</strong><small>{entry.code}</small><DiagnosticSeverityLabel severity={definition.severity} /></div>
           <code>{entry.reportId}</code>
           <time dateTime={new Date(entry.occurredAtUnixMs).toISOString()}>{new Date(entry.occurredAtUnixMs).toLocaleString()}</time>
-          <div className="diagnostic-history-item-actions">\n            <button type="button" className="secondary-action" aria-expanded={expanded} aria-controls={detailsId} onClick={() => toggleIncidentDetails(entry.reportId)}>{expanded ? "Hide details" : "What happened?"}</button>\n            <button type="button" className="secondary-action" onClick={() => void copyIncidentSummary(entry)}>Copy safe summary</button>\n          </div>\n          {expanded && <div className="diagnostic-history-details" id={detailsId}>\n            <div><strong>What happened</strong><p>{details.description}</p></div>\n            <div><strong>What to try next</strong><p>{details.recovery}</p></div>\n            <small>Guidance comes from the built-in diagnostic catalogue. It does not use private error text or inspect your files.</small>\n          </div>}
+          <div className="diagnostic-history-item-actions">
+            <button type="button" className="secondary-action" aria-expanded={expanded} aria-controls={detailsId} onClick={() => toggleIncidentDetails(entry.reportId)}>{expanded ? "Hide details" : "What happened?"}</button>
+            <button type="button" className="secondary-action" onClick={() => void copyIncidentSummary(entry)}>Copy safe summary</button>
+          </div>
+          {expanded && <div className="diagnostic-history-details" id={detailsId}>
+            <div><strong>What happened</strong><p>{details.description}</p></div>
+            <div><strong>What to try next</strong><p>{details.recovery}</p></div>
+            <small>Guidance comes from the built-in diagnostic catalogue. It does not use private error text or inspect your files.</small>
+          </div>}
         </li>;
       })}</ul>}
     {status && <small role="status">{status}</small>}

@@ -1,7 +1,7 @@
-## Latest verified implementation: diagnostic incident history and local log access
+## Latest verified implementation: expandable diagnostic incident guidance
 
+- #1096 adds expandable catalogue-based explanations and recovery guidance for each incident in local history. The content comes only from the trusted diagnostic catalogue; raw exception text and private paths are not stored or displayed.
 - #1095 adds local incident-history search by trusted title, stable error code, and report ID; severity filtering; and privacy-safe summary copy.
-- #1096 adds expandable catalogue-based explanations and recovery guidance, plus a user-triggered action to open the app-owned local diagnostic log folder. The folder is opened through the operating system without showing its path in the interface.
 - Both #1095 and #1096 passed Windows, Linux, macOS, and Gitleaks.
 
 - #1091 adds passive output-device enumeration to the manual Diagnostics snapshot and reviewed report preview. It does not play audio or expose device names/identifiers. Its initial workflow failed on the platform builds because the Rust output iterator was advanced in a match guard; #1092 corrected the iterator handling and passed all four checks.
