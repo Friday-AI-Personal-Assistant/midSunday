@@ -1,7 +1,8 @@
-## 2026-12-14 — Batch #1097–#1098 local diagnostic folder opener correction (verification pending)
+## 2026-12-14 — Batch #1097–#1099 local diagnostic folder opener (verified)
 
-- #1097 and #1098 exposed the same Rust type-inference error in the new Tauri folder-opening command: the optional open_path argument used an untyped None.
-- The correction explicitly types the optional argument as None::<&str>, matching the existing, already-compiled folder-opening call elsewhere in the application. The folder remains app-owned and opens only after explicit user action.
+- #1097 adds an explicit Settings action to open the app-owned diagnostic log folder; it creates only that folder and changes or uploads no files.
+- #1097 and #1098 exposed the same Rust type-inference error because the optional opener argument used an untyped None. #1099 explicitly types it as None::<&str>, matching an existing working call.
+- #1099 passed Windows, Linux, macOS, and Gitleaks.
 
 ## 2026-12-14 — Batch #1091–#1094 passive speaker diagnostics and severity presentation (verified)
 

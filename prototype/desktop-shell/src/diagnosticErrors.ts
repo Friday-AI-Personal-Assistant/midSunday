@@ -62,6 +62,14 @@ export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDe
     userMessage: "A storage volume used by midSunday is running low on free space.",
     recovery: "Free space carefully or choose another suitable storage location. Do not delete application data or model files unless you know they are no longer needed.",
   },
+  "MS-MEMORY-001": {
+    code: "MS-MEMORY-001",
+    category: "system-memory",
+    title: "Low available system memory",
+    severity: "warning",
+    userMessage: "The operating system reports limited available memory. A large local model may not have enough headroom to start or run reliably.",
+    recovery: "Close applications you are not using, then run the health check again. Model size and settings also affect memory needs; this warning does not mean the computer is unsupported.",
+  },
   "MS-DB-001": {
     code: "MS-DB-001",
     category: "database",
@@ -117,6 +125,7 @@ export function getDiagnosticHealthCode(findingId: string): string | null {
   const codes: Readonly<Record<string, string>> = {
     database: "MS-DB-001", server: "MS-ENGINE-001", model: "MS-MODEL-001",
     "app-storage": "MS-STORAGE-001", "model-storage": "MS-STORAGE-001",
+    memory: "MS-MEMORY-001",
   };
   return codes[findingId] ?? null;
 }

@@ -768,6 +768,7 @@ struct StartupDiagnosticsSnapshot {
     model_file: setup_readiness::SetupFileCheck,
     app_data_volume: DiskSpaceCheck,
     model_volume: DiskSpaceCheck,
+    memory: MemoryHeadroomCheck,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -786,6 +787,16 @@ struct DiagnosticsSnapshot {
     model_volume: DiskSpaceCheck,
     audio_input: audio_devices::AudioInputDiagnosticCheck,
     audio_output: audio_devices::AudioOutputDiagnosticCheck,
+    memory: MemoryHeadroomCheck,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryHeadroomCheck {
+    status: String,
+    total_bytes: u64,
+    available_bytes: u64,
+    detail: String,
 }
 
 fn path_is_within_mount(path: &std::path::Path, mount: &std::path::Path) -> bool {
@@ -821,6 +832,53 @@ fn diagnostics_storage_status(total_bytes: u64, available_bytes: u64) -> Option<
     } else {
         "healthy"
     })
+}
+
+fn diagnostics_memory_status(total_bytes: u64, available_bytes: u64) -> Option<&'static str> {
+    if total_bytes == 0 { return None; }
+    let available = available_bytes.min(total_bytes);
+    Some(if available < 512 * 1024 * 1024 {
+        "critical"
+    } else if available < 1024 * 1024 * 1024 {
+        "low"
+    } else {
+        "healthy"
+    })
+}
+
+fn collect_memory_headroom() -> MemoryHeadroomCheck {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    let total = system.total_memory();
+    let available = system.available_memory().min(total);
+    let Some(status) = diagnostics_memory_status(total, available) else {
+        return MemoryHeadroomCheck {
+            status: "unavailable".to_owned(),
+            total_bytes: 0,
+            available_bytes: 0,
+            detail: "System memory headroom could not be measured.".to_owned(),
+        };
+    };
+    let detail = match status {
+        "critical" => "Very little system memory is currently available. Close unused applications before starting a large model.".to_owned(),
+        "low" => "Available system memory is limited. A large model may need more headroom.".to_owned(),
+        _ => "Available system memory is within the diagnostic headroom threshold.".to_owned(),
+    };
+    MemoryHeadroomCheck { status: status.to_owned(), total_bytes: total, available_bytes: available, detail }
+}
+
+#[cfg(test)]
+mod diagnostics_memory_tests {
+    use super::diagnostics_memory_status;
+
+    #[test]
+    fn memory_headroom_uses_conservative_available_memory_thresholds() {
+        assert_eq!(diagnostics_memory_status(0, 0), None);
+        assert_eq!(diagnostics_memory_status(4 * 1024 * 1024 * 1024, 400 * 1024 * 1024), Some("critical"));
+        assert_eq!(diagnostics_memory_status(4 * 1024 * 1024 * 1024, 800 * 1024 * 1024), Some("low"));
+        assert_eq!(diagnostics_memory_status(4 * 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024), Some("healthy"));
+        assert_eq!(diagnostics_memory_status(1024, 2048), Some("healthy"));
+    }
 }
 
 fn collect_diagnostics_disk_space(path: Option<&std::path::Path>, disks: &sysinfo::Disks) -> DiskSpaceCheck {
@@ -894,7 +952,7 @@ async fn get_startup_diagnostics_snapshot(
     let app_data_path = app.path().app_data_dir().ok();
     // Startup checks intentionally inspect only file metadata and the GGUF header.
     // Full catalogue SHA-256 verification remains in the user-triggered Diagnostics check.
-    let (server_executable, model_file, app_data_volume, model_volume) = run_blocking_operation(move || {
+    let (server_executable, model_file, app_data_volume, model_volume, memory) = run_blocking_operation(move || {
         let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
         let disks = sysinfo::Disks::new_with_refreshed_list();
         let app_data_volume = collect_diagnostics_disk_space(app_data_path.as_deref(), &disks);
@@ -903,7 +961,8 @@ async fn get_startup_diagnostics_snapshot(
         } else {
             collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
         };
-        Ok((readiness.executable, readiness.model, app_data_volume, model_volume))
+        let memory = collect_memory_headroom();
+        Ok((readiness.executable, readiness.model, app_data_volume, model_volume, memory))
     }, "Startup file diagnostics").await?;
     Ok(StartupDiagnosticsSnapshot {
         database,
@@ -912,6 +971,7 @@ async fn get_startup_diagnostics_snapshot(
         model_file,
         app_data_volume,
         model_volume,
+        memory,
     })
 }
 
@@ -939,10 +999,11 @@ async fn get_diagnostics_snapshot(
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
     let app_data_path = app.path().app_data_dir().ok();
-    let (server_executable, model_file, app_data_volume, model_volume, audio_input, audio_output) = run_blocking_operation(move || {
+    let (server_executable, model_file, app_data_volume, model_volume, audio_input, audio_output, memory) = run_blocking_operation(move || {
         let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
         let audio_input = audio_devices::diagnostic_input_check();
         let audio_output = audio_devices::diagnostic_output_check();
+        let memory = collect_memory_headroom();
         let model_file = if readiness.model.status != "ready" {
             ModelVerification {
                 valid: false,
@@ -963,7 +1024,7 @@ async fn get_diagnostics_snapshot(
         } else {
             collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
         };
-        Ok((readiness.executable, model_file, app_data_volume, model_volume, audio_input, audio_output))
+        Ok((readiness.executable, model_file, app_data_volume, model_volume, audio_input, audio_output, memory))
     }, "File diagnostics").await?;
     Ok(DiagnosticsSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -982,6 +1043,7 @@ async fn get_diagnostics_snapshot(
         model_volume,
         audio_input,
         audio_output,
+        memory,
     })
 }
 

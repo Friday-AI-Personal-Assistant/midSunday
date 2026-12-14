@@ -169,7 +169,7 @@ function DiagnosticStorageMeter({ volume }: { volume: DiskSpaceCheck }) {
   if (!summary) return null;
   return <div className="diagnostic-storage-meter" aria-hidden="true"><span style={{ width: `${summary.usedPercent}%` }} /></div>;
 }
-type DiagnosticsSnapshot = { appVersion: string; operatingSystem: string; architecture: string; checkedAtUnixSeconds: number; database: { status: string; schemaVersion: number; detail: string }; modelCount: number | null; runtimeStatus: string; serverExecutable: SetupFileCheck; modelFile: ModelVerification; appDataVolume: DiskSpaceCheck; modelVolume: DiskSpaceCheck; audioInput: { status: string; detail: string }; audioOutput: { status: string; detail: string } };
+type DiagnosticsSnapshot = { appVersion: string; operatingSystem: string; architecture: string; checkedAtUnixSeconds: number; database: { status: string; schemaVersion: number; detail: string }; modelCount: number | null; runtimeStatus: string; serverExecutable: SetupFileCheck; modelFile: ModelVerification; appDataVolume: DiskSpaceCheck; modelVolume: DiskSpaceCheck; audioInput: { status: string; detail: string }; audioOutput: { status: string; detail: string }; memory: { status: string; totalBytes: number; availableBytes: number; detail: string } };
 type DiagnosticFinding = { id: string; title: string; level: "attention" | "info"; message: string; code?: string; actionLabel?: string; actionTarget?: "local-ai-settings" | "model-library-settings" };
 function getDiagnosticFindings(snapshot: DiagnosticsSnapshot): DiagnosticFinding[] {
   const findings: DiagnosticFinding[] = [];
@@ -197,6 +197,9 @@ function getDiagnosticFindings(snapshot: DiagnosticsSnapshot): DiagnosticFinding
     } else if (volume.status === "unavailable") {
       findings.push({ id, title, level: "info", message: volume.detail });
     }
+  }
+  if (snapshot.memory.status === "critical" || snapshot.memory.status === "low") {
+    findings.push({ id: "memory", title: "Available system memory", level: "attention", message: snapshot.memory.detail, code: getDiagnosticHealthCode("memory") ?? undefined });
   }
   if (snapshot.modelCount === null) {
     findings.push({ id: "catalogue", title: "Local model catalogue", level: "info", message: "The registered model count could not be read during this check.", actionLabel: "Open model library", actionTarget: "model-library-settings" });
@@ -4549,7 +4552,7 @@ export default function App() {
             </section>
             <section className="settings-section diagnostics-section">
               <div className="settings-section-title"><div><h2>Diagnostics</h2><p>Run a read-only local health check. No conversations, memories, file paths, or private content are collected.</p></div><span className="settings-symbol">⌁</span></div>
-              <div className="diagnostics-actions"><button className="secondary-action" type="button" onClick={() => void runDiagnostics()} disabled={diagnosticsBusy}>{diagnosticsBusy ? "Checking local files…" : "Run local health check"}</button><span className="settings-footnote">Checks app build information, SQLite integrity, model catalogue, configured server/model files, and local engine state.</span></div>
+              <div className="diagnostics-actions"><button className="secondary-action" type="button" onClick={() => void runDiagnostics()} disabled={diagnosticsBusy}>{diagnosticsBusy ? "Checking local files…" : "Run local health check"}</button><span className="settings-footnote">Checks app build information, SQLite integrity, model catalogue, configured server/model files, local engine state, audio-device availability, storage, and available system memory.</span></div>
               {diagnosticsSnapshot && <div className="diagnostics-actions">
                 <button className="secondary-action" type="button" onClick={() => { setDiagnosticsExportReviewed(true); setDiagnosticsExportStatus(""); }} disabled={diagnosticsExportBusy || diagnosticsExportReviewed}>Review report contents</button>
                 <button className="secondary-action" type="button" onClick={() => void exportDiagnosticsReport()} disabled={diagnosticsExportBusy || !diagnosticsExportReviewed}>{diagnosticsExportBusy ? "Saving report…" : "Save reviewed report"}</button>
@@ -4578,6 +4581,7 @@ export default function App() {
                 <div className="diagnostic-item"><span>Included: GGUF check</span><strong>{diagnosticsSnapshot.modelFile.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.modelFile.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: microphone availability</span><strong>{diagnosticsSnapshot.audioInput.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.audioInput.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: speaker availability</span><strong>{diagnosticsSnapshot.audioOutput.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.audioOutput.detail}</small></div>
+                <div className="diagnostic-item"><span>Included: available system memory</span><strong>{diagnosticsSnapshot.memory.status.replace(/_/g, " ")}</strong><small>{formatModelSize(diagnosticsSnapshot.memory.availableBytes)} available of {formatModelSize(diagnosticsSnapshot.memory.totalBytes)} · {diagnosticsSnapshot.memory.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: engine state</span><strong>{diagnosticsSnapshot.runtimeStatus.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}</strong></div>
                 <div className="diagnostic-item"><span>Included: app data storage</span><strong>{diagnosticsSnapshot.appDataVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.appDataVolume)?.label ?? diagnosticsSnapshot.appDataVolume.detail}</small></div>
                 <div className="diagnostic-item"><span>Included: model storage</span><strong>{diagnosticsSnapshot.modelVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.modelVolume)?.label ?? diagnosticsSnapshot.modelVolume.detail}</small></div>
@@ -4595,6 +4599,7 @@ export default function App() {
                 <div className="diagnostic-item"><span>Configured GGUF model</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.modelFile.status}>{diagnosticsSnapshot.modelFile.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.modelFile.detail}</small></div>
                 <div className="diagnostic-item"><span>Microphone availability</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.audioInput.status}>{diagnosticsSnapshot.audioInput.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.audioInput.detail}</small></div>
                 <div className="diagnostic-item"><span>Speaker availability</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.audioOutput.status}>{diagnosticsSnapshot.audioOutput.status.replace(/_/g, " ")}</strong><small>{diagnosticsSnapshot.audioOutput.detail}</small></div>
+                <div className="diagnostic-item"><span>Available system memory</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.memory.status}>{diagnosticsSnapshot.memory.status.replace(/_/g, " ")}</strong><small>{formatModelSize(diagnosticsSnapshot.memory.availableBytes)} available of {formatModelSize(diagnosticsSnapshot.memory.totalBytes)} · {diagnosticsSnapshot.memory.detail}</small></div>
                 <div className="diagnostic-item"><span>Local AI engine</span><strong>{diagnosticsSnapshot.runtimeStatus.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}</strong><small>Reports the current managed runtime state only.</small></div>
                 <div className="diagnostic-item"><span>App data volume</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.appDataVolume.status}>{diagnosticsSnapshot.appDataVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.appDataVolume)?.label ?? diagnosticsSnapshot.appDataVolume.detail}</small><DiagnosticStorageMeter volume={diagnosticsSnapshot.appDataVolume} /></div>
                 <div className="diagnostic-item"><span>Model volume</span><strong className={"diagnostic-status diagnostic-" + diagnosticsSnapshot.modelVolume.status}>{diagnosticsSnapshot.modelVolume.status.replace(/_/g, " ")}</strong><small>{getDiagnosticStorageSummary(diagnosticsSnapshot.modelVolume)?.label ?? diagnosticsSnapshot.modelVolume.detail}</small><DiagnosticStorageMeter volume={diagnosticsSnapshot.modelVolume} /></div>

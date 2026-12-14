@@ -5,13 +5,14 @@ export type StartupDiagnosticsSnapshot = {
   modelFile: { status: string; detail: string };
   appDataVolume: { status: string; detail: string };
   modelVolume: { status: string; detail: string };
+  memory: { status: string; detail: string };
 };
 
 export type StartupDiagnosticFinding = {
   id: string;
   title: string;
   message: string;
-  code: "MS-DB-001" | "MS-ENGINE-001" | "MS-MODEL-001" | "MS-STORAGE-001";
+  code: "MS-DB-001" | "MS-ENGINE-001" | "MS-MODEL-001" | "MS-STORAGE-001" | "MS-MEMORY-001";
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -34,6 +35,7 @@ export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticF
   const model = readCheck(value.modelFile);
   const appStorage = readCheck(value.appDataVolume);
   const modelStorage = readCheck(value.modelVolume);
+  const memory = readCheck(value.memory);
   const findings: StartupDiagnosticFinding[] = [];
 
   if (database && database.status !== "healthy") {
@@ -47,6 +49,9 @@ export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticF
   }
   if (model && model.status !== "ready" && model.status !== "not_configured") {
     findings.push({ id: "model", title: "Configured GGUF model", message: model.detail, code: "MS-MODEL-001" });
+  }
+  if (memory && (memory.status === "critical" || memory.status === "low")) {
+    findings.push({ id: "memory", title: "Available system memory", message: memory.detail, code: "MS-MEMORY-001" });
   }
   for (const [id, title, volume] of [
     ["app-storage", "App-data storage", appStorage],

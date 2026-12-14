@@ -9,6 +9,7 @@ const healthy = {
   modelFile: { status: "not_configured", detail: "not set" },
   appDataVolume: { status: "healthy", detail: "ok" },
   modelVolume: { status: "not_configured", detail: "not set" },
+  memory: { status: "healthy", detail: "Available memory is sufficient." },
 };
 
 test("healthy startup and unconfigured optional AI setup produce no warnings", () => {
@@ -33,6 +34,11 @@ test("database, failed runtime, server, model, and storage issues map to stable 
     ["app-storage", "MS-STORAGE-001"],
     ["model-storage", "MS-STORAGE-001"],
   ]);
+  const memoryFindings = getStartupDiagnosticFindings({
+    ...healthy,
+    memory: { status: "low", detail: "Available system memory is limited." },
+  });
+  assert.deepEqual(memoryFindings.map(({ id, code }) => [id, code]), [["memory", "MS-MEMORY-001"]]);
 });
 
 test("normal stopped runtime and optional unavailable storage do not create false warnings", () => {
@@ -40,6 +46,7 @@ test("normal stopped runtime and optional unavailable storage do not create fals
     ...healthy,
     runtimeStatus: "stopped",
     appDataVolume: { status: "unavailable", detail: "Not reported." },
+    memory: { status: "unavailable", detail: "Not reported." },
   }), []);
 });
 
