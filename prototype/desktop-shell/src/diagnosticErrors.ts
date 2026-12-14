@@ -14,6 +14,14 @@ export type DiagnosticErrorDefinition = {
  * Only codes wired to a real detection path should be shown to users.
  */
 export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDefinition>> = Object.freeze({
+  "MS-NATIVE-001": {
+    code: "MS-NATIVE-001",
+    category: "native-runtime",
+    title: "Native application failure",
+    severity: "critical",
+    userMessage: "A native application component stopped unexpectedly. A privacy-safe marker may be available in local diagnostic logs.",
+    recovery: "Restart midSunday. If the issue repeats, review the local diagnostic log and share only the sanitized report. Preserve your database and model files.",
+  },
   "MS-APP-001": {
     code: "MS-APP-001",
     category: "application",

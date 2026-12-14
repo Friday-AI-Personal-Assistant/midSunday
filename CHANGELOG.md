@@ -2345,3 +2345,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add a device-local recent incident list containing only stable error codes, report IDs, and timestamps; retain at most 50 incidents for 30 days and provide an explicit clear-history control.
 - Exclude incident history from diagnostic exports and discard unknown codes, malformed IDs, expired entries, duplicates, and free-form content.
 - Correct the diagnostic-history test import issue; workflow #1077 passed Windows, Linux, macOS, and Gitleaks, verifying the combined #1076 implementation.
+
+
+## [Unreleased] — Batches #1078–#1079: asynchronous and native diagnostic capture
+- #1078 adds safe in-app notices for uncaught global errors and unhandled promise rejections, with stable code MS-APP-001 and local incident history. Workflow #1078 passed Windows, Linux, macOS, and Gitleaks.
+- #1079 adds a Rust panic hook that records only a fixed MS-NATIVE-001 marker, timestamp, and incident identifier in a bounded local log with rotation. Panic payloads, source paths, and stack traces are not persisted.

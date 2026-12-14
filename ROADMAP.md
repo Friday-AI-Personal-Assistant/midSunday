@@ -730,11 +730,12 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Run a startup health check for required application files, runtime components, database/schema state, model registration and file integrity, permissions, and available disk space.
 - [x] Monitor the managed local engine process during status refresh and detect an unexpected child-process exit; show a recoverable, actionable status without enumerating unrelated processes.
 - [ ] Monitor other important runtime conditions and detect recoverable failures such as missing/corrupt model files, database failures, microphone/speaker problems, and optional network-feature failures.
-- [ ] Capture uncaught application errors and unhandled promise rejections with a safe in-app notice, stable code, and local incident ID; never persist raw exception text or rejection values.
+- [x] Capture uncaught application errors and unhandled promise rejections with a safe in-app notice, stable code, and local incident ID; never persist raw exception text or rejection values.
 - [x] Add a root-level React error boundary so an unexpected render/lifecycle failure shows a recovery screen instead of leaving the desktop window blank.
 - [x] Define the initial stable diagnostic error-code catalogue by component and severity; keep each code distinct from a unique per-occurrence report ID. Integrate each code only when its detection path is implemented and tested.
 - [x] Attach stable codes and severity labels to concrete database, configured server/model, and low-storage health findings; keep unconfigured setup items informational and uncoded.
-- [ ] Capture native application crashes and Rust panics safely; the React boundary does not catch asynchronous event-handler failures, Rust panics, native crashes, or process termination.
+- [x] Capture Rust panic occurrences with a fixed privacy-safe marker in a bounded device-local log; do not persist panic payloads, source paths, or stack traces.
+- [ ] Capture native crashes and process termination where the operating system provides a reliable, privacy-safe mechanism; a Rust panic hook cannot detect hard process crashes.
 - [ ] Present clear native-style dialogs that explain what happened, its severity, what the user can do next, and whether retry or a safe repair is available.
 - [x] Let users copy a privacy-safe diagnostic summary containing the stable error code and incident report ID without exposing raw stack traces, prompts, memory, credentials, or private paths.
 - [x] Give each coded health finding its own report ID and copy action; construct copied summaries only from trusted catalogue text, never raw health messages or local paths.

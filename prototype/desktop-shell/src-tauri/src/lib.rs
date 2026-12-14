@@ -40,6 +40,7 @@ mod whisper_stt;
 mod speech_model_manager;
 mod speech_output;
 mod startup_defaults;
+mod diagnostic_log;
 
 use tauri::{ipc::Channel, AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -1762,6 +1763,8 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
+            // Record only a fixed diagnostic marker if a Rust panic occurs. Never persist panic payloads or source paths.
+            diagnostic_log::install_panic_marker(&data_dir);
             // Hold a separate OS lock for this application's entire lifetime.
             // This closes the gap between the startup restore-lock check and
             // SQLite opening, and prevents a second instance from racing later.

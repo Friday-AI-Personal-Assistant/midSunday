@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1077 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1078 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Latest verified implementation: diagnostic identification and health findings
 
@@ -17,4 +17,10 @@
 - #1076 adds a bounded device-local incident history with stable codes, per-occurrence report IDs, timestamps, a 50-entry cap, and 30-day retention.
 - The history rejects malformed, unknown, duplicate, expired, and out-of-range entries; only approved metadata is stored. Users can clear it explicitly, and it is excluded from diagnostic exports.
 - #1076 initially failed because the desktop-shell test command referenced a missing test import. #1077 corrected the test wiring and passed Windows, Linux, macOS, and Gitleaks.
-- The history records coded health findings and managed-runtime failure notices; it does not yet capture native crashes, Rust panics, or uncaught asynchronous application errors.
+- The history records coded health findings, managed-runtime failure notices, and uncaught asynchronous application errors. Native crashes and Rust panic capture remain separate work.
+
+## Latest verified implementation: uncaught application failures
+
+- #1078 detects uncaught global JavaScript errors and unhandled promise rejections without inspecting their raw payloads. It shows a safe notice with MS-APP-001 and a unique report ID and records only approved metadata locally.
+- #1078 passed Windows, Linux, macOS, and Gitleaks.
+
