@@ -51,7 +51,7 @@ const VERBOSITY: Record<CustomPersonalityDraft["verbosity"], string> = {
 };
 
 function clean(value: unknown, maxLength: number): string {
-  return Array.from(String(value ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").trim()).slice(0, maxLength).join("");
+  return Array.from(String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, maxLength).join("");
 }
 
 export function buildCustomPersonalityInstructions(draft: CustomPersonalityDraft): { ok: true; instructions: string } | { ok: false; error: string } {
