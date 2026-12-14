@@ -837,6 +837,16 @@ fn collect_diagnostics_disk_space(path: Option<&std::path::Path>, disks: &sysinf
 }
 
 #[tauri::command]
+async fn get_native_diagnostic_markers(app: tauri::AppHandle) -> Result<Vec<diagnostic_log::NativeDiagnosticMarker>, String> {
+    let data_dir = app.path().app_data_dir()
+        .map_err(|_| "The local native diagnostic history is unavailable.".to_owned())?;
+    run_blocking_operation(
+        move || Ok(diagnostic_log::read_panic_markers(&data_dir)),
+        "Native diagnostic history read",
+    ).await
+}
+
+#[tauri::command]
 async fn get_diagnostics_snapshot(
     app: tauri::AppHandle,
     store: State<'_, ConversationStore>,
@@ -1826,6 +1836,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_status,
             get_diagnostics_snapshot,
+            get_native_diagnostic_markers,
             export_diagnostics_report,
             backup_local_database,
             verify_local_database_backup,

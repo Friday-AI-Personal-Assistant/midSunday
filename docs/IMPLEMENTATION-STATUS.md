@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-14  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1078 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1081 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Latest verified implementation: diagnostic identification and health findings
 
@@ -17,10 +17,17 @@
 - #1076 adds a bounded device-local incident history with stable codes, per-occurrence report IDs, timestamps, a 50-entry cap, and 30-day retention.
 - The history rejects malformed, unknown, duplicate, expired, and out-of-range entries; only approved metadata is stored. Users can clear it explicitly, and it is excluded from diagnostic exports.
 - #1076 initially failed because the desktop-shell test command referenced a missing test import. #1077 corrected the test wiring and passed Windows, Linux, macOS, and Gitleaks.
-- The history records coded health findings, managed-runtime failure notices, and uncaught asynchronous application errors. Native crashes and Rust panic capture remain separate work.
+- The history records coded health findings, managed-runtime failure notices, uncaught asynchronous application errors, and validated Rust panic markers read from the bounded local native log. Native crashes and forced process termination remain separate work.
 
 ## Latest verified implementation: uncaught application failures
 
 - #1078 detects uncaught global JavaScript errors and unhandled promise rejections without inspecting their raw payloads. It shows a safe notice with MS-APP-001 and a unique report ID and records only approved metadata locally.
 - #1078 passed Windows, Linux, macOS, and Gitleaks.
 
+
+## Latest verified implementation: native panic marker capture
+
+- #1079 installs a Rust panic hook that writes only a fixed MS-NATIVE-001 code, timestamp, and report ID to a bounded device-local log with two rotated files.
+- #1080 corrects the rotation boundary; #1081 increases regression coverage to exercise both rotated files. #1081 passed Windows, Linux, macOS, and Gitleaks.
+- The Diagnostics history panel reads only validated marker codes, report IDs, and timestamps from the current and rotated logs and adds them to the existing 50-entry/30-day local history. Panic payloads, paths, and stack traces are not read or displayed.
+- A Rust panic hook does not detect hard native crashes, forced termination, or power loss. Physical-device validation remains outstanding.

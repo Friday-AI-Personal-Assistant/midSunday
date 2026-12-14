@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,6 +9,45 @@ const LOG_FILE: &str = "native-events.log";
 const MAX_LOG_BYTES: u64 = 32 * 1024;
 const ROTATED_LOGS: usize = 2;
 static INCIDENT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeDiagnosticMarker {
+    code: String,
+    report_id: String,
+    occurred_at_unix_ms: u64,
+}
+
+pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnosticMarker> {
+    let directory = app_data_directory.join(LOG_DIRECTORY);
+    let mut markers = Vec::new();
+    for name in [LOG_FILE.to_owned(), format!("{LOG_FILE}.1"), format!("{LOG_FILE}.2")] {
+        let path = directory.join(name);
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
+        if !metadata.file_type().is_file() || metadata.len() > MAX_LOG_BYTES { continue; }
+        let Ok(file) = OpenOptions::new().read(true).open(&path) else { continue; };
+        let mut bytes = Vec::new();
+        if file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_LOG_BYTES { continue; }
+        let Ok(contents) = String::from_utf8(bytes) else { continue; };
+        for line in contents.lines() {
+            let fields: Vec<_> = line.split('|').collect();
+            if fields.len() != 4 || fields[0] != "MS-NATIVE-001" || fields[3] != "rust-panic" { continue; }
+            let Ok(timestamp) = fields[1].parse::<u64>() else { continue; };
+            let Some((prefix, rest)) = fields[2].split_once('-') else { continue; };
+            let Some((timestamp_id, sequence_id)) = rest.split_once('-') else { continue; };
+            if prefix != "MSR" || timestamp_id != base36(timestamp) || sequence_id.is_empty()
+                || !sequence_id.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()) { continue; }
+            let Some(occurred_at_unix_ms) = timestamp.checked_mul(1_000) else { continue; };
+            markers.push(NativeDiagnosticMarker {
+                code: "MS-NATIVE-001".to_owned(),
+                report_id: fields[2].to_owned(),
+                occurred_at_unix_ms,
+            });
+        }
+    }
+    markers.sort_by_key(|marker| marker.occurred_at_unix_ms);
+    markers
+}
 
 fn base36(mut value: u64) -> String {
     if value == 0 { return "0".to_owned(); }
@@ -103,6 +142,23 @@ mod tests {
                 fs::metadata(path).ok().map(|metadata| metadata.len())
             }).sum();
         assert!(total <= MAX_LOG_BYTES * (ROTATED_LOGS as u64 + 1));
+    }
+
+    #[test]
+    fn native_marker_reader_returns_only_validated_safe_fields() {
+        let dir = tempdir().unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::create_dir_all(&diagnostics).unwrap();
+        fs::write(
+            diagnostics.join(LOG_FILE),
+            "MS-NATIVE-001|1800000000|MSR-U7PSPC-1|rust-panic\\nMS-NATIVE-001|1800000001|MSR-U7PSPD-2|rust-panic\\nMS-APP-001|1800000002|MSR-U7PSPE-3|rust-panic\\nMS-NATIVE-001|1800000003|MSR-U7PSPF-4|private payload\\ninvalid\\n",
+        ).unwrap();
+        let markers = read_panic_markers(dir.path());
+        assert_eq!(markers.len(), 2);
+        assert_eq!(markers[0].code, "MS-NATIVE-001");
+        assert_eq!(markers[0].report_id, "MSR-U7PSPC-1");
+        assert_eq!(markers[0].occurred_at_unix_ms, 1_800_000_000_000);
+        assert_eq!(markers[1].report_id, "MSR-U7PSPD-2");
     }
 
     #[test]

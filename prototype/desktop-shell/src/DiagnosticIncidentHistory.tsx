@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import {
-  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, readDiagnosticHistory,
+  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, readDiagnosticHistory, recordDiagnosticHistoryIncident,
   type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
 
@@ -9,11 +10,25 @@ export function DiagnosticIncidentHistory() {
   const [entries, setEntries] = useState<DiagnosticHistoryEntry[]>([]);
   const [status, setStatus] = useState("");
   useEffect(() => {
+    let active = true;
     const refresh = () => setEntries(readDiagnosticHistory());
     refresh();
+    void invoke<Array<{ code: string; reportId: string; occurredAtUnixMs: number }>>("get_native_diagnostic_markers")
+      .then((markers) => {
+        if (!active || !Array.isArray(markers)) return;
+        for (const marker of markers) {
+          if (marker?.code === "MS-NATIVE-001" && typeof marker.reportId === "string"
+            && Number.isSafeInteger(marker.occurredAtUnixMs)) {
+            recordDiagnosticHistoryIncident(marker, marker.occurredAtUnixMs);
+          }
+        }
+        refresh();
+      })
+      .catch(() => { /* Native marker history is optional; never block the Diagnostics view. */ });
     window.addEventListener(DIAGNOSTIC_HISTORY_CHANGED_EVENT, refresh);
     window.addEventListener("storage", refresh);
     return () => {
+      active = false;
       window.removeEventListener(DIAGNOSTIC_HISTORY_CHANGED_EVENT, refresh);
       window.removeEventListener("storage", refresh);
     };
@@ -39,6 +54,6 @@ export function DiagnosticIncidentHistory() {
         </li>;
       })}</ul>}
     {status && <small role="status">{status}</small>}
-    <small className="settings-footnote">History excludes messages, stack traces, file paths, model names, credentials, and private content. It is not uploaded or included in diagnostic exports.</small>
+    <small className="settings-footnote">Native panic markers are read from the bounded local log when this panel opens. Only validated error codes, report IDs, and timestamps are added. History excludes messages, stack traces, file paths, model names, credentials, and private content. It is not uploaded or included in diagnostic exports.</small>
   </div>;
 }

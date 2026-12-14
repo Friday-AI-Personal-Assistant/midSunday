@@ -2347,6 +2347,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Correct the diagnostic-history test import issue; workflow #1077 passed Windows, Linux, macOS, and Gitleaks, verifying the combined #1076 implementation.
 
 
-## [Unreleased] — Batches #1078–#1079: asynchronous and native diagnostic capture
-- #1078 adds safe in-app notices for uncaught global errors and unhandled promise rejections, with stable code MS-APP-001 and local incident history. Workflow #1078 passed Windows, Linux, macOS, and Gitleaks.
-- #1079 adds a Rust panic hook that records only a fixed MS-NATIVE-001 marker, timestamp, and incident identifier in a bounded local log with rotation. Panic payloads, source paths, and stack traces are not persisted.
+## 2026-12-14 — Batches #1078–#1081: asynchronous and native diagnostic capture (verified)
+- #1078 adds safe in-app notices for uncaught global errors and unhandled promise rejections, with stable code MS-APP-001 and local incident history.
+- #1079 adds a Rust panic hook that records only a fixed MS-NATIVE-001 marker, timestamp, and incident identifier in a bounded device-local log. #1080 corrects the rotation boundary; #1081 expands regression coverage so both rotated files are exercised.
+- #1079 and #1080 had failed intermediate workflows; #1081 passed Windows, Linux, macOS, and Gitleaks, verifying the native marker and rotation implementation.
+- Panic payloads, source paths, and stack traces are not persisted. Hard native crashes and forced process termination remain separate work.
