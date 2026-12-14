@@ -24,9 +24,6 @@ fn base36(mut value: u64) -> String {
 
 fn rotate_logs(directory: &Path) -> std::io::Result<()> {
     let current = directory.join(LOG_FILE);
-    if fs::metadata(&current).map(|meta| meta.len() < MAX_LOG_BYTES).unwrap_or(true) {
-        return Ok(());
-    }
     let oldest = directory.join(format!("{LOG_FILE}.{}", ROTATED_LOGS));
     let _ = fs::remove_file(oldest);
     for index in (1..=ROTATED_LOGS).rev() {
