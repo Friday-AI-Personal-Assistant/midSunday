@@ -177,7 +177,13 @@ pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnos
             // and reject values that cannot be represented by the u64 generator.
             let Ok(sequence_value) = u64::from_str_radix(sequence_id, 36) else { continue; };
             if base36(sequence_value) != sequence_id { continue; }
-            let Some(occurred_at_unix_ms) = timestamp.checked_mul(1_000) else { continue; };
+            // Older logs store whole Unix seconds; new logs store exact Unix milliseconds.
+            let occurred_at_unix_ms = if timestamp < 100_000_000_000 {
+                let Some(value) = timestamp.checked_mul(1_000) else { continue; };
+                value
+            } else {
+                timestamp
+            };
             markers.push(NativeDiagnosticMarker {
                 code: "MS-NATIVE-001".to_owned(),
                 report_id: fields[2].to_owned(),
@@ -191,9 +197,9 @@ pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnos
 
 /// Creates a native incident ID that remains distinct across rapid process restarts.
 /// The process ID occupies the upper 32 bits and the per-process sequence the lower 32.
-fn native_panic_report_id(timestamp: u64, process_id: u32, sequence: u64) -> String {
+fn native_panic_report_id(timestamp_unix_ms: u64, process_id: u32, sequence: u64) -> String {
     let process_scoped_sequence = ((process_id as u64) << 32) | (sequence & u32::MAX as u64);
-    format!("MSR-{}-{}", base36(timestamp), base36(process_scoped_sequence))
+    format!("MSR-{}-{}", base36(timestamp_unix_ms), base36(process_scoped_sequence))
 }
 
 fn base36(mut value: u64) -> String {
@@ -258,10 +264,10 @@ fn rotate_logs(directory: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn append_marker_to_directory(directory: &Path, timestamp: u64, sequence: u64) -> std::io::Result<()> {
+fn append_marker_to_directory(directory: &Path, timestamp_unix_ms: u64, sequence: u64) -> std::io::Result<()> {
     ensure_real_diagnostic_directory(directory)?;
-    let report_id = native_panic_report_id(timestamp, std::process::id(), sequence);
-    let line = format!("MS-NATIVE-001|{timestamp}|{report_id}|rust-panic\n");
+    let report_id = native_panic_report_id(timestamp_unix_ms, std::process::id(), sequence);
+    let line = format!("MS-NATIVE-001|{timestamp_unix_ms}|{report_id}|rust-panic\n");
     let current = directory.join(LOG_FILE);
     // symlink_metadata does not follow a substituted link. The subsequent
     // no-follow open closes the check/open race on supported platforms.
@@ -286,7 +292,7 @@ pub(crate) fn install_panic_marker(app_data_directory: &Path) {
     let directory: PathBuf = app_data_directory.join(LOG_DIRECTORY);
     std::panic::set_hook(Box::new(move |_panic_info| {
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_secs()).unwrap_or(0);
+            .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0);
         let sequence = INCIDENT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let _ = append_marker_to_directory(&directory, timestamp, sequence);
     }));
@@ -338,7 +344,7 @@ mod tests {
     #[test]
     fn panic_marker_contains_only_fixed_safe_fields() {
         let dir = tempdir().unwrap();
-        append_marker_to_directory(dir.path(), 1_800_000_000, 7).unwrap();
+        append_marker_to_directory(dir.path(), 1_800_000_000_000, 7).unwrap();
         let contents = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
         assert!(contents.contains("MS-NATIVE-001|1800000000|MSR-"));
         assert!(contents.ends_with("|rust-panic\n"));
@@ -461,9 +467,9 @@ mod tests {
 
     #[test]
     fn native_panic_report_ids_include_process_identity_and_sequence() {
-        let first = native_panic_report_id(1_800_000_000, 42, 1);
-        let another_process = native_panic_report_id(1_800_000_000, 43, 1);
-        let next_incident = native_panic_report_id(1_800_000_000, 42, 2);
+        let first = native_panic_report_id(1_800_000_000_000, 42, 1);
+        let another_process = native_panic_report_id(1_800_000_000_000, 43, 1);
+        let next_incident = native_panic_report_id(1_800_000_000_000, 42, 2);
         assert_ne!(first, another_process);
         assert_ne!(first, next_incident);
         let suffix = first.rsplit('-').next().unwrap();
@@ -476,16 +482,18 @@ mod tests {
         let dir = tempdir().unwrap();
         let diagnostics = dir.path().join(LOG_DIRECTORY);
         fs::create_dir_all(&diagnostics).unwrap();
-        let timestamp = 1_800_000_000;
-        let legacy_id = format!("MSR-{}-1", base36(timestamp));
-        let legacy_line = format!("MS-NATIVE-001|{timestamp}|{legacy_id}|rust-panic\n");
+        let legacy_timestamp = 1_800_000_000;
+        let new_timestamp_ms = 1_800_000_000_750;
+        let legacy_id = format!("MSR-{}-1", base36(legacy_timestamp));
+        let legacy_line = format!("MS-NATIVE-001|{legacy_timestamp}|{legacy_id}|rust-panic\n");
         fs::write(diagnostics.join(LOG_FILE), legacy_line).unwrap();
-        append_marker_to_directory(&diagnostics, timestamp, 1).unwrap();
+        append_marker_to_directory(&diagnostics, new_timestamp_ms, 1).unwrap();
 
         let markers = read_panic_markers(dir.path());
         assert_eq!(markers.len(), 2);
-        assert!(markers.iter().any(|marker| marker.report_id == legacy_id));
-        assert!(markers.iter().any(|marker| marker.report_id == native_panic_report_id(timestamp, std::process::id(), 1)));
+        assert!(markers.iter().any(|marker| marker.report_id == legacy_id && marker.occurred_at_unix_ms == legacy_timestamp * 1_000));
+        assert!(markers.iter().any(|marker| marker.report_id == native_panic_report_id(new_timestamp_ms, std::process::id(), 1)
+            && marker.occurred_at_unix_ms == new_timestamp_ms));
     }
 
     #[test]
@@ -518,7 +526,7 @@ mod tests {
         // Generate enough records to cross the active-log limit more than twice,
         // so both configured rotated files are exercised on every platform.
         for sequence in 0..2_000 {
-            append_marker_to_directory(large_directory, 1_800_000_000 + sequence, sequence + 1).unwrap();
+            append_marker_to_directory(large_directory, 1_800_000_000_000 + sequence, sequence + 1).unwrap();
         }
         let current = fs::metadata(large_directory.join(LOG_FILE)).unwrap().len();
         assert!(current <= MAX_LOG_BYTES);
@@ -630,16 +638,30 @@ mod tests {
         symlink(&target, &link).unwrap();
 
         assert!(read_panic_markers(dir.path()).is_empty());
-        assert!(append_marker_to_directory(&diagnostics, 1_800_000_001, 2).is_err());
+        assert!(append_marker_to_directory(&diagnostics, 1_800_000_001_000, 2).is_err());
         assert_eq!(fs::read(&target).unwrap(), protected);
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     }
 
     #[test]
+    fn native_marker_writer_preserves_millisecond_precision_for_clear_history_cutoffs() {
+        let dir = tempdir().unwrap();
+        let occurred_at_unix_ms = 1_800_000_000_750;
+        append_marker_to_directory(dir.path(), occurred_at_unix_ms, 1).unwrap();
+
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        let markers = read_panic_markers(dir.path());
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].occurred_at_unix_ms, occurred_at_unix_ms);
+        let stored = fs::read_to_string(diagnostics.join(LOG_FILE)).unwrap();
+        assert!(stored.contains(&format!("|{occurred_at_unix_ms}|")));
+    }
+
+    #[test]
     fn incident_identifiers_change_for_each_record() {
         let dir = tempdir().unwrap();
-        append_marker_to_directory(dir.path(), 1_800_000_000, 1).unwrap();
-        append_marker_to_directory(dir.path(), 1_800_000_000, 2).unwrap();
+        append_marker_to_directory(dir.path(), 1_800_000_000_000, 1).unwrap();
+        append_marker_to_directory(dir.path(), 1_800_000_000_000, 2).unwrap();
         let contents = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
         let lines: Vec<_> = contents.lines().collect();
         assert_eq!(lines.len(), 2);

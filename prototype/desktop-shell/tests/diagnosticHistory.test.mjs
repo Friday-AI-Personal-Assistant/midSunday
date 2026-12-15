@@ -115,6 +115,19 @@ test("native markers predating Clear history stay suppressed even if never impor
   assert.deepEqual(plan.importedIds, [newMarker.reportId]);
 });
 
+test("native markers created later in the same second as Clear history remain visible", () => {
+  const clearCutoff = now + 100;
+  const markerCreatedAfterClear = {
+    code: "MS-NATIVE-001",
+    reportId: "MSR-ABC123-J",
+    occurredAtUnixMs: now + 250,
+  };
+  const plan = prepareNativeDiagnosticMarkerImport(
+    [markerCreatedAfterClear], null, now + 300, clearCutoff,
+  );
+  assert.deepEqual(plan.entries, [markerCreatedAfterClear]);
+});
+
 test("native marker clear cutoff does not suppress markers that occur afterwards", () => {
   const marker = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-I", occurredAtUnixMs: now + 1000 };
   const plan = prepareNativeDiagnosticMarkerImport([marker], null, now + 1000, now);

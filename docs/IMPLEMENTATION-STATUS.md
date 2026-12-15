@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1138 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1139 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 
@@ -10,6 +10,8 @@
 - #1131 also bounds the append path's copy of existing entries and reserves capacity for the newly recorded incident.
 - #1134–#1135 make clearing durable across native-marker imports; #1136 also suppresses pre-clear markers that had not yet been imported. #1136 and #1137 passed all four CI jobs.
 - #1138 makes native panic report IDs process-aware and preserves compatibility with legacy IDs; all four CI jobs passed.
+- #1139 aligns native report-ID validation with the frontend's bounded canonical format; all four CI jobs passed.
+- New native panic markers use millisecond timestamps so Clear history can distinguish incidents created later in the same second. The reader continues to interpret legacy second-based timestamps correctly.
 
 ## Startup diagnostics
 

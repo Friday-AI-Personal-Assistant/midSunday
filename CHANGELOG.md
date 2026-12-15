@@ -1,3 +1,10 @@
+## 2026-12-15 — Batch #1139: canonical native panic identifiers (verified)
+- Native panic-log parsing now enforces the frontend's 13-character suffix limit and canonical Base36 representation. Malformed, oversized, and out-of-range identifiers are ignored. #1139 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1138: process-aware native panic report IDs (verified)
+- Native panic report IDs now include the process identity and per-process incident sequence, avoiding collisions between rapid restarts in the same timestamp second.
+- The frontend continues to accept legacy IDs and the new longer process-aware IDs. Regression tests cover cross-process uniqueness and legacy-log compatibility. #1138 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1138: process-aware native panic report IDs (verified)
 - Native panic report IDs now include the process identity and per-process incident sequence, avoiding collisions between rapid restarts in the same timestamp second.
 - The frontend continues to accept legacy IDs and the new longer process-aware IDs. Regression tests cover cross-process uniqueness and legacy-log compatibility. #1138 passed Windows, Linux, macOS, and the repository secret scan.
