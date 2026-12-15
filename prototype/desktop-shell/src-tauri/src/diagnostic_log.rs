@@ -168,8 +168,15 @@ pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnos
             let Ok(timestamp) = fields[1].parse::<u64>() else { continue; };
             let Some((prefix, rest)) = fields[2].split_once('-') else { continue; };
             let Some((timestamp_id, sequence_id)) = rest.split_once('-') else { continue; };
-            if prefix != "MSR" || timestamp_id != base36(timestamp) || sequence_id.is_empty()
-                || !sequence_id.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()) { continue; }
+            if prefix != "MSR" || timestamp_id != base36(timestamp)
+                || sequence_id.is_empty() || sequence_id.len() > 13
+                || !sequence_id.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()) {
+                continue;
+            }
+            // Keep native parsing aligned with the frontend's bounded ID contract
+            // and reject values that cannot be represented by the u64 generator.
+            let Ok(sequence_value) = u64::from_str_radix(sequence_id, 36) else { continue; };
+            if base36(sequence_value) != sequence_id { continue; }
             let Some(occurred_at_unix_ms) = timestamp.checked_mul(1_000) else { continue; };
             markers.push(NativeDiagnosticMarker {
                 code: "MS-NATIVE-001".to_owned(),
@@ -479,6 +486,29 @@ mod tests {
         assert_eq!(markers.len(), 2);
         assert!(markers.iter().any(|marker| marker.report_id == legacy_id));
         assert!(markers.iter().any(|marker| marker.report_id == native_panic_report_id(timestamp, std::process::id(), 1)));
+    }
+
+    #[test]
+    fn native_log_reader_rejects_oversized_and_noncanonical_report_id_suffixes() {
+        let dir = tempdir().unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::create_dir_all(&diagnostics).unwrap();
+        let timestamp = 1_800_000_000;
+        let timestamp_id = base36(timestamp);
+        let invalid_lines = [
+            format!("MS-NATIVE-001|{timestamp}|MSR-{timestamp_id}-123456789ABCD0|rust-panic"),
+            format!("MS-NATIVE-001|{timestamp}|MSR-{timestamp_id}-0001|rust-panic"),
+            format!("MS-NATIVE-001|{timestamp}|MSR-{timestamp_id}-ZZZZZZZZZZZZZ|rust-panic"),
+            format!("MS-NATIVE-001|{timestamp}|MSR-{timestamp_id}-ABC!|rust-panic"),
+            format!("MS-NATIVE-001|{timestamp}|MSR-{timestamp_id}-|rust-panic"),
+            format!("MS-NATIVE-001|{timestamp}|MSR-WRONG-1|rust-panic"),
+        ];
+        fs::write(
+            diagnostics.join(LOG_FILE),
+            invalid_lines.join("\n") + "\n",
+        ).unwrap();
+
+        assert!(read_panic_markers(dir.path()).is_empty());
     }
 
     #[test]

@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1138: process-aware native panic report IDs (verified)
+- Native panic report IDs now include the process identity and per-process incident sequence, avoiding collisions between rapid restarts in the same timestamp second.
+- The frontend continues to accept legacy IDs and the new longer process-aware IDs. Regression tests cover cross-process uniqueness and legacy-log compatibility. #1138 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batches #1134–#1137: durable diagnostic-history clearing (verified)
 - #1134 persists native-marker import suppression and a clear revision so cleared incidents are not reintroduced by a later history refresh; #1135 reconciles the verified documentation.
 - #1136 adds a clear-time cutoff so native panic markers that existed before Clear history stay suppressed even if they had never been imported. #1137 reconciles the follow-up; #1136 and #1137 passed Windows, Linux, macOS, and the repository secret scan.
