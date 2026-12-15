@@ -97,6 +97,20 @@ test("native marker import rejects malformed, stale, future, and unrelated recor
   assert.deepEqual(plan.importedIds, [valid.reportId]);
 });
 
+test("native markers predating Clear history stay suppressed even if never imported", () => {
+  const oldMarker = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-G", occurredAtUnixMs: now - 1 };
+  const newMarker = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-H", occurredAtUnixMs: now + 1 };
+  const plan = prepareNativeDiagnosticMarkerImport([oldMarker, newMarker], null, now + 2, now);
+  assert.deepEqual(plan.entries, [newMarker]);
+  assert.deepEqual(plan.importedIds, [newMarker.reportId]);
+});
+
+test("native marker clear cutoff does not suppress markers that occur afterwards", () => {
+  const marker = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-I", occurredAtUnixMs: now + 1000 };
+  const plan = prepareNativeDiagnosticMarkerImport([marker], null, now + 1000, now);
+  assert.deepEqual(plan.entries, [marker]);
+});
+
 test("native marker import ledger remains bounded and excludes invalid IDs", () => {
   const ids = Array.from({ length: 4200 }, (_, index) => "MSR-" + index.toString(36).toUpperCase() + "-A");
   const raw = serializeNativeDiagnosticMarkerImportIds(ids.concat("invalid"));

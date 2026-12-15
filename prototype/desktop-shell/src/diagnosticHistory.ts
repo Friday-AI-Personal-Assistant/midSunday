@@ -5,6 +5,7 @@ export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
 export const DIAGNOSTIC_HISTORY_CHANGED_EVENT = "midsunday-diagnostic-history-changed";
 export const DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY = "midsunday-diagnostic-history-native-import-v1";
 export const DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY = "midsunday-diagnostic-history-clear-revision-v1";
+export const DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY = "midsunday-diagnostic-history-native-clear-before-v1";
 export const DIAGNOSTIC_HISTORY_LIMIT = 50;
 export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
@@ -101,6 +102,8 @@ export function clearDiagnosticHistory(): boolean {
       DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
       serializeNativeDiagnosticMarkerImportIds([...importedIds, ...visibleNativeIds]),
     );
+    // Suppress native markers that predate this clear, including markers not yet imported.
+    window.localStorage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, String(Date.now()));
     const currentRevision = Number(window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
     const nextRevision = Number.isSafeInteger(currentRevision) && currentRevision >= 0 ? currentRevision + 1 : 1;
     window.localStorage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));
@@ -120,6 +123,7 @@ export function prepareNativeDiagnosticMarkerImport(
   markers: unknown,
   importedRaw: string | null,
   nowUnixMs: number,
+  clearBeforeUnixMs: number = 0,
 ): { entries: DiagnosticHistoryEntry[]; importedIds: string[] } {
   let importedIds: string[] = [];
   if (importedRaw && importedRaw.length <= MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH) {
@@ -147,7 +151,9 @@ export function prepareNativeDiagnosticMarkerImport(
       || typeof candidate.reportId !== "string" || !REPORT_ID_PATTERN.test(candidate.reportId)
       || !Number.isSafeInteger(candidate.occurredAtUnixMs)
       || (candidate.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
-      || (candidate.occurredAtUnixMs as number) > nowUnixMs + NATIVE_MARKER_MAX_FUTURE_SKEW_MS) continue;
+      || (candidate.occurredAtUnixMs as number) > nowUnixMs + NATIVE_MARKER_MAX_FUTURE_SKEW_MS
+      || (Number.isSafeInteger(clearBeforeUnixMs) && clearBeforeUnixMs > 0
+        && (candidate.occurredAtUnixMs as number) <= clearBeforeUnixMs)) continue;
     if (!seen.has(candidate.reportId)) {
       seen.add(candidate.reportId);
       entries.push({
@@ -172,6 +178,14 @@ export function serializeNativeDiagnosticMarkerImportIds(ids: readonly string[])
 export function getDiagnosticHistoryClearRevision(): string | null {
   try { return window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY); }
   catch { return null; }
+}
+
+/** Returns the timestamp before which native markers stay suppressed after Clear history. */
+export function getDiagnosticHistoryNativeMarkerClearBefore(): number {
+  try {
+    const value = Number(window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY));
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  } catch { return 0; }
 }
 
 /** Filters the bounded incident list using only trusted catalogue metadata and stable identifiers. */

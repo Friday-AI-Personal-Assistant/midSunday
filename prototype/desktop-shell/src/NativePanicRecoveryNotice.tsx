@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
-import { getDiagnosticHistoryClearRevision, recordDiagnosticHistoryIncident } from "./diagnosticHistory";
+import { getDiagnosticHistoryClearRevision, getDiagnosticHistoryNativeMarkerClearBefore, recordDiagnosticHistoryIncident } from "./diagnosticHistory";
 import { getUnseenNativePanicMarker, NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, type NativePanicMarker } from "./nativePanicNotice";
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
@@ -21,7 +21,8 @@ export function NativePanicRecoveryNotice() {
       if (!latest || !active) return;
       try { window.localStorage.setItem(NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, latest.reportId); }
       catch { /* The current session still receives the recovery notice. */ }
-      if (getDiagnosticHistoryClearRevision() === clearRevisionAtRequest) {
+      if (getDiagnosticHistoryClearRevision() === clearRevisionAtRequest
+        && latest.occurredAtUnixMs > getDiagnosticHistoryNativeMarkerClearBefore()) {
         recordDiagnosticHistoryIncident(latest, latest.occurredAtUnixMs);
       }
       setMarker(latest);

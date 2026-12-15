@@ -4,7 +4,7 @@ import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from ".
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 import {
   clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
-  filterDiagnosticHistoryEntries, getDiagnosticHistoryClearRevision, getDiagnosticIncidentDetails,
+  filterDiagnosticHistoryEntries, getDiagnosticHistoryClearRevision, getDiagnosticHistoryNativeMarkerClearBefore, getDiagnosticIncidentDetails,
   prepareNativeDiagnosticMarkerImport, readDiagnosticHistory, recordDiagnosticHistoryIncident,
   serializeNativeDiagnosticMarkerImportIds, type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
@@ -28,7 +28,7 @@ export function DiagnosticIncidentHistory() {
         let importedRaw: string | null = null;
         try { importedRaw = window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY); }
         catch { return; }
-        const plan = prepareNativeDiagnosticMarkerImport(markers, importedRaw, Date.now());
+        const plan = prepareNativeDiagnosticMarkerImport(markers, importedRaw, Date.now(), getDiagnosticHistoryNativeMarkerClearBefore());
         for (const marker of plan.entries) {
           if (!recordDiagnosticHistoryIncident(marker, marker.occurredAtUnixMs)) return;
         }
