@@ -404,9 +404,27 @@ mod tests {
 
         assert_eq!(catalogue.registration_status_for_path(""), "not_configured");
         assert_eq!(catalogue.registration_status_for_path(registered_path.to_str().unwrap()), "registered");
+        // Registration status is inventory membership, not a fingerprint audit.
+        fs::write(&registered_path, b"GGUF-changed after registration").unwrap();
+        assert_eq!(catalogue.registration_status_for_path(registered_path.to_str().unwrap()), "registered");
         assert_eq!(catalogue.registration_status_for_path(unregistered_path.to_str().unwrap()), "unregistered");
         assert_eq!(catalogue.registration_status_for_path(d.join("missing.gguf").to_str().unwrap()), "unavailable");
         assert_eq!(catalogue.registration_status_for_path(&"x".repeat(4097)), "unavailable");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registration_status_resolves_symlink_aliases_to_the_registered_model_path() {
+        use std::os::unix::fs::symlink;
+        let d = dir();
+        let registered_path = d.join("registered.gguf");
+        let alias_path = d.join("registered-alias.gguf");
+        fs::write(&registered_path, b"GGUF-registered model").unwrap();
+        symlink(&registered_path, &alias_path).unwrap();
+        let catalogue = ModelCatalog::open(&d.join("models.json")).unwrap();
+        catalogue.register(registered_path.to_str().unwrap(), "Registered", "", "").unwrap();
+        assert_eq!(catalogue.registration_status_for_path(alias_path.to_str().unwrap()), "registered");
         let _ = fs::remove_dir_all(d);
     }
 

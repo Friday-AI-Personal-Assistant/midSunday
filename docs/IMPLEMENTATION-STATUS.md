@@ -10,6 +10,7 @@
 - #1116 replaces native free-form detail strings with frontend-owned, privacy-safe guidance.
 - #1118 prevents stale requests from overriding newer retries or reopening dismissed notices; pending requests are invalidated on unmount.
 - #1119 bounds the startup notice's wait to 15 seconds and offers retry after a stalled check. The timeout releases the UI but does not cancel the native operation.
+- #1120 adds a lightweight model-library registration check to startup diagnostics. It checks canonical path membership only; full SHA-256 verification remains user-triggered.
 - Startup checks remain read-only. They inspect database integrity, runtime status, configured server/model readiness, storage headroom, and available system memory. They do not launch the engine, access the microphone, or hash large model files.
 
 ## Native diagnostic-log protection

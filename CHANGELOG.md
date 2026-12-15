@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1120: startup model-library registration check (verified)
+- Startup diagnostics report whether the configured GGUF path is registered in the local model library, without hashing model contents. Unregistered models remain usable; the notice explains the missing saved fingerprint.
+- #1120 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1119: bounded startup diagnostic wait (verified)
 - Startup health notices stop waiting after 15 seconds and offer retry when the native snapshot stalls. The timeout releases the UI but does not cancel the native operation.
 - The request gate rejects stale responses after retries, dismissal, and unmount. #1119 passed Windows, Linux, macOS, and the repository secret scan.

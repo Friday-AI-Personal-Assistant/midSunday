@@ -951,11 +951,12 @@ async fn get_startup_diagnostics_snapshot(
     let engine_settings = settings.get()?;
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
-    let model_registration = catalog.registration_status_for_path(&model_path).to_owned();
+    let catalog = catalog.inner().clone();
     let app_data_path = app.path().app_data_dir().ok();
     // Startup checks intentionally inspect only file metadata and the GGUF header.
     // Full catalogue SHA-256 verification remains in the user-triggered Diagnostics check.
-    let (server_executable, model_file, app_data_volume, model_volume, memory) = run_blocking_operation(move || {
+    let (server_executable, model_file, model_registration, app_data_volume, model_volume, memory) = run_blocking_operation(move || {
+        let model_registration = catalog.registration_status_for_path(&model_path).to_owned();
         let readiness = setup_readiness::check_local_setup(&executable_path, &model_path);
         let disks = sysinfo::Disks::new_with_refreshed_list();
         let app_data_volume = collect_diagnostics_disk_space(app_data_path.as_deref(), &disks);
@@ -965,7 +966,7 @@ async fn get_startup_diagnostics_snapshot(
             collect_diagnostics_disk_space(Some(std::path::Path::new(&model_path)), &disks)
         };
         let memory = collect_memory_headroom();
-        Ok((readiness.executable, readiness.model, app_data_volume, model_volume, memory))
+        Ok((readiness.executable, readiness.model, model_registration, app_data_volume, model_volume, memory))
     }, "Startup file diagnostics").await?;
     Ok(StartupDiagnosticsSnapshot {
         database,
