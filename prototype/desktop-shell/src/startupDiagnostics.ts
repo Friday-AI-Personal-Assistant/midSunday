@@ -29,16 +29,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function readCheck(
   value: unknown,
   allowedStatuses: readonly string[],
-): { status: string; detail: string } | null {
+): { status: string } | null {
   if (!isRecord(value) || typeof value.status !== "string" || !allowedStatuses.includes(value.status)) {
     return null;
   }
-  return {
-    status: value.status,
-    detail: typeof value.detail === "string"
-      ? value.detail.slice(0, 240)
-      : "No additional detail is available.",
+  return { status: value.status };
+}
+
+/**
+ * Build visible text from frontend-owned messages, never from native detail strings.
+ * This keeps paths, OS error text, and future diagnostic payloads out of startup notices.
+ */
+function getSafeFindingMessage(id: string, status: string): string {
+  const messages: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+    database: {
+      warning: "The local conversation database needs attention. Open Settings → Diagnostics to run a full check.",
+      unavailable: "The local conversation database could not be checked. Open Settings → Diagnostics to investigate.",
+    },
+    server: {
+      invalid_path: "The configured local server path is invalid. Review the server selection in Settings.",
+      missing: "The selected local server file could not be found. Check its location in Settings.",
+      unavailable: "The selected local server file could not be inspected. Check file access and permissions.",
+      not_a_file: "The selected server path is not a regular file. Choose the llama-server executable.",
+      wrong_file_type: "The selected server file has the wrong type. On Windows, choose llama-server.exe.",
+      not_executable: "The selected server file does not have executable permission. Review its file permissions.",
+    },
+    model: {
+      invalid_path: "The configured model path is invalid. Review the model selection in Settings.",
+      missing: "The selected GGUF model file could not be found. Check its location in Settings.",
+      unavailable: "The selected model file could not be inspected. Check file access and permissions.",
+      not_a_file: "The selected model path is not a regular file. Choose a GGUF model file.",
+      wrong_file_type: "The selected model file does not use the required .gguf file type.",
+      empty: "The selected GGUF file does not contain model data.",
+      invalid_gguf: "The selected file does not contain a valid GGUF header.",
+    },
+    "app-storage": {
+      low: "The app-data storage volume is running low on free space.",
+      critical: "The app-data storage volume has critically low free space.",
+    },
+    "model-storage": {
+      low: "The model storage volume is running low on free space.",
+      critical: "The model storage volume has critically low free space.",
+    },
+    memory: {
+      low: "Available system memory is limited. Close applications you are not using and run a manual check.",
+      critical: "Available system memory is critically low. Close applications you are not using and run a manual check.",
+    },
   };
+  return messages[id]?.[status] ?? "A local health check reported an issue. Open Settings → Diagnostics for more information.";
 }
 
 /** Converts only recognised native states into actionable startup findings. */
@@ -59,9 +97,9 @@ export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticF
   const memory = readCheck(value.memory, ["healthy", "low", "critical", "unavailable"]);
   const findings: StartupDiagnosticFinding[] = [];
 
-  const addFinding = (id: string, title: string, check: { status: string; detail: string } | null) => {
+  const addFinding = (id: string, title: string, check: { status: string } | null) => {
     const code = getDiagnosticHealthCode(id);
-    if (check && code) findings.push({ id, title, message: check.detail, code });
+    if (check && code) findings.push({ id, title, message: getSafeFindingMessage(id, check.status), code });
   };
 
   if (database && database.status !== "healthy") {

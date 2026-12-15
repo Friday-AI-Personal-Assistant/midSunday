@@ -1,3 +1,14 @@
+## Latest implementation: privacy-safe startup diagnostic messages (verification pending)
+
+- #1116 replaces native detail text in startup notices with frontend-owned, status-specific guidance. Regression tests ensure path-like and secret-like native details are not displayed.
+- #1116 verification is pending.
+
+## Latest verified implementation: strict startup diagnostic status validation
+
+- #1114 routes startup findings through the central diagnostic-code catalogue and accepts only native statuses emitted by the corresponding checks.
+- Unknown or malformed statuses are ignored rather than displayed as misleading health warnings. Regression tests cover recognised setup failures and unknown values.
+- #1114 initially failed because the diagnostic-code test omitted the runtime mapping helper import; #1115 added the import and passed Windows, Linux, macOS, and the repository secret scan.
+
 ## Latest implementation: strict startup diagnostic status validation (verification pending)
 
 - #1114 routes startup findings through the central diagnostic-code catalogue and accepts only native statuses emitted by the corresponding checks.

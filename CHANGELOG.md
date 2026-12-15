@@ -1,4 +1,8 @@
-## 2026-12-15 — Batch #1114: strict startup diagnostic status validation (pending verification)
+## 2026-12-15 — Batch #1116: privacy-safe startup diagnostic messages (pending verification)
+- Startup findings now use frontend-owned, status-specific guidance instead of displaying native diagnostic detail strings.
+- Paths, operating-system error text, and unexpected diagnostic payloads are excluded from startup notices; regression tests verify private-looking details are not surfaced.
+
+## 2026-12-15 — Batches #1114–#1115: strict startup diagnostic status validation (verified)
 - Reuse the central diagnostic-code catalogue for startup findings instead of maintaining a second code mapping.
 - Accept only statuses emitted by the native database, setup-readiness, storage, and memory checks; ignore unknown or malformed status values.
 - Add coverage for every recognised setup failure status and unknown-status rejection.

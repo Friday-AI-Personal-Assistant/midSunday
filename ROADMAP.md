@@ -1,6 +1,8 @@
+> **2026-12-15 startup diagnostic privacy review:** Batch #1116 replaces native detail strings with frontend-owned status guidance so paths and raw OS error text cannot leak into startup notices. Verification pending.
+
 > **2026-12-15 diagnostics verification:** #1112's initial Windows hard-link implementation used an unstable Rust API; #1113 replaced it with stable `GetFileInformationByHandle` checks against opened handles. Windows, Linux, macOS, and the repository secret scan all passed in #1113.
 
-> **2026-12-15 diagnostics module review:** Startup finding generation duplicated the diagnostic-code map and accepted any non-empty native status as a health state. Batch #1114 centralises code lookup and validates statuses against native check contracts. Its first workflow exposed a missing test import; a correction adds that import, pending verification.
+> **2026-12-15 diagnostics module review:** Startup finding generation duplicated the diagnostic-code map and accepted any non-empty native status as a health state. Batch #1114 centralises code lookup and validates statuses against native check contracts. #1115 corrected the missing test import, and all four CI jobs passed.
 
 > **2026-12-15 diagnostics verification:** #1108 adds Unix hard-link rejection for active and rotated native diagnostic logs, including opened-handle validation; #1108 initially failed on a missing test-module trait import and #1109 corrected it. Regression coverage verifies writer, rotation, and reader rejection of hard-linked logs. All four CI jobs passed in #1109.
 

@@ -96,3 +96,42 @@ test("all recognised setup failures map to their central stable diagnostic codes
     assert.equal(findings[0].code, "MS-MODEL-001");
   }
 });
+
+
+test("startup findings never display native detail strings or private path-like data", () => {
+  const privateDetail = "Inspection failed for /home/person/private/model.gguf; token=example-secret";
+  const findings = getStartupDiagnosticFindings({
+    ...healthy,
+    serverExecutable: { status: "missing", detail: privateDetail },
+    modelFile: { status: "invalid_gguf", detail: privateDetail },
+    database: { status: "unavailable", detail: privateDetail },
+    memory: { status: "critical", detail: privateDetail },
+    appDataVolume: { status: "low", detail: privateDetail },
+  });
+  assert.equal(findings.length, 5);
+  for (const finding of findings) {
+    assert.ok(!finding.message.includes("/home/person"));
+    assert.ok(!finding.message.includes("example-secret"));
+    assert.ok(!finding.message.includes(privateDetail));
+    assert.ok(finding.message.length <= 240);
+  }
+  assert.match(findings[0].message, /database/i);
+  assert.match(findings[1].message, /server file/i);
+  assert.match(findings[2].message, /GGUF header/i);
+});
+
+test("each actionable startup category receives frontend-owned status guidance", () => {
+  const findings = getStartupDiagnosticFindings({
+    ...healthy,
+    database: { status: "warning", detail: "ignored" },
+    serverExecutable: { status: "not_executable", detail: "ignored" },
+    modelFile: { status: "empty", detail: "ignored" },
+    memory: { status: "low", detail: "ignored" },
+    appDataVolume: { status: "critical", detail: "ignored" },
+    modelVolume: { status: "low", detail: "ignored" },
+  });
+  assert.deepEqual(findings.map(({ id }) => id), [
+    "database", "server", "model", "memory", "app-storage", "model-storage",
+  ]);
+  assert.ok(findings.every(({ message }) => message !== "ignored"));
+});
