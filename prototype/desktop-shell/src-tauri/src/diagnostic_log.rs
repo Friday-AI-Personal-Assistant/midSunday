@@ -469,7 +469,7 @@ mod tests {
         fs::write(diagnostics.join(LOG_FILE), vec![b'x'; MAX_LOG_BYTES as usize + 1]).unwrap();
         fs::write(
             diagnostics.join(format!("{LOG_FILE}.1")),
-            "MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\\n",
+            "MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\n",
         ).unwrap();
 
         let markers = read_panic_markers(dir.path());
