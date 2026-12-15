@@ -277,6 +277,8 @@ pub(crate) fn install_panic_marker(app_data_directory: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
     use tempfile::tempdir;
 
     #[test]
@@ -398,6 +400,29 @@ mod tests {
                 fs::metadata(path).ok().map(|metadata| metadata.len())
             }).sum();
         assert!(total <= MAX_LOG_BYTES * (ROTATED_LOGS as u64 + 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_log_reader_ignores_hard_linked_active_and_rotated_logs() {
+        let dir = tempdir().unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::create_dir_all(&diagnostics).unwrap();
+        let valid_marker = b"MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\\n";
+
+        let active_target = dir.path().join("active-outside.log");
+        fs::write(&active_target, valid_marker).unwrap();
+        fs::hard_link(&active_target, diagnostics.join(LOG_FILE)).unwrap();
+
+        let rotated_target = dir.path().join("rotated-outside.log");
+        fs::write(&rotated_target, valid_marker).unwrap();
+        fs::hard_link(&rotated_target, diagnostics.join(format!("{LOG_FILE}.1"))).unwrap();
+
+        assert!(read_panic_markers(dir.path()).is_empty());
+        assert_eq!(fs::read(&active_target).unwrap(), valid_marker);
+        assert_eq!(fs::read(&rotated_target).unwrap(), valid_marker);
+        assert_eq!(fs::metadata(diagnostics.join(LOG_FILE)).unwrap().nlink(), 2);
+        assert_eq!(fs::metadata(diagnostics.join(format!("{LOG_FILE}.1"))).unwrap().nlink(), 2);
     }
 
     #[test]
