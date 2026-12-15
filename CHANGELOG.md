@@ -1,3 +1,18 @@
+## 2026-12-15 — Batch #1146: preserve unreadable diagnostic history (verified)
+- Distinguish an empty history from malformed, oversized, or unsupported stored data. Incident recording and native-marker imports refuse to overwrite unreadable history; the Diagnostics view shows a separate warning and disables Clear history. #1146 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1145: batch native diagnostic-marker imports (verified)
+- Import bounded native markers with one history write and one ledger write, restoring prior values best-effort after partial failure and notifying the UI once. #1145 passed all four CI jobs.
+
+## 2026-12-15 — Batch #1144: preserve history when storage reads fail (verified)
+- Refuse incident writes when the existing history cannot be read; treat local change-event dispatch as best-effort after persistence. #1144 passed all four CI jobs.
+
+## 2026-12-15 — Batch #1143: recover partial diagnostic-history clears (verified)
+- Snapshot the affected local-storage keys before clearing and attempt best-effort restoration if a later write or removal fails. #1143 passed all four CI jobs.
+
+## 2026-12-15 — Batches #1140–#1142: precise native panic timestamps (verified)
+- Store new native panic-marker timestamps in milliseconds while continuing to interpret legacy second-based records. #1140 exposed a stale test expectation; #1141 corrected it, and #1142 passed all four CI jobs.
+
 ## 2026-12-15 — Batch #1139: canonical native panic identifiers (verified)
 - Native panic-log parsing now enforces the frontend's 13-character suffix limit and canonical Base36 representation. Malformed, oversized, and out-of-range identifiers are ignored. #1139 passed Windows, Linux, macOS, and the repository secret scan.
 

@@ -2,13 +2,15 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1145 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1146 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 
 - #1143 makes Clear history snapshot its affected local-storage keys and attempt best-effort rollback after a partial storage failure; all four CI jobs passed.
 - #1144 prevents incident recording from overwriting existing history when the storage read fails; local change-event dispatch is best-effort after persistence. All four CI jobs passed.
 - #1145 batches native marker imports into one history write and one ledger write, with best-effort restoration after partial failure. All four CI jobs passed.
+- #1146 distinguishes unreadable, oversized, or unsupported history from a genuinely empty history; incident writes and marker imports preserve unreadable data, and the Diagnostics view warns instead of claiming the history is empty. All four CI jobs passed.
+- #1140–#1142 preserve millisecond native panic timestamps while continuing to read legacy second-based records; the corrected final workflow #1142 passed all four CI jobs.
 
 - #1129 rejects oversized serialized input before JSON parsing and caps normalization scans at 500 entries, retaining the 50-entry and 30-day policies.
 - #1131 also bounds the append path's copy of existing entries and reserves capacity for the newly recorded incident.

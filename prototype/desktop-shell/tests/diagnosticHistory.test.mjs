@@ -80,6 +80,32 @@ test("incident recording preserves malformed or unsupported stored history", () 
   }
 });
 
+test("native marker import refuses to replace an unreadable import ledger", () => {
+  for (const raw of ["{broken", JSON.stringify({ version: 2, ids: [] }), JSON.stringify({ version: 1, ids: ["invalid"] }), " ".repeat(128 * 1024 + 1)]) {
+    const values = new Map([[DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, raw]]);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(key) { return values.get(key) ?? null; },
+        setItem(key, value) { writes += 1; values.set(key, String(value)); },
+        removeItem(key) { writes += 1; values.delete(key); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(importNativeDiagnosticMarkers([{
+        code: "MS-NATIVE-001", reportId: "MSR-ABC123-LEDGER", occurredAtUnixMs: now,
+      }], now), false);
+      assert.equal(writes, 0);
+      assert.equal(values.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
 test("native marker import preserves malformed or unsupported stored history", () => {
   for (const raw of ["{broken", JSON.stringify({ version: 2, entries: [] })]) {
     const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, raw]]);
@@ -362,6 +388,57 @@ test("native marker import performs no writes when storage cannot be read", () =
   } finally {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
+  }
+});
+
+test("clear history refuses malformed or unsupported history without writing", () => {
+  for (const raw of ["{broken", JSON.stringify({ version: 2, entries: [] }), " ".repeat(64 * 1024 + 1)]) {
+    const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, raw]]);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(key) { return values.get(key) ?? null; },
+        setItem(key, value) { writes += 1; values.set(key, String(value)); },
+        removeItem(key) { writes += 1; values.delete(key); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(clearDiagnosticHistory(), false);
+      assert.equal(writes, 0);
+      assert.equal(values.get(DIAGNOSTIC_HISTORY_STORAGE_KEY), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
+test("clear history refuses an unreadable native import ledger without writing", () => {
+  for (const raw of ["{broken", JSON.stringify({ version: 2, ids: [] }), JSON.stringify({ version: 1, ids: ["invalid"] })]) {
+    const values = new Map([
+      [DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([], now)],
+      [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, raw],
+    ]);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(key) { return values.get(key) ?? null; },
+        setItem(key, value) { writes += 1; values.set(key, String(value)); },
+        removeItem(key) { writes += 1; values.delete(key); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(clearDiagnosticHistory(), false);
+      assert.equal(writes, 0);
+      assert.equal(values.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
   }
 });
 

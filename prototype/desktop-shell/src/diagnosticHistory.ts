@@ -51,6 +51,20 @@ function parseDiagnosticHistoryOrNull(raw: string | null, nowUnixMs: number): Di
   } catch { return null; }
 }
 
+function parseNativeDiagnosticMarkerImportIdsOrNull(raw: string | null): string[] | null {
+  if (raw === null) return [];
+  if (!raw || raw.length > MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const envelope = parsed as { version?: unknown; ids?: unknown };
+    if (envelope.version !== 1 || !Array.isArray(envelope.ids)
+      || envelope.ids.length > MAX_NATIVE_MARKER_IMPORT_IDS
+      || !envelope.ids.every((id) => typeof id === "string" && REPORT_ID_PATTERN.test(id))) return null;
+    return Array.from(new Set(envelope.ids));
+  } catch { return null; }
+}
+
 /** Keeps the legacy empty-list fallback for callers that only need display data. */
 export function parseDiagnosticHistory(raw: string | null, nowUnixMs: number): DiagnosticHistoryEntry[] {
   return parseDiagnosticHistoryOrNull(raw, nowUnixMs) ?? [];
@@ -125,8 +139,9 @@ export function importNativeDiagnosticMarkers(markers: unknown, nowUnixMs: numbe
   } catch { return false; }
 
   const current = parseDiagnosticHistoryOrNull(previousHistory, nowUnixMs);
-  // Do not replace malformed, oversized, or unsupported stored data with a partial import.
-  if (current === null) return false;
+  const importedIds = parseNativeDiagnosticMarkerImportIdsOrNull(previousLedger);
+  // Do not replace history or its deduplication ledger when either stored value is unreadable.
+  if (current === null || importedIds === null) return false;
   const clearBeforeValue = Number(clearBeforeRaw);
   const clearBefore = Number.isSafeInteger(clearBeforeValue) && clearBeforeValue > 0 ? clearBeforeValue : 0;
   const plan = prepareNativeDiagnosticMarkerImport(markers, previousLedger, nowUnixMs, clearBefore);
@@ -173,21 +188,27 @@ export function clearDiagnosticHistory(): boolean {
     previousValues = new Map(keys.map((key) => [key, storage.getItem(key)]));
   } catch { return false; }
 
+  const nowUnixMs = Date.now();
+  const currentHistory = parseDiagnosticHistoryOrNull(
+    previousValues.get(DIAGNOSTIC_HISTORY_STORAGE_KEY) ?? null, nowUnixMs,
+  );
+  const importedIds = parseNativeDiagnosticMarkerImportIdsOrNull(
+    previousValues.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY) ?? null,
+  );
+  // Clear is destructive: refuse it when either source of recovery metadata is unreadable.
+  if (currentHistory === null || importedIds === null) return false;
+
   try {
     // Preserve native marker IDs already visible in history before deleting it.
     // If any later write fails, restore the previous values on a best-effort basis.
-    const importedIds = prepareNativeDiagnosticMarkerImport(
-      [], previousValues.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY) ?? null, Date.now(),
-    ).importedIds;
-    const visibleNativeIds = parseDiagnosticHistory(
-      previousValues.get(DIAGNOSTIC_HISTORY_STORAGE_KEY) ?? null, Date.now(),
-    ).filter((entry) => entry.code === "MS-NATIVE-001").map((entry) => entry.reportId);
+    const visibleNativeIds = currentHistory
+      .filter((entry) => entry.code === "MS-NATIVE-001").map((entry) => entry.reportId);
     storage.setItem(
       DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
       serializeNativeDiagnosticMarkerImportIds([...importedIds, ...visibleNativeIds]),
     );
     // Suppress native markers that predate this clear, including markers not yet imported.
-    storage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, String(Date.now()));
+    storage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, String(nowUnixMs));
     const currentRevision = Number(previousValues.get(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
     const nextRevision = Number.isSafeInteger(currentRevision) && currentRevision >= 0 ? currentRevision + 1 : 1;
     storage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));
@@ -221,19 +242,9 @@ export function prepareNativeDiagnosticMarkerImport(
   nowUnixMs: number,
   clearBeforeUnixMs: number = 0,
 ): { entries: DiagnosticHistoryEntry[]; importedIds: string[] } {
-  let importedIds: string[] = [];
-  if (importedRaw && importedRaw.length <= MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH) {
-    try {
-      const parsed: unknown = JSON.parse(importedRaw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const envelope = parsed as { version?: unknown; ids?: unknown };
-        if (envelope.version === 1 && Array.isArray(envelope.ids)) {
-          importedIds = envelope.ids.slice(-MAX_NATIVE_MARKER_IMPORT_IDS)
-            .filter((id): id is string => typeof id === "string" && REPORT_ID_PATTERN.test(id));
-        }
-      }
-    } catch { /* A corrupt ledger is treated as empty and rebuilt from bounded native logs. */ }
-  }
+  // This pure planner retains its compatibility fallback; persistence callers validate
+  // the ledger strictly before allowing any write or destructive operation.
+  const importedIds = parseNativeDiagnosticMarkerImportIdsOrNull(importedRaw) ?? [];
   if (!Array.isArray(markers) || !Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) {
     return { entries: [], importedIds };
   }

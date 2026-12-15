@@ -1,5 +1,7 @@
 > **2026-12-15 native panic marker precision:** New native markers record Unix milliseconds, allowing Clear history to distinguish incidents created later in the same second. The native reader still accepts legacy whole-second records.
 
+> **2026-12-15 diagnostic-history preservation:** #1146 distinguishes unreadable history from an empty list, prevents incident writes and native-marker imports from replacing malformed or unsupported history, and surfaces a privacy-safe unavailable state. All four CI jobs passed.
+
 > **2026-12-15 native panic identifier validation:** #1139 aligns native log parsing with the frontend's bounded canonical Base36 ID contract. All four CI jobs passed.
 
 > **2026-12-15 native panic report identity:** #1138 adds process identity to native panic report IDs and keeps existing legacy IDs readable. All four CI jobs passed.
