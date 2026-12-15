@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1127: shared single-flight Diagnostics gate (verified)
+- Startup and manual health checks now share one native gate, preventing them from running concurrently after a frontend timeout or overlapping request.
+- The gate remains held until native work actually completes. #1127 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1126: single-flight manual Diagnostics (verified)
 - Prevent overlapping manual local health checks when a frontend timeout releases the UI but the native operation continues. The gate remains held until native work actually completes.
 - Add regression coverage for overlap rejection, release after completion, and shared cloned gate state. #1126 passed Windows, Linux, macOS, and the repository secret scan.

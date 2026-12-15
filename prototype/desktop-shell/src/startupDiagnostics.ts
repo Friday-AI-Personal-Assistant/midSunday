@@ -27,6 +27,18 @@ export function getManualDiagnosticsErrorMessage(error: unknown): string {
   return "The local diagnostic check could not complete. Check that the app is running correctly and try again.";
 }
 
+/** Maps startup-check failures to safe, actionable text without exposing native details. */
+export function getStartupDiagnosticsErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  if (message === "A local diagnostic check is already running.") {
+    return "Another local health check is already running. Startup will continue normally; try the startup check again shortly.";
+  }
+  if (message === "Diagnostic operation timed out.") {
+    return "The startup health check is taking longer than expected. The background check may still finish; you can retry.";
+  }
+  return "The startup health check could not complete. Startup will continue normally; open Settings → Diagnostics to run a full check.";
+}
+
 export type StartupDiagnosticFinding = {
   id: string;
   title: string;

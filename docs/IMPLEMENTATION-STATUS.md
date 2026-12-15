@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1126 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1127 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Startup diagnostics
 
@@ -16,6 +16,7 @@
 - #1123 moves manual Diagnostics catalogue, runtime, and settings reads to a blocking worker; the catalogue ownership correction in #1124 passed all four CI checks.
 - #1125 bounds the manual Diagnostics UI wait to 15 seconds and protects retries from stale responses. The timeout does not cancel an in-flight native operation.
 - #1126 adds native single-flight protection for manual health checks, preventing duplicate work after a frontend timeout.
+- #1127 shares the native single-flight gate between startup and manual checks, preventing concurrent diagnostic snapshots.
 - Startup checks remain read-only. They inspect database integrity, runtime status, configured server/model readiness, storage headroom, and available system memory. They do not launch the engine, access the microphone, or hash large model files.
 
 ## Native diagnostic-log protection

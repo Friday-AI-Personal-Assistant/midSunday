@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
 import {
   getStartupDiagnosticFindings,
+  getStartupDiagnosticsErrorMessage,
   StartupDiagnosticRequestGate,
   withStartupDiagnosticTimeout,
   type StartupDiagnosticFinding,
@@ -12,7 +13,7 @@ const STARTUP_DIAGNOSTIC_TIMEOUT_MS = 15_000;
 
 export function StartupHealthCheckNotice() {
   const [findings, setFindings] = useState<StartupDiagnosticFinding[]>([]);
-  const [checkFailed, setCheckFailed] = useState(false);
+  const [failureMessage, setFailureMessage] = useState("");
   const [checking, setChecking] = useState(false);
   const gateRef = useRef<StartupDiagnosticRequestGate | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -29,10 +30,10 @@ export function StartupHealthCheckNotice() {
       );
       if (requestGate.isCurrent(requestId)) {
         setFindings(getStartupDiagnosticFindings(snapshot));
-        setCheckFailed(false);
+        setFailureMessage("");
       }
-    } catch {
-      if (requestGate.isCurrent(requestId)) setCheckFailed(true);
+    } catch (error) {
+      if (requestGate.isCurrent(requestId)) setFailureMessage(getStartupDiagnosticsErrorMessage(error));
     } finally {
       if (requestGate.isCurrent(requestId)) setChecking(false);
     }
@@ -56,10 +57,11 @@ export function StartupHealthCheckNotice() {
       timerRef.current = null;
     }
     setFindings([]);
-    setCheckFailed(false);
+    setFailureMessage("");
     setChecking(false);
   }
 
+  const checkFailed = failureMessage.length > 0;
   if (findings.length === 0 && !checkFailed) return null;
   return <aside className="startup-health-notice" aria-label="Startup health check">
     <div className="startup-health-notice-heading">
@@ -68,7 +70,7 @@ export function StartupHealthCheckNotice() {
     </div>
     {checkFailed
       ? <>
-        <p role="status">The check could not complete. Open Settings → Diagnostics to run a full check manually. midSunday startup will continue normally.</p>
+        <p role="status">{failureMessage}</p>
         <button type="button" className="secondary-action" onClick={() => void runCheck()} disabled={checking}>
           {checking ? "Checking…" : "Try again"}
         </button>

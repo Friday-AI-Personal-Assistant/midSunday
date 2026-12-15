@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getManualDiagnosticsErrorMessage, getStartupDiagnosticFindings, StartupDiagnosticRequestGate, withDiagnosticTimeout, withStartupDiagnosticTimeout } from "../src/startupDiagnostics.ts";
+import { getManualDiagnosticsErrorMessage, getStartupDiagnosticFindings, getStartupDiagnosticsErrorMessage, StartupDiagnosticRequestGate, withDiagnosticTimeout, withStartupDiagnosticTimeout } from "../src/startupDiagnostics.ts";
 
 const healthy = {
   database: { status: "healthy", detail: "ok" },
@@ -201,6 +201,24 @@ test("shared diagnostic timeout rejects a stalled operation so the UI can recove
 test("shared diagnostic timeout rejects invalid durations", async () => {
   await assert.rejects(withDiagnosticTimeout(Promise.resolve("ok"), 0), /positive finite/i);
   await assert.rejects(withDiagnosticTimeout(Promise.resolve("ok"), Number.POSITIVE_INFINITY), /positive finite/i);
+});
+
+test("startup diagnostics explains a shared single-flight conflict without a false failure", () => {
+  assert.equal(
+    getStartupDiagnosticsErrorMessage("A local diagnostic check is already running."),
+    "Another local health check is already running. Startup will continue normally; try the startup check again shortly.",
+  );
+});
+
+test("startup diagnostics provides safe timeout and generic failure guidance", () => {
+  assert.equal(
+    getStartupDiagnosticsErrorMessage(new Error("Diagnostic operation timed out.")),
+    "The startup health check is taking longer than expected. The background check may still finish; you can retry.",
+  );
+  assert.equal(
+    getStartupDiagnosticsErrorMessage("C:\\\\Users\\\\private\\\\secret.txt: raw operating system detail"),
+    "The startup health check could not complete. Startup will continue normally; open Settings → Diagnostics to run a full check.",
+  );
 });
 
 test("manual diagnostics reports an existing background check without exposing native details", () => {
