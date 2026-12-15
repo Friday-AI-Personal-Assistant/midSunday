@@ -5,6 +5,7 @@ import { getStartupDiagnosticFindings, StartupDiagnosticRequestGate, withStartup
 const healthy = {
   database: { status: "healthy", detail: "ok" },
   runtimeStatus: "stopped",
+  modelRegistration: "not_configured",
   serverExecutable: { status: "not_configured", detail: "not set" },
   modelFile: { status: "not_configured", detail: "not set" },
   appDataVolume: { status: "healthy", detail: "ok" },
@@ -41,6 +42,29 @@ test("database, failed runtime, server, model, and storage issues map to stable 
   assert.deepEqual(memoryFindings.map(({ id, code }) => [id, code]), [["memory", "MS-MEMORY-001"]]);
 });
 
+test("unregistered configured models are explained without implying the model is unusable", () => {
+  const findings = getStartupDiagnosticFindings({
+    ...healthy,
+    modelRegistration: "unregistered",
+  });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].id, "model-registration");
+  assert.equal(findings[0].code, "MS-MODEL-001");
+  assert.match(findings[0].message, /usable/i);
+  assert.match(findings[0].message, /register/i);
+});
+
+test("unavailable model-library status is reported without exposing paths or hashing model contents", () => {
+  const findings = getStartupDiagnosticFindings({
+    ...healthy,
+    modelRegistration: "unavailable",
+    modelFile: { status: "ready", detail: "GGUF header is valid." },
+  });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].id, "model-registration");
+  assert.match(findings[0].message, /could not confirm/i);
+});
+
 test("normal stopped runtime and optional unavailable storage do not create false warnings", () => {
   assert.deepEqual(getStartupDiagnosticFindings({
     ...healthy,
@@ -75,6 +99,7 @@ test("unknown or malformed native statuses are ignored instead of becoming false
     modelVolume: { status: "future-status", detail: "untrusted" },
     memory: { status: "future-status", detail: "untrusted" },
     runtimeStatus: "future-status",
+    modelRegistration: "future-status",
   });
   assert.deepEqual(findings, []);
 });

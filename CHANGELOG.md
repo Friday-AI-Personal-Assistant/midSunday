@@ -1,29 +1,30 @@
-## 2026-12-15 — Batch #1116 correction: align legacy detail test with privacy-safe notices (verification pending)
-- The first #1116 run exposed an obsolete assertion expecting native detail text to be truncated to exactly 240 characters. Startup notices now use shorter frontend-owned guidance; the regression test now verifies that free-form detail is never echoed.
+## 2026-12-15 — Batch #1119: bounded startup diagnostic wait (verified)
+- Startup health notices stop waiting after 15 seconds and offer retry when the native snapshot stalls. The timeout releases the UI but does not cancel the native operation.
+- The request gate rejects stale responses after retries, dismissal, and unmount. #1119 passed Windows, Linux, macOS, and the repository secret scan.
 
-## 2026-12-15 — Batch #1116: privacy-safe startup diagnostic messages (pending verification)
-- Startup findings now use frontend-owned, status-specific guidance instead of displaying native diagnostic detail strings.
-- Paths, operating-system error text, and unexpected diagnostic payloads are excluded from startup notices; regression tests verify private-looking details are not surfaced.
+## 2026-12-15 — Batch #1118: resilient startup health notices (verified)
+- Prevent late startup-check responses from overwriting a newer retry or reopening a dismissed notice; invalidate pending responses on unmount.
+- Add an explicit retry action after a failed startup check. #1118 passed all four CI jobs.
+
+## 2026-12-15 — Batches #1116–#1117: privacy-safe startup guidance (verified)
+- Startup notices use frontend-owned guidance rather than native free-form detail strings, preventing private paths and raw operating-system details from appearing in the UI.
+- #1116 exposed an obsolete exact-length assertion; #1117 corrected the test and passed all four CI jobs.
 
 ## 2026-12-15 — Batches #1114–#1115: strict startup diagnostic status validation (verified)
-- Reuse the central diagnostic-code catalogue for startup findings instead of maintaining a second code mapping.
-- Accept only statuses emitted by the native database, setup-readiness, storage, and memory checks; ignore unknown or malformed status values.
-- Add coverage for every recognised setup failure status and unknown-status rejection.
-- The first #1114 run exposed a missing test import for the new runtime mapping assertion; the correction adds the import without changing production behaviour.
+- Centralise diagnostic-code lookup and accept only statuses emitted by the corresponding native health checks; ignore unknown or malformed values.
+- #1114 exposed a missing test import; #1115 corrected it and passed all four CI jobs.
 
-## 2026-12-15 — Batch #1112 Windows correction: stable handle-based hard-link checks (verified in #1113)
-- The first #1112 Windows run exposed that Rust's `MetadataExt::number_of_links` is still unstable on the current stable toolchain. Replaced it with the Windows `GetFileInformationByHandle` API, querying link counts from already-opened file handles.
-- Rotation entries are opened and validated before any mutation; Windows tests verify linked active/rotated logs are rejected and reader ignores linked logs without changing their targets. #1113 passed Windows, Linux, macOS, and the repository secret scan.
-
-## 2026-12-15 — Batches #1108–#1109: native diagnostic hard-link protection (verified)
-- Reject hard-linked active and rotated native logs, validate opened log handles, and add regression coverage for append, rotation, and reader paths.
-- #1108 initially failed because the Unix metadata extension trait was not imported in the test module; #1109 corrected the test import and passed Windows, Linux, macOS, and the repository secret scan.
+## 2026-12-15 — Batches #1112–#1113: Windows native diagnostic hard-link protection (verified)
+- Validate hard-link counts from opened Windows file handles with `GetFileInformationByHandle`, including active logs and rotation entries.
+- #1112 used an unstable Rust API; #1113 replaced it with the stable Windows API and passed all four CI jobs.
 
 ## 2026-12-15 — Batches #1110–#1111: diagnostic reader directory validation (verified)
-- Validate the existing diagnostics directory before reading native panic markers, without creating it as a read side effect.
-- #1110 initially failed because a regression fixture used a literal backslash-n instead of a line terminator; #1111 corrected the fixture and passed Windows, Linux, macOS, and the repository secret scan.
-- Validate the existing diagnostics directory before reading native panic markers; do not create it as a side effect of reading.
-- Add regression coverage for a symlinked directory, a non-directory path, and bounded recovery when the active log is oversized but a rotated log is valid.
+- Validate the existing diagnostics directory before reading native panic markers without creating it as a side effect.
+- #1110 exposed a malformed rotated-marker test fixture; #1111 corrected it and passed all four CI jobs.
+
+## 2026-12-15 — Batches #1108–#1109: native diagnostic hard-link protection (verified)
+- Reject hard-linked active and rotated native logs and validate opened log handles; regression coverage verifies append, rotation, and reader behaviour.
+- #1108 exposed a missing Unix metadata trait import; #1109 corrected it and passed all four CI jobs.
 
 ## 2026-12-15 — Batch #1107: diagnostic log rotation validation (verified)
 - Validate all active and rotated log entries before rotation; reject symlinks/reparse points and avoid partial mutation when an entry is substituted.

@@ -134,6 +134,7 @@ export function getDiagnosticHealthCode(findingId: string): DiagnosticHealthCode
     runtime: "MS-ENGINE-001",
     server: "MS-ENGINE-001",
     model: "MS-MODEL-001",
+    "model-registration": "MS-MODEL-001",
     "app-storage": "MS-STORAGE-001",
     "model-storage": "MS-STORAGE-001",
     memory: "MS-MEMORY-001",

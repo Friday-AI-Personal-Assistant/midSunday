@@ -7,6 +7,7 @@ import {
 export type StartupDiagnosticsSnapshot = {
   database: { status: string; detail: string };
   runtimeStatus: string;
+  modelRegistration: string;
   serverExecutable: { status: string; detail: string };
   modelFile: { status: string; detail: string };
   appDataVolume: { status: string; detail: string };
@@ -63,6 +64,10 @@ function getSafeFindingMessage(id: string, status: string): string {
       empty: "The selected GGUF file does not contain model data.",
       invalid_gguf: "The selected file does not contain a valid GGUF header.",
     },
+    "model-registration": {
+      unregistered: "The selected GGUF is usable, but it is not registered in the local model library. Register it in Model Manager to track its saved fingerprint.",
+      unavailable: "The local model library could not confirm whether the selected GGUF is registered. Check Model Manager; startup does not hash the model file.",
+    },
     "app-storage": {
       low: "The app-data storage volume is running low on free space.",
       critical: "The app-data storage volume has critically low free space.",
@@ -91,6 +96,10 @@ export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticF
     "ready", "not_configured", "invalid_path", "missing", "unavailable",
     "not_a_file", "wrong_file_type", "empty", "invalid_gguf",
   ]);
+  const modelRegistration = readCheck(
+    { status: value.modelRegistration },
+    ["registered", "unregistered", "not_configured", "unavailable"],
+  );
   const storageStatuses = ["healthy", "low", "critical", "unavailable", "not_configured"] as const;
   const appStorage = readCheck(value.appDataVolume, storageStatuses);
   const modelStorage = readCheck(value.modelVolume, storageStatuses);
@@ -121,6 +130,12 @@ export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticF
   }
   if (model && model.status !== "ready" && model.status !== "not_configured") {
     addFinding("model", "Configured GGUF model", model);
+  }
+  if (modelRegistration && (
+    modelRegistration.status === "unregistered"
+    || (modelRegistration.status === "unavailable" && model?.status === "ready")
+  )) {
+    addFinding("model-registration", "Model library registration", modelRegistration);
   }
   if (memory && (memory.status === "critical" || memory.status === "low")) {
     addFinding("memory", "Available system memory", memory);

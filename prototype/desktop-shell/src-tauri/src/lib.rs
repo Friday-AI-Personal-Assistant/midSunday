@@ -764,6 +764,7 @@ struct DiskSpaceCheck {
 struct StartupDiagnosticsSnapshot {
     database: DatabaseHealth,
     runtime_status: String,
+    model_registration: String,
     server_executable: setup_readiness::SetupFileCheck,
     model_file: setup_readiness::SetupFileCheck,
     app_data_volume: DiskSpaceCheck,
@@ -934,6 +935,7 @@ async fn open_diagnostic_log_folder(app: tauri::AppHandle) -> Result<(), String>
 async fn get_startup_diagnostics_snapshot(
     app: tauri::AppHandle,
     store: State<'_, ConversationStore>,
+    catalog: State<'_, ModelCatalog>,
     settings: State<'_, EngineSettingsStore>,
     manager: State<'_, RuntimeManager>,
 ) -> Result<StartupDiagnosticsSnapshot, String> {
@@ -949,6 +951,7 @@ async fn get_startup_diagnostics_snapshot(
     let engine_settings = settings.get()?;
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
+    let model_registration = catalog.registration_status_for_path(&model_path).to_owned();
     let app_data_path = app.path().app_data_dir().ok();
     // Startup checks intentionally inspect only file metadata and the GGUF header.
     // Full catalogue SHA-256 verification remains in the user-triggered Diagnostics check.
@@ -967,6 +970,7 @@ async fn get_startup_diagnostics_snapshot(
     Ok(StartupDiagnosticsSnapshot {
         database,
         runtime_status,
+        model_registration,
         server_executable,
         model_file,
         app_data_volume,

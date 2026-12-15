@@ -1,15 +1,13 @@
-> **2026-12-15 startup diagnostics verification:** #1116 replaces native free-form detail strings with frontend-owned guidance; #1117 corrects the obsolete test assertion and passes all four CI jobs. #1118 prevents stale startup-check responses from reopening dismissed notices or overwriting newer retries, with explicit retry support. All four CI jobs passed in #1118.
-
-> **2026-12-15 diagnostics verification:** #1112's initial Windows hard-link implementation used an unstable Rust API; #1113 replaced it with stable `GetFileInformationByHandle` checks against opened handles. Windows, Linux, macOS, and the repository secret scan all passed in #1113.
-
-> **2026-12-15 diagnostics module review:** Startup finding generation duplicated the diagnostic-code map and accepted any non-empty native status as a health state. Batch #1114 centralises code lookup and validates statuses against native check contracts. #1115 corrected the missing test import, and all four CI jobs passed.'s initial Windows hard-link implementation used an unstable Rust API; #1113 replaced it with stable `GetFileInformationByHandle` checks against opened handles. Windows, Linux, macOS, and the repository secret scan all passed in #1113.
-
-> **2026-12-15 diagnostics module review:** Startup finding generation duplicated the diagnostic-code map and accepted any non-empty native status as a health state. Batch #1114 centralises code lookup and validates statuses against native check contracts. #1115 corrected the missing test import, and all four CI jobs passed.
-
-> **2026-12-15 diagnostics verification:** #1108 adds Unix hard-link rejection for active and rotated native diagnostic logs, including opened-handle validation; #1108 initially failed on a missing test-module trait import and #1109 corrected it. Regression coverage verifies writer, rotation, and reader rejection of hard-linked logs. All four CI jobs passed in #1109.
-
-> **2026-12-15 diagnostics module review:** The review found that native panic-marker reads validated each log file but did not validate the diagnostics directory itself. The next batch adds a no-create directory check before reading, with symlink and non-directory regression coverage. The check does not eliminate parent-path or all time-of-check/time-of-use races.
-
+> **2026-12-15 startup diagnostics verification:** #1116–#1117 replace native free-form detail strings with frontend-owned guidance; #1118 protects retries, dismissal, and unmount from stale responses; #1119 bounds the UI wait to 15 seconds and provides retry after a stalled check. All four CI jobs passed in #1117, #1118, and #1119. The timeout does not cancel the native operation.
+>
+> **2026-12-15 diagnostics module review:** #1114 centralises diagnostic-code mapping and validates native health statuses against their contracts; #1115 corrects the missing test import. All four CI jobs passed in #1115.
+>
+> **2026-12-15 Windows diagnostic-log hardening:** #1112's first hard-link check used an unstable Rust API; #1113 uses stable `GetFileInformationByHandle` checks against opened handles for active logs and rotation entries. All four CI jobs passed in #1113.
+>
+> **2026-12-15 diagnostic reader hardening:** #1110 validates the diagnostics directory before panic-marker reads without creating it; #1111 corrects the rotated-marker test fixture. All four CI jobs passed in #1111.
+>
+> **2026-12-15 native diagnostic-log hardening:** #1108 adds Unix hard-link rejection for active and rotated logs; #1109 corrects the missing test-module trait import. All four CI jobs passed in #1109.
+>
 > **2026-12-15 diagnostics verification:** #1107 validates the complete native log rotation set before mutation and rejects linked rotated entries; regression tests confirm protected files and the active log remain unchanged. All four CI jobs passed.
 
 > **2026-12-15 diagnostics verification:** #1106 rejects substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; regression tests cover symlink and regular-file substitutions. All four CI jobs passed.

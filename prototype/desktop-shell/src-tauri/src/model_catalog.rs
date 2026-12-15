@@ -72,6 +72,28 @@ impl ModelCatalog {
     pub fn list(&self) -> Result<Vec<LocalModel>, String> {
         self.models.lock().map(|m| m.clone()).map_err(|_| "Local model catalogue is unavailable.".to_owned())
     }
+
+    /// Checks catalogue membership using canonical paths and metadata only.
+    /// It deliberately does not hash or read the model contents.
+    pub fn registration_status_for_path(&self, file_path: &str) -> &'static str {
+        if file_path.trim().is_empty() {
+            return "not_configured";
+        }
+        if file_path.len() > 4096 || file_path.chars().any(char::is_control) {
+            return "unavailable";
+        }
+        let Ok(canonical) = Path::new(file_path).canonicalize() else {
+            return "unavailable";
+        };
+        let Ok(models) = self.models.lock() else {
+            return "unavailable";
+        };
+        if models.iter().any(|model| Path::new(&model.file_path) == canonical) {
+            "registered"
+        } else {
+            "unregistered"
+        }
+    }
     pub fn register(&self, file_path: &str, display_name: &str, source: &str, license: &str) -> Result<LocalModel, String> {
         if file_path.is_empty() || file_path.len() > 4096 || file_path.chars().any(char::is_control) {
             return Err("The selected model path is invalid or contains control characters.".to_owned());
@@ -370,6 +392,24 @@ mod tests {
         assert_eq!(worker_handle.list().unwrap(),vec![model]);
         let _=fs::remove_dir_all(d);
     }
+    #[test]
+    fn registration_status_distinguishes_registered_unregistered_and_unconfigured_paths() {
+        let d = dir();
+        let registered_path = d.join("registered.gguf");
+        let unregistered_path = d.join("unregistered.gguf");
+        fs::write(&registered_path, b"GGUF-registered model").unwrap();
+        fs::write(&unregistered_path, b"GGUF-unregistered model").unwrap();
+        let catalogue = ModelCatalog::open(&d.join("models.json")).unwrap();
+        catalogue.register(registered_path.to_str().unwrap(), "Registered", "", "").unwrap();
+
+        assert_eq!(catalogue.registration_status_for_path(""), "not_configured");
+        assert_eq!(catalogue.registration_status_for_path(registered_path.to_str().unwrap()), "registered");
+        assert_eq!(catalogue.registration_status_for_path(unregistered_path.to_str().unwrap()), "unregistered");
+        assert_eq!(catalogue.registration_status_for_path(d.join("missing.gguf").to_str().unwrap()), "unavailable");
+        assert_eq!(catalogue.registration_status_for_path(&"x".repeat(4097)), "unavailable");
+        let _ = fs::remove_dir_all(d);
+    }
+
     #[test] fn unregistered_gguf_can_be_preflighted_without_catalogue_hash() {
         let d=dir(); let p=d.join("unregistered.gguf"); fs::write(&p,b"GGUF-unregistered").unwrap();
         let c=ModelCatalog::open(&d.join("models.json")).unwrap();
