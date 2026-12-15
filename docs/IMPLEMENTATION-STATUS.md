@@ -2,7 +2,10 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1128 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1130 — Windows, Linux, macOS, and the repository secret scan passed.
+
+## Diagnostic history\n\n- #1129 rejects oversized serialized input before JSON parsing and caps normalization scans at 500 entries, retaining the 50-entry and 30-day policies.
+- #1131 also bounds the append path's copy of existing entries and reserves capacity for the newly recorded incident.
 
 ## Startup diagnostics
 

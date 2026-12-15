@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
+  appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES,
   filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
@@ -52,6 +52,25 @@ test("history normalization scans only a bounded number of untrusted entries", (
   assert.equal(normalized.length, DIAGNOSTIC_HISTORY_LIMIT);
   assert.equal(normalized[0].reportId, incident(1).reportId);
   assert.equal(normalized.at(-1).reportId, incident(DIAGNOSTIC_HISTORY_LIMIT).reportId);
+});
+
+
+test("history append bounds prior input while always including the new incident", () => {
+  const many = Array.from({ length: 700 }, (_, i) => ({
+    ...incident(i + 1),
+    occurredAtUnixMs: now - i,
+  }));
+  let inspectedSourceEntries = 0;
+  const oversized = new Proxy(many, {
+    get(target, property, receiver) {
+      if (typeof property === "string" && /^\\d+$/.test(property)) inspectedSourceEntries += 1;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const added = appendDiagnosticHistoryEntry(oversized, incident(1001), now + 1, now);
+  assert.equal(inspectedSourceEntries, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES - 1);
+  assert.equal(added[0].reportId, incident(1001).reportId);
+  assert.equal(added.some((entry) => entry.reportId === incident(500).reportId), false);
 });
 
 test("serialized history round-trips only sanitized entries", () => {

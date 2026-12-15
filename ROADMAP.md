@@ -1,3 +1,5 @@
+> **2026-12-15 diagnostic-history bounds:** #1129 caps serialized input and normalization work; #1131 bounds append copying while reserving a slot for the new incident. Both changes passed Windows, Linux, macOS, and the repository secret scan (verification for #1129 via #1130).
+
 > **2026-12-15 shared Diagnostics execution:** #1126 prevents overlapping manual health checks after a frontend timeout; #1127 extends the same native single-flight gate to startup checks. Both operations remain protected until native work actually finishes. All four CI jobs passed in #1126 and #1127.
 
 > **2026-12-15 manual Diagnostics responsiveness:** #1123–#1124 move catalogue/runtime/settings inspection to the blocking-worker pool; #1125 adds a bounded UI wait and stale-response protection for manual checks. The frontend timeout does not cancel native work already running.

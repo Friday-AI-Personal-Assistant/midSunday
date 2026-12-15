@@ -50,7 +50,11 @@ export function appendDiagnosticHistoryEntry(
   occurredAtUnixMs: number,
   nowUnixMs: number = occurredAtUnixMs,
 ): DiagnosticHistoryEntry[] {
-  return normalizeDiagnosticHistory([...(Array.isArray(current) ? current : []), {
+  // Reserve one scan slot so a new incident is never discarded behind oversized prior input.
+  const previousEntries = Array.isArray(current)
+    ? current.slice(0, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES - 1)
+    : [];
+  return normalizeDiagnosticHistory([...previousEntries, {
     code: incident.code, reportId: incident.reportId, occurredAtUnixMs,
   }], nowUnixMs);
 }

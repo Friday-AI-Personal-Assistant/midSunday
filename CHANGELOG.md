@@ -1,3 +1,11 @@
+## 2026-12-15 — Batch #1131: bound diagnostic-history append work (verified)
+- Cap the prior history copied during append and reserve a scan slot for the new incident, so oversized input cannot cause an unbounded copy or silently drop the latest incident.
+- Add regression coverage for bounded source reads and guaranteed inclusion of the new event. #1131 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1129: bounded diagnostic-history input (verified by #1130)
+- Reject oversized serialized incident history before parsing and cap normalization to 500 entries; retain the existing 50-entry and 30-day limits.
+- The initial #1129 workflow failed Windows/Linux due to an escaped newline swallowing the loop; correction run #1130 passed all four CI jobs.
+
 ## 2026-12-15 — Batch #1127: shared single-flight Diagnostics gate (verified)
 - Startup and manual health checks now share one native gate, preventing them from running concurrently after a frontend timeout or overlapping request.
 - The gate remains held until native work actually completes. #1127 passed Windows, Linux, macOS, and the repository secret scan.
