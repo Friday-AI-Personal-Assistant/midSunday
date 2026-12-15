@@ -4,8 +4,11 @@ import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
 import {
   getStartupDiagnosticFindings,
   StartupDiagnosticRequestGate,
+  withStartupDiagnosticTimeout,
   type StartupDiagnosticFinding,
 } from "./startupDiagnostics";
+
+const STARTUP_DIAGNOSTIC_TIMEOUT_MS = 15_000;
 
 export function StartupHealthCheckNotice() {
   const [findings, setFindings] = useState<StartupDiagnosticFinding[]>([]);
@@ -20,7 +23,10 @@ export function StartupHealthCheckNotice() {
     const requestId = requestGate.begin();
     setChecking(true);
     try {
-      const snapshot = await invoke<unknown>("get_startup_diagnostics_snapshot");
+      const snapshot = await withStartupDiagnosticTimeout(
+        invoke<unknown>("get_startup_diagnostics_snapshot"),
+        STARTUP_DIAGNOSTIC_TIMEOUT_MS,
+      );
       if (requestGate.isCurrent(requestId)) {
         setFindings(getStartupDiagnosticFindings(snapshot));
         setCheckFailed(false);

@@ -1,28 +1,27 @@
-## Latest implementation: privacy-safe startup diagnostic messages (verification pending)
-
-- #1116 replaces native detail text in startup notices with frontend-owned, status-specific guidance. Regression tests ensure path-like and secret-like native details are not displayed.
-- The first #1116 run exposed an obsolete test expecting a 240-character native detail string. Its correction now checks that free-form detail is not echoed; verification pending.
-
-## Latest implementation: privacy-safe startup diagnostic messages (verification pending)
-
-- #1116 replaces native detail text in startup notices with frontend-owned, status-specific guidance. Regression tests ensure path-like and secret-like native details are not displayed.
-- #1116 verification is pending.
-
-## Latest verified implementation: strict startup diagnostic status validation
-
-- #1114 routes startup findings through the central diagnostic-code catalogue and accepts only native statuses emitted by the corresponding checks.
-- Unknown or malformed statuses are ignored rather than displayed as misleading health warnings. Regression tests cover recognised setup failures and unknown values.
-- #1114 initially failed because the diagnostic-code test omitted the runtime mapping helper import; #1115 added the import and passed Windows, Linux, macOS, and the repository secret scan.
-
-## Latest implementation: strict startup diagnostic status validation (verification pending)
-
-- #1114 routes startup findings through the central diagnostic-code catalogue and accepts only native statuses emitted by the corresponding checks.
-- Unknown or malformed statuses are ignored rather than displayed as misleading health warnings. Regression tests cover recognised setup failures and unknown values.
-- The first #1114 run exposed a missing import in the diagnostic-code test; the correction adds the missing import. Verification remains pending.
+# Implementation status
 
 **Audit date:** 2026-12-15  
-**Branch:** `main`  
-**Latest implementation commit:** pending workflow verification.
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1118 — Windows, Linux, macOS, and the repository secret scan passed.
+
+## Latest verified implementation: resilient startup diagnostic notices
+
+- #1118 prevents stale startup-check responses from reopening dismissed notices or overwriting newer retries. Pending results are invalidated on unmount; a failed check can be retried.
+- #1116 replaces native free-form detail text with frontend-owned guidance, preventing private paths and raw operating-system details from appearing in startup notices. #1117 corrected the obsolete test assertion and passed all four checks.
+- #1114 centralises startup diagnostic-code mapping and validates each native status against the corresponding health-check contract. #1115 corrected the missing test import and passed all four checks.
+
+## Latest verified implementation: native diagnostic log hardening
+
+- #1113 uses Windows `GetFileInformationByHandle` to validate hard-link counts from opened handles for active logs and rotation entries; #1112's first Windows implementation used an unstable Rust API.
+- #1110 validates the diagnostics directory before panic-marker reads without creating it as a side effect; #1111 corrects the rotated-marker test fixture.
+- #1109 verifies Unix hard-link rejection for active and rotated diagnostic logs, including opened-handle validation.
+- Runs #1109, #1111, and #1113 passed Windows, Linux, macOS, and the repository secret scan.
+
+## Evidence boundaries
+
+- Startup checks remain read-only and non-blocking. They inspect database health, runtime status, selected server/model readiness, storage headroom, and available memory.
+- Startup checks do not launch the engine, access the microphone, or perform full model SHA-256 verification.
+- Native log path checks do not eliminate every parent-path time-of-check/time-of-use race. Physical-device and operating-system permission behaviour remain to be validated on actual devices.
 
 ## Latest verified implementation: Windows native diagnostic hard-link protection
 

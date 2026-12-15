@@ -2442,3 +2442,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add an explicit retry action when the delayed startup health check fails, while keeping startup non-blocking.
 - Add regression coverage for stale requests, retry supersession, dismissal, and unmount invalidation.
 - Reconcile verified diagnostics hardening from #1109–#1117; #1117 passed Windows, Linux, macOS, and the repository secret scan.
+
+
+## [Unreleased] — Batch #1119: bound startup diagnostic wait time
+- Add a 15-second frontend timeout for the delayed startup health snapshot so a stalled native request cannot leave the notice waiting indefinitely.
+- Reuse the existing failure and retry experience on timeout; late native completion cannot update the UI because the timeout race has already settled and the request gate still guards updates.
+- Add regression tests for timely completion, stalled requests, and invalid timeout durations. A frontend timeout does not cancel a native operation already in progress.

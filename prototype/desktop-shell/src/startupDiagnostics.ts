@@ -161,3 +161,28 @@ export class StartupDiagnosticRequestGate {
     this.invalidate();
   }
 }
+
+
+/**
+ * Bounds how long the startup notice waits for a native health snapshot.
+ * Timing out does not cancel the native operation; it only releases the UI.
+ */
+export async function withStartupDiagnosticTimeout<T>(
+  operation: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError("Startup diagnostic timeout must be a positive finite duration.");
+  }
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Startup diagnostic check timed out.")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}
