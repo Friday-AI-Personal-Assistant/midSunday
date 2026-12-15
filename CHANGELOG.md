@@ -1,3 +1,9 @@
+## 2026-12-15 — Batches #1100–#1102: available system-memory diagnostics (verified)
+
+- Add a read-only system-memory headroom check to startup and manual Diagnostics snapshots, with healthy, low, and critical states plus actionable guidance.
+- Include total and available RAM in the explicitly reviewed local report; do not inspect running processes or claim that a memory threshold predicts whether a particular model will fit.
+- #1100 initially missed a new Rust snapshot fixture field; #1101 corrected the fixture but retained an incorrect expected status for a clamped value. #1102 corrected the test expectation and passed Windows, Linux, macOS, and Gitleaks.
+
 ## 2026-12-14 — Batch #1097–#1099 local diagnostic folder opener (verified)
 
 - #1097 adds an explicit Settings action to open the app-owned diagnostic log folder; it creates only that folder and changes or uploads no files.

@@ -1067,17 +1067,23 @@ fn write_diagnostics_report(file_path: &str, snapshot: DiagnosticsSnapshot) -> R
     let report = DiagnosticsExport { format_version: 1, generated_at_unix_seconds, snapshot };
     let contents = serde_json::to_vec_pretty(&report)
         .map_err(|_| "The diagnostic report could not be encoded.".to_owned())?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                "A file already exists at that location. Choose a new filename; existing files are never overwritten.".to_owned()
-            } else {
-                "The diagnostic report could not be created in the selected location.".to_owned()
-            }
-        })?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Diagnostic reports can contain local system and health details. On Unix,
+    // create them owner-only from the first filesystem operation rather than
+    // briefly exposing them through the destination directory's default mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A file already exists at that location. Choose a new filename; existing files are never overwritten.".to_owned()
+        } else {
+            "The diagnostic report could not be created in the selected location.".to_owned()
+        }
+    })?;
     use std::io::Write;
     if file.write_all(&contents).is_err() || file.sync_all().is_err() {
         drop(file);
@@ -2256,6 +2262,20 @@ mod diagnostics_export_tests {
         assert!(!serialized.contains(&private_path_text));
         assert!(!serialized.contains("conversations"));
         assert!(!serialized.contains("memories"));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diagnostic_export_file_is_private_to_the_current_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = temp_dir();
+        let path = directory.join("private-report.json");
+        write_diagnostics_report(path.to_str().unwrap(), sample_snapshot()).unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "group and other users must have no report access");
+
         let _ = fs::remove_dir_all(directory);
     }
 

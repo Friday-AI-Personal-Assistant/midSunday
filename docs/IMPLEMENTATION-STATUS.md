@@ -1,3 +1,15 @@
+## Latest verified implementation: available system-memory diagnostics
+
+- #1100 adds a read-only available-memory check to startup and manual Diagnostics snapshots, classifying headroom as healthy, low, critical, or unavailable and including total/available RAM in the reviewed report.
+- #1100 initially failed because an export-test fixture omitted the new field. #1101 fixed the fixture and exposed a separate incorrect test expectation: available bytes are clamped to total bytes, so the tiny-memory case is correctly critical. #1102 corrected the expectation and passed Windows, Linux, macOS, and Gitleaks.
+- The check does not inspect running processes, identify applications consuming memory, or guarantee that a model will fit. Physical-device validation remains outstanding.
+
+# Implementation status
+
+**Audit date:** 2026-12-15  
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1102 — Windows, Linux, macOS, and Gitleaks passed.
+
 ## Latest verified implementation: expandable diagnostic incident guidance
 
 - #1096 adds expandable catalogue-based explanations and recovery guidance for each incident in local history. The content comes only from the trusted diagnostic catalogue; raw exception text and private paths are not stored or displayed.
