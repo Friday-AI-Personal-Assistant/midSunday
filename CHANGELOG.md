@@ -1,4 +1,9 @@
-## 2026-12-15 — Batch #1112: Windows native diagnostic hard-link protection (pending verification)
+## 2026-12-15 — Batch #1112 Windows correction: stable handle-based hard-link checks (pending verification)
+- The first #1112 Windows run exposed that Rust's `MetadataExt::number_of_links` is still unstable on the current stable toolchain. Replaced it with the Windows `GetFileInformationByHandle` API, querying link counts from already-opened file handles.
+- Rotation entries are now opened and validated before any mutation; Windows tests verify linked active/rotated logs are rejected and reader ignores linked logs without changing their targets.
+
+## 2026-12-15 — Batch #1112: Windows native diagnostic hard-link protection (superseded by correction)
+- Initial implementation added Windows hard-link regression coverage, but its use of the unstable standard-library `number_of_links` API failed on stable Rust. The #1113 correction switches to the stable Windows file-information API.
 - Extend hard-link rejection to Windows using metadata from opened log handles and rotation entries, covering append, reading, and rotation.
 - Add Windows regression tests confirming linked targets and active logs remain unchanged when a hard-linked diagnostic entry is rejected.
 

@@ -111,7 +111,36 @@ fn validate_open_log_file(file: &std::fs::File) -> std::io::Result<()> {
         ));
     }
 
-    validate_single_link(&metadata, "diagnostic log")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+        let mut information = BY_HANDLE_FILE_INFORMATION::default();
+        // The file handle is already opened with OPEN_REPARSE_POINT and its
+        // attributes were checked above, so this queries the opened file itself.
+        unsafe {
+            GetFileInformationByHandle(
+                windows::Win32::Foundation::HANDLE(file.as_raw_handle() as *mut std::ffi::c_void),
+                &mut information,
+            ).map_err(|error| std::io::Error::other(error.to_string()))?;
+        }
+        if information.nNumberOfLinks != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "diagnostic log has unexpected hard links",
+            ));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "diagnostic log has unexpected hard links",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -166,33 +195,6 @@ fn base36(mut value: u64) -> String {
 }
 
 
-/// Rejects files whose underlying data is also reachable through another hard link.
-fn validate_single_link(metadata: &fs::Metadata, description: &str) -> std::io::Result<()> {
-    #[cfg(unix)]
-    let link_count = {
-        use std::os::unix::fs::MetadataExt;
-        metadata.nlink()
-    };
-    #[cfg(windows)]
-    let link_count = {
-        use std::os::windows::fs::MetadataExt;
-        metadata.number_of_links() as u64
-    };
-    #[cfg(not(any(unix, windows)))]
-    let link_count = {
-        let _ = metadata;
-        1_u64
-    };
-
-    if link_count != 1 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("{description} has unexpected hard links"),
-        ));
-    }
-    Ok(())
-}
-
 /// Confirms an optional rotation entry is a regular file without following links.
 fn validate_rotation_entry(path: &Path) -> std::io::Result<bool> {
     let metadata = match fs::symlink_metadata(path) {
@@ -207,19 +209,9 @@ fn validate_rotation_entry(path: &Path) -> std::io::Result<bool> {
         ));
     }
 
-    validate_single_link(&metadata, "diagnostic rotation entry")?;
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "diagnostic rotation entry is a reparse point",
-            ));
-        }
-    }
+    // Validate link count from the opened handle, not path metadata.
+    let file = open_log_file(path, false)?;
+    validate_open_log_file(&file)?;
     Ok(true)
 }
 
@@ -263,7 +255,6 @@ fn append_marker_to_directory(directory: &Path, timestamp: u64, sequence: u64) -
         if !metadata.file_type().is_file() {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log is not a regular file"));
         }
-        validate_single_link(&metadata, "diagnostic log")?;
         if metadata.len().saturating_add(line.len() as u64) > MAX_LOG_BYTES {
             rotate_logs(directory)?;
         }
@@ -397,7 +388,6 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_native_log_writer_rejects_hard_linked_active_log() {
-        use std::os::windows::fs::MetadataExt;
         let dir = tempdir().unwrap();
         let protected = dir.path().join("outside.log");
         fs::write(&protected, b"protected outside data").unwrap();
@@ -406,13 +396,13 @@ mod tests {
 
         assert!(append_marker_to_directory(dir.path(), 1_800_000_002, 3).is_err());
         assert_eq!(fs::read(&protected).unwrap(), b"protected outside data");
-        assert_eq!(fs::metadata(&active).unwrap().number_of_links(), 2);
+        let linked = open_log_file(&active, false).unwrap();
+        assert!(validate_open_log_file(&linked).is_err());
     }
 
     #[cfg(windows)]
     #[test]
     fn windows_log_rotation_rejects_hard_linked_rotated_entries_before_mutating_logs() {
-        use std::os::windows::fs::MetadataExt;
         let dir = tempdir().unwrap();
         let protected = dir.path().join("outside.log");
         fs::write(&protected, b"protected outside data").unwrap();
@@ -424,13 +414,13 @@ mod tests {
         assert!(rotate_logs(dir.path()).is_err());
         assert_eq!(fs::read(&protected).unwrap(), b"protected outside data");
         assert_eq!(fs::read(&current).unwrap(), b"current log data");
-        assert_eq!(fs::metadata(&rotated).unwrap().number_of_links(), 2);
+        let linked = open_log_file(&rotated, false).unwrap();
+        assert!(validate_open_log_file(&linked).is_err());
     }
 
     #[cfg(windows)]
     #[test]
     fn windows_native_log_reader_ignores_hard_linked_active_and_rotated_logs() {
-        use std::os::windows::fs::MetadataExt;
         let dir = tempdir().unwrap();
         let diagnostics = dir.path().join(LOG_DIRECTORY);
         fs::create_dir_all(&diagnostics).unwrap();
@@ -449,8 +439,10 @@ mod tests {
         assert!(read_panic_markers(dir.path()).is_empty());
         assert_eq!(fs::read(&active_target).unwrap(), marker);
         assert_eq!(fs::read(&rotated_target).unwrap(), marker);
-        assert_eq!(fs::metadata(&active).unwrap().number_of_links(), 2);
-        assert_eq!(fs::metadata(&rotated).unwrap().number_of_links(), 2);
+        let active_handle = open_log_file(&active, false).unwrap();
+        let rotated_handle = open_log_file(&rotated, false).unwrap();
+        assert!(validate_open_log_file(&active_handle).is_err());
+        assert!(validate_open_log_file(&rotated_handle).is_err());
     }
 
     #[test]

@@ -1,11 +1,11 @@
-## Latest verified implementation: native diagnostic reader directory validation
+## Latest implementation: Windows native diagnostic hard-link protection (verification pending)
 
-- #1110 validates the existing diagnostics directory before reading panic markers and preserves no-create behaviour for the reader.
-- #1110 initially failed because a regression fixture contained a literal backslash-n; #1111 corrected the fixture and passed Windows, Linux, macOS, and the repository secret scan.
+- #1112 introduced Windows hard-link checks and regression tests, but Windows CI identified an unstable standard-library API.
+- #1113 replaces that API with `GetFileInformationByHandle`, validating link counts from opened handles for active logs and rotation entries. Awaiting CI verification.
 
 **Audit date:** 2026-12-15  
-**Audited branch:** `main`  
-**Latest verified workflow:** Run #1111 — all four checks passed.
+**Branch:** `main`  
+**Latest correction commit:** pending workflow verification.
 
 ## Latest verified implementation: native diagnostic log rotation validation
 
