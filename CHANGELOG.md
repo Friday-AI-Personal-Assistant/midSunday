@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1126: single-flight manual Diagnostics (verified)
+- Prevent overlapping manual local health checks when a frontend timeout releases the UI but the native operation continues. The gate remains held until native work actually completes.
+- Add regression coverage for overlap rejection, release after completion, and shared cloned gate state. #1126 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1125: bounded manual Diagnostics wait (verified)
 - Manual health checks stop blocking the interface after 15 seconds and protect newer requests from stale results. The timeout does not cancel native work already running.
 - #1125 passed Windows, Linux, macOS, and the repository secret scan.

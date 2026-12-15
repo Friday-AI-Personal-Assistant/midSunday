@@ -1008,11 +1008,14 @@ mod startup_runtime_diagnostics_tests {
 #[tauri::command]
 async fn get_startup_diagnostics_snapshot(
     app: tauri::AppHandle,
+    gate: State<'_, DiagnosticsOperationGate>,
     store: State<'_, ConversationStore>,
     catalog: State<'_, ModelCatalog>,
     settings: State<'_, EngineSettingsStore>,
     manager: State<'_, RuntimeManager>,
 ) -> Result<StartupDiagnosticsSnapshot, String> {
+    // Share the single-flight gate with manual checks; frontend timeouts do not cancel native work.
+    let _operation_guard = gate.inner().acquire()?;
     let database = run_store_operation(store, |store| store.health_check(), "Startup database health check")
         .await
         .unwrap_or_else(|_| DatabaseHealth {

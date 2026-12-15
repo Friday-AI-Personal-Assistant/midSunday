@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1125 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1126 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Startup diagnostics
 
@@ -15,6 +15,7 @@
 - #1122 moves startup runtime status and settings reads to a blocking worker.
 - #1123 moves manual Diagnostics catalogue, runtime, and settings reads to a blocking worker; the catalogue ownership correction in #1124 passed all four CI checks.
 - #1125 bounds the manual Diagnostics UI wait to 15 seconds and protects retries from stale responses. The timeout does not cancel an in-flight native operation.
+- #1126 adds native single-flight protection for manual health checks, preventing duplicate work after a frontend timeout.
 - Startup checks remain read-only. They inspect database integrity, runtime status, configured server/model readiness, storage headroom, and available system memory. They do not launch the engine, access the microphone, or hash large model files.
 
 ## Native diagnostic-log protection
@@ -30,7 +31,7 @@
 
 - #1119's startup timeout does not cancel an in-flight native operation; it only releases the frontend wait.
 - #1122 moves runtime status inspection and engine-settings reads to the blocking-worker pool, so a slow runtime/session lock cannot stall a Tauri async executor thread.
-- #1125's manual Diagnostics timeout releases the frontend wait only; it does not cancel a native operation already in progress.
+- #1125's manual Diagnostics timeout releases the frontend wait only; #1126 keeps the native manual-check gate held until that operation finishes.
 - Native log path checks do not eliminate every parent-path time-of-check/time-of-use race.
 - Startup model readiness checks use file metadata and the GGUF header only; full registered-model SHA-256 verification remains in the user-triggered Diagnostics workflow.
 - CI verifies builds and automated tests on Windows, Linux, and macOS. Physical-device, microphone, GPU, installer, and operating-system permission behaviour still require real-device validation.
