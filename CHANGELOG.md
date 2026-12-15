@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1129: bounded diagnostic-history input (pending verification)
+- Reject oversized serialized incident history before parsing and cap the number of entries inspected during normalization, keeping corrupted local history from causing unbounded frontend work.
+- Add regression coverage for oversized serialized input and excessive entry arrays.
+
 ## 2026-12-15 — Batch #1127: shared single-flight Diagnostics gate (verified)
 - Startup and manual health checks now share one native gate, preventing them from running concurrently after a frontend timeout or overlapping request.
 - The gate remains held until native work actually completes. #1127 passed Windows, Linux, macOS, and the repository secret scan.

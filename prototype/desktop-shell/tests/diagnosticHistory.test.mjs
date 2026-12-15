@@ -38,6 +38,22 @@ test("history parser safely handles invalid JSON and unsupported versions", () =
   assert.deepEqual(parseDiagnosticHistory(JSON.stringify({ version: 2, entries: [incident(1)] }), now), []);
 });
 
+test("history parser rejects oversized serialized input before JSON parsing", () => {
+  const oversized = " ".repeat(64 * 1024 + 1);
+  assert.deepEqual(parseDiagnosticHistory(oversized, now), []);
+});
+
+test("history normalization scans only a bounded number of untrusted entries", () => {
+  const many = Array.from({ length: 700 }, (_, i) => ({
+    ...incident(i + 1),
+    occurredAtUnixMs: now - i,
+  }));
+  const normalized = normalizeDiagnosticHistory(many, now);
+  assert.equal(normalized.length, DIAGNOSTIC_HISTORY_LIMIT);
+  assert.equal(normalized[0].reportId, incident(1).reportId);
+  assert.equal(normalized.at(-1).reportId, incident(DIAGNOSTIC_HISTORY_LIMIT).reportId);
+});
+
 test("serialized history round-trips only sanitized entries", () => {
   const raw = serializeDiagnosticHistory([{ ...incident(5), occurredAtUnixMs: now, message: "private text", path: "/private/file" }], now);
   const parsed = parseDiagnosticHistory(raw, now);

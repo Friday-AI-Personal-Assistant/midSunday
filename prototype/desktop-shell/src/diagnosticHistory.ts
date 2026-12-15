@@ -5,6 +5,8 @@ export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
 export const DIAGNOSTIC_HISTORY_CHANGED_EVENT = "midsunday-diagnostic-history-changed";
 export const DIAGNOSTIC_HISTORY_LIMIT = 50;
 export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
+const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
 const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/;
 
 function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHistoryEntry {
@@ -22,7 +24,7 @@ export function normalizeDiagnosticHistory(value: unknown, nowUnixMs: number): D
   if (!Array.isArray(value) || !Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) return [];
   const seen = new Set<string>();
   const entries: DiagnosticHistoryEntry[] = [];
-  for (const item of value) {
+  // History is normally at most 50 entries; cap untrusted/corrupted input work as well.\n  for (const item of value.slice(0, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES)) {
     if (!isValidEntry(item, nowUnixMs) || seen.has(item.reportId)) continue;
     seen.add(item.reportId);
     entries.push({ code: item.code, reportId: item.reportId, occurredAtUnixMs: item.occurredAtUnixMs });
@@ -31,7 +33,7 @@ export function normalizeDiagnosticHistory(value: unknown, nowUnixMs: number): D
 }
 
 export function parseDiagnosticHistory(raw: string | null, nowUnixMs: number): DiagnosticHistoryEntry[] {
-  if (!raw) return [];
+  if (!raw || raw.length > DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
