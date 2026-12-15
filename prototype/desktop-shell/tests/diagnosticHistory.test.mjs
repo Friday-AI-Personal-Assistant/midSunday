@@ -63,7 +63,7 @@ test("history append bounds prior input while always including the new incident"
   let inspectedSourceEntries = 0;
   const oversized = new Proxy(many, {
     get(target, property, receiver) {
-      if (typeof property === "string" && /^\\d+$/.test(property)) inspectedSourceEntries += 1;
+      if (typeof property === "string" && /^\d+$/.test(property)) inspectedSourceEntries += 1;
       return Reflect.get(target, property, receiver);
     },
   });
