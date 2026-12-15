@@ -58,3 +58,41 @@ test("malformed snapshots are ignored and free-form detail is bounded", () => {
   });
   assert.equal(findings[0].message.length, 240);
 });
+
+
+test("unknown or malformed native statuses are ignored instead of becoming false warnings", () => {
+  const findings = getStartupDiagnosticFindings({
+    ...healthy,
+    database: { status: "corrupt-looking-but-unknown", detail: "untrusted" },
+    serverExecutable: { status: "future-status", detail: "untrusted" },
+    modelFile: { status: "future-status", detail: "untrusted" },
+    appDataVolume: { status: "future-status", detail: "untrusted" },
+    modelVolume: { status: "future-status", detail: "untrusted" },
+    memory: { status: "future-status", detail: "untrusted" },
+    runtimeStatus: "future-status",
+  });
+  assert.deepEqual(findings, []);
+});
+
+test("all recognised setup failures map to their central stable diagnostic codes", () => {
+  const serverStatuses = ["invalid_path", "missing", "unavailable", "not_a_file", "wrong_file_type", "not_executable"];
+  for (const status of serverStatuses) {
+    const findings = getStartupDiagnosticFindings({
+      ...healthy,
+      serverExecutable: { status, detail: "A safe bounded message." },
+    });
+    assert.equal(findings.length, 1, status);
+    assert.equal(findings[0].id, "server");
+    assert.equal(findings[0].code, "MS-ENGINE-001");
+  }
+  const modelStatuses = ["invalid_path", "missing", "unavailable", "not_a_file", "wrong_file_type", "empty", "invalid_gguf"];
+  for (const status of modelStatuses) {
+    const findings = getStartupDiagnosticFindings({
+      ...healthy,
+      modelFile: { status, detail: "A safe bounded message." },
+    });
+    assert.equal(findings.length, 1, status);
+    assert.equal(findings[0].id, "model");
+    assert.equal(findings[0].code, "MS-MODEL-001");
+  }
+});

@@ -1,11 +1,11 @@
-## 2026-12-15 — Batch #1112 Windows correction: stable handle-based hard-link checks (pending verification)
-- The first #1112 Windows run exposed that Rust's `MetadataExt::number_of_links` is still unstable on the current stable toolchain. Replaced it with the Windows `GetFileInformationByHandle` API, querying link counts from already-opened file handles.
-- Rotation entries are now opened and validated before any mutation; Windows tests verify linked active/rotated logs are rejected and reader ignores linked logs without changing their targets.
+## 2026-12-15 — Batch #1114: strict startup diagnostic status validation (pending verification)
+- Reuse the central diagnostic-code catalogue for startup findings instead of maintaining a second code mapping.
+- Accept only statuses emitted by the native database, setup-readiness, storage, and memory checks; ignore unknown or malformed status values.
+- Add coverage for every recognised setup failure status and unknown-status rejection.
 
-## 2026-12-15 — Batch #1112: Windows native diagnostic hard-link protection (superseded by correction)
-- Initial implementation added Windows hard-link regression coverage, but its use of the unstable standard-library `number_of_links` API failed on stable Rust. The #1113 correction switches to the stable Windows file-information API.
-- Extend hard-link rejection to Windows using metadata from opened log handles and rotation entries, covering append, reading, and rotation.
-- Add Windows regression tests confirming linked targets and active logs remain unchanged when a hard-linked diagnostic entry is rejected.
+## 2026-12-15 — Batch #1112 Windows correction: stable handle-based hard-link checks (verified in #1113)
+- The first #1112 Windows run exposed that Rust's `MetadataExt::number_of_links` is still unstable on the current stable toolchain. Replaced it with the Windows `GetFileInformationByHandle` API, querying link counts from already-opened file handles.
+- Rotation entries are opened and validated before any mutation; Windows tests verify linked active/rotated logs are rejected and reader ignores linked logs without changing their targets. #1113 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-15 — Batches #1108–#1109: native diagnostic hard-link protection (verified)
 - Reject hard-linked active and rotated native logs, validate opened log handles, and add regression coverage for append, rotation, and reader paths.

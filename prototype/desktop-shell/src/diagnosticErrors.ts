@@ -120,11 +120,22 @@ export const DIAGNOSTIC_ERROR_CATALOG: Readonly<Record<string, DiagnosticErrorDe
   },
 });
 
+export type DiagnosticHealthCode =
+  | "MS-DB-001"
+  | "MS-ENGINE-001"
+  | "MS-MODEL-001"
+  | "MS-STORAGE-001"
+  | "MS-MEMORY-001";
+
 /** Maps concrete read-only health findings to their stable diagnostic categories. */
-export function getDiagnosticHealthCode(findingId: string): string | null {
-  const codes: Readonly<Record<string, string>> = {
-    database: "MS-DB-001", server: "MS-ENGINE-001", model: "MS-MODEL-001",
-    "app-storage": "MS-STORAGE-001", "model-storage": "MS-STORAGE-001",
+export function getDiagnosticHealthCode(findingId: string): DiagnosticHealthCode | null {
+  const codes: Readonly<Record<string, DiagnosticHealthCode>> = {
+    database: "MS-DB-001",
+    runtime: "MS-ENGINE-001",
+    server: "MS-ENGINE-001",
+    model: "MS-MODEL-001",
+    "app-storage": "MS-STORAGE-001",
+    "model-storage": "MS-STORAGE-001",
     memory: "MS-MEMORY-001",
   };
   return codes[findingId] ?? null;
@@ -155,8 +166,8 @@ export function createDiagnosticIncident(
 
 
 /** Returns a stable code only for a failure state produced by the runtime manager. */
-export function getRuntimeDiagnosticCode(status: string): string | null {
-  return status === "failed" ? "MS-ENGINE-001" : null;
+export function getRuntimeDiagnosticCode(status: string): DiagnosticHealthCode | null {
+  return status === "failed" ? getDiagnosticHealthCode("runtime") : null;
 }
 
 /** Builds a copyable summary from trusted catalogue text only; caller-supplied messages and paths are excluded. */

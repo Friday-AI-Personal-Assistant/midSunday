@@ -47,8 +47,16 @@ test("health findings map only to matching stable diagnostic categories", () => 
   assert.equal(getDiagnosticHealthCode("model"), "MS-MODEL-001");
   assert.equal(getDiagnosticHealthCode("app-storage"), "MS-STORAGE-001");
   assert.equal(getDiagnosticHealthCode("model-storage"), "MS-STORAGE-001");
+  assert.equal(getDiagnosticHealthCode("runtime"), "MS-ENGINE-001");
+  assert.equal(getDiagnosticHealthCode("memory"), "MS-MEMORY-001");
   assert.equal(getDiagnosticHealthCode("catalogue"), null);
   assert.equal(getDiagnosticHealthCode("unknown"), null);
+});
+
+test("runtime diagnostic mapping is limited to an explicit failed state", () => {
+  assert.equal(getRuntimeDiagnosticCode("failed"), "MS-ENGINE-001");
+  assert.equal(getRuntimeDiagnosticCode("stopped"), null);
+  assert.equal(getRuntimeDiagnosticCode("unavailable"), null);
 });
 
 test("storage health has a warning-level recovery definition", () => {

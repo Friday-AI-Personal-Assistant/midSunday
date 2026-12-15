@@ -1,3 +1,7 @@
+> **2026-12-15 diagnostics verification:** #1112's initial Windows hard-link implementation used an unstable Rust API; #1113 replaced it with stable `GetFileInformationByHandle` checks against opened handles. Windows, Linux, macOS, and the repository secret scan all passed in #1113.
+
+> **2026-12-15 diagnostics module review:** Startup finding generation duplicated the diagnostic-code map and accepted any non-empty native status as a health state. The next batch centralises code lookup and validates statuses against the native check contracts, ignoring unknown values.
+
 > **2026-12-15 diagnostics verification:** #1108 adds Unix hard-link rejection for active and rotated native diagnostic logs, including opened-handle validation; #1108 initially failed on a missing test-module trait import and #1109 corrected it. Regression coverage verifies writer, rotation, and reader rejection of hard-linked logs. All four CI jobs passed in #1109.
 
 > **2026-12-15 diagnostics module review:** The review found that native panic-marker reads validated each log file but did not validate the diagnostics directory itself. The next batch adds a no-create directory check before reading, with symlink and non-directory regression coverage. The check does not eliminate parent-path or all time-of-check/time-of-use races.

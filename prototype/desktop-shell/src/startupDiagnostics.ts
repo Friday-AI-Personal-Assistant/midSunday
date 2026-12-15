@@ -1,3 +1,9 @@
+import {
+  getDiagnosticHealthCode,
+  getRuntimeDiagnosticCode,
+  type DiagnosticHealthCode,
+} from "./diagnosticErrors.ts";
+
 export type StartupDiagnosticsSnapshot = {
   database: { status: string; detail: string };
   runtimeStatus: string;
@@ -12,54 +18,80 @@ export type StartupDiagnosticFinding = {
   id: string;
   title: string;
   message: string;
-  code: "MS-DB-001" | "MS-ENGINE-001" | "MS-MODEL-001" | "MS-STORAGE-001" | "MS-MEMORY-001";
+  code: DiagnosticHealthCode;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readCheck(value: unknown): { status: string; detail: string } | null {
-  if (!isRecord(value) || typeof value.status !== "string") return null;
+/** Accept only statuses emitted by the corresponding native diagnostic check. */
+function readCheck(
+  value: unknown,
+  allowedStatuses: readonly string[],
+): { status: string; detail: string } | null {
+  if (!isRecord(value) || typeof value.status !== "string" || !allowedStatuses.includes(value.status)) {
+    return null;
+  }
   return {
-    status: value.status.slice(0, 40),
-    detail: typeof value.detail === "string" ? value.detail.slice(0, 240) : "No additional detail is available.",
+    status: value.status,
+    detail: typeof value.detail === "string"
+      ? value.detail.slice(0, 240)
+      : "No additional detail is available.",
   };
 }
 
-/** Converts only recognised startup states into actionable, privacy-safe findings. */
+/** Converts only recognised native states into actionable startup findings. */
 export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticFinding[] {
   if (!isRecord(value)) return [];
-  const database = readCheck(value.database);
-  const server = readCheck(value.serverExecutable);
-  const model = readCheck(value.modelFile);
-  const appStorage = readCheck(value.appDataVolume);
-  const modelStorage = readCheck(value.modelVolume);
-  const memory = readCheck(value.memory);
+  const database = readCheck(value.database, ["healthy", "warning", "unavailable"]);
+  const server = readCheck(value.serverExecutable, [
+    "ready", "not_configured", "invalid_path", "missing", "unavailable",
+    "not_a_file", "wrong_file_type", "not_executable",
+  ]);
+  const model = readCheck(value.modelFile, [
+    "ready", "not_configured", "invalid_path", "missing", "unavailable",
+    "not_a_file", "wrong_file_type", "empty", "invalid_gguf",
+  ]);
+  const storageStatuses = ["healthy", "low", "critical", "unavailable", "not_configured"] as const;
+  const appStorage = readCheck(value.appDataVolume, storageStatuses);
+  const modelStorage = readCheck(value.modelVolume, storageStatuses);
+  const memory = readCheck(value.memory, ["healthy", "low", "critical", "unavailable"]);
   const findings: StartupDiagnosticFinding[] = [];
 
+  const addFinding = (id: string, title: string, check: { status: string; detail: string } | null) => {
+    const code = getDiagnosticHealthCode(id);
+    if (check && code) findings.push({ id, title, message: check.detail, code });
+  };
+
   if (database && database.status !== "healthy") {
-    findings.push({ id: "database", title: "Conversation database", message: database.detail, code: "MS-DB-001" });
+    addFinding("database", "Conversation database", database);
   }
-  if (value.runtimeStatus === "failed") {
-    findings.push({ id: "runtime", title: "Local AI engine", message: "The managed local AI engine reported a failure. Check its status in Settings before trying again.", code: "MS-ENGINE-001" });
+  const runtimeCode = getRuntimeDiagnosticCode(
+    typeof value.runtimeStatus === "string" ? value.runtimeStatus : "",
+  );
+  if (runtimeCode) {
+    findings.push({
+      id: "runtime",
+      title: "Local AI engine",
+      message: "The managed local AI engine reported a failure. Check its status in Settings before trying again.",
+      code: runtimeCode,
+    });
   }
   if (server && server.status !== "ready" && server.status !== "not_configured") {
-    findings.push({ id: "server", title: "Local server executable", message: server.detail, code: "MS-ENGINE-001" });
+    addFinding("server", "Local server executable", server);
   }
   if (model && model.status !== "ready" && model.status !== "not_configured") {
-    findings.push({ id: "model", title: "Configured GGUF model", message: model.detail, code: "MS-MODEL-001" });
+    addFinding("model", "Configured GGUF model", model);
   }
   if (memory && (memory.status === "critical" || memory.status === "low")) {
-    findings.push({ id: "memory", title: "Available system memory", message: memory.detail, code: "MS-MEMORY-001" });
+    addFinding("memory", "Available system memory", memory);
   }
-  for (const [id, title, volume] of [
-    ["app-storage", "App-data storage", appStorage],
-    ["model-storage", "Model storage", modelStorage],
-  ] as const) {
-    if (volume && (volume.status === "critical" || volume.status === "low")) {
-      findings.push({ id, title, message: volume.detail, code: "MS-STORAGE-001" });
-    }
+  if (appStorage && (appStorage.status === "critical" || appStorage.status === "low")) {
+    addFinding("app-storage", "App-data storage", appStorage);
+  }
+  if (modelStorage && (modelStorage.status === "critical" || modelStorage.status === "low")) {
+    addFinding("model-storage", "Model storage", modelStorage);
   }
   return findings;
 }

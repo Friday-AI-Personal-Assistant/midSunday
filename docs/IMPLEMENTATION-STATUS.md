@@ -1,11 +1,20 @@
-## Latest implementation: Windows native diagnostic hard-link protection (verification pending)
+## Latest implementation: strict startup diagnostic status validation (verification pending)
 
-- #1112 introduced Windows hard-link checks and regression tests, but Windows CI identified an unstable standard-library API.
-- #1113 replaces that API with `GetFileInformationByHandle`, validating link counts from opened handles for active logs and rotation entries. Awaiting CI verification.
+- #1114 routes startup findings through the central diagnostic-code catalogue and accepts only native statuses emitted by the corresponding checks.
+- Unknown or malformed statuses are ignored rather than displayed as misleading health warnings. Regression tests cover recognised setup failures and unknown values.
 
 **Audit date:** 2026-12-15  
 **Branch:** `main`  
-**Latest correction commit:** pending workflow verification.
+**Latest implementation commit:** pending workflow verification.
+
+## Latest verified implementation: Windows native diagnostic hard-link protection
+
+- #1112 added Windows hard-link checks; its first Windows workflow exposed an unstable standard-library API.
+- #1113 uses `GetFileInformationByHandle` to validate link counts from opened handles for active logs and rotation entries. #1113 passed Windows, Linux, macOS, and the repository secret scan.
+
+**Audit date:** 2026-12-15  
+**Branch:** `main`  
+**Latest verified workflow:** #1113 — all four jobs passed.
 
 ## Latest verified implementation: native diagnostic log rotation validation
 
