@@ -1,3 +1,5 @@
+> **2026-12-15 diagnostics verification:** #1107 validates the complete native log rotation set before mutation and rejects linked rotated entries; regression tests confirm protected files and the active log remain unchanged. All four CI jobs passed.
+
 > **2026-12-15 diagnostics verification:** #1106 rejects substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; regression tests cover symlink and regular-file substitutions. All four CI jobs passed.
 
 > **2026-12-15 diagnostics verification:** #1105 hardens native log reads/writes against final-component symlinks and Windows reparse points, with regression coverage. All four CI jobs passed.

@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1107: diagnostic log rotation validation (verified)
+- Validate all active and rotated log entries before rotation; reject symlinks/reparse points and avoid partial mutation when an entry is substituted.
+- Add regression coverage for linked rotated files. #1107 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1106: diagnostic directory substitution protection (verified)
 - Reject substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; add regression coverage for linked directories and regular files at the directory path.
 - #1106 passed Windows, Linux, macOS, and the repository secret scan.

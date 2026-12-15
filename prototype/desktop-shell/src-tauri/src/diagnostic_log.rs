@@ -97,6 +97,29 @@ fn open_log_file(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// Rejects non-regular log handles and, on Unix, files with additional hard links.
+fn validate_open_log_file(file: &std::fs::File) -> std::io::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "diagnostic log is not a regular file",
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "diagnostic log has unexpected hard links",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnosticMarker> {
     let directory = app_data_directory.join(LOG_DIRECTORY);
     let mut markers = Vec::new();
@@ -106,7 +129,7 @@ pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnos
         // Windows reparse point, then trust metadata from the opened handle.
         let Ok(file) = open_log_file(&path, false) else { continue; };
         let Ok(metadata) = file.metadata() else { continue; };
-        if !metadata.is_file() || metadata.len() > MAX_LOG_BYTES { continue; }
+        if validate_open_log_file(&file).is_err() || metadata.len() > MAX_LOG_BYTES { continue; }
         let mut bytes = Vec::new();
         if file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_LOG_BYTES { continue; }
         let Ok(contents) = String::from_utf8(bytes) else { continue; };
@@ -154,6 +177,17 @@ fn validate_rotation_entry(path: &Path) -> std::io::Result<bool> {
             std::io::ErrorKind::InvalidData,
             "diagnostic rotation entry is not a regular file",
         ));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "diagnostic rotation entry has unexpected hard links",
+            ));
+        }
     }
 
     #[cfg(windows)]
@@ -210,14 +244,19 @@ fn append_marker_to_directory(directory: &Path, timestamp: u64, sequence: u64) -
         if !metadata.file_type().is_file() {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log is not a regular file"));
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if metadata.nlink() != 1 {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log has unexpected hard links"));
+            }
+        }
         if metadata.len().saturating_add(line.len() as u64) > MAX_LOG_BYTES {
             rotate_logs(directory)?;
         }
     }
     let mut file = open_log_file(&current, true)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log is not a regular file"));
-    }
+    validate_open_log_file(&file)?;
     file.write_all(line.as_bytes())?;
     file.sync_data()?;
     Ok(())
@@ -307,6 +346,37 @@ mod tests {
             assert_eq!(fs::read(&current).unwrap(), b"current log data");
             assert!(fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_log_writer_rejects_hard_linked_active_log() {
+        let dir = tempdir().unwrap();
+        let protected = dir.path().join("outside.log");
+        fs::write(&protected, b"protected outside data").unwrap();
+        let active = dir.path().join(LOG_FILE);
+        fs::hard_link(&protected, &active).unwrap();
+
+        assert!(append_marker_to_directory(dir.path(), 1_800_000_002, 3).is_err());
+        assert_eq!(fs::read(&protected).unwrap(), b"protected outside data");
+        assert_eq!(fs::metadata(&active).unwrap().nlink(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_rotation_rejects_hard_linked_rotated_entries_before_mutating_logs() {
+        let dir = tempdir().unwrap();
+        let protected = dir.path().join("outside.log");
+        fs::write(&protected, b"protected outside data").unwrap();
+        let current = dir.path().join(LOG_FILE);
+        fs::write(&current, b"current log data").unwrap();
+        let rotated = dir.path().join(format!("{LOG_FILE}.1"));
+        fs::hard_link(&protected, &rotated).unwrap();
+
+        assert!(rotate_logs(dir.path()).is_err());
+        assert_eq!(fs::read(&protected).unwrap(), b"protected outside data");
+        assert_eq!(fs::read(&current).unwrap(), b"current log data");
+        assert_eq!(fs::metadata(&rotated).unwrap().nlink(), 2);
     }
 
     #[test]

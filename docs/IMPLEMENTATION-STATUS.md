@@ -1,3 +1,12 @@
+## Latest verified implementation: native diagnostic log rotation validation
+
+- #1107 validates all active and rotated log entries before rotation, rejecting symlinks and Windows reparse points and avoiding partial changes when a substituted entry is found.
+- Unix regression tests cover symlinked rotated entries and confirm protected targets and the active log remain unchanged. #1107 passed Windows, Linux, macOS, and the repository secret scan.
+
+**Audit date:** 2026-12-15  
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1107 — Windows, Linux, macOS, and the repository secret scan passed.
+
 ## Latest verified implementation: diagnostic directory substitution protection
 
 - #1106 creates the diagnostics directory only when absent and rejects a substituted symlink or Windows reparse point before diagnostic log operations.
