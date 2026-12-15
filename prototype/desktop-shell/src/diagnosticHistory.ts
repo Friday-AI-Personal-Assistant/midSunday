@@ -6,7 +6,7 @@ export const DIAGNOSTIC_HISTORY_CHANGED_EVENT = "midsunday-diagnostic-history-ch
 export const DIAGNOSTIC_HISTORY_LIMIT = 50;
 export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
-const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
+export const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
 const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/;
 
 function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHistoryEntry {
