@@ -2,6 +2,7 @@
 
 - #1114 routes startup findings through the central diagnostic-code catalogue and accepts only native statuses emitted by the corresponding checks.
 - Unknown or malformed statuses are ignored rather than displayed as misleading health warnings. Regression tests cover recognised setup failures and unknown values.
+- The first #1114 run exposed a missing import in the diagnostic-code test; the correction adds the missing import. Verification remains pending.
 
 **Audit date:** 2026-12-15  
 **Branch:** `main`  

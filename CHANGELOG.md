@@ -2,6 +2,7 @@
 - Reuse the central diagnostic-code catalogue for startup findings instead of maintaining a second code mapping.
 - Accept only statuses emitted by the native database, setup-readiness, storage, and memory checks; ignore unknown or malformed status values.
 - Add coverage for every recognised setup failure status and unknown-status rejection.
+- The first #1114 run exposed a missing test import for the new runtime mapping assertion; the correction adds the import without changing production behaviour.
 
 ## 2026-12-15 — Batch #1112 Windows correction: stable handle-based hard-link checks (verified in #1113)
 - The first #1112 Windows run exposed that Rust's `MetadataExt::number_of_links` is still unstable on the current stable toolchain. Replaced it with the Windows `GetFileInformationByHandle` API, querying link counts from already-opened file handles.

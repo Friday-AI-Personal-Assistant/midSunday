@@ -5,6 +5,7 @@ import {
   DIAGNOSTIC_ERROR_CATALOG,
   getDiagnosticErrorDefinition,
   getDiagnosticHealthCode,
+  getRuntimeDiagnosticCode,
   formatDiagnosticIncidentSummary,
 } from "../src/diagnosticErrors.ts";
 
