@@ -5,11 +5,12 @@ import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 import {
   clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT,
   filterDiagnosticHistoryEntries, getDiagnosticHistoryClearRevision, getDiagnosticIncidentDetails,
-  importNativeDiagnosticMarkers, readDiagnosticHistory, type DiagnosticHistoryEntry,
+  importNativeDiagnosticMarkers, readDiagnosticHistoryState, type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
 
 export function DiagnosticIncidentHistory() {
   const [entries, setEntries] = useState<DiagnosticHistoryEntry[]>([]);
+  const [historyAvailable, setHistoryAvailable] = useState(true);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [severity, setSeverity] = useState<"all" | "info" | "warning" | "error" | "critical">("all");
@@ -17,7 +18,11 @@ export function DiagnosticIncidentHistory() {
   const visibleEntries = filterDiagnosticHistoryEntries(entries, query, severity);
   useEffect(() => {
     let active = true;
-    const refresh = () => setEntries(readDiagnosticHistory());
+    const refresh = () => {
+      const result = readDiagnosticHistoryState();
+      setEntries(result.entries);
+      setHistoryAvailable(result.available);
+    };
     refresh();
     const clearRevisionAtRequest = getDiagnosticHistoryClearRevision();
     void invoke<Array<{ code: string; reportId: string; occurredAtUnixMs: number }>>("get_native_diagnostic_markers")
@@ -71,7 +76,7 @@ export function DiagnosticIncidentHistory() {
       <div><strong>Recent diagnostic history</strong><small>Stored on this device only. Keeps up to 50 incidents for 30 days.</small></div>
       <div className="diagnostic-history-heading-actions">
         <button type="button" className="secondary-action" onClick={() => void openDiagnosticLogFolder()}>Open log folder</button>
-        <button type="button" className="secondary-action" onClick={clearHistory} disabled={entries.length === 0}>Clear history</button>
+        <button type="button" className="secondary-action" onClick={clearHistory} disabled={!historyAvailable || entries.length === 0}>Clear history</button>
       </div>
     </div>
     {entries.length > 0 && <div className="diagnostic-history-filters">
@@ -80,8 +85,10 @@ export function DiagnosticIncidentHistory() {
         <option value="all">All severities</option><option value="info">Informational</option><option value="warning">Warning</option><option value="error">Error</option><option value="critical">Critical</option>
       </select>
     </div>}
-    {entries.length === 0
-      ? <p className="settings-footnote">No recorded diagnostic incidents. Only stable error codes, report IDs, and dates are stored.</p>
+    {!historyAvailable
+      ? <p className="settings-footnote" role="status">Diagnostic history is unavailable or contains data this version cannot safely read. Existing stored data has not been overwritten. Try reopening Diagnostics after the storage issue is resolved.</p>
+      : entries.length === 0
+        ? <p className="settings-footnote">No recorded diagnostic incidents. Only stable error codes, report IDs, and dates are stored.</p>
       : visibleEntries.length === 0
         ? <p className="settings-footnote">No incidents match this search or severity filter.</p>
         : <ul className="diagnostic-history-list">{visibleEntries.map((entry) => {

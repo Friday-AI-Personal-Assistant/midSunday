@@ -5564,3 +5564,8 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 - Consolidate bounded marker imports into one history write and one import-ledger write, with best-effort restoration of both prior values if either write fails.
 - Emit a single local history-change notification after successful persistence rather than one notification per imported marker.
 - Keep marker validation, the 50-entry/30-day history bounds, the 4,096-ID ledger bound, and the clear-before suppression rule unchanged.
+
+
+### Diagnostic history corruption and compatibility handling (2026-12-15)
+- Distinguish a genuinely empty history from malformed, oversized, or unsupported stored data. Keep the public display parser's empty-list fallback for compatibility, but prevent incident recording and native-marker import from replacing data they cannot safely interpret.
+- Surface unavailable/corrupt history as a distinct privacy-safe UI state instead of reporting that there are no incidents; keep Clear history disabled until stored history can be read.

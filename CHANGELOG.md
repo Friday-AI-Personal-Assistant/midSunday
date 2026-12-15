@@ -2529,3 +2529,9 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Treat local change-event dispatch as a notification only; a successfully persisted incident remains successful if notification dispatch fails.
 - Add regression tests for read failure and event-dispatch failure.
 - Workflow #1144 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1145: batch native diagnostic-marker imports
+- Persist a bounded marker import with one history write and one import-ledger write, then emit one local change notification.
+- Attempt to restore both previous values if either write fails; preserve the documented best-effort limitation of browser local storage.
+- Add regression tests for write batching, partial-write recovery, and storage-read failure.
+- Workflow #1145 passed Windows, Linux, macOS, and the repository secret scan.

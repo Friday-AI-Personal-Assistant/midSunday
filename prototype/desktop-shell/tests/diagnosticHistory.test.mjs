@@ -51,6 +51,61 @@ test("history parser safely handles invalid JSON and unsupported versions", () =
   assert.deepEqual(parseDiagnosticHistory(JSON.stringify({ version: 2, entries: [incident(1)] }), now), []);
 });
 
+test("history parser distinguishes an empty store from malformed or unsupported stored data", () => {
+  assert.deepEqual(parseDiagnosticHistory(null, now), []);
+  assert.deepEqual(parseDiagnosticHistory("{broken", now), []);
+  assert.deepEqual(parseDiagnosticHistory(JSON.stringify({ version: 2, entries: [] }), now), []);
+});
+
+test("incident recording preserves malformed or unsupported stored history", () => {
+  for (const raw of ["{broken", JSON.stringify({ version: 2, entries: [] }), " ".repeat(64 * 1024 + 1)]) {
+    const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, raw]]);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(key) { return values.get(key) ?? null; },
+        setItem(key, value) { writes += 1; values.set(key, String(value)); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(recordDiagnosticHistoryIncident(incident(33), now), false);
+      assert.equal(writes, 0);
+      assert.equal(values.get(DIAGNOSTIC_HISTORY_STORAGE_KEY), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
+test("native marker import preserves malformed or unsupported stored history", () => {
+  for (const raw of ["{broken", JSON.stringify({ version: 2, entries: [] })]) {
+    const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, raw]]);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(key) { return values.get(key) ?? null; },
+        setItem(key, value) { writes += 1; values.set(key, String(value)); },
+        removeItem(key) { values.delete(key); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(importNativeDiagnosticMarkers([{
+        code: "MS-NATIVE-001", reportId: "MSR-ABC123-IMPORT", occurredAtUnixMs: now,
+      }], now), false);
+      assert.equal(writes, 0);
+      assert.equal(values.get(DIAGNOSTIC_HISTORY_STORAGE_KEY), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
 test("history parser rejects oversized serialized input before JSON parsing", () => {
   const oversized = " ".repeat(64 * 1024 + 1);
   assert.deepEqual(parseDiagnosticHistory(oversized, now), []);

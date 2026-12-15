@@ -39,14 +39,21 @@ export function normalizeDiagnosticHistory(value: unknown, nowUnixMs: number): D
   return entries.sort((a, b) => b.occurredAtUnixMs - a.occurredAtUnixMs).slice(0, DIAGNOSTIC_HISTORY_LIMIT);
 }
 
-export function parseDiagnosticHistory(raw: string | null, nowUnixMs: number): DiagnosticHistoryEntry[] {
-  if (!raw || raw.length > DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH) return [];
+function parseDiagnosticHistoryOrNull(raw: string | null, nowUnixMs: number): DiagnosticHistoryEntry[] | null {
+  if (raw === null) return [];
+  if (!raw || raw.length > DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const envelope = parsed as { version?: unknown; entries?: unknown };
-    return envelope.version === 1 ? normalizeDiagnosticHistory(envelope.entries, nowUnixMs) : [];
-  } catch { return []; }
+    if (envelope.version !== 1 || !Array.isArray(envelope.entries)) return null;
+    return normalizeDiagnosticHistory(envelope.entries, nowUnixMs);
+  } catch { return null; }
+}
+
+/** Keeps the legacy empty-list fallback for callers that only need display data. */
+export function parseDiagnosticHistory(raw: string | null, nowUnixMs: number): DiagnosticHistoryEntry[] {
+  return parseDiagnosticHistoryOrNull(raw, nowUnixMs) ?? [];
 }
 
 /** Normalizes against the current time while preserving the incident's original occurrence time. */
@@ -71,8 +78,13 @@ export function serializeDiagnosticHistory(entries: unknown, nowUnixMs: number):
 
 function readDiagnosticHistoryOrNull(): DiagnosticHistoryEntry[] | null {
   try {
-    return parseDiagnosticHistory(window.localStorage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY), Date.now());
+    return parseDiagnosticHistoryOrNull(window.localStorage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY), Date.now());
   } catch { return null; }
+}
+
+export function readDiagnosticHistoryState(): { entries: DiagnosticHistoryEntry[]; available: boolean } {
+  const entries = readDiagnosticHistoryOrNull();
+  return { entries: entries ?? [], available: entries !== null };
 }
 
 export function readDiagnosticHistory(): DiagnosticHistoryEntry[] {
@@ -112,7 +124,9 @@ export function importNativeDiagnosticMarkers(markers: unknown, nowUnixMs: numbe
     clearBeforeRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY);
   } catch { return false; }
 
-  const current = parseDiagnosticHistory(previousHistory, nowUnixMs);
+  const current = parseDiagnosticHistoryOrNull(previousHistory, nowUnixMs);
+  // Do not replace malformed, oversized, or unsupported stored data with a partial import.
+  if (current === null) return false;
   const clearBeforeValue = Number(clearBeforeRaw);
   const clearBefore = Number.isSafeInteger(clearBeforeValue) && clearBeforeValue > 0 ? clearBeforeValue : 0;
   const plan = prepareNativeDiagnosticMarkerImport(markers, previousLedger, nowUnixMs, clearBefore);
