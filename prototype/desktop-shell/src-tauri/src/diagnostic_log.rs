@@ -346,7 +346,7 @@ mod tests {
         let dir = tempdir().unwrap();
         append_marker_to_directory(dir.path(), 1_800_000_000_000, 7).unwrap();
         let contents = fs::read_to_string(dir.path().join(LOG_FILE)).unwrap();
-        assert!(contents.contains("MS-NATIVE-001|1800000000|MSR-"));
+        assert!(contents.contains("MS-NATIVE-001|1800000000000|MSR-"));
         assert!(contents.ends_with("|rust-panic\n"));
         assert!(!contents.contains("private"));
         assert!(!contents.contains("password"));
