@@ -1,3 +1,6 @@
+## 2026-12-15 — Batch #1116 correction: align legacy detail test with privacy-safe notices (verification pending)
+- The first #1116 run exposed an obsolete assertion expecting native detail text to be truncated to exactly 240 characters. Startup notices now use shorter frontend-owned guidance; the regression test now verifies that free-form detail is never echoed.
+
 ## 2026-12-15 — Batch #1116: privacy-safe startup diagnostic messages (pending verification)
 - Startup findings now use frontend-owned, status-specific guidance instead of displaying native diagnostic detail strings.
 - Paths, operating-system error text, and unexpected diagnostic payloads are excluded from startup notices; regression tests verify private-looking details are not surfaced.

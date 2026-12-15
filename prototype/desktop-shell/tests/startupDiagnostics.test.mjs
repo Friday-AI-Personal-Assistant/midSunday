@@ -50,13 +50,18 @@ test("normal stopped runtime and optional unavailable storage do not create fals
   }), []);
 });
 
-test("malformed snapshots are ignored and free-form detail is bounded", () => {
+test("malformed snapshots are ignored and startup guidance never echoes free-form detail", () => {
   assert.deepEqual(getStartupDiagnosticFindings(null), []);
+  const privateDetail = "x".repeat(500);
   const findings = getStartupDiagnosticFindings({
     ...healthy,
-    database: { status: "warning", detail: "x".repeat(500) },
+    database: { status: "warning", detail: privateDetail },
   });
-  assert.equal(findings[0].message.length, 240);
+  assert.equal(findings.length, 1);
+  assert.ok(findings[0].message.length > 0);
+  assert.ok(findings[0].message.length < 240);
+  assert.notEqual(findings[0].message, privateDetail);
+  assert.ok(!findings[0].message.includes(privateDetail));
 });
 
 

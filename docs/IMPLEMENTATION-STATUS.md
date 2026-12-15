@@ -1,6 +1,11 @@
 ## Latest implementation: privacy-safe startup diagnostic messages (verification pending)
 
 - #1116 replaces native detail text in startup notices with frontend-owned, status-specific guidance. Regression tests ensure path-like and secret-like native details are not displayed.
+- The first #1116 run exposed an obsolete test expecting a 240-character native detail string. Its correction now checks that free-form detail is not echoed; verification pending.
+
+## Latest implementation: privacy-safe startup diagnostic messages (verification pending)
+
+- #1116 replaces native detail text in startup notices with frontend-owned, status-specific guidance. Regression tests ensure path-like and secret-like native details are not displayed.
 - #1116 verification is pending.
 
 ## Latest verified implementation: strict startup diagnostic status validation

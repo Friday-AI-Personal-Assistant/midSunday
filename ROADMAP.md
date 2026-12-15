@@ -1,3 +1,5 @@
+> **2026-12-15 #1116 test correction:** The first run found a legacy test expecting 240-character native detail text. The correction updates that assertion to enforce the new rule: startup notices never echo free-form native details. Verification pending.
+
 > **2026-12-15 startup diagnostic privacy review:** Batch #1116 replaces native detail strings with frontend-owned status guidance so paths and raw OS error text cannot leak into startup notices. Verification pending.
 
 > **2026-12-15 diagnostics verification:** #1112's initial Windows hard-link implementation used an unstable Rust API; #1113 replaced it with stable `GetFileInformationByHandle` checks against opened handles. Windows, Linux, macOS, and the repository secret scan all passed in #1113.
