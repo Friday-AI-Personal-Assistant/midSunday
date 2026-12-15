@@ -2453,3 +2453,14 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add a 15-second frontend timeout for the delayed startup health snapshot so a stalled native request cannot leave the notice waiting indefinitely.
 - Reuse the existing failure and retry experience on timeout; late native completion cannot update the UI because the timeout race has already settled and the request gate still guards updates.
 - Add regression tests for timely completion, stalled requests, and invalid timeout durations. A frontend timeout does not cancel a native operation already in progress.
+
+
+## [Unreleased] — Batch #1121: keep model registration lookup off the async executor
+- Run canonical model-path registration lookup through the existing blocking-worker helper.
+- Verify registration remains inventory membership rather than a content-fingerprint audit; symlink aliases resolve to the same registered path.
+- Workflow #1121 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1122: keep startup runtime inspection off the async executor
+- Move runtime status snapshots and engine-settings reads into the shared blocking-worker pool during startup health checks.
+- Preserve the unavailable-runtime fallback and saved settings semantics; add regression coverage for the startup state collector.
+- Keep database health checks and filesystem/storage inspection on their existing blocking-worker paths.

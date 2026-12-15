@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1119 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1121 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Startup diagnostics
 
@@ -11,6 +11,7 @@
 - #1118 prevents stale requests from overriding newer retries or reopening dismissed notices; pending requests are invalidated on unmount.
 - #1119 bounds the startup notice's wait to 15 seconds and offers retry after a stalled check. The timeout releases the UI but does not cancel the native operation.
 - #1120 adds a lightweight model-library registration check to startup diagnostics. It checks canonical path membership only; full SHA-256 verification remains user-triggered.
+- #1121 keeps canonical model registration lookup on a blocking worker; symlink aliases resolve to the same registered model path.
 - Startup checks remain read-only. They inspect database integrity, runtime status, configured server/model readiness, storage headroom, and available system memory. They do not launch the engine, access the microphone, or hash large model files.
 
 ## Native diagnostic-log protection
@@ -24,7 +25,8 @@
 
 ## Evidence boundaries
 
-- The startup timeout does not cancel an in-flight native operation; it only releases the frontend wait.
+- #1119's startup timeout does not cancel an in-flight native operation; it only releases the frontend wait.
+- #1122 moves runtime status inspection and engine-settings reads to the blocking-worker pool, so a slow runtime/session lock cannot stall a Tauri async executor thread.
 - Native log path checks do not eliminate every parent-path time-of-check/time-of-use race.
 - Startup model readiness checks use file metadata and the GGUF header only; full registered-model SHA-256 verification remains in the user-triggered Diagnostics workflow.
 - CI verifies builds and automated tests on Windows, Linux, and macOS. Physical-device, microphone, GPU, installer, and operating-system permission behaviour still require real-device validation.

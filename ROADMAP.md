@@ -1,3 +1,7 @@
+> **2026-12-15 startup runtime inspection:** #1122 moves runtime status snapshots and engine-settings reads onto the existing blocking-worker pool. This prevents a runtime/session lock wait from occupying a Tauri async executor thread; the frontend timeout still does not cancel the underlying native operation.
+>
+> **2026-12-15 model registration lookup:** #1121 keeps canonical model-path membership lookup on a blocking worker and verifies symlink aliases against the same registered path. All four CI jobs passed in #1121.
+>
 > **2026-12-15 startup model registration:** #1120 adds a metadata/path-only check that distinguishes registered, unregistered, unconfigured, and unavailable model-library states. It does not hash model contents or block use of an unregistered GGUF. All four CI jobs passed in #1120.
 >
 > **2026-12-15 startup diagnostics verification:** #1116–#1117 replace native free-form detail strings with frontend-owned guidance; #1118 protects retries, dismissal, and unmount from stale responses; #1119 bounds the UI wait to 15 seconds and provides retry after a stalled check. All four CI jobs passed in #1117, #1118, and #1119. The timeout does not cancel the native operation.

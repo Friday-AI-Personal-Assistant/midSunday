@@ -931,6 +931,32 @@ async fn open_diagnostic_log_folder(app: tauri::AppHandle) -> Result<(), String>
         .map_err(|_| "The local diagnostic folder could not be opened.".to_owned())
 }
 
+fn collect_startup_runtime_state(
+    settings: EngineSettingsStore,
+    manager: RuntimeManager,
+) -> Result<(String, EngineSettings), String> {
+    let runtime_status = manager.snapshot().map(|snapshot| snapshot.status)
+        .unwrap_or_else(|_| "unavailable".to_owned());
+    let engine_settings = settings.get()?;
+    Ok((runtime_status, engine_settings))
+}
+
+#[cfg(test)]
+mod startup_runtime_diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn startup_runtime_state_preserves_status_fallback_and_saved_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = EngineSettingsStore::open(&directory.path().join("engine-settings.json")).unwrap();
+        let (runtime_status, engine_settings) =
+            collect_startup_runtime_state(settings, RuntimeManager::default()).unwrap();
+
+        assert_eq!(runtime_status, "notInstalled");
+        assert!(engine_settings.validate().is_ok());
+    }
+}
+
 #[tauri::command]
 async fn get_startup_diagnostics_snapshot(
     app: tauri::AppHandle,
@@ -946,9 +972,12 @@ async fn get_startup_diagnostics_snapshot(
             schema_version: 0,
             detail: "The local database integrity check could not complete. Preserve the database before attempting recovery.".to_owned(),
         });
-    let runtime_status = manager.snapshot().map(|snapshot| snapshot.status)
-        .unwrap_or_else(|_| "unavailable".to_owned());
-    let engine_settings = settings.get()?;
+    let settings = settings.inner().clone();
+    let manager = manager.inner().clone();
+    let (runtime_status, engine_settings) = run_blocking_operation(
+        move || collect_startup_runtime_state(settings, manager),
+        "Startup runtime diagnostics",
+    ).await?;
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
     let catalog = catalog.inner().clone();
