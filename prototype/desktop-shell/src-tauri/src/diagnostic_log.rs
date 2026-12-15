@@ -25,14 +25,53 @@ pub(crate) fn ensure_diagnostic_log_directory(app_data_directory: &Path) -> std:
     Ok(directory)
 }
 
+
+/// Opens a native diagnostic log without following a final-component link.
+/// The returned handle is checked by callers; path metadata alone is not trusted.
+fn open_log_file(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    if append {
+        options.write(true).append(true).create(true);
+    } else {
+        options.read(true);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK);
+        if append {
+            options.mode(0o600);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let file = options.open(path)?;
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log is a reparse point"));
+        }
+        return Ok(file);
+    }
+
+    #[cfg(not(windows))]
+    options.open(path)
+}
+
 pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnosticMarker> {
     let directory = app_data_directory.join(LOG_DIRECTORY);
     let mut markers = Vec::new();
     for name in [LOG_FILE.to_owned(), format!("{LOG_FILE}.1"), format!("{LOG_FILE}.2")] {
         let path = directory.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
-        if !metadata.file_type().is_file() || metadata.len() > MAX_LOG_BYTES { continue; }
-        let Ok(file) = OpenOptions::new().read(true).open(&path) else { continue; };
+        // Open the file itself without following a final-component symlink or
+        // Windows reparse point, then trust metadata from the opened handle.
+        let Ok(file) = open_log_file(&path, false) else { continue; };
+        let Ok(metadata) = file.metadata() else { continue; };
+        if !metadata.is_file() || metadata.len() > MAX_LOG_BYTES { continue; }
         let mut bytes = Vec::new();
         if file.take(MAX_LOG_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_LOG_BYTES { continue; }
         let Ok(contents) = String::from_utf8(bytes) else { continue; };
@@ -85,17 +124,20 @@ fn append_marker_to_directory(directory: &Path, timestamp: u64, sequence: u64) -
     let report_id = format!("MSR-{}-{}", base36(timestamp), base36(sequence));
     let line = format!("MS-NATIVE-001|{timestamp}|{report_id}|rust-panic\n");
     let current = directory.join(LOG_FILE);
-    if fs::metadata(&current).map(|meta| meta.len().saturating_add(line.len() as u64) > MAX_LOG_BYTES).unwrap_or(false) {
-        rotate_logs(directory)?;
+    // symlink_metadata does not follow a substituted link. The subsequent
+    // no-follow open closes the check/open race on supported platforms.
+    if let Ok(metadata) = fs::symlink_metadata(&current) {
+        if !metadata.file_type().is_file() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log is not a regular file"));
+        }
+        if metadata.len().saturating_add(line.len() as u64) > MAX_LOG_BYTES {
+            rotate_logs(directory)?;
+        }
     }
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+    let mut file = open_log_file(&current, true)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "diagnostic log is not a regular file"));
     }
-    let mut file = options.open(current)?;
     file.write_all(line.as_bytes())?;
     file.sync_data()?;
     Ok(())
@@ -174,6 +216,26 @@ mod tests {
         assert_eq!(markers[0].report_id, "MSR-TRO8W0-1");
         assert_eq!(markers[0].occurred_at_unix_ms, 1_800_000_000_000);
         assert_eq!(markers[1].report_id, "MSR-TRO8W1-2");
+    }
+
+
+    #[cfg(unix)]
+    #[test]
+    fn native_log_reader_and_writer_never_follow_symlink_targets() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("outside.log");
+        let protected = b"MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\\n";
+        fs::write(&target, protected).unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::create_dir_all(&diagnostics).unwrap();
+        let link = diagnostics.join(LOG_FILE);
+        symlink(&target, &link).unwrap();
+
+        assert!(read_panic_markers(dir.path()).is_empty());
+        assert!(append_marker_to_directory(&diagnostics, 1_800_000_001, 2).is_err());
+        assert_eq!(fs::read(&target).unwrap(), protected);
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     }
 
     #[test]

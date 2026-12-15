@@ -1,3 +1,14 @@
+## Latest verified implementation: diagnostic export symlink protection
+
+- #1104 adds Unix regression tests proving an existing or dangling symlink cannot redirect diagnostic JSON export to another file or create an unexpected target. Existing files remain unchanged.
+- #1104 passed Windows, Linux, macOS, and the repository secret scan.
+
+# Implementation status
+
+**Audit date:** 2026-12-15  
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1104 — Windows, Linux, macOS, and the repository secret scan passed.
+
 ## Latest verified implementation: private diagnostic report files
 
 - #1103 creates user-selected diagnostic JSON reports with Unix owner-only permissions (0600) from the initial file-creation operation. This avoids a temporary window where directory defaults could expose the report.

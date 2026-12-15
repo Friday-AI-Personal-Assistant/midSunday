@@ -1,3 +1,5 @@
+> **2026-12-15 diagnostics verification:** #1104 adds Unix regression coverage proving diagnostic report export rejects existing and dangling symlink destinations without changing or creating their targets. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-15 diagnostics verification:** #1103 creates Unix diagnostic JSON exports with owner-only permissions (0600) from the initial file-creation operation and adds a regression test. Windows, Linux, macOS, and the repository secret scan passed. The export remains explicitly user-selected and reviewed; no automatic upload or telemetry is added.
 
 > **2026-12-15 diagnostics verification:** #1100 adds read-only available-system-memory diagnostics to startup and manual health snapshots, including healthy/low/critical classification and available/total RAM in the reviewed report. #1100 exposed a missing Rust test-fixture field; #1101 corrected the fixture but exposed an incorrect expectation for clamped memory values. #1102 corrected that expectation and passed Windows, Linux, macOS, and Gitleaks. The check does not inspect running processes or make hardware/model-fit guarantees.
