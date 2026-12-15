@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1106: diagnostic directory substitution protection (verified)
+- Reject substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; add regression coverage for linked directories and regular files at the directory path.
+- #1106 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1105: native diagnostic log file hardening (verified)
 - Open native log files without following final-component symlinks/reparse points; validate the opened handle and keep the log bounded.
 - Add Unix regression coverage that a symlink cannot redirect native log reads or writes. #1105 passed Windows, Linux, macOS, and the repository secret scan.

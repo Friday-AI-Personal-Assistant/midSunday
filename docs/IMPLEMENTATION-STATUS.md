@@ -1,3 +1,13 @@
+## Latest verified implementation: diagnostic directory substitution protection
+
+- #1106 creates the diagnostics directory only when absent and rejects a substituted symlink or Windows reparse point before diagnostic log operations.
+- Regression tests cover a linked diagnostics directory without touching its target and a regular file occupying the directory path. #1106 passed Windows, Linux, macOS, and the repository secret scan.
+- The path check does not claim to eliminate every parent-path time-of-check/time-of-use race.
+
+**Audit date:** 2026-12-15  
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1106 — Windows, Linux, macOS, and the repository secret scan passed.
+
 ## Latest verified implementation: native diagnostic log file hardening
 
 - #1105 rejects final-component symlink/reparse-point log files when reading or appending native panic markers and validates metadata from the opened file handle.

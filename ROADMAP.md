@@ -1,3 +1,5 @@
+> **2026-12-15 diagnostics verification:** #1106 rejects substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; regression tests cover symlink and regular-file substitutions. All four CI jobs passed.
+
 > **2026-12-15 diagnostics verification:** #1105 hardens native log reads/writes against final-component symlinks and Windows reparse points, with regression coverage. All four CI jobs passed.
 
 > **2026-12-15 diagnostics verification:** #1104 adds Unix regression coverage proving diagnostic report export rejects existing and dangling symlink destinations without changing or creating their targets. Windows, Linux, macOS, and the repository secret scan passed.

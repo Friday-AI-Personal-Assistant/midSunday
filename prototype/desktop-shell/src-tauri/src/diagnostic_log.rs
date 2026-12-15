@@ -142,14 +142,59 @@ fn base36(mut value: u64) -> String {
     String::from_utf8(digits).unwrap_or_else(|_| "0".to_owned())
 }
 
+/// Confirms an optional rotation entry is a regular file without following links.
+fn validate_rotation_entry(path: &Path) -> std::io::Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "diagnostic rotation entry is not a regular file",
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "diagnostic rotation entry is a reparse point",
+            ));
+        }
+    }
+    Ok(true)
+}
+
 fn rotate_logs(directory: &Path) -> std::io::Result<()> {
-    let current = directory.join(LOG_FILE);
-    let oldest = directory.join(format!("{LOG_FILE}.{}", ROTATED_LOGS));
-    let _ = fs::remove_file(oldest);
+    let paths: Vec<PathBuf> = (0..=ROTATED_LOGS)
+        .map(|index| {
+            if index == 0 {
+                directory.join(LOG_FILE)
+            } else {
+                directory.join(format!("{LOG_FILE}.{index}"))
+            }
+        })
+        .collect();
+
+    // Validate the complete rotation set before deleting or moving anything.
+    // This prevents a substituted rotated entry from causing a partial rotation.
+    let mut present = Vec::with_capacity(paths.len());
+    for path in &paths {
+        present.push(validate_rotation_entry(path)?);
+    }
+
+    if present[ROTATED_LOGS] {
+        fs::remove_file(&paths[ROTATED_LOGS])?;
+    }
     for index in (1..=ROTATED_LOGS).rev() {
-        let source = if index == 1 { current.clone() } else { directory.join(format!("{LOG_FILE}.{}", index - 1)) };
-        let destination = directory.join(format!("{LOG_FILE}.{index}"));
-        if source.exists() { fs::rename(source, destination)?; }
+        if present[index - 1] {
+            fs::rename(&paths[index - 1], &paths[index])?;
+        }
     }
     Ok(())
 }
@@ -241,6 +286,27 @@ mod tests {
         assert!(!contents.contains("private"));
         assert!(!contents.contains("password"));
         assert!(!contents.contains("C:\\Users"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_rotation_rejects_symlinked_rotated_entries_before_mutating_logs() {
+        use std::os::unix::fs::symlink;
+
+        for linked_index in 1..=ROTATED_LOGS {
+            let dir = tempdir().unwrap();
+            let outside = dir.path().join("outside.log");
+            fs::write(&outside, b"protected outside data").unwrap();
+            let current = dir.path().join(LOG_FILE);
+            fs::write(&current, b"current log data").unwrap();
+            let linked = dir.path().join(format!("{LOG_FILE}.{linked_index}"));
+            symlink(&outside, &linked).unwrap();
+
+            assert!(rotate_logs(dir.path()).is_err());
+            assert_eq!(fs::read(&outside).unwrap(), b"protected outside data");
+            assert_eq!(fs::read(&current).unwrap(), b"current log data");
+            assert!(fs::symlink_metadata(&linked).unwrap().file_type().is_symlink());
+        }
     }
 
     #[test]
