@@ -34,6 +34,16 @@ test("history deduplicates report IDs and enforces the bounded entry limit", () 
   assert.equal(new Set(normalized.map((item) => item.reportId)).size, normalized.length);
 });
 
+test("history accepts process-scoped native IDs and legacy short IDs", () => {
+  const entries = normalizeDiagnosticHistory([
+    { code: "MS-NATIVE-001", reportId: "MSR-ABC123-123456789ABCD", occurredAtUnixMs: now },
+    { code: "MS-NATIVE-001", reportId: "MSR-ABC123-1", occurredAtUnixMs: now - 1 },
+  ], now);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].reportId, "MSR-ABC123-123456789ABCD");
+  assert.equal(entries[1].reportId, "MSR-ABC123-1");
+});
+
 test("history parser safely handles invalid JSON and unsupported versions", () => {
   assert.deepEqual(parseDiagnosticHistory("{broken", now), []);
   assert.deepEqual(parseDiagnosticHistory(JSON.stringify({ version: 2, entries: [incident(1)] }), now), []);

@@ -21,6 +21,14 @@ test("selects the newest valid recent marker and returns only approved fields", 
   assert.deepEqual(Object.keys(result).sort(), ["code", "occurredAtUnixMs", "reportId"]);
 });
 
+test("accepts process-scoped native IDs while retaining legacy short IDs", () => {
+  const current = marker("PROCESS123456");
+  const result = getUnseenNativePanicMarker([current], null, now);
+  assert.equal(result?.reportId, current.reportId);
+  const legacy = marker("A");
+  assert.equal(getUnseenNativePanicMarker([legacy], null, now)?.reportId, legacy.reportId);
+});
+
 test("does not show the same marker again after it has been acknowledged", () => {
   const latest = marker("SEEN");
   assert.equal(getUnseenNativePanicMarker([latest], latest.reportId, now), null);

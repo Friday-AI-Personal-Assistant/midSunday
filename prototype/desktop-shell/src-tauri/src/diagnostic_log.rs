@@ -182,6 +182,13 @@ pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnos
     markers
 }
 
+/// Creates a native incident ID that remains distinct across rapid process restarts.
+/// The process ID occupies the upper 32 bits and the per-process sequence the lower 32.
+fn native_panic_report_id(timestamp: u64, process_id: u32, sequence: u64) -> String {
+    let process_scoped_sequence = ((process_id as u64) << 32) | (sequence & u32::MAX as u64);
+    format!("MSR-{}-{}", base36(timestamp), base36(process_scoped_sequence))
+}
+
 fn base36(mut value: u64) -> String {
     if value == 0 { return "0".to_owned(); }
     let mut digits = Vec::new();
@@ -246,7 +253,7 @@ fn rotate_logs(directory: &Path) -> std::io::Result<()> {
 
 fn append_marker_to_directory(directory: &Path, timestamp: u64, sequence: u64) -> std::io::Result<()> {
     ensure_real_diagnostic_directory(directory)?;
-    let report_id = format!("MSR-{}-{}", base36(timestamp), base36(sequence));
+    let report_id = native_panic_report_id(timestamp, std::process::id(), sequence);
     let line = format!("MS-NATIVE-001|{timestamp}|{report_id}|rust-panic\n");
     let current = directory.join(LOG_FILE);
     // symlink_metadata does not follow a substituted link. The subsequent
@@ -443,6 +450,35 @@ mod tests {
         let rotated_handle = open_log_file(&rotated, false).unwrap();
         assert!(validate_open_log_file(&active_handle).is_err());
         assert!(validate_open_log_file(&rotated_handle).is_err());
+    }
+
+    #[test]
+    fn native_panic_report_ids_include_process_identity_and_sequence() {
+        let first = native_panic_report_id(1_800_000_000, 42, 1);
+        let another_process = native_panic_report_id(1_800_000_000, 43, 1);
+        let next_incident = native_panic_report_id(1_800_000_000, 42, 2);
+        assert_ne!(first, another_process);
+        assert_ne!(first, next_incident);
+        let suffix = first.rsplit('-').next().unwrap();
+        assert!(suffix.len() <= 13);
+        assert!(suffix.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()));
+    }
+
+    #[test]
+    fn native_log_reader_accepts_legacy_and_process_scoped_ids() {
+        let dir = tempdir().unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::create_dir_all(&diagnostics).unwrap();
+        let timestamp = 1_800_000_000;
+        let legacy_id = format!("MSR-{}-1", base36(timestamp));
+        let legacy_line = format!("MS-NATIVE-001|{timestamp}|{legacy_id}|rust-panic\n");
+        fs::write(diagnostics.join(LOG_FILE), legacy_line).unwrap();
+        append_marker_to_directory(&diagnostics, timestamp, 1).unwrap();
+
+        let markers = read_panic_markers(dir.path());
+        assert_eq!(markers.len(), 2);
+        assert!(markers.iter().any(|marker| marker.report_id == legacy_id));
+        assert!(markers.iter().any(|marker| marker.report_id == native_panic_report_id(timestamp, std::process::id(), 1)));
     }
 
     #[test]

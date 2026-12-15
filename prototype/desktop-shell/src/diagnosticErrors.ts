@@ -174,7 +174,7 @@ export function getRuntimeDiagnosticCode(status: string): DiagnosticHealthCode |
 /** Builds a copyable summary from trusted catalogue text only; caller-supplied messages and paths are excluded. */
 export function formatDiagnosticIncidentSummary(code: string, reportId: string): string | null {
   const definition = getDiagnosticErrorDefinition(code);
-  if (!definition || !/^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/.test(reportId)) return null;
+  if (!definition || !/^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/.test(reportId)) return null;
   return [
     "midSunday diagnostic incident",
     `Error code: ${definition.code}`,

@@ -77,4 +77,7 @@ test("copyable incident summaries use catalogue text and exclude caller-supplied
   assert.doesNotMatch(summary, /private-path|conversation text|password/i);
   assert.equal(formatDiagnosticIncidentSummary("MS-UNKNOWN-999", reportId), null);
   assert.equal(formatDiagnosticIncidentSummary("MS-DB-001", "invalid"), null);
+  const processScopedId = "MSR-ABC123-123456789ABCD";
+  assert.ok(formatDiagnosticIncidentSummary("MS-NATIVE-001", processScopedId));
+  assert.equal(formatDiagnosticIncidentSummary("MS-NATIVE-001", "MSR-ABC123-123456789ABCDE"), null);
 });

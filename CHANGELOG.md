@@ -1,3 +1,7 @@
+## 2026-12-15 — Batches #1134–#1137: durable diagnostic-history clearing (verified)
+- #1134 persists native-marker import suppression and a clear revision so cleared incidents are not reintroduced by a later history refresh; #1135 reconciles the verified documentation.
+- #1136 adds a clear-time cutoff so native panic markers that existed before Clear history stay suppressed even if they had never been imported. #1137 reconciles the follow-up; #1136 and #1137 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1131: bound diagnostic-history append work (verified by #1133)
 - Cap the prior history copied during append and reserve a scan slot for the new incident, so oversized input cannot cause an unbounded copy or silently drop the latest incident.
 - Add regression coverage for bounded source reads and guaranteed inclusion of the new event. #1131 and its first correction attempt #1132 failed; #1133 corrected the test assertion and passed Windows, Linux, macOS, and the repository secret scan, verifying the batch.

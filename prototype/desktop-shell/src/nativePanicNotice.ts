@@ -5,7 +5,7 @@ export type NativePanicMarker = {
 };
 
 export const NATIVE_PANIC_NOTICE_LAST_SEEN_KEY = "midsunday-native-panic-notice-v1";
-const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/;
+const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MAX_NOTICE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 

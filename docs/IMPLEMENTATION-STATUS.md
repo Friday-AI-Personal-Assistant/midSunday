@@ -2,10 +2,13 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1133 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1137 — Windows, Linux, macOS, and the repository secret scan passed.
 
-## Diagnostic history\n\n- #1129 rejects oversized serialized input before JSON parsing and caps normalization scans at 500 entries, retaining the 50-entry and 30-day policies.
+## Diagnostic history
+
+- #1129 rejects oversized serialized input before JSON parsing and caps normalization scans at 500 entries, retaining the 50-entry and 30-day policies.
 - #1131 also bounds the append path's copy of existing entries and reserves capacity for the newly recorded incident.
+- #1134–#1135 make clearing durable across native-marker imports; #1136 also suppresses pre-clear markers that had not yet been imported. #1136 and #1137 passed all four CI jobs.
 
 ## Startup diagnostics
 
