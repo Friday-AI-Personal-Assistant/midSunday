@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getStartupDiagnosticFindings } from "../src/startupDiagnostics.ts";
+import { getStartupDiagnosticFindings, StartupDiagnosticRequestGate } from "../src/startupDiagnostics.ts";
 
 const healthy = {
   database: { status: "healthy", detail: "ok" },
@@ -139,4 +139,23 @@ test("each actionable startup category receives frontend-owned status guidance",
     "database", "server", "model", "memory", "app-storage", "model-storage",
   ]);
   assert.ok(findings.every(({ message }) => message !== "ignored"));
+});
+
+
+test("startup request gate rejects stale responses after retry, dismissal, and unmount", () => {
+  const gate = new StartupDiagnosticRequestGate();
+  const firstRequest = gate.begin();
+  const retryRequest = gate.begin();
+  assert.equal(gate.isCurrent(firstRequest), false);
+  assert.equal(gate.isCurrent(retryRequest), true);
+
+  gate.dismiss();
+  assert.equal(gate.isCurrent(retryRequest), false);
+  const afterDismissal = gate.begin();
+  assert.equal(gate.isCurrent(afterDismissal), false);
+
+  const mountedGate = new StartupDiagnosticRequestGate();
+  const pendingRequest = mountedGate.begin();
+  mountedGate.invalidate();
+  assert.equal(mountedGate.isCurrent(pendingRequest), false);
 });

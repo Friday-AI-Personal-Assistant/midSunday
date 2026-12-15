@@ -133,3 +133,31 @@ export function getStartupDiagnosticFindings(value: unknown): StartupDiagnosticF
   }
   return findings;
 }
+
+
+/**
+ * Prevents late startup-check responses from reopening a dismissed notice or
+ * overwriting a newer retry. Invalidation is also used when the component unmounts.
+ */
+export class StartupDiagnosticRequestGate {
+  private generation = 0;
+  private dismissed = false;
+
+  begin(): number {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  isCurrent(requestId: number): boolean {
+    return !this.dismissed && requestId === this.generation;
+  }
+
+  invalidate(): void {
+    this.generation += 1;
+  }
+
+  dismiss(): void {
+    this.dismissed = true;
+    this.invalidate();
+  }
+}

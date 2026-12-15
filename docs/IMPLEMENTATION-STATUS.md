@@ -96,7 +96,7 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1102 — Windows, Linux, macOS, and Gitleaks passed.
+**Latest verified workflow:** Run #1117 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Latest verified implementation: expandable diagnostic incident guidance
 
@@ -161,3 +161,12 @@
 - The Diagnostics history panel reads only validated marker codes, report IDs, and timestamps from the current and rotated logs and adds them to the existing 50-entry/30-day local history. Panic payloads, paths, and stack traces are not read or displayed.
 - #1084 passed Windows, Linux, macOS, and Gitleaks.
 - A Rust panic hook does not detect hard native crashes, forced termination, or power loss. Physical-device validation remains outstanding.
+
+
+## Verified Diagnostics hardening through #1117
+- #1109 corrects the Unix hard-link test import and verifies that diagnostic-log readers reject hard-linked active and rotated files.
+- #1110 validates the diagnostics directory before panic-marker reads without creating a directory as a side effect; #1111 corrects the rotated-marker test fixture and passes all four checks.
+- #1112 exposed an unstable Windows metadata API; #1113 replaces it with handle-based Windows file-link metadata and passes all four checks.
+- #1114 validates startup health-status contracts and central diagnostic-code mapping; #1115 corrects the missing test import and passes all four checks.
+- #1116 replaces native free-form detail strings in startup notices with frontend-owned guidance; #1117 updates the obsolete truncation assertion and passes all four checks.
+- Diagnostic log protections reject symlinks, reparse points, and multi-link files where supported by the platform implementation. These checks do not eliminate every parent-path race or establish physical-device validation.

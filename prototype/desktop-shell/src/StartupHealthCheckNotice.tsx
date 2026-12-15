@@ -1,37 +1,72 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { DiagnosticHealthFinding } from "./DiagnosticHealthFinding";
-import { getStartupDiagnosticFindings, type StartupDiagnosticFinding } from "./startupDiagnostics";
+import {
+  getStartupDiagnosticFindings,
+  StartupDiagnosticRequestGate,
+  type StartupDiagnosticFinding,
+} from "./startupDiagnostics";
 
 export function StartupHealthCheckNotice() {
   const [findings, setFindings] = useState<StartupDiagnosticFinding[]>([]);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const gateRef = useRef<StartupDiagnosticRequestGate | null>(null);
+  const timerRef = useRef<number | null>(null);
+  if (!gateRef.current) gateRef.current = new StartupDiagnosticRequestGate();
+  const requestGate = gateRef.current;
+
+  async function runCheck() {
+    const requestId = requestGate.begin();
+    setChecking(true);
+    try {
+      const snapshot = await invoke<unknown>("get_startup_diagnostics_snapshot");
+      if (requestGate.isCurrent(requestId)) {
+        setFindings(getStartupDiagnosticFindings(snapshot));
+        setCheckFailed(false);
+      }
+    } catch {
+      if (requestGate.isCurrent(requestId)) setCheckFailed(true);
+    } finally {
+      if (requestGate.isCurrent(requestId)) setChecking(false);
+    }
+  }
 
   useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      void invoke<unknown>("get_startup_diagnostics_snapshot")
-        .then((snapshot) => {
-          if (active) setFindings(getStartupDiagnosticFindings(snapshot));
-        })
-        .catch(() => {
-          if (active) setCheckFailed(true);
-        });
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      void runCheck();
     }, 1200);
     return () => {
-      active = false;
-      window.clearTimeout(timer);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      requestGate.invalidate();
     };
   }, []);
+
+  function dismiss() {
+    requestGate.dismiss();
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setFindings([]);
+    setCheckFailed(false);
+    setChecking(false);
+  }
 
   if (findings.length === 0 && !checkFailed) return null;
   return <aside className="startup-health-notice" aria-label="Startup health check">
     <div className="startup-health-notice-heading">
       <strong>{checkFailed ? "Startup health check could not finish" : "midSunday found something to review"}</strong>
-      <button type="button" className="secondary-action" onClick={() => { setFindings([]); setCheckFailed(false); }}>Dismiss</button>
+      <button type="button" className="secondary-action" onClick={dismiss}>Dismiss</button>
     </div>
     {checkFailed
-      ? <p>The check could not complete. Open Settings → Diagnostics to run a full check manually. midSunday startup will continue normally.</p>
+      ? <>
+        <p role="status">The check could not complete. Open Settings → Diagnostics to run a full check manually. midSunday startup will continue normally.</p>
+        <button type="button" className="secondary-action" onClick={() => void runCheck()} disabled={checking}>
+          {checking ? "Checking…" : "Try again"}
+        </button>
+      </>
       : <>
         <p>These checks ran in the background. Local chat, your files, and settings were not changed.</p>
         <ul className="startup-health-findings">

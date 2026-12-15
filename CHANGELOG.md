@@ -2435,3 +2435,10 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - #1079 adds a Rust panic hook that records only a fixed MS-NATIVE-001 marker, timestamp, and incident identifier in a bounded device-local log. #1080 corrects the rotation boundary; #1081 expands regression coverage so both rotated files are exercised.
 - #1079 and #1080 had failed intermediate workflows; #1081 passed Windows, Linux, macOS, and Gitleaks, verifying the native marker and rotation implementation.
 - Panic payloads, source paths, and stack traces are not persisted. Hard native crashes and forced process termination remain separate work.
+
+
+## [Unreleased] — Batch #1118: resilient startup diagnostic notices
+- Prevent late startup-check responses from reopening a notice after dismissal or overwriting a newer retry; invalidate pending results when the notice unmounts.
+- Add an explicit retry action when the delayed startup health check fails, while keeping startup non-blocking.
+- Add regression coverage for stale requests, retry supersession, dismissal, and unmount invalidation.
+- Reconcile verified diagnostics hardening from #1109–#1117; #1117 passed Windows, Linux, macOS, and the repository secret scan.
