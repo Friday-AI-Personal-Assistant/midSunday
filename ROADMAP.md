@@ -1,3 +1,5 @@
+> **2026-12-15 manual diagnostics state inspection:** #1123 moves the model catalogue count, runtime status snapshot, and engine settings snapshot onto the existing blocking-worker pool. This complements #1122's startup path and keeps potentially contended mutex reads off the async executor before the manual file/audio checks.
+>
 > **2026-12-15 startup runtime inspection:** #1122 moves runtime status snapshots and engine-settings reads onto the existing blocking-worker pool. This prevents a runtime/session lock wait from occupying a Tauri async executor thread; the frontend timeout still does not cancel the underlying native operation.
 >
 > **2026-12-15 model registration lookup:** #1121 keeps canonical model-path membership lookup on a blocking worker and verifies symlink aliases against the same registered path. All four CI jobs passed in #1121.

@@ -1009,6 +1009,36 @@ async fn get_startup_diagnostics_snapshot(
     })
 }
 
+fn collect_manual_diagnostics_state(
+    catalog: ModelCatalog,
+    settings: EngineSettingsStore,
+    manager: RuntimeManager,
+) -> Result<(Option<usize>, String, EngineSettings), String> {
+    let model_count = catalog.list().ok().map(|items| items.len());
+    let runtime_status = manager.snapshot().map(|snapshot| snapshot.status)
+        .unwrap_or_else(|_| "unavailable".to_owned());
+    let engine_settings = settings.get()?;
+    Ok((model_count, runtime_status, engine_settings))
+}
+
+#[cfg(test)]
+mod manual_runtime_diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn manual_diagnostics_state_collects_catalogue_runtime_and_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let catalog = ModelCatalog::open(&directory.path().join("models.json")).unwrap();
+        let settings = EngineSettingsStore::open(&directory.path().join("engine-settings.json")).unwrap();
+        let (model_count, runtime_status, engine_settings) =
+            collect_manual_diagnostics_state(catalog, settings, RuntimeManager::default()).unwrap();
+
+        assert_eq!(model_count, Some(0));
+        assert_eq!(runtime_status, "notInstalled");
+        assert!(engine_settings.validate().is_ok());
+    }
+}
+
 #[tauri::command]
 async fn get_diagnostics_snapshot(
     app: tauri::AppHandle,
@@ -1024,11 +1054,13 @@ async fn get_diagnostics_snapshot(
         schema_version: 0,
         detail: "The local database integrity check could not complete. Check disk space and file permissions; preserve the database before attempting recovery.".to_owned(),
     });
-    let models = catalog.list();
-    let model_count = models.as_ref().ok().map(|items| items.len());
-    let runtime_status = manager.snapshot().map(|snapshot| snapshot.status)
-        .unwrap_or_else(|_| "unavailable".to_owned());
-    let engine_settings = settings.get()?;
+    let catalog = catalog.inner().clone();
+    let settings = settings.inner().clone();
+    let manager = manager.inner().clone();
+    let (model_count, runtime_status, engine_settings) = run_blocking_operation(
+        move || collect_manual_diagnostics_state(catalog, settings, manager),
+        "Diagnostics runtime and catalogue state",
+    ).await?;
     let catalog = catalog.inner().clone();
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
