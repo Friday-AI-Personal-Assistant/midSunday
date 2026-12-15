@@ -4,7 +4,7 @@
 **Audited branch:** `main`  
 **Latest verified workflow:** Run #1128 — Windows, Linux, macOS, and the repository secret scan passed.
 
-## Diagnostic history\n\n- #1129 bounds serialized history size before parsing and caps entries inspected during normalization. Verification is pending.\n\n## Startup diagnostics
+## Startup diagnostics
 
 - #1114 centralises stable diagnostic-code mapping and validates native status values against each health check's supported contract.
 - #1116 replaces native free-form detail strings with frontend-owned, privacy-safe guidance.

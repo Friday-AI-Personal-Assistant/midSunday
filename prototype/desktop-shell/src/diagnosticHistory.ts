@@ -24,7 +24,8 @@ export function normalizeDiagnosticHistory(value: unknown, nowUnixMs: number): D
   if (!Array.isArray(value) || !Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) return [];
   const seen = new Set<string>();
   const entries: DiagnosticHistoryEntry[] = [];
-  // History is normally at most 50 entries; cap untrusted/corrupted input work as well.\n  for (const item of value.slice(0, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES)) {
+  // History is normally at most 50 entries; cap untrusted/corrupted input work as well.
+  for (const item of value.slice(0, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES)) {
     if (!isValidEntry(item, nowUnixMs) || seen.has(item.reportId)) continue;
     seen.add(item.reportId);
     entries.push({ code: item.code, reportId: item.reportId, occurredAtUnixMs: item.occurredAtUnixMs });
