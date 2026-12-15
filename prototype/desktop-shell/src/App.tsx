@@ -6,6 +6,8 @@ import { AsyncApplicationErrorMonitor } from "./AsyncApplicationErrorMonitor";
 import { NativePanicRecoveryNotice } from "./NativePanicRecoveryNotice";
 import { StartupHealthCheckNotice } from "./StartupHealthCheckNotice";
 import { getDiagnosticHealthCode } from "./diagnosticErrors";
+import { isCurrentAsyncRequest } from "./asyncRequestGuard";
+import { withDiagnosticTimeout } from "./startupDiagnostics";
 import { getAudioInputDiagnosticFinding, getAudioOutputDiagnosticFinding } from "./audioInputDiagnostics";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
@@ -516,6 +518,8 @@ export default function App() {
   const [runtimeError, setRuntimeError] = useState("");
   const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<DiagnosticsSnapshot | null>(null);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
+  const diagnosticsRequestSequence = useRef(0);
+  useEffect(() => () => { diagnosticsRequestSequence.current += 1; }, []);
   const [diagnosticsError, setDiagnosticsError] = useState("");
   const [diagnosticsExportBusy, setDiagnosticsExportBusy] = useState(false);
   const [diagnosticsExportReviewed, setDiagnosticsExportReviewed] = useState(false);
@@ -2294,20 +2298,32 @@ export default function App() {
   }
 
   async function runDiagnostics() {
+    const requestId = ++diagnosticsRequestSequence.current;
     setDiagnosticsBusy(true);
     setDiagnosticsError("");
     setDiagnosticsSnapshot(null);
     setDiagnosticsExportReviewed(false);
     setDiagnosticsExportStatus("");
     try {
-      const snapshot = await invoke<DiagnosticsSnapshot>("get_diagnostics_snapshot");
+      const snapshot = await withDiagnosticTimeout(
+        invoke<DiagnosticsSnapshot>("get_diagnostics_snapshot"),
+        15_000,
+      );
+      if (!isCurrentAsyncRequest(requestId, diagnosticsRequestSequence.current)) return;
       setDiagnosticsSnapshot(snapshot);
       setDiagnosticsExportReviewed(false);
       setDiagnosticsExportStatus("");
-    } catch {
-      setDiagnosticsError("The local diagnostic check could not complete. Check that the app is running correctly and try again.");
+    } catch (error) {
+      if (!isCurrentAsyncRequest(requestId, diagnosticsRequestSequence.current)) return;
+      setDiagnosticsError(
+        error instanceof Error && error.message === "Diagnostic operation timed out."
+          ? "The local diagnostic check is taking longer than expected. The background check may still finish; you can retry."
+          : "The local diagnostic check could not complete. Check that the app is running correctly and try again.",
+      );
     } finally {
-      setDiagnosticsBusy(false);
+      if (isCurrentAsyncRequest(requestId, diagnosticsRequestSequence.current)) {
+        setDiagnosticsBusy(false);
+      }
     }
   }
 

@@ -2466,3 +2466,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Keep database health checks and filesystem/storage inspection on their existing blocking-worker paths.
 
 
+
+
+## [Unreleased] — Batches #1123–#1124: keep manual diagnostics inspection off the async executor
+- Move model-catalogue count, runtime status, and engine-settings reads into the shared blocking-worker pool before manual file and audio checks.
+- Correct the catalogue ownership handoff in #1124; workflow #1124 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1125: bound manual diagnostics wait time
+- Add a 15-second frontend timeout to the manual local health check so a stalled native request releases the UI and offers a retry.
+- Guard results by request sequence and invalidate pending requests when the app component unmounts, preventing stale completions from replacing newer results.
+- A timeout does not cancel a native operation that is already running; it only releases the UI.

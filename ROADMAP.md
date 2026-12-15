@@ -1,3 +1,5 @@
+> **2026-12-15 manual Diagnostics responsiveness:** #1123–#1124 move catalogue/runtime/settings inspection to the blocking-worker pool; #1125 adds a bounded UI wait and stale-response protection for manual checks. The frontend timeout does not cancel native work already running.
+>
 > **2026-12-15 startup runtime inspection:** #1122 moves runtime status snapshots and engine-settings reads onto the existing blocking-worker pool. This prevents a runtime/session lock wait from occupying a Tauri async executor thread; the frontend timeout still does not cancel the underlying native operation.
 >
 > **2026-12-15 model registration lookup:** #1121 keeps canonical model-path membership lookup on a blocking worker and verifies symlink aliases against the same registered path. All four CI jobs passed in #1121.

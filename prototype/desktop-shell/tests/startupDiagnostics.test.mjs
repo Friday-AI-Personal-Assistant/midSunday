@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getStartupDiagnosticFindings, StartupDiagnosticRequestGate, withStartupDiagnosticTimeout } from "../src/startupDiagnostics.ts";
+import { getStartupDiagnosticFindings, StartupDiagnosticRequestGate, withDiagnosticTimeout, withStartupDiagnosticTimeout } from "../src/startupDiagnostics.ts";
 
 const healthy = {
   database: { status: "healthy", detail: "ok" },
@@ -186,20 +186,19 @@ test("startup request gate rejects stale responses after retry, dismissal, and u
 });
 
 
-test("startup diagnostic timeout returns a result when the native check completes in time", async () => {
+test("shared diagnostic timeout returns a result when the operation completes in time", async () => {
   const snapshot = { status: "healthy" };
+  assert.equal(await withDiagnosticTimeout(Promise.resolve(snapshot), 100), snapshot);
   assert.equal(await withStartupDiagnosticTimeout(Promise.resolve(snapshot), 100), snapshot);
 });
 
-test("startup diagnostic timeout rejects a stalled request so the notice can recover", async () => {
+test("shared diagnostic timeout rejects a stalled operation so the UI can recover", async () => {
   const stalled = new Promise(() => {});
-  await assert.rejects(
-    withStartupDiagnosticTimeout(stalled, 5),
-    /timed out/i,
-  );
+  await assert.rejects(withDiagnosticTimeout(stalled, 5), /timed out/i);
+  await assert.rejects(withStartupDiagnosticTimeout(stalled, 5), /timed out/i);
 });
 
-test("startup diagnostic timeout rejects invalid durations", async () => {
-  await assert.rejects(withStartupDiagnosticTimeout(Promise.resolve("ok"), 0), /positive finite/i);
-  await assert.rejects(withStartupDiagnosticTimeout(Promise.resolve("ok"), Number.POSITIVE_INFINITY), /positive finite/i);
+test("shared diagnostic timeout rejects invalid durations", async () => {
+  await assert.rejects(withDiagnosticTimeout(Promise.resolve("ok"), 0), /positive finite/i);
+  await assert.rejects(withDiagnosticTimeout(Promise.resolve("ok"), Number.POSITIVE_INFINITY), /positive finite/i);
 });
