@@ -89,28 +89,54 @@ export function recordDiagnosticHistoryIncident(
 }
 
 export function clearDiagnosticHistory(): boolean {
+  const keys = [
+    DIAGNOSTIC_HISTORY_STORAGE_KEY,
+    DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
+    DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
+    DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY,
+  ];
+  let storage: Storage;
+  let previousValues: Map<string, string | null>;
+  try {
+    storage = window.localStorage;
+    // Read the complete snapshot before making any changes. A failed read is a no-op.
+    previousValues = new Map(keys.map((key) => [key, storage.getItem(key)]));
+  } catch { return false; }
+
   try {
     // Preserve native marker IDs already visible in history before deleting it.
-    // If the suppression ledger cannot be saved, keep the history rather than
-    // reporting a clear that could be undone by the next native-log import.
-    const importedRaw = window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);
-    const importedIds = prepareNativeDiagnosticMarkerImport([], importedRaw, Date.now()).importedIds;
-    const visibleNativeIds = readDiagnosticHistory()
-      .filter((entry) => entry.code === "MS-NATIVE-001")
-      .map((entry) => entry.reportId);
-    window.localStorage.setItem(
+    // If any later write fails, restore the previous values on a best-effort basis.
+    const importedIds = prepareNativeDiagnosticMarkerImport(
+      [], previousValues.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY) ?? null, Date.now(),
+    ).importedIds;
+    const visibleNativeIds = parseDiagnosticHistory(
+      previousValues.get(DIAGNOSTIC_HISTORY_STORAGE_KEY) ?? null, Date.now(),
+    ).filter((entry) => entry.code === "MS-NATIVE-001").map((entry) => entry.reportId);
+    storage.setItem(
       DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
       serializeNativeDiagnosticMarkerImportIds([...importedIds, ...visibleNativeIds]),
     );
     // Suppress native markers that predate this clear, including markers not yet imported.
-    window.localStorage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, String(Date.now()));
-    const currentRevision = Number(window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
+    storage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, String(Date.now()));
+    const currentRevision = Number(previousValues.get(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
     const nextRevision = Number.isSafeInteger(currentRevision) && currentRevision >= 0 ? currentRevision + 1 : 1;
-    window.localStorage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));
-    window.localStorage.removeItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
-    window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
-    return true;
-  } catch { return false; }
+    storage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));
+    storage.removeItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
+  } catch {
+    // localStorage has no multi-key transaction; restore the snapshot if a write fails.
+    // A storage failure can also prevent rollback, so never claim that recovery succeeded.
+    for (const [key, value] of previousValues) {
+      try {
+        if (value === null) storage.removeItem(key);
+        else storage.setItem(key, value);
+      } catch { /* Best effort: preserve every value the storage provider still accepts. */ }
+    }
+    return false;
+  }
+
+  try { window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT)); }
+  catch { /* The persisted clear remains valid even if local event dispatch is unavailable. */ }
+  return true;
 }
 
 

@@ -5548,3 +5548,8 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 - The next review found a cross-store consistency gap: changing the global personality could succeed while saving the active chat's localStorage mapping failed. Batch #1055 now treats those writes as one coordinated operation, restores the previous global setting when the chat mapping cannot be saved, and reports if rollback itself fails. Custom-character creation and conversation restoration use the same guarded path.
 
 - Companion settings review: editable nickname, reply-language, and custom-style fields were changing the React settings object before the user pressed Save. If native persistence failed, those unsaved draft values could remain active and later be included in another save. Keep a last-confirmed native settings snapshot, restore it after failed saves, and test both success and failure paths. This protects all callers of the shared save helper without duplicating per-field rollback logic.
+
+
+### Diagnostic history storage reliability follow-up (2026-12-15)
+- The diagnostics review confirmed bounded parsing/import, privacy-safe fields, and native-log validation. It also identified that Clear history spans several local-storage keys without a transaction.
+- Improve failure handling by snapshotting the affected keys before writes and restoring their prior values if a later write/removal fails. Keep the limitation explicit: browser local storage has no multi-key transaction, so rollback is best-effort if the storage provider itself continues failing.

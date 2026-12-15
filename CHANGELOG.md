@@ -2511,3 +2511,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Add a 15-second frontend timeout to the manual local health check so a stalled native request releases the UI and offers a retry.
 - Guard results by request sequence and invalidate pending requests when the app component unmounts, preventing stale completions from replacing newer results.
 - A timeout does not cancel a native operation that is already running; it only releases the UI.
+
+
+## [Unreleased] — Batch #1142: verify millisecond native panic timestamps
+- Correct the stale timestamp expectation in the native diagnostic-log regression test after the writer switched to millisecond precision.
+- Workflow #1142 passed Windows, Linux, macOS, and the repository secret scan, verifying the timestamp writer/reader compatibility and the same-second Clear history fix.

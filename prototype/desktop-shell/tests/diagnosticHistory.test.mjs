@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES,
-  prepareNativeDiagnosticMarkerImport, serializeNativeDiagnosticMarkerImportIds,
+  appendDiagnosticHistoryEntry, clearDiagnosticHistory, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
+  DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
+  DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
+  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, prepareNativeDiagnosticMarkerImport, serializeNativeDiagnosticMarkerImportIds,
   filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
@@ -197,4 +199,65 @@ test("incident details use only the trusted catalogue and include recovery guida
   assert.match(database.description, /database operation/);
   assert.match(database.recovery, /Do not delete the database/);
   assert.equal(getDiagnosticIncidentDetails("MS-UNKNOWN-001"), null);
+});
+
+
+function withTestLocalStorage(initialValues, run, failOnce = null) {
+  const values = new Map(initialValues);
+  let shouldFail = failOnce;
+  const storage = {
+    getItem(key) { return values.has(key) ? values.get(key) : null; },
+    setItem(key, value) {
+      if (shouldFail === "set:" + key) { shouldFail = null; throw new Error("simulated storage write failure"); }
+      values.set(key, String(value));
+    },
+    removeItem(key) {
+      if (shouldFail === "remove:" + key) { shouldFail = null; throw new Error("simulated storage removal failure"); }
+      values.delete(key);
+    },
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = { localStorage: storage, dispatchEvent() { return true; } };
+  try { run(values); }
+  finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+}
+
+test("clear history persists suppression metadata before removing visible entries", () => {
+  const visible = serializeDiagnosticHistory([
+    { code: "MS-NATIVE-001", reportId: "MSR-ABC123-CLEAR1", occurredAtUnixMs: now },
+    { code: "MS-DB-001", reportId: incident(20).reportId, occurredAtUnixMs: now },
+  ], now);
+  withTestLocalStorage([
+    [DIAGNOSTIC_HISTORY_STORAGE_KEY, visible],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, serializeNativeDiagnosticMarkerImportIds(["MSR-ABC123-OLD"])],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "100"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "4"],
+  ], (values) => {
+    assert.equal(clearDiagnosticHistory(), true);
+    assert.equal(values.has(DIAGNOSTIC_HISTORY_STORAGE_KEY), false);
+    assert.equal(values.get(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY), "5");
+    assert.ok(Number(values.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY)) > 0);
+    const ledger = JSON.parse(values.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY));
+    assert.ok(ledger.ids.includes("MSR-ABC123-OLD"));
+    assert.ok(ledger.ids.includes("MSR-ABC123-CLEAR1"));
+  });
+});
+
+test("clear history restores its previous storage snapshot after a partial write failure", () => {
+  const original = [
+    [DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([
+      { code: "MS-NATIVE-001", reportId: "MSR-ABC123-ROLLBACK", occurredAtUnixMs: now },
+    ], now)],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, serializeNativeDiagnosticMarkerImportIds(["MSR-ABC123-OLD"])],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "123"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "9"],
+  ];
+  withTestLocalStorage(original, (values) => {
+    const before = new Map(values);
+    assert.equal(clearDiagnosticHistory(), false);
+    assert.deepEqual(values, before);
+  }, "remove:" + DIAGNOSTIC_HISTORY_STORAGE_KEY);
 });
