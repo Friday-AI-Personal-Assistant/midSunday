@@ -1,3 +1,11 @@
+## 2026-12-15 — Batches #1108–#1109: native diagnostic hard-link protection (verified)
+- Reject hard-linked active and rotated native logs, validate opened log handles, and add regression coverage for append, rotation, and reader paths.
+- #1108 initially failed because the Unix metadata extension trait was not imported in the test module; #1109 corrected the test import and passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1110: diagnostic reader directory validation (pending verification)
+- Validate the existing diagnostics directory before reading native panic markers; do not create it as a side effect of reading.
+- Add regression coverage for a symlinked directory, a non-directory path, and bounded recovery when the active log is oversized but a rotated log is valid.
+
 ## 2026-12-15 — Batch #1107: diagnostic log rotation validation (verified)
 - Validate all active and rotated log entries before rotation; reject symlinks/reparse points and avoid partial mutation when an entry is substituted.
 - Add regression coverage for linked rotated files. #1107 passed Windows, Linux, macOS, and the repository secret scan.

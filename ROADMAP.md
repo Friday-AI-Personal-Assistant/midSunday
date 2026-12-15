@@ -1,3 +1,7 @@
+> **2026-12-15 diagnostics verification:** #1108 adds Unix hard-link rejection for active and rotated native diagnostic logs, including opened-handle validation; #1108 initially failed on a missing test-module trait import and #1109 corrected it. Regression coverage verifies writer, rotation, and reader rejection of hard-linked logs. All four CI jobs passed in #1109.
+
+> **2026-12-15 diagnostics module review:** The review found that native panic-marker reads validated each log file but did not validate the diagnostics directory itself. The next batch adds a no-create directory check before reading, with symlink and non-directory regression coverage. The check does not eliminate parent-path or all time-of-check/time-of-use races.
+
 > **2026-12-15 diagnostics verification:** #1107 validates the complete native log rotation set before mutation and rejects linked rotated entries; regression tests confirm protected files and the active log remain unchanged. All four CI jobs passed.
 
 > **2026-12-15 diagnostics verification:** #1106 rejects substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; regression tests cover symlink and regular-file substitutions. All four CI jobs passed.

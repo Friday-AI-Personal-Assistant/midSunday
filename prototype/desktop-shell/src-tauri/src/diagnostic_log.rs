@@ -18,19 +18,8 @@ pub(crate) struct NativeDiagnosticMarker {
     occurred_at_unix_ms: u64,
 }
 
-/// Creates the diagnostics directory when absent and rejects a substituted
-/// symlink/reparse point before any diagnostic file operation.
-fn ensure_real_diagnostic_directory(directory: &Path) -> std::io::Result<()> {
-    match fs::create_dir(directory) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // The app-data parent is created by the application bootstrap.
-            return Err(error);
-        }
-        Err(error) => return Err(error),
-    }
-
+/// Validates an existing diagnostics directory without following a final-component link.
+fn validate_real_diagnostic_directory(directory: &Path) -> std::io::Result<()> {
     let metadata = fs::symlink_metadata(directory)?;
     if !metadata.is_dir() {
         return Err(std::io::Error::new(
@@ -51,6 +40,21 @@ fn ensure_real_diagnostic_directory(directory: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Creates the diagnostics directory when absent and rejects a substituted
+/// symlink/reparse point before any diagnostic file operation.
+fn ensure_real_diagnostic_directory(directory: &Path) -> std::io::Result<()> {
+    match fs::create_dir(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The app-data parent is created by the application bootstrap.
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    }
+    validate_real_diagnostic_directory(directory)
 }
 
 /// Creates and returns only the app-owned diagnostic directory for an explicit user request.
@@ -122,6 +126,11 @@ fn validate_open_log_file(file: &std::fs::File) -> std::io::Result<()> {
 
 pub(crate) fn read_panic_markers(app_data_directory: &Path) -> Vec<NativeDiagnosticMarker> {
     let directory = app_data_directory.join(LOG_DIRECTORY);
+    // Unlike the folder opener, reading history must not create directories.
+    // Reject a substituted diagnostics directory before inspecting any log path.
+    if validate_real_diagnostic_directory(&directory).is_err() {
+        return Vec::new();
+    }
     let mut markers = Vec::new();
     for name in [LOG_FILE.to_owned(), format!("{LOG_FILE}.1"), format!("{LOG_FILE}.2")] {
         let path = directory.join(name);
@@ -423,6 +432,49 @@ mod tests {
         assert_eq!(fs::read(&rotated_target).unwrap(), valid_marker);
         assert_eq!(fs::metadata(diagnostics.join(LOG_FILE)).unwrap().nlink(), 2);
         assert_eq!(fs::metadata(diagnostics.join(format!("{LOG_FILE}.1"))).unwrap().nlink(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_log_reader_rejects_symlinked_diagnostics_directory() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let outside = dir.path().join("outside-diagnostics");
+        fs::create_dir(&outside).unwrap();
+        let protected = b"MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\\n";
+        fs::write(outside.join(LOG_FILE), protected).unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        symlink(&outside, &diagnostics).unwrap();
+
+        assert!(read_panic_markers(dir.path()).is_empty());
+        assert_eq!(fs::read(outside.join(LOG_FILE)).unwrap(), protected);
+        assert!(fs::symlink_metadata(&diagnostics).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn native_log_reader_rejects_non_directory_diagnostics_path() {
+        let dir = tempdir().unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::write(&diagnostics, b"protected directory placeholder").unwrap();
+
+        assert!(read_panic_markers(dir.path()).is_empty());
+        assert_eq!(fs::read(&diagnostics).unwrap(), b"protected directory placeholder");
+    }
+
+    #[test]
+    fn native_log_reader_skips_oversized_active_log_but_reads_valid_rotation() {
+        let dir = tempdir().unwrap();
+        let diagnostics = dir.path().join(LOG_DIRECTORY);
+        fs::create_dir_all(&diagnostics).unwrap();
+        fs::write(diagnostics.join(LOG_FILE), vec![b'x'; MAX_LOG_BYTES as usize + 1]).unwrap();
+        fs::write(
+            diagnostics.join(format!("{LOG_FILE}.1")),
+            "MS-NATIVE-001|1800000000|MSR-TRO8W0-1|rust-panic\\n",
+        ).unwrap();
+
+        let markers = read_panic_markers(dir.path());
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].report_id, "MSR-TRO8W0-1");
     }
 
     #[test]
