@@ -98,6 +98,52 @@ export function recordDiagnosticHistoryIncident(
   return true;
 }
 
+/** Imports the bounded native-marker plan with one history write and one ledger write. */
+export function importNativeDiagnosticMarkers(markers: unknown, nowUnixMs: number = Date.now()): boolean {
+  if (!Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) return false;
+  let storage: Storage;
+  let previousHistory: string | null;
+  let previousLedger: string | null;
+  let clearBeforeRaw: string | null;
+  try {
+    storage = window.localStorage;
+    previousHistory = storage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
+    previousLedger = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);
+    clearBeforeRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY);
+  } catch { return false; }
+
+  const current = parseDiagnosticHistory(previousHistory, nowUnixMs);
+  const clearBeforeValue = Number(clearBeforeRaw);
+  const clearBefore = Number.isSafeInteger(clearBeforeValue) && clearBeforeValue > 0 ? clearBeforeValue : 0;
+  const plan = prepareNativeDiagnosticMarkerImport(markers, previousLedger, nowUnixMs, clearBefore);
+  const nextEntries = normalizeDiagnosticHistory([...current, ...plan.entries], nowUnixMs);
+  const nextHistory = serializeDiagnosticHistory(nextEntries, nowUnixMs);
+  const nextLedger = serializeNativeDiagnosticMarkerImportIds(plan.importedIds);
+
+  try {
+    storage.setItem(DIAGNOSTIC_HISTORY_STORAGE_KEY, nextHistory);
+    storage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, nextLedger);
+  } catch {
+    // localStorage has no multi-key transaction; restore both original values best-effort.
+    for (const [key, value] of [
+      [DIAGNOSTIC_HISTORY_STORAGE_KEY, previousHistory],
+      [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, previousLedger],
+    ] as const) {
+      try {
+        if (value === null) storage.removeItem(key);
+        else storage.setItem(key, value);
+      } catch { /* A continuing storage failure can prevent rollback. */ }
+    }
+    return false;
+  }
+
+  if (plan.entries.length > 0) {
+    try { window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT)); }
+    catch { /* Persisted history remains valid if local notification is unavailable. */ }
+  }
+  return true;
+}
+
 export function clearDiagnosticHistory(): boolean {
   const keys = [
     DIAGNOSTIC_HISTORY_STORAGE_KEY,

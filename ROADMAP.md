@@ -5558,3 +5558,9 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 ### Diagnostic incident persistence follow-up (2026-12-15)
 - The follow-up review found that the history reader intentionally returned an empty list on storage exceptions, but the incident writer reused that fallback. A transient read failure could therefore replace an existing history with only the newest incident.
 - Separate the internal unavailable-read result from the public empty-list fallback. Refuse incident writes when the stored history cannot be read, and treat local change-event dispatch as best-effort after persistence.
+
+
+### Native diagnostic-marker import efficiency and recovery follow-up (2026-12-15)
+- Consolidate bounded marker imports into one history write and one import-ledger write, with best-effort restoration of both prior values if either write fails.
+- Emit a single local history-change notification after successful persistence rather than one notification per imported marker.
+- Keep marker validation, the 50-entry/30-day history bounds, the 4,096-ID ledger bound, and the clear-before suppression rule unchanged.

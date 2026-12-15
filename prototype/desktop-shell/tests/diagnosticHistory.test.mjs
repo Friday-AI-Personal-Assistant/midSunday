@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  appendDiagnosticHistoryEntry, clearDiagnosticHistory, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
+  appendDiagnosticHistoryEntry, clearDiagnosticHistory, importNativeDiagnosticMarkers, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
   DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
   DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
   DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
@@ -224,6 +224,91 @@ function withTestLocalStorage(initialValues, run, failOnce = null) {
     else globalThis.window = previousWindow;
   }
 }
+
+test("native marker import batches history and ledger persistence and emits one notification", () => {
+  const markers = Array.from({ length: 50 }, (_, index) => ({
+    code: "MS-NATIVE-001",
+    reportId: "MSR-ABC123-" + (index + 1).toString(36).toUpperCase(),
+    occurredAtUnixMs: now - index,
+  }));
+  const writes = [];
+  const values = new Map();
+  const previousWindow = globalThis.window;
+  let notifications = 0;
+  globalThis.window = {
+    localStorage: {
+      getItem(key) { return values.get(key) ?? null; },
+      setItem(key, value) { writes.push(key); values.set(key, String(value)); },
+      removeItem(key) { values.delete(key); },
+    },
+    dispatchEvent() { notifications += 1; return true; },
+  };
+  try {
+    assert.equal(importNativeDiagnosticMarkers(markers, now), true);
+    assert.deepEqual(writes, [DIAGNOSTIC_HISTORY_STORAGE_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY]);
+    assert.equal(notifications, 1);
+    assert.equal(parseDiagnosticHistory(values.get(DIAGNOSTIC_HISTORY_STORAGE_KEY), now).length, DIAGNOSTIC_HISTORY_LIMIT);
+    assert.equal(JSON.parse(values.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY)).ids.length, 50);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test("native marker import restores the previous history and ledger after a partial write failure", () => {
+  const original = new Map([
+    [DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([
+      { ...incident(41), occurredAtUnixMs: now - 1 },
+    ], now)],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, serializeNativeDiagnosticMarkerImportIds(["MSR-ABC123-OLD"])],
+  ]);
+  const before = new Map(original);
+  const previousWindow = globalThis.window;
+  let shouldFail = true;
+  globalThis.window = {
+    localStorage: {
+      getItem(key) { return original.get(key) ?? null; },
+      setItem(key, value) {
+        if (key === DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY && shouldFail) {
+          shouldFail = false;
+          throw new Error("simulated ledger write failure");
+        }
+        original.set(key, String(value));
+      },
+      removeItem(key) { original.delete(key); },
+    },
+    dispatchEvent() { return true; },
+  };
+  try {
+    assert.equal(importNativeDiagnosticMarkers([{
+      code: "MS-NATIVE-001", reportId: "MSR-ABC123-NEW", occurredAtUnixMs: now,
+    }], now), false);
+    assert.deepEqual(original, before);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test("native marker import performs no writes when storage cannot be read", () => {
+  let writes = 0;
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem() { throw new Error("simulated storage read failure"); },
+      setItem() { writes += 1; },
+      removeItem() { writes += 1; },
+    },
+    dispatchEvent() { return true; },
+  };
+  try {
+    assert.equal(importNativeDiagnosticMarkers([], now), false);
+    assert.equal(writes, 0);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
 
 test("clear history persists suppression metadata before removing visible entries", () => {
   const visible = serializeDiagnosticHistory([

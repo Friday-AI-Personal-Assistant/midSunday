@@ -2,13 +2,14 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1143 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1144 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 
 - #1143 makes Clear history snapshot its affected local-storage keys and attempt best-effort rollback after a partial storage failure; all four CI jobs passed.
+- #1144 prevents incident recording from overwriting existing history when the storage read fails; local change-event dispatch is best-effort after persistence. All four CI jobs passed.
 
-- #1129 rejects oversized serialized input before JSON parsing and caps normalization scans at 500 entries, retaining the 50-entry and 30-day policies. #1144 also prevents incident recording from overwriting existing history when the storage read fails.
+- #1129 rejects oversized serialized input before JSON parsing and caps normalization scans at 500 entries, retaining the 50-entry and 30-day policies.
 - #1131 also bounds the append path's copy of existing entries and reserves capacity for the newly recorded incident.
 - #1134–#1135 make clearing durable across native-marker imports; #1136 also suppresses pre-clear markers that had not yet been imported. #1136 and #1137 passed all four CI jobs.
 - #1138 makes native panic report IDs process-aware and preserves compatibility with legacy IDs; all four CI jobs passed.

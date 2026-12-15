@@ -2528,3 +2528,4 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Refuse the write when existing history cannot be read, avoiding accidental replacement of the prior history with only the newest incident.
 - Treat local change-event dispatch as a notification only; a successfully persisted incident remains successful if notification dispatch fails.
 - Add regression tests for read failure and event-dispatch failure.
+- Workflow #1144 passed Windows, Linux, macOS, and the repository secret scan.

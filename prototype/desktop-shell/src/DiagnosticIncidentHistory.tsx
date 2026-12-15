@@ -3,10 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 import {
-  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
-  filterDiagnosticHistoryEntries, getDiagnosticHistoryClearRevision, getDiagnosticHistoryNativeMarkerClearBefore, getDiagnosticIncidentDetails,
-  prepareNativeDiagnosticMarkerImport, readDiagnosticHistory, recordDiagnosticHistoryIncident,
-  serializeNativeDiagnosticMarkerImportIds, type DiagnosticHistoryEntry,
+  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT,
+  filterDiagnosticHistoryEntries, getDiagnosticHistoryClearRevision, getDiagnosticIncidentDetails,
+  importNativeDiagnosticMarkers, readDiagnosticHistory, type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
 
 export function DiagnosticIncidentHistory() {
@@ -25,19 +24,7 @@ export function DiagnosticIncidentHistory() {
       .then((markers) => {
         if (!active || !Array.isArray(markers)
           || getDiagnosticHistoryClearRevision() !== clearRevisionAtRequest) return;
-        let importedRaw: string | null = null;
-        try { importedRaw = window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY); }
-        catch { return; }
-        const plan = prepareNativeDiagnosticMarkerImport(markers, importedRaw, Date.now(), getDiagnosticHistoryNativeMarkerClearBefore());
-        for (const marker of plan.entries) {
-          if (!recordDiagnosticHistoryIncident(marker, marker.occurredAtUnixMs)) return;
-        }
-        try {
-          window.localStorage.setItem(
-            DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
-            serializeNativeDiagnosticMarkerImportIds(plan.importedIds),
-          );
-        } catch { /* The visible history remains local; a later open can retry the bounded import. */ }
+        if (!importNativeDiagnosticMarkers(markers)) return;
         refresh();
       })
       .catch(() => { /* Native marker history is optional; never block the Diagnostics view. */ });
