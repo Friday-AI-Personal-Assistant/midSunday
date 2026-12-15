@@ -13,7 +13,6 @@
 - #1120 adds a lightweight model-library registration check to startup diagnostics. It checks canonical path membership only; full SHA-256 verification remains user-triggered.
 - #1121 keeps canonical model registration lookup on a blocking worker; symlink aliases resolve to the same registered model path.
 - #1122 moves startup runtime status and settings reads to a blocking worker.
-- #1123 moves manual Diagnostics catalogue, runtime, and settings snapshots to a blocking worker before file and audio checks.
 - Startup checks remain read-only. They inspect database integrity, runtime status, configured server/model readiness, storage headroom, and available system memory. They do not launch the engine, access the microphone, or hash large model files.
 
 ## Native diagnostic-log protection

@@ -2466,6 +2466,3 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Keep database health checks and filesystem/storage inspection on their existing blocking-worker paths.
 
 
-## [Unreleased] — Batch #1123: keep manual diagnostics state reads off the async executor
-- Move model-catalogue count, runtime status, and engine-settings snapshot reads into the shared blocking-worker pool before manual diagnostics proceeds with file and audio checks.
-- Preserve existing fallback behaviour for an unavailable catalogue/runtime and the settings error contract; add regression coverage for the combined state collector.

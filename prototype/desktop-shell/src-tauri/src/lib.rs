@@ -1055,13 +1055,13 @@ async fn get_diagnostics_snapshot(
         detail: "The local database integrity check could not complete. Check disk space and file permissions; preserve the database before attempting recovery.".to_owned(),
     });
     let catalog = catalog.inner().clone();
+    let catalog_for_state = catalog.clone();
     let settings = settings.inner().clone();
     let manager = manager.inner().clone();
     let (model_count, runtime_status, engine_settings) = run_blocking_operation(
-        move || collect_manual_diagnostics_state(catalog, settings, manager),
+        move || collect_manual_diagnostics_state(catalog_for_state, settings, manager),
         "Diagnostics runtime and catalogue state",
     ).await?;
-    let catalog = catalog.inner().clone();
     let executable_path = engine_settings.executable_path;
     let model_path = engine_settings.model_path;
     let app_data_path = app.path().app_data_dir().ok();
