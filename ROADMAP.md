@@ -1,3 +1,5 @@
+> **2026-12-15 diagnostics verification:** #1103 creates Unix diagnostic JSON exports with owner-only permissions (0600) from the initial file-creation operation and adds a regression test. Windows, Linux, macOS, and the repository secret scan passed. The export remains explicitly user-selected and reviewed; no automatic upload or telemetry is added.
+
 > **2026-12-15 diagnostics verification:** #1100 adds read-only available-system-memory diagnostics to startup and manual health snapshots, including healthy/low/critical classification and available/total RAM in the reviewed report. #1100 exposed a missing Rust test-fixture field; #1101 corrected the fixture but exposed an incorrect expectation for clamped memory values. #1102 corrected that expectation and passed Windows, Linux, macOS, and Gitleaks. The check does not inspect running processes or make hardware/model-fit guarantees.
 
 > **2026-12-14 diagnostics verification:** #1095 adds local incident-history search, severity filtering, and catalogue-only summary copy; #1096 adds expandable explanations and recovery guidance. Both passed Windows, Linux, macOS, and Gitleaks. #1097 adds the explicit app-owned diagnostic-folder opener; #1097/#1098 exposed an untyped optional opener argument, corrected in #1099, which passed all four checks. #1091/#1092 add and correct passive speaker availability checks; #1093/#1094 add and correct shared severity labels across diagnostic notices. Microphone and speaker checks remain passive; physical-device and OS permission validation remains outstanding.
@@ -759,6 +761,7 @@ A custom personality must be a working conversational profile, not merely a name
 - [ ] Add Settings → Diagnostics with health status, recent error details, log location, and guided checks/repair actions.
 - [ ] Keep diagnostic logs on the device by default; exclude conversation content, memories, passwords, API keys, and private files.
 - [x] Allow users to review and explicitly export the current sanitized health-check report to a user-selected JSON file; never upload reports or enable telemetry automatically.
+- [x] Create Unix diagnostic export files with owner-only permissions from the initial create operation; never overwrite an existing destination.
 - [ ] Provide a limited pre-launch/installer prerequisite check for failures that prevent the main application from starting at all.
 - [ ] Test missing DLL/runtime, damaged app files, database migration failures, low disk space/RAM, model corruption, permission denial, device loss, and unexpected shutdown scenarios.
 - [ ] Remove or qualify claims that are not supported by testing.

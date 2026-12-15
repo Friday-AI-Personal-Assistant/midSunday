@@ -1,3 +1,15 @@
+## Latest verified implementation: private diagnostic report files
+
+- #1103 creates user-selected diagnostic JSON reports with Unix owner-only permissions (0600) from the initial file-creation operation. This avoids a temporary window where directory defaults could expose the report.
+- A Unix regression test verifies that group and other users have no access. #1103 passed Windows, Linux, macOS, and the repository secret scan.
+- The export remains explicitly user-selected and reviewed; no automatic upload or telemetry is enabled. Windows access control continues to rely on the selected directory's inherited operating-system ACLs and has not been separately hardened here.
+
+# Implementation status
+
+**Audit date:** 2026-12-15  
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1103 — Windows, Linux, macOS, and the repository secret scan passed.
+
 ## Latest verified implementation: available system-memory diagnostics
 
 - #1100 adds a read-only available-memory check to startup and manual Diagnostics snapshots, classifying headroom as healthy, low, critical, or unavailable and including total/available RAM in the reviewed report.

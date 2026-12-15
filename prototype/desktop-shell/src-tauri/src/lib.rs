@@ -2292,6 +2292,34 @@ mod diagnostics_export_tests {
         let _ = fs::remove_dir_all(directory);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn diagnostic_export_never_follows_existing_or_dangling_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let directory = temp_dir();
+        let protected_target = directory.join("protected-target.json");
+        let protected_contents = b"preserve this existing file";
+        fs::write(&protected_target, protected_contents).unwrap();
+        let existing_link = directory.join("existing-link.json");
+        symlink(&protected_target, &existing_link).unwrap();
+
+        let existing_error = write_diagnostics_report(existing_link.to_str().unwrap(), sample_snapshot()).unwrap_err();
+        assert!(existing_error.contains("never overwritten"));
+        assert_eq!(fs::read(&protected_target).unwrap(), protected_contents);
+        assert!(fs::symlink_metadata(&existing_link).unwrap().file_type().is_symlink());
+
+        let missing_target = directory.join("must-not-be-created.json");
+        let dangling_link = directory.join("dangling-link.json");
+        symlink(&missing_target, &dangling_link).unwrap();
+        let dangling_error = write_diagnostics_report(dangling_link.to_str().unwrap(), sample_snapshot()).unwrap_err();
+        assert!(dangling_error.contains("never overwritten"));
+        assert!(!missing_target.exists());
+        assert!(fs::symlink_metadata(&dangling_link).unwrap().file_type().is_symlink());
+
+        let _ = fs::remove_dir_all(directory);
+    }
+
     #[test]
     fn refuses_non_json_diagnostic_export_paths() {
         let directory = temp_dir();

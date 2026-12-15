@@ -1,3 +1,8 @@
+## 2026-12-15 — Batch #1103: private diagnostic report files (verified)
+
+- Create user-selected diagnostic JSON reports with Unix owner-only permissions (0600) from the initial file-creation operation, avoiding a temporary exposure through directory defaults.
+- Add a Unix regression test for the report file permissions. #1103 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batches #1100–#1102: available system-memory diagnostics (verified)
 
 - Add a read-only system-memory headroom check to startup and manual Diagnostics snapshots, with healthy, low, and critical states plus actionable guidance.
