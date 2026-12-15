@@ -3,11 +3,16 @@ import { getDiagnosticErrorDefinition, type DiagnosticSeverity } from "./diagnos
 export type DiagnosticHistoryEntry = { code: string; reportId: string; occurredAtUnixMs: number };
 export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
 export const DIAGNOSTIC_HISTORY_CHANGED_EVENT = "midsunday-diagnostic-history-changed";
+export const DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY = "midsunday-diagnostic-history-native-import-v1";
+export const DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY = "midsunday-diagnostic-history-clear-revision-v1";
 export const DIAGNOSTIC_HISTORY_LIMIT = 50;
 export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
 export const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
 const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,8}$/;
+const MAX_NATIVE_MARKER_IMPORT_IDS = 4096;
+const MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH = 128 * 1024;
+const NATIVE_MARKER_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHistoryEntry {
   if (!value || typeof value !== "object") return false;
@@ -84,12 +89,78 @@ export function recordDiagnosticHistoryIncident(
 
 export function clearDiagnosticHistory(): boolean {
   try {
+    const currentRevision = Number(window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
+    const nextRevision = Number.isSafeInteger(currentRevision) && currentRevision >= 0 ? currentRevision + 1 : 1;
+    window.localStorage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));
     window.localStorage.removeItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
     window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
     return true;
   } catch { return false; }
 }
 
+
+/**
+ * Builds a bounded import plan for native panic markers. The separate import
+ * ledger survives Clear history, so retained native log entries are not
+ * reintroduced after the user clears the visible incident list.
+ */
+export function prepareNativeDiagnosticMarkerImport(
+  markers: unknown,
+  importedRaw: string | null,
+  nowUnixMs: number,
+): { entries: DiagnosticHistoryEntry[]; importedIds: string[] } {
+  let importedIds: string[] = [];
+  if (importedRaw && importedRaw.length <= MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH) {
+    try {
+      const parsed: unknown = JSON.parse(importedRaw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const envelope = parsed as { version?: unknown; ids?: unknown };
+        if (envelope.version === 1 && Array.isArray(envelope.ids)) {
+          importedIds = envelope.ids.slice(-MAX_NATIVE_MARKER_IMPORT_IDS)
+            .filter((id): id is string => typeof id === "string" && REPORT_ID_PATTERN.test(id));
+        }
+      }
+    } catch { /* A corrupt ledger is treated as empty and rebuilt from bounded native logs. */ }
+  }
+  if (!Array.isArray(markers) || !Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) {
+    return { entries: [], importedIds };
+  }
+
+  const seen = new Set(importedIds);
+  const entries: DiagnosticHistoryEntry[] = [];
+  for (const marker of markers.slice(-MAX_NATIVE_MARKER_IMPORT_IDS)) {
+    if (!marker || typeof marker !== "object") continue;
+    const candidate = marker as Record<string, unknown>;
+    if (candidate.code !== "MS-NATIVE-001"
+      || typeof candidate.reportId !== "string" || !REPORT_ID_PATTERN.test(candidate.reportId)
+      || !Number.isSafeInteger(candidate.occurredAtUnixMs)
+      || (candidate.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
+      || (candidate.occurredAtUnixMs as number) > nowUnixMs + NATIVE_MARKER_MAX_FUTURE_SKEW_MS) continue;
+    if (!seen.has(candidate.reportId)) {
+      seen.add(candidate.reportId);
+      entries.push({
+        code: "MS-NATIVE-001",
+        reportId: candidate.reportId,
+        occurredAtUnixMs: candidate.occurredAtUnixMs as number,
+      });
+    }
+  }
+  return {
+    entries: normalizeDiagnosticHistory(entries, nowUnixMs),
+    importedIds: Array.from(seen).slice(-MAX_NATIVE_MARKER_IMPORT_IDS),
+  };
+}
+
+export function serializeNativeDiagnosticMarkerImportIds(ids: readonly string[]): string {
+  const valid = ids.filter((id) => typeof id === "string" && REPORT_ID_PATTERN.test(id));
+  return JSON.stringify({ version: 1, ids: Array.from(new Set(valid)).slice(-MAX_NATIVE_MARKER_IMPORT_IDS) });
+}
+
+/** Returns the local clear revision used to invalidate an in-flight marker import. */
+export function getDiagnosticHistoryClearRevision(): string | null {
+  try { return window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY); }
+  catch { return null; }
+}
 
 /** Filters the bounded incident list using only trusted catalogue metadata and stable identifiers. */
 export function filterDiagnosticHistoryEntries(

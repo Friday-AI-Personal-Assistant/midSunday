@@ -3,8 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 import {
-  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, readDiagnosticHistory, recordDiagnosticHistoryIncident,
-  type DiagnosticHistoryEntry,
+  clearDiagnosticHistory, DIAGNOSTIC_HISTORY_CHANGED_EVENT, DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
+  filterDiagnosticHistoryEntries, getDiagnosticHistoryClearRevision, getDiagnosticIncidentDetails,
+  prepareNativeDiagnosticMarkerImport, readDiagnosticHistory, recordDiagnosticHistoryIncident,
+  serializeNativeDiagnosticMarkerImportIds, type DiagnosticHistoryEntry,
 } from "./diagnosticHistory";
 
 export function DiagnosticIncidentHistory() {
@@ -18,15 +20,24 @@ export function DiagnosticIncidentHistory() {
     let active = true;
     const refresh = () => setEntries(readDiagnosticHistory());
     refresh();
+    const clearRevisionAtRequest = getDiagnosticHistoryClearRevision();
     void invoke<Array<{ code: string; reportId: string; occurredAtUnixMs: number }>>("get_native_diagnostic_markers")
       .then((markers) => {
-        if (!active || !Array.isArray(markers)) return;
-        for (const marker of markers) {
-          if (marker?.code === "MS-NATIVE-001" && typeof marker.reportId === "string"
-            && Number.isSafeInteger(marker.occurredAtUnixMs)) {
-            recordDiagnosticHistoryIncident(marker, marker.occurredAtUnixMs);
-          }
+        if (!active || !Array.isArray(markers)
+          || getDiagnosticHistoryClearRevision() !== clearRevisionAtRequest) return;
+        let importedRaw: string | null = null;
+        try { importedRaw = window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY); }
+        catch { return; }
+        const plan = prepareNativeDiagnosticMarkerImport(markers, importedRaw, Date.now());
+        for (const marker of plan.entries) {
+          if (!recordDiagnosticHistoryIncident(marker, marker.occurredAtUnixMs)) return;
         }
+        try {
+          window.localStorage.setItem(
+            DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
+            serializeNativeDiagnosticMarkerImportIds(plan.importedIds),
+          );
+        } catch { /* The visible history remains local; a later open can retry the bounded import. */ }
         refresh();
       })
       .catch(() => { /* Native marker history is optional; never block the Diagnostics view. */ });
@@ -65,7 +76,7 @@ export function DiagnosticIncidentHistory() {
     }
   }
   function clearHistory() {
-    if (clearDiagnosticHistory()) { setStatus("Local diagnostic history cleared."); setEntries([]); }
+    if (clearDiagnosticHistory()) { setStatus("Local incident history cleared. Native diagnostic log files remain on this device."); setEntries([]); }
     else setStatus("Could not clear diagnostic history from local storage.");
   }
   return <div className="diagnostic-history" aria-label="Recent diagnostic incidents">
@@ -108,6 +119,6 @@ export function DiagnosticIncidentHistory() {
         </li>;
       })}</ul>}
     {status && <small role="status">{status}</small>}
-    <small className="settings-footnote">Native panic markers are read from the bounded local log when this panel opens. Use Open log folder to inspect the device-local diagnostic files; no files are uploaded or changed by opening the folder. Only validated error codes, report IDs, and timestamps are added. History excludes messages, stack traces, file paths, model names, credentials, and private content. It is not uploaded or included in diagnostic exports.</small>
+    <small className="settings-footnote">Native panic markers are read from the bounded local log when this panel opens. Use Open log folder to inspect the device-local diagnostic files; no files are uploaded or changed by opening the folder. Only validated error codes, report IDs, and timestamps are added. Clearing history does not delete native diagnostic log files; previously imported markers are not re-added. History excludes messages, stack traces, file paths, model names, credentials, and private content. It is not uploaded or included in diagnostic exports.</small>
   </div>;
 }

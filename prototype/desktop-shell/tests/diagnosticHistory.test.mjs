@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   appendDiagnosticHistoryEntry, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES,
+  prepareNativeDiagnosticMarkerImport, serializeNativeDiagnosticMarkerImportIds,
   filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
@@ -71,6 +72,46 @@ test("history append bounds prior input while always including the new incident"
   assert.equal(inspectedSourceEntries, DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES - 1);
   assert.equal(added[0].reportId, incident(1001).reportId);
   assert.equal(added.some((entry) => entry.reportId === incident(500).reportId), false);
+});
+
+test("native panic marker imports are deduplicated by a separate bounded ledger", () => {
+  const marker = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-A", occurredAtUnixMs: now };
+  const first = prepareNativeDiagnosticMarkerImport([marker], null, now);
+  assert.deepEqual(first.entries, [marker]);
+  const stored = serializeNativeDiagnosticMarkerImportIds(first.importedIds);
+  const second = prepareNativeDiagnosticMarkerImport([marker], stored, now);
+  assert.deepEqual(second.entries, []);
+  assert.deepEqual(second.importedIds, [marker.reportId]);
+});
+
+test("native marker import rejects malformed, stale, future, and unrelated records", () => {
+  const valid = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-B", occurredAtUnixMs: now };
+  const plan = prepareNativeDiagnosticMarkerImport([
+    valid,
+    { ...valid, reportId: "invalid" },
+    { ...valid, code: "MS-APP-001", reportId: "MSR-ABC123-C" },
+    { ...valid, reportId: "MSR-ABC123-D", occurredAtUnixMs: now - DIAGNOSTIC_HISTORY_RETENTION_MS - 1 },
+    { ...valid, reportId: "MSR-ABC123-E", occurredAtUnixMs: now + 10 * 60 * 1000 },
+  ], null, now);
+  assert.deepEqual(plan.entries, [valid]);
+  assert.deepEqual(plan.importedIds, [valid.reportId]);
+});
+
+test("native marker import ledger remains bounded and excludes invalid IDs", () => {
+  const ids = Array.from({ length: 4200 }, (_, index) => "MSR-" + index.toString(36).toUpperCase() + "-A");
+  const raw = serializeNativeDiagnosticMarkerImportIds(ids.concat("invalid"));
+  const parsed = JSON.parse(raw);
+  assert.equal(parsed.version, 1);
+  assert.equal(parsed.ids.length, 4096);
+  assert.equal(parsed.ids.at(-1), ids.at(-1));
+});
+
+test("clearing visible history does not erase the separate native marker import ledger", () => {
+  const marker = { code: "MS-NATIVE-001", reportId: "MSR-ABC123-F", occurredAtUnixMs: now };
+  const ledger = serializeNativeDiagnosticMarkerImportIds([marker.reportId]);
+  const afterClear = prepareNativeDiagnosticMarkerImport([marker], ledger, now);
+  assert.deepEqual(afterClear.entries, []);
+  assert.deepEqual(afterClear.importedIds, [marker.reportId]);
 });
 
 test("serialized history round-trips only sanitized entries", () => {
