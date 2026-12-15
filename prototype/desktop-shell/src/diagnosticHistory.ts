@@ -139,9 +139,8 @@ export function importNativeDiagnosticMarkers(markers: unknown, nowUnixMs: numbe
   } catch { return false; }
 
   const current = parseDiagnosticHistoryOrNull(previousHistory, nowUnixMs);
-  const importedIds = parseNativeDiagnosticMarkerImportIdsOrNull(previousLedger);
   // Do not replace history or its deduplication ledger when either stored value is unreadable.
-  if (current === null || importedIds === null) return false;
+  if (current === null || parseNativeDiagnosticMarkerImportIdsOrNull(previousLedger) === null) return false;
   const clearBeforeValue = Number(clearBeforeRaw);
   const clearBefore = Number.isSafeInteger(clearBeforeValue) && clearBeforeValue > 0 ? clearBeforeValue : 0;
   const plan = prepareNativeDiagnosticMarkerImport(markers, previousLedger, nowUnixMs, clearBefore);
