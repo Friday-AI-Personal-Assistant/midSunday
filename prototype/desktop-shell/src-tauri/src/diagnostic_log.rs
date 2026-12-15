@@ -646,10 +646,10 @@ mod tests {
     #[test]
     fn native_marker_writer_preserves_millisecond_precision_for_clear_history_cutoffs() {
         let dir = tempdir().unwrap();
-        let occurred_at_unix_ms = 1_800_000_000_750;
-        append_marker_to_directory(dir.path(), occurred_at_unix_ms, 1).unwrap();
-
         let diagnostics = dir.path().join(LOG_DIRECTORY);
+        let occurred_at_unix_ms = 1_800_000_000_750;
+        append_marker_to_directory(&diagnostics, occurred_at_unix_ms, 1).unwrap();
+
         let markers = read_panic_markers(dir.path());
         assert_eq!(markers.len(), 1);
         assert_eq!(markers[0].occurred_at_unix_ms, occurred_at_unix_ms);
