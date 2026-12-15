@@ -1,11 +1,11 @@
-## Latest verified implementation: native diagnostic hard-link protection
+## Latest verified implementation: native diagnostic reader directory validation
 
-- #1108 rejects hard-linked active and rotated native diagnostic logs and validates opened log handles; #1109 adds reader regression coverage and corrects a missing Unix test import.
-- Regression tests cover append, rotation, and reader rejection without changing protected external files. #1109 passed Windows, Linux, macOS, and the repository secret scan.
+- #1110 validates the existing diagnostics directory before reading panic markers and preserves no-create behaviour for the reader.
+- #1110 initially failed because a regression fixture contained a literal backslash-n; #1111 corrected the fixture and passed Windows, Linux, macOS, and the repository secret scan.
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1109 — all four checks passed.
+**Latest verified workflow:** Run #1111 — all four checks passed.
 
 ## Latest verified implementation: native diagnostic log rotation validation
 
