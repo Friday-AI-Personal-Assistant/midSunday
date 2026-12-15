@@ -89,6 +89,18 @@ export function recordDiagnosticHistoryIncident(
 
 export function clearDiagnosticHistory(): boolean {
   try {
+    // Preserve native marker IDs already visible in history before deleting it.
+    // If the suppression ledger cannot be saved, keep the history rather than
+    // reporting a clear that could be undone by the next native-log import.
+    const importedRaw = window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);
+    const importedIds = prepareNativeDiagnosticMarkerImport([], importedRaw, Date.now()).importedIds;
+    const visibleNativeIds = readDiagnosticHistory()
+      .filter((entry) => entry.code === "MS-NATIVE-001")
+      .map((entry) => entry.reportId);
+    window.localStorage.setItem(
+      DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY,
+      serializeNativeDiagnosticMarkerImportIds([...importedIds, ...visibleNativeIds]),
+    );
     const currentRevision = Number(window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
     const nextRevision = Number.isSafeInteger(currentRevision) && currentRevision >= 0 ? currentRevision + 1 : 1;
     window.localStorage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));

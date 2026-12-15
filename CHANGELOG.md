@@ -1,6 +1,6 @@
-## 2026-12-15 — Batch #1131: bound diagnostic-history append work (verified)
+## 2026-12-15 — Batch #1131: bound diagnostic-history append work (verified by #1133)
 - Cap the prior history copied during append and reserve a scan slot for the new incident, so oversized input cannot cause an unbounded copy or silently drop the latest incident.
-- Add regression coverage for bounded source reads and guaranteed inclusion of the new event. #1131 passed Windows, Linux, macOS, and the repository secret scan.
+- Add regression coverage for bounded source reads and guaranteed inclusion of the new event. #1131 and its first correction attempt #1132 failed; #1133 corrected the test assertion and passed Windows, Linux, macOS, and the repository secret scan, verifying the batch.
 
 ## 2026-12-15 — Batch #1129: bounded diagnostic-history input (verified by #1130)
 - Reject oversized serialized incident history before parsing and cap normalization to 500 entries; retain the existing 50-entry and 30-day limits.
