@@ -1,3 +1,7 @@
+## 2026-12-15 — Batch #1125: bounded manual Diagnostics wait (verified)
+- Manual health checks stop blocking the interface after 15 seconds and protect newer requests from stale results. The timeout does not cancel native work already running.
+- #1125 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1120: startup model-library registration check (verified)
 - Startup diagnostics report whether the configured GGUF path is registered in the local model library, without hashing model contents. Unregistered models remain usable; the notice explains the missing saved fingerprint.
 - #1120 passed Windows, Linux, macOS, and the repository secret scan.

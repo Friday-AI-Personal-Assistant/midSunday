@@ -64,6 +64,54 @@ use benchmark_history::{BenchmarkHistoryEntry, BenchmarkHistoryStore};
 use startup_defaults::StartupDefaults;
 
 #[derive(Clone, Default)]
+struct DiagnosticsOperationGate(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+struct DiagnosticsOperationGuard(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl DiagnosticsOperationGate {
+    fn acquire(&self) -> Result<DiagnosticsOperationGuard, String> {
+        self.0.compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ).map_err(|_| "A local diagnostic check is already running.".to_owned())?;
+        Ok(DiagnosticsOperationGuard(self.0.clone()))
+    }
+}
+
+impl Drop for DiagnosticsOperationGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_operation_gate_tests {
+    use super::DiagnosticsOperationGate;
+
+    #[test]
+    fn gate_rejects_overlapping_checks_and_releases_after_completion() {
+        let gate = DiagnosticsOperationGate::default();
+        let first = gate.acquire().unwrap();
+        assert_eq!(
+            gate.acquire().err().as_deref(),
+            Some("A local diagnostic check is already running."),
+        );
+        drop(first);
+        assert!(gate.acquire().is_ok());
+    }
+
+    #[test]
+    fn cloned_gates_share_the_same_active_check() {
+        let gate = DiagnosticsOperationGate::default();
+        let clone = gate.clone();
+        let _active = gate.acquire().unwrap();
+        assert!(clone.acquire().is_err());
+    }
+}
+
+#[derive(Clone, Default)]
 struct PcControlActionGate(std::sync::Arc<std::sync::Mutex<()>>);
 
 impl PcControlActionGate {
@@ -1042,11 +1090,14 @@ mod manual_runtime_diagnostics_tests {
 #[tauri::command]
 async fn get_diagnostics_snapshot(
     app: tauri::AppHandle,
+    gate: State<'_, DiagnosticsOperationGate>,
     store: State<'_, ConversationStore>,
     catalog: State<'_, ModelCatalog>,
     settings: State<'_, EngineSettingsStore>,
     manager: State<'_, RuntimeManager>,
 ) -> Result<DiagnosticsSnapshot, String> {
+    // Keep the native operation single-flight even if the frontend's wait times out.
+    let _operation_guard = gate.inner().acquire()?;
     let database = run_store_operation(store, |store| store.health_check(), "Database health check")
         .await
         .unwrap_or_else(|_| DatabaseHealth {
@@ -2028,6 +2079,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![])))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(DiagnosticsOperationGate::default())
         .manage(RuntimeManager::default())
         .manage(std::sync::Arc::new(SystemMonitor::default()))
         .manage(audio_capture::AudioCaptureManager::default())

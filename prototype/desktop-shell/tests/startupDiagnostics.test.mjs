@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getStartupDiagnosticFindings, StartupDiagnosticRequestGate, withDiagnosticTimeout, withStartupDiagnosticTimeout } from "../src/startupDiagnostics.ts";
+import { getManualDiagnosticsErrorMessage, getStartupDiagnosticFindings, StartupDiagnosticRequestGate, withDiagnosticTimeout, withStartupDiagnosticTimeout } from "../src/startupDiagnostics.ts";
 
 const healthy = {
   database: { status: "healthy", detail: "ok" },
@@ -201,4 +201,25 @@ test("shared diagnostic timeout rejects a stalled operation so the UI can recove
 test("shared diagnostic timeout rejects invalid durations", async () => {
   await assert.rejects(withDiagnosticTimeout(Promise.resolve("ok"), 0), /positive finite/i);
   await assert.rejects(withDiagnosticTimeout(Promise.resolve("ok"), Number.POSITIVE_INFINITY), /positive finite/i);
+});
+
+test("manual diagnostics reports an existing background check without exposing native details", () => {
+  assert.equal(
+    getManualDiagnosticsErrorMessage("A local diagnostic check is already running."),
+    "A previous local diagnostic check is still running in the background. Wait for it to finish before trying again.",
+  );
+});
+
+test("manual diagnostics timeout keeps its retry guidance", () => {
+  assert.equal(
+    getManualDiagnosticsErrorMessage(new Error("Diagnostic operation timed out.")),
+    "The local diagnostic check is taking longer than expected. The background check may still finish; you can retry.",
+  );
+});
+
+test("manual diagnostics hides unexpected native error details", () => {
+  assert.equal(
+    getManualDiagnosticsErrorMessage("C:\\Users\\private\\secret.txt: raw operating system detail"),
+    "The local diagnostic check could not complete. Check that the app is running correctly and try again.",
+  );
 });

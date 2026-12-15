@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-15  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1124 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1125 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Startup diagnostics
 

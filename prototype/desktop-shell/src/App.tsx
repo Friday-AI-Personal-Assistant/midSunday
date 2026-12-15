@@ -7,7 +7,7 @@ import { NativePanicRecoveryNotice } from "./NativePanicRecoveryNotice";
 import { StartupHealthCheckNotice } from "./StartupHealthCheckNotice";
 import { getDiagnosticHealthCode } from "./diagnosticErrors";
 import { isCurrentAsyncRequest } from "./asyncRequestGuard";
-import { withDiagnosticTimeout } from "./startupDiagnostics";
+import { getManualDiagnosticsErrorMessage, withDiagnosticTimeout } from "./startupDiagnostics";
 import { getAudioInputDiagnosticFinding, getAudioOutputDiagnosticFinding } from "./audioInputDiagnostics";
 import { buildCompanionSystemPrompt } from "./companionPrompt";
 import { getCustomPersonalityDirtyFields, buildCustomPersonalityInstructions, previewCustomPersonalityInstructions, DEFAULT_CUSTOM_PERSONALITY_DRAFT, type CustomPersonalityDraft } from "./customPersonalityBuilder";
@@ -2315,11 +2315,7 @@ export default function App() {
       setDiagnosticsExportStatus("");
     } catch (error) {
       if (!isCurrentAsyncRequest(requestId, diagnosticsRequestSequence.current)) return;
-      setDiagnosticsError(
-        error instanceof Error && error.message === "Diagnostic operation timed out."
-          ? "The local diagnostic check is taking longer than expected. The background check may still finish; you can retry."
-          : "The local diagnostic check could not complete. Check that the app is running correctly and try again.",
-      );
+      setDiagnosticsError(getManualDiagnosticsErrorMessage(error));
     } finally {
       if (isCurrentAsyncRequest(requestId, diagnosticsRequestSequence.current)) {
         setDiagnosticsBusy(false);

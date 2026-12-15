@@ -15,6 +15,18 @@ export type StartupDiagnosticsSnapshot = {
   memory: { status: string; detail: string };
 };
 
+/** Maps only known, privacy-safe manual-check failures to user-facing guidance. */
+export function getManualDiagnosticsErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  if (message === "A local diagnostic check is already running.") {
+    return "A previous local diagnostic check is still running in the background. Wait for it to finish before trying again.";
+  }
+  if (message === "Diagnostic operation timed out.") {
+    return "The local diagnostic check is taking longer than expected. The background check may still finish; you can retry.";
+  }
+  return "The local diagnostic check could not complete. Check that the app is running correctly and try again.";
+}
+
 export type StartupDiagnosticFinding = {
   id: string;
   title: string;
