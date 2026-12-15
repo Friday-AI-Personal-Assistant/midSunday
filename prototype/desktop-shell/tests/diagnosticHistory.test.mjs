@@ -4,7 +4,7 @@ import {
   appendDiagnosticHistoryEntry, clearDiagnosticHistory, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
   DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
   DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
-  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, prepareNativeDiagnosticMarkerImport, serializeNativeDiagnosticMarkerImportIds,
+  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
   filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
@@ -260,4 +260,47 @@ test("clear history restores its previous storage snapshot after a partial write
     assert.equal(clearDiagnosticHistory(), false);
     assert.deepEqual(values, before);
   }, "remove:" + DIAGNOSTIC_HISTORY_STORAGE_KEY);
+});
+
+
+test("incident recording refuses to overwrite history when the storage read fails", () => {
+  const previousWindow = globalThis.window;
+  let writes = 0;
+  globalThis.window = {
+    localStorage: {
+      getItem() { throw new Error("simulated storage read failure"); },
+      setItem() { writes += 1; },
+    },
+    dispatchEvent() { return true; },
+  };
+  try {
+    assert.equal(recordDiagnosticHistoryIncident(incident(30), now), false);
+    assert.equal(writes, 0);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test("incident recording reports persistence success when event notification fails", () => {
+  const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([
+    { ...incident(31), occurredAtUnixMs: now - 1 },
+  ], now)]]);
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem(key) { return values.get(key) ?? null; },
+      setItem(key, value) { values.set(key, String(value)); },
+    },
+    dispatchEvent() { throw new Error("simulated event dispatch failure"); },
+  };
+  try {
+    assert.equal(recordDiagnosticHistoryIncident(incident(32), now), true);
+    assert.deepEqual(parseDiagnosticHistory(values.get(DIAGNOSTIC_HISTORY_STORAGE_KEY), now).map((entry) => entry.reportId), [
+      incident(32).reportId, incident(31).reportId,
+    ]);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
 });

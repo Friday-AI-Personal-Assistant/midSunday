@@ -2516,3 +2516,15 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ## [Unreleased] — Batch #1142: verify millisecond native panic timestamps
 - Correct the stale timestamp expectation in the native diagnostic-log regression test after the writer switched to millisecond precision.
 - Workflow #1142 passed Windows, Linux, macOS, and the repository secret scan, verifying the timestamp writer/reader compatibility and the same-second Clear history fix.
+
+
+## [Unreleased] — Batch #1143: recover partial diagnostic-history clear failures
+- Snapshot the affected local-storage keys before clearing and attempt to restore their previous values if a later write/removal fails.
+- Keep the limitation explicit: local storage has no multi-key transaction, so rollback remains best-effort if the storage provider continues failing.
+- Workflow #1143 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1144: preserve history when storage reads fail
+- Distinguish an unavailable local-storage read from a genuinely empty history before recording a new incident.
+- Refuse the write when existing history cannot be read, avoiding accidental replacement of the prior history with only the newest incident.
+- Treat local change-event dispatch as a notification only; a successfully persisted incident remains successful if notification dispatch fails.
+- Add regression tests for read failure and event-dispatch failure.

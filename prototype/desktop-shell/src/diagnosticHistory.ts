@@ -69,9 +69,14 @@ export function serializeDiagnosticHistory(entries: unknown, nowUnixMs: number):
   return JSON.stringify({ version: 1, entries: normalizeDiagnosticHistory(entries, nowUnixMs) });
 }
 
+function readDiagnosticHistoryOrNull(): DiagnosticHistoryEntry[] | null {
+  try {
+    return parseDiagnosticHistory(window.localStorage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY), Date.now());
+  } catch { return null; }
+}
+
 export function readDiagnosticHistory(): DiagnosticHistoryEntry[] {
-  try { return parseDiagnosticHistory(window.localStorage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY), Date.now()); }
-  catch { return []; }
+  return readDiagnosticHistoryOrNull() ?? [];
 }
 
 /** Records a validated incident, optionally retaining its original event timestamp. */
@@ -79,13 +84,18 @@ export function recordDiagnosticHistoryIncident(
   incident: { code: string; reportId: string },
   occurredAtUnixMs: number = Date.now(),
 ): boolean {
+  let now: number;
   try {
-    const now = Date.now();
-    const next = appendDiagnosticHistoryEntry(readDiagnosticHistory(), incident, occurredAtUnixMs, now);
+    now = Date.now();
+    const current = readDiagnosticHistoryOrNull();
+    // Do not replace existing history with a single entry when storage cannot be read.
+    if (current === null) return false;
+    const next = appendDiagnosticHistoryEntry(current, incident, occurredAtUnixMs, now);
     window.localStorage.setItem(DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory(next, now));
-    window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT));
-    return true;
   } catch { return false; }
+  try { window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT)); }
+  catch { /* The incident is persisted even if local event dispatch is unavailable. */ }
+  return true;
 }
 
 export function clearDiagnosticHistory(): boolean {

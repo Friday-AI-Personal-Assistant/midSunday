@@ -5553,3 +5553,8 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 ### Diagnostic history storage reliability follow-up (2026-12-15)
 - The diagnostics review confirmed bounded parsing/import, privacy-safe fields, and native-log validation. It also identified that Clear history spans several local-storage keys without a transaction.
 - Improve failure handling by snapshotting the affected keys before writes and restoring their prior values if a later write/removal fails. Keep the limitation explicit: browser local storage has no multi-key transaction, so rollback is best-effort if the storage provider itself continues failing.
+
+
+### Diagnostic incident persistence follow-up (2026-12-15)
+- The follow-up review found that the history reader intentionally returned an empty list on storage exceptions, but the incident writer reused that fallback. A transient read failure could therefore replace an existing history with only the newest incident.
+- Separate the internal unavailable-read result from the public empty-list fallback. Refuse incident writes when the stored history cannot be read, and treat local change-event dispatch as best-effort after persistence.
