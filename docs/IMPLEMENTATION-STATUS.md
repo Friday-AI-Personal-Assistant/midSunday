@@ -1,3 +1,14 @@
+## Latest verified implementation: native diagnostic log file hardening
+
+- #1105 rejects final-component symlink/reparse-point log files when reading or appending native panic markers and validates metadata from the opened file handle.
+- A Unix regression test verifies that a symlink cannot redirect reads or writes to its target. #1105 passed Windows, Linux, macOS, and the repository secret scan.
+
+# Implementation status
+
+**Audit date:** 2026-12-15  
+**Audited branch:** `main`  
+**Latest verified workflow:** Run #1105 — Windows, Linux, macOS, and the repository secret scan passed.
+
 ## Latest verified implementation: diagnostic export symlink protection
 
 - #1104 adds Unix regression tests proving an existing or dangling symlink cannot redirect diagnostic JSON export to another file or create an unexpected target. Existing files remain unchanged.

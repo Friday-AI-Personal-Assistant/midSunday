@@ -1,3 +1,5 @@
+> **2026-12-15 diagnostics verification:** #1105 hardens native log reads/writes against final-component symlinks and Windows reparse points, with regression coverage. All four CI jobs passed.
+
 > **2026-12-15 diagnostics verification:** #1104 adds Unix regression coverage proving diagnostic report export rejects existing and dangling symlink destinations without changing or creating their targets. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-15 diagnostics verification:** #1103 creates Unix diagnostic JSON exports with owner-only permissions (0600) from the initial file-creation operation and adds a regression test. Windows, Linux, macOS, and the repository secret scan passed. The export remains explicitly user-selected and reviewed; no automatic upload or telemetry is added.

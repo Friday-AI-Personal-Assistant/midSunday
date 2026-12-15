@@ -18,10 +18,45 @@ pub(crate) struct NativeDiagnosticMarker {
     occurred_at_unix_ms: u64,
 }
 
+/// Creates the diagnostics directory when absent and rejects a substituted
+/// symlink/reparse point before any diagnostic file operation.
+fn ensure_real_diagnostic_directory(directory: &Path) -> std::io::Result<()> {
+    match fs::create_dir(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The app-data parent is created by the application bootstrap.
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    }
+
+    let metadata = fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "diagnostic directory is not a real directory",
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "diagnostic directory is a reparse point",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Creates and returns only the app-owned diagnostic directory for an explicit user request.
 pub(crate) fn ensure_diagnostic_log_directory(app_data_directory: &Path) -> std::io::Result<PathBuf> {
     let directory = app_data_directory.join(LOG_DIRECTORY);
-    fs::create_dir_all(&directory)?;
+    ensure_real_diagnostic_directory(&directory)?;
     Ok(directory)
 }
 
@@ -120,7 +155,7 @@ fn rotate_logs(directory: &Path) -> std::io::Result<()> {
 }
 
 fn append_marker_to_directory(directory: &Path, timestamp: u64, sequence: u64) -> std::io::Result<()> {
-    fs::create_dir_all(directory)?;
+    ensure_real_diagnostic_directory(directory)?;
     let report_id = format!("MSR-{}-{}", base36(timestamp), base36(sequence));
     let line = format!("MS-NATIVE-001|{timestamp}|{report_id}|rust-panic\n");
     let current = directory.join(LOG_FILE);
@@ -166,6 +201,34 @@ mod tests {
         let diagnostics = ensure_diagnostic_log_directory(dir.path()).unwrap();
         assert_eq!(diagnostics, dir.path().join(LOG_DIRECTORY));
         assert!(diagnostics.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diagnostic_directory_rejects_symlink_without_touching_target() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let app_data = dir.path().join("app-data");
+        fs::create_dir(&app_data).unwrap();
+        symlink(&outside, app_data.join(LOG_DIRECTORY)).unwrap();
+
+        assert!(ensure_diagnostic_log_directory(&app_data).is_err());
+        assert!(append_marker_to_directory(&app_data.join(LOG_DIRECTORY), 1_800_000_001, 2).is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(fs::symlink_metadata(app_data.join(LOG_DIRECTORY)).unwrap().file_type().is_symlink());
+    }
+
+    #[test]
+    fn diagnostic_directory_rejects_regular_file_at_directory_path() {
+        let dir = tempdir().unwrap();
+        let app_data = dir.path().join("app-data");
+        fs::create_dir(&app_data).unwrap();
+        fs::write(app_data.join(LOG_DIRECTORY), b"not a directory").unwrap();
+
+        assert!(ensure_diagnostic_log_directory(&app_data).is_err());
+        assert_eq!(fs::read(app_data.join(LOG_DIRECTORY)).unwrap(), b"not a directory");
     }
 
     #[test]
