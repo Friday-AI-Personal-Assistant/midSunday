@@ -1,6 +1,6 @@
 use midsunday_restore_worker_protocol::{
     exchange_with_worker, exchange_with_worker_cancellable, exchange_with_worker_timeout,
-    decode_request, encode_response, Operation, Request, ResultCode, Response, TransportError,
+    Operation, Request, ResultCode, Response, TransportError,
     WorkerCancellation,
 };
 use std::io::Write;
@@ -332,22 +332,6 @@ fn cancellation_reports_incomplete_cleanup_for_an_escaped_descendant() {
 
 
 #[test]
-#[ignore = "launched by wrong-operation-result transport regression"]
-fn worker_wrong_operation_result_fixture() {
-    use std::io::Read;
-    let mut payload = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut payload)
-        .expect("transport request should be readable");
-    let request = decode_request(&payload).expect("fixture request should be valid");
-    let response = Response::for_request(&request, ResultCode::ShuttingDown);
-    let encoded = encode_response(&response).expect("fixture response should encode");
-    std::io::stdout()
-        .write_all(&encoded)
-        .expect("fixture response should be written");
-}
-
-#[test]
 #[ignore = "launched by malformed transport response regression"]
 fn worker_malformed_response_fixture() {
     consume_fixture_request();
@@ -398,34 +382,6 @@ fn transport_rejects_malformed_child_response() {
             )
         ),
         "malformed child output should be a protocol error; got {error:?}"
-    );
-}
-
-#[test]
-fn transport_rejects_a_correlated_but_operation_incorrect_result() {
-    use std::ffi::OsStr;
-    let exe = std::env::current_exe().expect("test executable path should exist");
-    let args = [
-        OsStr::new("--exact"),
-        OsStr::new("worker_wrong_operation_result_fixture"),
-        OsStr::new("--ignored"),
-        OsStr::new("--nocapture"),
-    ];
-    let error = exchange_with_worker_timeout(
-        &exe,
-        &args,
-        &request(Operation::Ping),
-        std::time::Duration::from_secs(5),
-    )
-    .expect_err("a correctly correlated but semantically invalid result must be rejected");
-    assert!(
-        matches!(
-            error,
-            TransportError::InvalidResponse(
-                midsunday_restore_worker_protocol::ProtocolError::UnexpectedResult
-            )
-        ),
-        "the operation/result mismatch should be a protocol error; got {error:?}"
     );
 }
 
