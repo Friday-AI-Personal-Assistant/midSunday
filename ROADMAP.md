@@ -1,3 +1,5 @@
+> **2026-12-16 verified bounded native panic notice selection:** #1168 inspects only the newest 4,096 markers and selects the latest valid marker in one pass; #1169 corrects the regression-test index matcher. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified diagnostic incident persistence:** #1167 validates incident code, canonical report ID, and occurrence timestamp before local-storage reads or writes; invalid incidents cannot be reported as successfully recorded. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified diagnostic entropy tests:** #1166 proves incident IDs use five-byte Web Crypto entropy when available and the non-security fallback when unavailable or throwing. Windows, Linux, macOS, and the repository secret scan passed.

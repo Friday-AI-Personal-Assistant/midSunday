@@ -14,7 +14,7 @@ const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
 export const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
 const MAX_NATIVE_MARKER_IMPORT_IDS = 4096;
 const MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH = 128 * 1024;
-const NATIVE_MARKER_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+export const DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHistoryEntry {
   if (!value || typeof value !== "object") return false;
@@ -23,7 +23,7 @@ function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHis
     && isValidDiagnosticReportId(entry.reportId)
     && Number.isSafeInteger(entry.occurredAtUnixMs)
     && (entry.occurredAtUnixMs as number) >= Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
-    && (entry.occurredAtUnixMs as number) <= nowUnixMs + 5 * 60 * 1000;
+    && (entry.occurredAtUnixMs as number) <= nowUnixMs + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS;
 }
 
 /** Keeps only known codes and identifier/time metadata; all free-form text is discarded. */
@@ -334,7 +334,7 @@ export function prepareNativeDiagnosticMarkerImport(
       || !isValidDiagnosticReportId(candidate.reportId)
       || !Number.isSafeInteger(candidate.occurredAtUnixMs)
       || (candidate.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
-      || (candidate.occurredAtUnixMs as number) > nowUnixMs + NATIVE_MARKER_MAX_FUTURE_SKEW_MS
+      || (candidate.occurredAtUnixMs as number) > nowUnixMs + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS
       || (Number.isSafeInteger(clearBeforeUnixMs) && clearBeforeUnixMs > 0
         && (candidate.occurredAtUnixMs as number) <= clearBeforeUnixMs)) continue;
     if (!seen.has(candidate.reportId)) {

@@ -1,4 +1,8 @@
-import { isValidDiagnosticHistoryClearRevision } from "./diagnosticHistory.ts";
+import {
+  DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS,
+  DIAGNOSTIC_HISTORY_RETENTION_MS,
+  isValidDiagnosticHistoryClearRevision,
+} from "./diagnosticHistory.ts";
 import { isValidDiagnosticReportId } from "./diagnosticErrors.ts";
 
 export type NativePanicMarker = {
@@ -22,8 +26,6 @@ export function getNativePanicMarkerNoticeAction(
 }
 
 export const NATIVE_PANIC_NOTICE_LAST_SEEN_KEY = "midsunday-native-panic-notice-v1";
-const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
-const MAX_NOTICE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 // Keep frontend marker inspection aligned with the bounded native import ledger.
 const MAX_NATIVE_PANIC_MARKERS_TO_INSPECT = 4096;
 
@@ -45,8 +47,8 @@ export function getUnseenNativePanicMarker(
     if (marker.code !== "MS-NATIVE-001"
       || !isValidDiagnosticReportId(marker.reportId)
       || !Number.isSafeInteger(marker.occurredAtUnixMs)
-      || (marker.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - MAX_NOTICE_AGE_MS)
-      || (marker.occurredAtUnixMs as number) > nowUnixMs + MAX_FUTURE_SKEW_MS) continue;
+      || (marker.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
+      || (marker.occurredAtUnixMs as number) > nowUnixMs + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS) continue;
     if (latest === null || (marker.occurredAtUnixMs as number) > latest.occurredAtUnixMs) {
       latest = {
         code: "MS-NATIVE-001",

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS, DIAGNOSTIC_HISTORY_RETENTION_MS } from "../src/diagnosticHistory.ts";
 import {
   getNativePanicMarkerHandlingDecision,
   getNativePanicMarkerNoticeAction,
@@ -55,6 +56,19 @@ test("accepts process-scoped native IDs while retaining legacy short IDs", () =>
 test("does not show the same marker again after it has been acknowledged", () => {
   const latest = marker("SEEN");
   assert.equal(getUnseenNativePanicMarker([latest], latest.reportId, now), null);
+});
+
+test("native panic notice shares the history retention and future-skew boundaries", () => {
+  const oldestRetained = marker("OLDEST", now - DIAGNOSTIC_HISTORY_RETENTION_MS);
+  const furthestFuture = marker("FUTUREBOUNDARY", now + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS);
+  assert.equal(getUnseenNativePanicMarker([oldestRetained], null, now)?.reportId, oldestRetained.reportId);
+  assert.equal(getUnseenNativePanicMarker([furthestFuture], null, now)?.reportId, furthestFuture.reportId);
+  assert.equal(getUnseenNativePanicMarker([
+    marker("TOOOLD", now - DIAGNOSTIC_HISTORY_RETENTION_MS - 1),
+  ], null, now), null);
+  assert.equal(getUnseenNativePanicMarker([
+    marker("TOOFUTURE", now + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS + 1),
+  ], null, now), null);
 });
 
 test("ignores expired, future-dated, malformed and unknown markers", () => {

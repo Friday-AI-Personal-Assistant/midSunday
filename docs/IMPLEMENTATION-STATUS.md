@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1167 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1169 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1168 bounds native panic notice selection to the newest 4,096 markers and selects the latest valid marker in one pass. #1169 corrects the regression-test index matcher; all four CI jobs passed.
 
 - #1167 validates the incident code, canonical report ID, and occurrence timestamp before local-storage reads or writes; invalid incident attempts are rejected without notifications. All four CI jobs passed.
 

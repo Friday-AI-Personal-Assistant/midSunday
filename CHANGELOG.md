@@ -1,4 +1,7 @@
-## 2026-12-16 — Batch #1168: bound native panic notice selection (pending verification)
+## 2026-12-16 — Batch #1169: verify bounded native panic notice selection (verified)
+- Correct the numeric-index matcher in the bounded-inspection regression test; the 4,096-marker limit and one-pass selection remain unchanged. #1169 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1168: bound native panic notice selection (verified)
 - Inspect only the newest 4,096 native markers and select the latest valid marker in one pass, avoiding a full-array filter and sort.
 - Add regression coverage proving oversized marker collections are inspected within the fixed bound.
 
