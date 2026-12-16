@@ -2,10 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1148 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1149 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 
+- #1149 validates native-marker clear cutoff and history-clear revision metadata before imports and destructive clearing; malformed recovery metadata is surfaced as unavailable. All four CI jobs passed.
 - #1147 protects the native-marker import ledger: malformed, oversized, unsupported, or invalid-ID metadata is treated as unavailable, and import/clear operations refuse to overwrite it. #1148 removes an unused local binding without changing behaviour; both runs passed all four CI jobs.
 - #1143 makes Clear history snapshot its affected local-storage keys and attempt best-effort rollback after a partial storage failure; all four CI jobs passed.
 - #1144 prevents incident recording from overwriting existing history when the storage read fails; local change-event dispatch is best-effort after persistence. All four CI jobs passed.

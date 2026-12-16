@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1149: validate diagnostic recovery metadata (verified)
+- Validate the native-marker clear cutoff and history-clear revision before marker imports or destructive history clearing. The Diagnostics view reports unavailable history when recovery metadata is malformed; startup panic notices do not add markers when the cutoff cannot be trusted. #1149 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batches #1147–#1148: protect unreadable diagnostic recovery metadata (verified)
 - Refuse native-marker imports and destructive history clears when the import ledger is malformed or unsupported; preserve existing stored values rather than replacing recovery metadata that cannot be interpreted.
 - #1147 adds strict validation for the native marker import ledger. #1148 removes an unused binding without changing that validation. Both workflows passed Windows, Linux, macOS, and the repository secret scan.

@@ -140,13 +140,31 @@ export function recordDiagnosticHistoryIncident(
   occurredAtUnixMs: number = Date.now(),
 ): boolean {
   let now: number;
+  let storage: Storage;
+  let historyRaw: string | null;
+  let ledgerRaw: string | null;
+  let clearBeforeRaw: string | null;
+  let clearRevisionRaw: string | null;
   try {
     now = Date.now();
-    const current = readDiagnosticHistoryOrNull();
-    // Do not replace existing history with a single entry when storage cannot be read.
-    if (current === null) return false;
+    storage = window.localStorage;
+    historyRaw = storage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
+    ledgerRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);
+    clearBeforeRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY);
+    clearRevisionRaw = storage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY);
+  } catch { return false; }
+
+  const current = parseDiagnosticHistoryOrNull(historyRaw, now);
+  // All history writers share the same fail-closed rule: never mutate visible history
+  // while any native-marker recovery metadata is unreadable.
+  if (current === null
+    || parseNativeDiagnosticMarkerImportIdsOrNull(ledgerRaw) === null
+    || parseNativeMarkerClearBeforeOrNull(clearBeforeRaw) === null
+    || parseDiagnosticHistoryClearRevisionOrNull(clearRevisionRaw) === null) return false;
+
+  try {
     const next = appendDiagnosticHistoryEntry(current, incident, occurredAtUnixMs, now);
-    window.localStorage.setItem(DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory(next, now));
+    storage.setItem(DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory(next, now));
   } catch { return false; }
   try { window.dispatchEvent(new Event(DIAGNOSTIC_HISTORY_CHANGED_EVENT)); }
   catch { /* The incident is persisted even if local event dispatch is unavailable. */ }

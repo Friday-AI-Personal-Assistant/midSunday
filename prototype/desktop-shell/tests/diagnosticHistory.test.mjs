@@ -611,6 +611,37 @@ test("incident recording refuses to overwrite history when the storage read fail
   }
 });
 
+
+test("incident recording refuses writes when any native recovery metadata is unreadable", () => {
+  for (const [key, raw] of [
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, "{broken"],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "corrupt"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "corrupt"],
+  ]) {
+    const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([
+      { ...incident(40), occurredAtUnixMs: now - 1 },
+    ], now)], [key, raw]]);
+    const before = new Map(values);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(name) { return values.get(name) ?? null; },
+        setItem(name, value) { writes += 1; values.set(name, String(value)); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(recordDiagnosticHistoryIncident(incident(41), now), false);
+      assert.equal(writes, 0);
+      assert.deepEqual(values, before);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
 test("incident recording reports persistence success when event notification fails", () => {
   const values = new Map([[DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([
     { ...incident(31), occurredAtUnixMs: now - 1 },
