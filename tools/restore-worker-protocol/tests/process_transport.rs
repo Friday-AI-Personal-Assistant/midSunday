@@ -284,6 +284,52 @@ fn escaped_descendant_cannot_hold_parent_past_bounded_cleanup() {
 
 
 #[test]
+fn cancellation_reports_incomplete_cleanup_for_an_escaped_descendant() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_escaped_descendant_pipe_holder_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let cancellation = WorkerCancellation::new();
+    let signal = cancellation.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        signal.cancel();
+    });
+    let started = Instant::now();
+    let error = exchange_with_worker_cancellable(
+        &exe,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_secs(10),
+        &cancellation,
+    )
+    .expect_err("cancellation must not claim cleanup when an escaped descendant retains stdout");
+    canceller.join().expect("cancellation thread should finish");
+
+    #[cfg(unix)]
+    assert!(
+        matches!(error, TransportError::ContainmentCleanupFailed),
+        "escaped Unix descendant cleanup must remain explicitly incomplete; got {error:?}"
+    );
+    #[cfg(windows)]
+    assert!(
+        matches!(error, TransportError::Cancelled),
+        "the Windows Job Object should contain and terminate the descendant; got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "cancellation cleanup must remain bounded"
+    );
+}
+
+
+#[test]
 fn worker_rejects_deterministic_malformed_input_corpus_without_stdout() {
     let mut corpus = vec![
         b"null".to_vec(),

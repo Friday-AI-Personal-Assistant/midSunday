@@ -1,3 +1,5 @@
+> **2026-12-16 verified native panic timestamp bounds:** #1170 shares the retention and future-skew constants between history and panic-notice validation; #1171 corrects the boundary-test fixture to a canonical report ID. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified bounded native panic notice selection:** #1168 inspects only the newest 4,096 markers and selects the latest valid marker in one pass; #1169 corrects the regression-test index matcher. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified diagnostic incident persistence:** #1167 validates incident code, canonical report ID, and occurrence timestamp before local-storage reads or writes; invalid incidents cannot be reported as successfully recorded. Windows, Linux, macOS, and the repository secret scan passed.

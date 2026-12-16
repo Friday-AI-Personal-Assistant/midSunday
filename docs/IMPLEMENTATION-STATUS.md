@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1169 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1171 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1170 centralises the native panic notice's retention and future-skew bounds with diagnostic history; #1171 corrects the boundary-test fixture to a canonical report ID. All four CI jobs passed in #1171.
 
 - #1168 bounds native panic notice selection to the newest 4,096 markers and selects the latest valid marker in one pass. #1169 corrects the regression-test index matcher; all four CI jobs passed.
 

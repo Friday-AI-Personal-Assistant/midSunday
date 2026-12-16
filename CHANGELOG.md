@@ -1,3 +1,7 @@
+## 2026-12-16 — Batches #1170–#1171: shared native panic timestamp boundaries (verified)
+- Centralise the diagnostic-history retention and future-skew limits used by native panic notice selection.
+- Correct the boundary-test marker to use a canonical report ID without changing the validator or production selection logic. #1171 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1169: verify bounded native panic notice selection (verified)
 - Correct the numeric-index matcher in the bounded-inspection regression test; the 4,096-marker limit and one-pass selection remain unchanged. #1169 passed Windows, Linux, macOS, and the repository secret scan.
 

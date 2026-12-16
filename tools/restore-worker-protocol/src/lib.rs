@@ -461,9 +461,10 @@ pub fn exchange_with_worker(
 
 /// Run one request against a dedicated child process with an explicit deadline.
 ///
-/// The deadline covers request delivery and process execution after spawn. If
-/// the child does not exit in time, it is killed and reaped before returning.
-/// This is lifecycle protection, not an OS sandbox; descendants are not managed.
+/// The deadline covers request delivery and process execution after spawn.
+/// On timeout, the supervised process group is terminated and the leader is
+/// reaped before returning. Unix descendants can escape with setsid/setpgid;
+/// this is lifecycle protection, not an OS sandbox or a guarantee against escape.
 pub fn exchange_with_worker_timeout(
     executable: &std::path::Path,
     args: &[&std::ffi::OsStr],
@@ -480,7 +481,9 @@ pub fn exchange_with_worker_timeout(
 }
 
 /// A cloneable, cooperative cancellation signal for one worker exchange.
-/// Cancelling it asks the parent transport to terminate its direct child.
+/// Cancelling it asks the parent transport to terminate the supervised process
+/// group. Unix descendants that escape with setsid/setpgid may outlive it; if
+/// they retain protocol pipes, cleanup reports ContainmentCleanupFailed.
 #[derive(Clone, Default)]
 pub struct WorkerCancellation {
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
