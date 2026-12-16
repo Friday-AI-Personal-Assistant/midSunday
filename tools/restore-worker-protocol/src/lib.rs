@@ -263,6 +263,24 @@ mod tests {
     }
 
     #[test]
+    fn response_decoder_rejects_a_second_json_value() {
+        let request = Request::new_ping().unwrap();
+        let response = Response::for_request(&request, ResultCode::Pong);
+        let mut raw = serde_json::to_vec(&response).unwrap();
+        raw.extend_from_slice(b"\n{}");
+        assert_eq!(decode_response(&raw), Err(ProtocolError::MalformedMessage));
+    }
+
+    #[test]
+    fn response_decoder_allows_trailing_json_whitespace() {
+        let request = Request::new_ping().unwrap();
+        let response = Response::for_request(&request, ResultCode::Pong);
+        let mut raw = encode_response(&response).unwrap();
+        raw.extend_from_slice(b"\n\t ");
+        assert_eq!(decode_response(&raw).unwrap(), response);
+    }
+
+    #[test]
     fn response_codec_rejects_zeroed_correlation_values() {
         let request = Request::new_ping().unwrap();
         let valid = Response::for_request(&request, ResultCode::Pong);

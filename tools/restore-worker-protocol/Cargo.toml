@@ -27,3 +27,8 @@ required-features = ["test-fixtures"]
 name = "restore-worker-nonzero-fixture"
 path = "src/bin/restore-worker-nonzero-fixture.rs"
 required-features = ["test-fixtures"]
+
+[[bin]]
+name = "restore-worker-trailing-output-fixture"
+path = "src/bin/restore-worker-trailing-output-fixture.rs"
+required-features = ["test-fixtures"]

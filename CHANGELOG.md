@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1180: reject valid Restore Worker output after failed exit (verified)
+- Added an end-to-end child-process regression proving a correctly correlated, operation-appropriate response is still rejected when the worker exits unsuccessfully. The parent returns WorkerFailed rather than accepting the response. #1180 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1179: restore operation-mismatch transport coverage (verified)
 - Added a dedicated test-only child executable that emits a structurally valid but operation-inappropriate result. The parent transport rejects it as UnexpectedResult; the fixture is excluded from the normal worker binary. #1179 passed Windows, Linux, macOS, and the repository secret scan.
 

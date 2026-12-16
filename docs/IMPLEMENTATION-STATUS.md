@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1179 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1180 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1180 verifies that a valid, correlated response cannot override an unsuccessful worker exit; the parent reports WorkerFailed. All four CI jobs passed.
 
 - #1172 verifies bounded cancellation cleanup when a Unix descendant escapes its process group but retains the worker output pipe; incomplete cleanup is surfaced. Windows Job Object containment is covered separately.
 - #1173 rejects malformed and oversized child responses while retaining only a bounded output prefix.
