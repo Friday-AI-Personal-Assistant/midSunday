@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1188: reject invalid Restore Worker responses (verified)
+- Added process-level regressions for mismatched request IDs/nonces, unsupported versions, zero correlation values, and unknown response fields. The parent rejects each invalid response; #1188 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1187: reject escaped duplicate Restore Worker fields (verified)
 - Extend process-level duplicate-field regressions to JSON-escaped spellings of request and response keys, ensuring escaped names cannot bypass duplicate detection after JSON decoding. #1187 passed Windows, Linux, macOS, and the repository secret scan.
 

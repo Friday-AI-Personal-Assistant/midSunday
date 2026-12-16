@@ -29,6 +29,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             response.nonce[0] ^= 0x80;
             encode_response(&response)?
         }
+        "wrong_result" => {
+            response.result = match request.operation {
+                Operation::Ping => ResultCode::ShuttingDown,
+                Operation::Shutdown => ResultCode::Pong,
+            };
+            encode_response(&response)?
+        }
+        "failure_result" => {
+            response.result = ResultCode::InternalFailure;
+            encode_response(&response)?
+        }
         "unsupported_version" => {
             let mut value = String::from_utf8(encode_response(&response)?)?;
             value = value.replacen("\"version\":1", "\"version\":2", 1);

@@ -9,6 +9,8 @@ fn transport_rejects_structurally_invalid_and_uncorrelated_responses() {
     let cases = [
         ("wrong_request_id", ProtocolError::ResponseMismatch),
         ("wrong_nonce", ProtocolError::ResponseMismatch),
+        ("wrong_result", ProtocolError::UnexpectedResult),
+        ("failure_result", ProtocolError::UnexpectedResult),
         ("unsupported_version", ProtocolError::UnsupportedVersion),
         ("zero_request_id", ProtocolError::EmptyRequestId),
         ("zero_nonce", ProtocolError::EmptyNonce),
