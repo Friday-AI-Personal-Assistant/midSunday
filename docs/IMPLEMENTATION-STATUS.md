@@ -6,7 +6,7 @@
 
 ## Diagnostic history
 
-- #1157 centralises diagnostic report-ID validation in the error catalogue and makes diagnostic-code and health-finding lookups reject inherited object properties; regression tests cover prototype names. All four CI jobs passed.
+- #1157 reuses one canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths; clear-cutoff metadata now rejects noncanonical numeric text. All four CI jobs passed.
 
 - #1156 corrects the Node test-runner import for the shared native panic revision validator; all four CI jobs passed.
 

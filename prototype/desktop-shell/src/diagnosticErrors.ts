@@ -146,11 +146,11 @@ export function getDiagnosticHealthCode(findingId: string): DiagnosticHealthCode
     "model-storage": "MS-STORAGE-001",
     memory: "MS-MEMORY-001",
   };
-  return Object.hasOwn(codes, findingId) ? codes[findingId] : null;
+  return Object.prototype.hasOwnProperty.call(codes, findingId) ? codes[findingId] : null;
 }
 
 export function getDiagnosticErrorDefinition(code: string): DiagnosticErrorDefinition | null {
-  return Object.hasOwn(DIAGNOSTIC_ERROR_CATALOG, code) ? DIAGNOSTIC_ERROR_CATALOG[code] : null;
+  return Object.prototype.hasOwnProperty.call(DIAGNOSTIC_ERROR_CATALOG, code) ? DIAGNOSTIC_ERROR_CATALOG[code] : null;
 }
 
 /** Creates a local correlation ID; it is an identifier, not a secret or security token. */

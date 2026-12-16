@@ -1,4 +1,4 @@
-> **2026-12-16 verified diagnostics catalogue hardening:** #1157 centralises the report-ID allowlist and rejects inherited JavaScript object properties in diagnostic-code and health-finding lookups. Windows, Linux, macOS, and the repository secret scan passed.
+> **2026-12-16 verified diagnostic recovery validation:** #1157 reuses one canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths, and rejects noncanonical clear-cutoff metadata. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified recovery validation:** #1156 corrects the Node test-runner import for the shared native panic revision validator. Windows, Linux, macOS, and the repository secret scan passed.
 
