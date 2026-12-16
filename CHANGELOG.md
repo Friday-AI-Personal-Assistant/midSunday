@@ -1,4 +1,4 @@
-## 2026-12-16 — Batch #1168: bound native panic notice selection
+## 2026-12-16 — Batch #1168: bound native panic notice selection (pending verification)
 - Inspect only the newest 4,096 native markers and select the latest valid marker in one pass, avoiding a full-array filter and sort.
 - Add regression coverage proving oversized marker collections are inspected within the fixed bound.
 

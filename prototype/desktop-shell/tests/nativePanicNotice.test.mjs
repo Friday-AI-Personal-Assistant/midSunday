@@ -34,7 +34,7 @@ test("native panic notice scans only the newest bounded marker tail", () => {
   let inspected = 0;
   const bounded = new Proxy(markers, {
     get(target, property, receiver) {
-      if (typeof property === "string" && /^\\d+$/.test(property)) inspected += 1;
+      if (typeof property === "string" && /^\d+$/.test(property)) inspected += 1;
       return Reflect.get(target, property, receiver);
     },
   });
