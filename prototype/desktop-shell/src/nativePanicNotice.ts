@@ -24,6 +24,8 @@ export function getNativePanicMarkerNoticeAction(
 export const NATIVE_PANIC_NOTICE_LAST_SEEN_KEY = "midsunday-native-panic-notice-v1";
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MAX_NOTICE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Keep frontend marker inspection aligned with the bounded native import ledger.
+const MAX_NATIVE_PANIC_MARKERS_TO_INSPECT = 4096;
 
 /** Selects only the newest recent native panic marker, never its raw log content. */
 export function getUnseenNativePanicMarker(
@@ -32,19 +34,29 @@ export function getUnseenNativePanicMarker(
   nowUnixMs: number,
 ): NativePanicMarker | null {
   if (!Array.isArray(markers) || !Number.isSafeInteger(nowUnixMs) || nowUnixMs < 0) return null;
-  const valid = markers.filter((value): value is NativePanicMarker => {
-    if (!value || typeof value !== "object") return false;
+  // The native reader returns markers oldest-first. Inspect only the newest bounded tail
+  // and select in one pass instead of filtering and sorting the entire IPC result.
+  const firstIndex = Math.max(0, markers.length - MAX_NATIVE_PANIC_MARKERS_TO_INSPECT);
+  let latest: NativePanicMarker | null = null;
+  for (let index = firstIndex; index < markers.length; index += 1) {
+    const value: unknown = markers[index];
+    if (!value || typeof value !== "object") continue;
     const marker = value as Record<string, unknown>;
-    return marker.code === "MS-NATIVE-001"
-      && isValidDiagnosticReportId(marker.reportId)
-      && Number.isSafeInteger(marker.occurredAtUnixMs)
-      && (marker.occurredAtUnixMs as number) >= Math.max(0, nowUnixMs - MAX_NOTICE_AGE_MS)
-      && (marker.occurredAtUnixMs as number) <= nowUnixMs + MAX_FUTURE_SKEW_MS;
-  });
-  valid.sort((a, b) => b.occurredAtUnixMs - a.occurredAtUnixMs);
-  const latest = valid[0];
+    if (marker.code !== "MS-NATIVE-001"
+      || !isValidDiagnosticReportId(marker.reportId)
+      || !Number.isSafeInteger(marker.occurredAtUnixMs)
+      || (marker.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - MAX_NOTICE_AGE_MS)
+      || (marker.occurredAtUnixMs as number) > nowUnixMs + MAX_FUTURE_SKEW_MS) continue;
+    if (latest === null || (marker.occurredAtUnixMs as number) > latest.occurredAtUnixMs) {
+      latest = {
+        code: "MS-NATIVE-001",
+        reportId: marker.reportId as string,
+        occurredAtUnixMs: marker.occurredAtUnixMs as number,
+      };
+    }
+  }
   if (!latest || latest.reportId === lastSeenReportId) return null;
-  return { code: latest.code, reportId: latest.reportId, occurredAtUnixMs: latest.occurredAtUnixMs };
+  return latest;
 }
 
 /**

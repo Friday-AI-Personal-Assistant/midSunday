@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1166 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1167 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1167 validates the incident code, canonical report ID, and occurrence timestamp before local-storage reads or writes; invalid incident attempts are rejected without notifications. All four CI jobs passed.
 
 - #1166 verifies both diagnostic incident entropy paths: Web Crypto is preferred, with the non-security fallback used only when Web Crypto is unavailable or throws. All four CI jobs passed.
 

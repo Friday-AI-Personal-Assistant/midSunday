@@ -25,6 +25,25 @@ test("selects the newest valid recent marker and returns only approved fields", 
   assert.deepEqual(Object.keys(result).sort(), ["code", "occurredAtUnixMs", "reportId"]);
 });
 
+
+test("native panic notice scans only the newest bounded marker tail", () => {
+  const markers = Array.from({ length: 5000 }, (_, index) => marker(
+    (index + 1).toString(36).toUpperCase(),
+    now - (5000 - index),
+  ));
+  let inspected = 0;
+  const bounded = new Proxy(markers, {
+    get(target, property, receiver) {
+      if (typeof property === "string" && /^\\d+$/.test(property)) inspected += 1;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const result = getUnseenNativePanicMarker(bounded, null, now);
+  assert.equal(inspected, 4096);
+  assert.equal(result?.reportId, markers.at(-1).reportId);
+  assert.equal(result?.occurredAtUnixMs, now - 1);
+});
+
 test("accepts process-scoped native IDs while retaining legacy short IDs", () => {
   const current = marker("ABC123");
   const result = getUnseenNativePanicMarker([current], null, now);

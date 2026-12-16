@@ -1,5 +1,9 @@
-## 2026-12-16 — Batch #1167: validate diagnostic incidents before persistence (pending verification)
-- Incident history writes now validate the stable error code, canonical report ID, and occurrence timestamp before reading or changing local storage. Invalid incidents cannot be reported as successfully recorded.
+## 2026-12-16 — Batch #1168: bound native panic notice selection
+- Inspect only the newest 4,096 native markers and select the latest valid marker in one pass, avoiding a full-array filter and sort.
+- Add regression coverage proving oversized marker collections are inspected within the fixed bound.
+
+## 2026-12-16 — Batch #1167: validate diagnostic incidents before persistence (verified)
+- Incident history writes validate the stable error code, canonical report ID, and occurrence timestamp before reading or changing local storage. Invalid incidents cannot be reported as successfully recorded. #1167 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-16 — Batch #1166: test diagnostic incident entropy sources (verified)
 - Regression tests prove incident IDs prefer five-byte Web Crypto entropy and use the non-security fallback only when Web Crypto is unavailable or throws. #1166 passed Windows, Linux, macOS, and the repository secret scan.
