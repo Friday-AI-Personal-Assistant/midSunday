@@ -11,6 +11,11 @@ export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
 export const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
 const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
+
+/** Shared allowlist for diagnostic report identifiers persisted or displayed by the UI. */
+export function isValidDiagnosticReportId(value: unknown): value is string {
+  return typeof value === "string" && REPORT_ID_PATTERN.test(value);
+}
 const MAX_NATIVE_MARKER_IMPORT_IDS = 4096;
 const MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH = 128 * 1024;
 const NATIVE_MARKER_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -19,7 +24,7 @@ function isValidEntry(value: unknown, nowUnixMs: number): value is DiagnosticHis
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   return typeof entry.code === "string" && getDiagnosticErrorDefinition(entry.code) !== null
-    && typeof entry.reportId === "string" && REPORT_ID_PATTERN.test(entry.reportId)
+    && isValidDiagnosticReportId(entry.reportId)
     && Number.isSafeInteger(entry.occurredAtUnixMs)
     && (entry.occurredAtUnixMs as number) >= Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
     && (entry.occurredAtUnixMs as number) <= nowUnixMs + 5 * 60 * 1000;
@@ -51,11 +56,16 @@ function parseDiagnosticHistoryOrNull(raw: string | null, nowUnixMs: number): Di
   } catch { return null; }
 }
 
+/** Shared canonical validator for the persisted native-marker clear timestamp. */
+export function isValidDiagnosticHistoryNativeMarkerClearBefore(value: string): boolean {
+  if (!/^(0|[1-9]\d{0,15})$/.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0;
+}
+
 function parseNativeMarkerClearBeforeOrNull(raw: string | null): number | null {
   if (raw === null) return 0;
-  if (!/^\d{1,16}$/.test(raw)) return null;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return isValidDiagnosticHistoryNativeMarkerClearBefore(raw) ? Number(raw) : null;
 }
 
 /** Shared canonical validator for the persisted history-clear revision. */
@@ -79,7 +89,7 @@ function parseNativeDiagnosticMarkerImportIdsOrNull(raw: string | null): string[
     const envelope = parsed as { version?: unknown; ids?: unknown };
     if (envelope.version !== 1 || !Array.isArray(envelope.ids)
       || envelope.ids.length > MAX_NATIVE_MARKER_IMPORT_IDS
-      || !envelope.ids.every((id) => typeof id === "string" && REPORT_ID_PATTERN.test(id))) return null;
+      || !envelope.ids.every((id) => isValidDiagnosticReportId(id))) return null;
     return Array.from(new Set(envelope.ids));
   } catch { return null; }
 }
@@ -315,7 +325,7 @@ export function prepareNativeDiagnosticMarkerImport(
     if (!marker || typeof marker !== "object") continue;
     const candidate = marker as Record<string, unknown>;
     if (candidate.code !== "MS-NATIVE-001"
-      || typeof candidate.reportId !== "string" || !REPORT_ID_PATTERN.test(candidate.reportId)
+      || !isValidDiagnosticReportId(candidate.reportId)
       || !Number.isSafeInteger(candidate.occurredAtUnixMs)
       || (candidate.occurredAtUnixMs as number) < Math.max(0, nowUnixMs - DIAGNOSTIC_HISTORY_RETENTION_MS)
       || (candidate.occurredAtUnixMs as number) > nowUnixMs + NATIVE_MARKER_MAX_FUTURE_SKEW_MS
@@ -337,7 +347,7 @@ export function prepareNativeDiagnosticMarkerImport(
 }
 
 export function serializeNativeDiagnosticMarkerImportIds(ids: readonly string[]): string {
-  const valid = ids.filter((id) => typeof id === "string" && REPORT_ID_PATTERN.test(id));
+  const valid = ids.filter((id) => isValidDiagnosticReportId(id));
   return JSON.stringify({ version: 1, ids: Array.from(new Set(valid)).slice(-MAX_NATIVE_MARKER_IMPORT_IDS) });
 }
 

@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1154 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1156 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1156 corrects the Node test-runner import for the shared native panic revision validator; all four CI jobs passed.
 
 - #1152–#1154 harden native panic clear-revision validation: #1152 introduced strict validation, #1153 corrected the escaped digit matcher, and #1154 corrected the marker-versus-clear-cutoff test expectation. The final workflow passed all four CI jobs.
 - #1151 acknowledges native panic markers only after successful history persistence or intentional suppression by a valid clear cutoff; it discards late responses after a concurrent clear. All four CI jobs passed.

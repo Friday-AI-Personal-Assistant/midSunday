@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1156: shared diagnostic recovery import correction (verified)
+- Corrected the TypeScript module import used by the native panic notice tests. The full #1156 workflow passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batches #1152–#1154: strict native panic clear revisions (verified)
 - Validate canonical, safe-integer clear revisions before handling native panic markers. #1152 exposed an over-escaped digit matcher; #1153 corrected it; #1154 corrected the clear-cutoff test expectation. The final #1154 workflow passed Windows, Linux, macOS, and the repository secret scan.
 

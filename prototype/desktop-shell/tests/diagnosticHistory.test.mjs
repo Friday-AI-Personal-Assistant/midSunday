@@ -4,12 +4,31 @@ import {
   appendDiagnosticHistoryEntry, clearDiagnosticHistory, importNativeDiagnosticMarkers, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
   DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
   DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
-  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, getDiagnosticHistoryClearRevision, isValidDiagnosticHistoryClearRevision, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
+  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, getDiagnosticHistoryClearRevision, isValidDiagnosticHistoryClearRevision,
+  isValidDiagnosticHistoryNativeMarkerClearBefore, isValidDiagnosticReportId, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
   filterDiagnosticHistoryEntries, getDiagnosticHistoryNativeMarkerClearBefore, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, readDiagnosticHistoryState, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
 const now = 1_797_000_000_000;
 const incident = (n) => ({ code: "MS-DB-001", reportId: "MSR-" + n.toString(36).toUpperCase() + "-ABC123" });
+
+test("diagnostic report IDs share one allowlisted validation contract", () => {
+  for (const id of ["MSR-ABC123-1", "MSR-0-ABC123", "MSR-ABC123-123456789ABCD"]) {
+    assert.equal(isValidDiagnosticReportId(id), true);
+  }
+  for (const id of ["", "MSR--1", "MSR-ABC123-", "MSR-ABC123-123456789ABCDE", "MSR-ABC123-private!"]) {
+    assert.equal(isValidDiagnosticReportId(id), false);
+  }
+});
+
+test("native marker clear timestamps require canonical safe-integer decimal strings", () => {
+  for (const timestamp of ["0", "1", "1800000000000", "9007199254740991"]) {
+    assert.equal(isValidDiagnosticHistoryNativeMarkerClearBefore(timestamp), true);
+  }
+  for (const timestamp of ["", "00", "01", "-1", "1.0", "9007199254740992", "12345678901234567"]) {
+    assert.equal(isValidDiagnosticHistoryNativeMarkerClearBefore(timestamp), false);
+  }
+});
 
 test("history-clear revisions share one canonical safe-integer validation contract", () => {
   for (const revision of ["0", "1", "9007199254740991"]) {
@@ -470,6 +489,7 @@ test("native marker import refuses malformed clear cutoff and clear revision met
     [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "not-a-timestamp"],
     [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "-1"],
     [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "9007199254740992"],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "01"],
     [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "not-a-revision"],
     [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "-1"],
     [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "9007199254740992"],
@@ -501,7 +521,7 @@ test("native marker import refuses malformed clear cutoff and clear revision met
 
 
 test("native marker clear cutoff getter distinguishes missing from corrupt metadata", () => {
-  for (const [raw, expected] of [[null, 0], ["123", 123], ["corrupt", null], ["-1", null], ["9007199254740992", null]]) {
+  for (const [raw, expected] of [[null, 0], ["123", 123], ["corrupt", null], ["-1", null], ["01", null], ["9007199254740992", null]]) {
     const previousWindow = globalThis.window;
     globalThis.window = {
       localStorage: { getItem() { return raw; } },
@@ -518,6 +538,7 @@ test("native marker clear cutoff getter distinguishes missing from corrupt metad
 test("history availability includes native recovery metadata integrity", () => {
   for (const [key, raw] of [
     [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "corrupt"],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "01"],
     [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "corrupt"],
     [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, "{broken"],
   ]) {
