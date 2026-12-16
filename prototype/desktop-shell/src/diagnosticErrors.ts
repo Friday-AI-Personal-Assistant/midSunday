@@ -1,5 +1,12 @@
 export type DiagnosticSeverity = "info" | "warning" | "error" | "critical";
 
+const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
+
+/** Shared allowlist for diagnostic report identifiers persisted or displayed by the UI. */
+export function isValidDiagnosticReportId(value: unknown): value is string {
+  return typeof value === "string" && REPORT_ID_PATTERN.test(value);
+}
+
 export type DiagnosticErrorDefinition = {
   code: string;
   category: string;
@@ -139,11 +146,11 @@ export function getDiagnosticHealthCode(findingId: string): DiagnosticHealthCode
     "model-storage": "MS-STORAGE-001",
     memory: "MS-MEMORY-001",
   };
-  return codes[findingId] ?? null;
+  return Object.hasOwn(codes, findingId) ? codes[findingId] : null;
 }
 
 export function getDiagnosticErrorDefinition(code: string): DiagnosticErrorDefinition | null {
-  return DIAGNOSTIC_ERROR_CATALOG[code] ?? null;
+  return Object.hasOwn(DIAGNOSTIC_ERROR_CATALOG, code) ? DIAGNOSTIC_ERROR_CATALOG[code] : null;
 }
 
 /** Creates a local correlation ID; it is an identifier, not a secret or security token. */
@@ -174,7 +181,7 @@ export function getRuntimeDiagnosticCode(status: string): DiagnosticHealthCode |
 /** Builds a copyable summary from trusted catalogue text only; caller-supplied messages and paths are excluded. */
 export function formatDiagnosticIncidentSummary(code: string, reportId: string): string | null {
   const definition = getDiagnosticErrorDefinition(code);
-  if (!definition || !/^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/.test(reportId)) return null;
+  if (!definition || !isValidDiagnosticReportId(reportId)) return null;
   return [
     "midSunday diagnostic incident",
     `Error code: ${definition.code}`,

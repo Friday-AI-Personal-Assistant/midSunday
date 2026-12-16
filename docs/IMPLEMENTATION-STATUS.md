@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1156 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1157 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1157 centralises diagnostic report-ID validation in the error catalogue and makes diagnostic-code and health-finding lookups reject inherited object properties; regression tests cover prototype names. All four CI jobs passed.
 
 - #1156 corrects the Node test-runner import for the shared native panic revision validator; all four CI jobs passed.
 

@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1157: diagnostic catalogue and identifier validation (verified)
+- Centralised the diagnostic report-ID allowlist and hardened catalogue/health-code lookups so inherited JavaScript object properties cannot be mistaken for registered diagnostic entries. Regression tests cover prototype-property names. The #1157 workflow passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1156: shared diagnostic recovery import correction (verified)
 - Corrected the TypeScript module import used by the native panic notice tests. The full #1156 workflow passed Windows, Linux, macOS, and the repository secret scan.
 

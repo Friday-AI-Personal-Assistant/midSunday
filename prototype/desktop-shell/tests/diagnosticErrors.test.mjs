@@ -5,6 +5,7 @@ import {
   DIAGNOSTIC_ERROR_CATALOG,
   getDiagnosticErrorDefinition,
   getDiagnosticHealthCode,
+  isValidDiagnosticReportId,
   getRuntimeDiagnosticCode,
   formatDiagnosticIncidentSummary,
 } from "../src/diagnosticErrors.ts";
@@ -23,8 +24,22 @@ test("diagnostic catalogue uses unique stable codes and supported severities", (
   }
 });
 
-test("unknown diagnostic codes are not silently mapped to a known problem", () => {
-  assert.equal(getDiagnosticErrorDefinition("MS-UNKNOWN-999"), null);
+test("unknown and inherited object-property names are not diagnostic catalogue entries", () => {
+  for (const code of ["MS-UNKNOWN-999", "toString", "constructor", "__proto__"]) {
+    assert.equal(getDiagnosticErrorDefinition(code), null);
+  }
+  for (const finding of ["toString", "constructor", "__proto__"]) {
+    assert.equal(getDiagnosticHealthCode(finding), null);
+  }
+});
+
+test("report IDs use one bounded shared allowlist", () => {
+  for (const id of ["MSR-ABC123-1", "MSR-0-ABC123", "MSR-ABC123-123456789ABCD"]) {
+    assert.equal(isValidDiagnosticReportId(id), true);
+  }
+  for (const id of ["", "MSR--1", "MSR-ABC123-", "MSR-ABC123-123456789ABCDE", "MSR-ABC123-private!"]) {
+    assert.equal(isValidDiagnosticReportId(id), false);
+  }
 });
 
 test("incident IDs distinguish separate occurrences while retaining the stable error code", () => {
@@ -76,6 +91,7 @@ test("copyable incident summaries use catalogue text and exclude caller-supplied
   assert.match(summary, /Local database problem/);
   assert.doesNotMatch(summary, /private-path|conversation text|password/i);
   assert.equal(formatDiagnosticIncidentSummary("MS-UNKNOWN-999", reportId), null);
+  assert.equal(formatDiagnosticIncidentSummary("toString", reportId), null);
   assert.equal(formatDiagnosticIncidentSummary("MS-DB-001", "invalid"), null);
   const processScopedId = "MSR-ABC123-123456789ABCD";
   assert.ok(formatDiagnosticIncidentSummary("MS-NATIVE-001", processScopedId));

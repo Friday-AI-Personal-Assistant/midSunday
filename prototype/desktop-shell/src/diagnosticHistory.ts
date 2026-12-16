@@ -1,4 +1,6 @@
-import { getDiagnosticErrorDefinition, type DiagnosticSeverity } from "./diagnosticErrors.ts";
+import { getDiagnosticErrorDefinition, isValidDiagnosticReportId, type DiagnosticSeverity } from "./diagnosticErrors.ts";
+
+export { isValidDiagnosticReportId } from "./diagnosticErrors.ts";
 
 export type DiagnosticHistoryEntry = { code: string; reportId: string; occurredAtUnixMs: number };
 export const DIAGNOSTIC_HISTORY_STORAGE_KEY = "midsunday-diagnostic-history-v1";
@@ -10,12 +12,6 @@ export const DIAGNOSTIC_HISTORY_LIMIT = 50;
 export const DIAGNOSTIC_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DIAGNOSTIC_HISTORY_MAX_RAW_LENGTH = 64 * 1024;
 export const DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES = 500;
-const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
-
-/** Shared allowlist for diagnostic report identifiers persisted or displayed by the UI. */
-export function isValidDiagnosticReportId(value: unknown): value is string {
-  return typeof value === "string" && REPORT_ID_PATTERN.test(value);
-}
 const MAX_NATIVE_MARKER_IMPORT_IDS = 4096;
 const MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH = 128 * 1024;
 const NATIVE_MARKER_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;

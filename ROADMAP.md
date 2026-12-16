@@ -1,3 +1,5 @@
+> **2026-12-16 verified diagnostics catalogue hardening:** #1157 centralises the report-ID allowlist and rejects inherited JavaScript object properties in diagnostic-code and health-finding lookups. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified recovery validation:** #1156 corrects the Node test-runner import for the shared native panic revision validator. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-15 native panic marker precision:** New native markers record Unix milliseconds, allowing Clear history to distinguish incidents created later in the same second. The native reader still accepts legacy whole-second records.

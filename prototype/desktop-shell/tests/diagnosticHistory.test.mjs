@@ -63,6 +63,8 @@ test("history rejects unknown codes, malformed IDs, future dates, and expired en
   const entries = normalizeDiagnosticHistory([
     { ...incident(1), occurredAtUnixMs: now },
     { code: "MS-UNKNOWN-001", reportId: incident(2).reportId, occurredAtUnixMs: now },
+    { code: "toString", reportId: "MSR-ABC123-PROTOTYPE", occurredAtUnixMs: now },
+    { code: "constructor", reportId: "MSR-ABC123-CONSTRUCTOR", occurredAtUnixMs: now },
     { code: "MS-DB-001", reportId: "not-a-report", occurredAtUnixMs: now },
     { ...incident(3), occurredAtUnixMs: now + 10 * 60 * 1000 },
     { ...incident(4), occurredAtUnixMs: now - DIAGNOSTIC_HISTORY_RETENTION_MS - 1 },
@@ -321,6 +323,8 @@ test("incident details use only the trusted catalogue and include recovery guida
   assert.match(database.description, /database operation/);
   assert.match(database.recovery, /Do not delete the database/);
   assert.equal(getDiagnosticIncidentDetails("MS-UNKNOWN-001"), null);
+  assert.equal(getDiagnosticIncidentDetails("toString"), null);
+  assert.equal(getDiagnosticIncidentDetails("constructor"), null);
 });
 
 

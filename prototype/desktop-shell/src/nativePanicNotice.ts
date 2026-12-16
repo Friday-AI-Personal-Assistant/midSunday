@@ -1,7 +1,5 @@
-import {
-  isValidDiagnosticHistoryClearRevision,
-  isValidDiagnosticReportId,
-} from "./diagnosticHistory.ts";
+import { isValidDiagnosticHistoryClearRevision } from "./diagnosticHistory.ts";
+import { isValidDiagnosticReportId } from "./diagnosticErrors.ts";
 
 export type NativePanicMarker = {
   code: string;
