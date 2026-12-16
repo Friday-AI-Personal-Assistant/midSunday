@@ -42,3 +42,8 @@ required-features = ["test-fixtures"]
 name = "restore-worker-duplicate-response-fixture"
 path = "src/bin/restore-worker-duplicate-response-fixture.rs"
 required-features = ["test-fixtures"]
+
+[[bin]]
+name = "restore-worker-invalid-response-fixture"
+path = "src/bin/restore-worker-invalid-response-fixture.rs"
+required-features = ["test-fixtures"]
