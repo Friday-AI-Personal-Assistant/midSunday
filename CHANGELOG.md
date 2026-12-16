@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1151: reliable native panic notice acknowledgement (verified)
+- A native crash marker is acknowledged only after its history record is persisted or a valid Clear history cutoff intentionally suppresses it. Late marker responses are discarded after a concurrent history clear; #1151 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1150: guard diagnostic incident writes on recovery metadata (verified)
 - Incident recording now validates history, native-marker import ledger, clear cutoff, and clear revision before writing; unreadable recovery metadata leaves existing history unchanged. #1150 passed Windows, Linux, macOS, and the repository secret scan.
 

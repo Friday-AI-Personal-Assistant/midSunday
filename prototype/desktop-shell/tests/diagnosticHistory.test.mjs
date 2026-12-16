@@ -4,12 +4,25 @@ import {
   appendDiagnosticHistoryEntry, clearDiagnosticHistory, importNativeDiagnosticMarkers, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
   DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
   DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
-  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
+  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, getDiagnosticHistoryClearRevision, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
   filterDiagnosticHistoryEntries, getDiagnosticHistoryNativeMarkerClearBefore, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, readDiagnosticHistoryState, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
 const now = 1_797_000_000_000;
 const incident = (n) => ({ code: "MS-DB-001", reportId: "MSR-" + n.toString(36).toUpperCase() + "-ABC123" });
+
+test("missing history-clear revision is the initial zero revision, but storage failure is unavailable", () => {
+  const previousWindow = globalThis.window;
+  try {
+    globalThis.window = { localStorage: { getItem() { return null; } } };
+    assert.equal(getDiagnosticHistoryClearRevision(), "0");
+    globalThis.window = { get localStorage() { throw new Error("blocked"); } };
+    assert.equal(getDiagnosticHistoryClearRevision(), null);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
 
 test("history stores only allowlisted incident metadata and sorts newest first", () => {
   const entries = appendDiagnosticHistoryEntry([], incident(1), now - 1000);

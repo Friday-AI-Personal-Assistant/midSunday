@@ -51,9 +51,18 @@ test("invalid marker collections or clocks fail closed", () => {
 
 test("requires a stable readable clear revision before handling a marker", () => {
   const current = marker("REVISION");
-  assert.equal(getNativePanicMarkerHandlingDecision(current, null, null, 0), "stale");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, null, null, 0), "unavailable");
   assert.equal(getNativePanicMarkerHandlingDecision(current, "2", "3", 0), "stale");
   assert.equal(getNativePanicMarkerHandlingDecision(current, "2", "2", null), "unavailable");
+});
+
+test("rejects malformed or unsafe clear revisions instead of acknowledging a marker", () => {
+  const current = marker("BAD-REVISION");
+  for (const revision of ["", "01", "-1", "1.0", "9007199254740992", "12345678901234567"]) {
+    assert.equal(getNativePanicMarkerHandlingDecision(current, revision, revision, 0), "unavailable");
+  }
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", 0), "suppressed");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "1", "1", 0), "record");
 });
 
 test("records only markers newer than the valid history-clear cutoff", () => {

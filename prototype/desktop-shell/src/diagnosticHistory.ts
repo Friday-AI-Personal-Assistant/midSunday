@@ -338,8 +338,10 @@ export function serializeNativeDiagnosticMarkerImportIds(ids: readonly string[])
 
 /** Returns the local clear revision used to invalidate an in-flight marker import. */
 export function getDiagnosticHistoryClearRevision(): string | null {
-  try { return window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY); }
-  catch { return null; }
+  try {
+    // An absent key is the initial, never-cleared state; storage access failure stays unavailable.
+    return window.localStorage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY) ?? "0";
+  } catch { return null; }
 }
 
 /** Returns the timestamp before which native markers stay suppressed after Clear history. */

@@ -11,6 +11,12 @@ const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MAX_NOTICE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+function isValidClearRevision(value: string): boolean {
+  if (!/^(0|[1-9]\\d{0,15})$/.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0;
+}
+
 /** Selects only the newest recent native panic marker, never its raw log content. */
 export function getUnseenNativePanicMarker(
   markers: unknown,
@@ -44,10 +50,12 @@ export function getNativePanicMarkerHandlingDecision(
   currentClearRevision: string | null,
   clearBeforeUnixMs: number | null,
 ): NativePanicMarkerHandlingDecision {
-  if (requestClearRevision === null || currentClearRevision !== requestClearRevision) return "stale";
-  if (!Number.isSafeInteger(marker.occurredAtUnixMs) || marker.occurredAtUnixMs < 0
-    || clearBeforeUnixMs === null || !Number.isSafeInteger(clearBeforeUnixMs) || clearBeforeUnixMs < 0) {
+  if (requestClearRevision === null || currentClearRevision === null
+    || !isValidClearRevision(requestClearRevision) || !isValidClearRevision(currentClearRevision)
+    || clearBeforeUnixMs === null || !Number.isSafeInteger(clearBeforeUnixMs) || clearBeforeUnixMs < 0
+    || !Number.isSafeInteger(marker.occurredAtUnixMs) || marker.occurredAtUnixMs < 0) {
     return "unavailable";
   }
+  if (currentClearRevision !== requestClearRevision) return "stale";
   return marker.occurredAtUnixMs > clearBeforeUnixMs ? "record" : "suppressed";
 }
