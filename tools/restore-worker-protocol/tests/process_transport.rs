@@ -69,6 +69,24 @@ fn response_from_unrelated_request_is_rejected_by_client_validation() {
 }
 
 #[test]
+fn invalid_request_is_reported_before_attempting_to_spawn() {
+    let mut invalid = request(Operation::Ping);
+    invalid.request_id = [0; 16];
+    let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");
+    let error = exchange_with_worker(missing, &invalid)
+        .expect_err("invalid request must be rejected before process creation");
+    assert!(
+        matches!(
+            error,
+            TransportError::InvalidRequest(
+                midsunday_restore_worker_protocol::ProtocolError::EmptyRequestId
+            )
+        ),
+        "request validation should be distinct from response validation; got {error:?}"
+    );
+}
+
+#[test]
 fn missing_worker_executable_is_reported_without_fallback() {
     let request = request(Operation::Ping);
     let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");

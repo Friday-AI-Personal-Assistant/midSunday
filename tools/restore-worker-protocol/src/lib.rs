@@ -638,6 +638,7 @@ pub enum TransportError {
     OutputRead(std::io::Error),
     OutputReaderPanicked,
     WriterPanicked,
+    InvalidRequest(ProtocolError),
     Timeout,
     Cancelled,
     ContainmentCleanupFailed,
@@ -655,6 +656,7 @@ impl fmt::Display for TransportError {
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
             Self::OutputReaderPanicked => formatter.write_str("Restore Worker output reader failed"),
             Self::WriterPanicked => formatter.write_str("Restore Worker request writer failed"),
+            Self::InvalidRequest(_) => formatter.write_str("Restore Worker request is invalid"),
             Self::ContainmentCleanupFailed => formatter.write_str("Restore Worker process containment could not be cleaned up safely"),
             Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
             Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
@@ -740,7 +742,7 @@ pub fn exchange_with_worker_cancellable(
     use std::time::{Duration, Instant};
 
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
-    let payload = encode_request(request).map_err(TransportError::InvalidResponse)?;
+    let payload = encode_request(request).map_err(TransportError::InvalidRequest)?;
     let deadline = Instant::now().checked_add(timeout).ok_or(TransportError::InvalidTimeout)?;
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
 
@@ -830,8 +832,14 @@ pub fn exchange_with_worker_cancellable(
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let _ = writer.join();
-    reader.join().map_err(|_| TransportError::OutputReaderPanicked)?;
+    // The response and process exit are both observed, but the helper
+    // threads still receive a bounded join so scheduler stalls cannot turn a
+    // completed exchange into an unbounded wait past its deadline.
+    let writer_done = join_thread_bounded(writer, deadline);
+    let reader_done = join_thread_bounded(reader, deadline);
+    if !writer_done || !reader_done {
+        return Err(TransportError::ContainmentCleanupFailed);
+    }
     if !status.expect("group completion observed").success() { return Err(TransportError::WorkerFailed); }
     let bytes = output.expect("stdout EOF observed");
     if bytes.len() > MAX_MESSAGE_BYTES { return Err(TransportError::InvalidResponse(ProtocolError::MessageTooLarge)); }

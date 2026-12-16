@@ -1,3 +1,7 @@
+## 2026-12-16 — Batch #1191: bound successful Restore Worker completion and classify invalid requests (pending verification)
+- Distinguish invalid caller requests from invalid worker responses before spawning a child; bound the final helper-thread joins by the exchange deadline so normal completion cannot wait indefinitely.
+- Add a process-transport regression proving malformed caller input is rejected before spawn. Documentation records #1190 as the latest verified workflow.
+
 ## 2026-12-16 — Batch #1189: reject invalid Restore Worker result codes (verified)
 - Added process-level cases for operation-inappropriate results and worker failure results. The parent rejects both as UnexpectedResult. #1189 passed Windows, Linux, macOS, and the repository secret scan.
 
