@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1177 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1179 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
 
@@ -10,7 +10,7 @@
 - #1173 rejects malformed and oversized child responses while retaining only a bounded output prefix.
 - #1174 retries transient interrupted output reads and verifies an 8 MiB child response is drained without unbounded retention.
 - #1175 verifies non-interrupted child-output read failures are propagated instead of being mistaken for EOF.
-- #1177 removes the operation-mismatch child fixture whose Rust test-harness output contaminated the protocol stream; direct protocol unit tests retain the mismatch validation coverage.
+- #1177 removes the operation-mismatch child fixture whose Rust test-harness output contaminated the protocol stream; direct protocol unit tests retain the mismatch validation coverage. #1179 restores end-to-end transport coverage with a dedicated test-only executable that emits a validly encoded but operation-inappropriate result; the parent rejects it as UnexpectedResult.
 
 ## Diagnostic history
 

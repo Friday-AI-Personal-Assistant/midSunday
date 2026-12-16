@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1179: restore operation-mismatch transport coverage (verified)
+- Added a dedicated test-only child executable that emits a structurally valid but operation-inappropriate result. The parent transport rejects it as UnexpectedResult; the fixture is excluded from the normal worker binary. #1179 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1177: remove noisy protocol fixture harness (verified)
 - Removed the operation-mismatch child fixture that launched the Rust test harness and polluted stdout. The direct protocol unit tests still verify that operation/result mismatches are rejected. #1177 passed Windows, Linux, macOS, and the repository secret scan.
 

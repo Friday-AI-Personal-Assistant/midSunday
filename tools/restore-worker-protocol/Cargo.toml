@@ -22,3 +22,8 @@ path = "src/bin/restore-worker.rs"
 name = "restore-worker-mismatch-fixture"
 path = "src/bin/restore-worker-mismatch-fixture.rs"
 required-features = ["test-fixtures"]
+
+[[bin]]
+name = "restore-worker-nonzero-fixture"
+path = "src/bin/restore-worker-nonzero-fixture.rs"
+required-features = ["test-fixtures"]
