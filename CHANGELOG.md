@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1183: enforce Restore Worker request boundaries (verified)
+- Test the real worker at the exact 4 KB request limit, one byte over the limit, and with a second JSON value after the first request. The worker accepts only the exact-limit valid request and fails closed for oversized or ambiguous input. #1183 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1182: enforce Restore Worker deadlines after valid responses (verified)
 - Added a test-only child that flushes a correctly correlated, operation-appropriate response and remains running. The parent enforces the execution deadline, terminates the child, and reaps it. #1182 passed Windows, Linux, macOS, and the repository secret scan.
 

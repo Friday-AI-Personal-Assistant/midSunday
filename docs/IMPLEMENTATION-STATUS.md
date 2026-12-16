@@ -2,9 +2,12 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1182 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1183 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1183 exercises the actual worker at the exact request-size ceiling, one byte over it, and with a second JSON value appended; ambiguous and oversized requests fail closed. All four CI jobs passed.
+
 
 - #1182 verifies that a valid response cannot bypass the execution deadline while the worker remains alive; the parent terminates and reaps the child. All four CI jobs passed.
 
