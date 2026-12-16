@@ -1,3 +1,9 @@
+## 2026-12-16 — Batch #1167: validate diagnostic incidents before persistence (pending verification)
+- Incident history writes now validate the stable error code, canonical report ID, and occurrence timestamp before reading or changing local storage. Invalid incidents cannot be reported as successfully recorded.
+
+## 2026-12-16 — Batch #1166: test diagnostic incident entropy sources (verified)
+- Regression tests prove incident IDs prefer five-byte Web Crypto entropy and use the non-security fallback only when Web Crypto is unavailable or throws. #1166 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1165: centralised diagnostic incident entropy (verified)
 - Diagnostic incident creation now generates its own correlation entropy, preferring Web Crypto and using a non-security fallback only when unavailable. UI call sites share the generator; injected entropy remains available for deterministic tests. Report IDs are not security tokens. #1165 passed Windows, Linux, macOS, and the repository secret scan.
 

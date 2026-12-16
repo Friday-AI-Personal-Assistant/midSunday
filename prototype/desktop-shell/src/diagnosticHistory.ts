@@ -160,6 +160,14 @@ export function recordDiagnosticHistoryIncident(
   let clearRevisionRaw: string | null;
   try {
     now = Date.now();
+    // Reject invalid incidents before even reading storage; never report a no-op
+    // normalization as a successful persistence operation.
+    if (!incident || typeof incident !== "object"
+      || !isValidEntry({
+        code: incident.code,
+        reportId: incident.reportId,
+        occurredAtUnixMs,
+      }, now)) return false;
     storage = window.localStorage;
     historyRaw = storage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
     ledgerRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);

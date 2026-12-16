@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1165 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1166 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1166 verifies both diagnostic incident entropy paths: Web Crypto is preferred, with the non-security fallback used only when Web Crypto is unavailable or throws. All four CI jobs passed.
 
 - #1165 centralises incident-ID entropy generation, preferring Web Crypto and retaining a clearly non-security fallback; UI call sites no longer duplicate entropy generation. All four CI jobs passed.
 

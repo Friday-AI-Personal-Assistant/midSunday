@@ -649,6 +649,41 @@ test("clear history restores its previous storage snapshot after a partial write
 });
 
 
+test("incident recording rejects invalid input before reading or mutating storage", () => {
+  const currentTime = Date.now();
+  const invalidCases = [
+    [{ code: "MS-UNKNOWN-001", reportId: "MSR-ABC123-VALID" }, currentTime],
+    [{ code: "MS-DB-001", reportId: "not-a-report" }, currentTime],
+    [incident(30), -1],
+    [incident(31), currentTime - DIAGNOSTIC_HISTORY_RETENTION_MS - 1],
+    [incident(32), currentTime + 10 * 60 * 1000],
+    [null, currentTime],
+  ];
+  for (const [candidate, occurredAtUnixMs] of invalidCases) {
+    const previousWindow = globalThis.window;
+    let reads = 0;
+    let writes = 0;
+    let notifications = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem() { reads += 1; return null; },
+        setItem() { writes += 1; },
+        removeItem() { writes += 1; },
+      },
+      dispatchEvent() { notifications += 1; return true; },
+    };
+    try {
+      assert.equal(recordDiagnosticHistoryIncident(candidate, occurredAtUnixMs), false);
+      assert.equal(reads, 0);
+      assert.equal(writes, 0);
+      assert.equal(notifications, 0);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
 test("incident recording refuses to overwrite history when the storage read fails", () => {
   const previousWindow = globalThis.window;
   let writes = 0;
