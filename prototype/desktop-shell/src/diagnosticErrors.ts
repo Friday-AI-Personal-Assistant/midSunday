@@ -12,7 +12,8 @@ function isCanonicalBase36U64(value: string): boolean {
 export function isValidDiagnosticReportId(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const match = REPORT_ID_PATTERN.exec(value);
-  return match !== null && isCanonicalBase36U64(match[1]) && isCanonicalBase36U64(match[2]);
+  return match !== null && match[0] === value
+    && isCanonicalBase36U64(match[1]) && isCanonicalBase36U64(match[2]);
 }
 
 export type DiagnosticErrorDefinition = {

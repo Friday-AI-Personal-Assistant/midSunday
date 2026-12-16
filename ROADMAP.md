@@ -1,3 +1,5 @@
+> **2026-12-16 verified generated diagnostic IDs:** #1162 normalizes leading zeroes in generated Base36 report-ID suffixes and preserves the valid all-zero case. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified diagnostic incident IDs:** #1160 enforces canonical Base36 u64 bounds for both report-ID components; #1161 corrects the synthetic native-marker test fixture without weakening validation. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified diagnostic catalogue compatibility:** #1159 replaces unsupported own-property calls with a TypeScript-target-compatible check while retaining inherited-key protection and the #1158 regression tests. Windows, Linux, macOS, and the repository secret scan passed.

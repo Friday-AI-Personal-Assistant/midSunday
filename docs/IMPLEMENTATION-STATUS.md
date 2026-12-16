@@ -2,9 +2,12 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1161 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1162 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1162 normalizes leading zeroes in generated Base36 report-ID suffixes so newly created IDs satisfy the shared canonical validator; an all-zero suffix remains valid. All four CI jobs passed.
+
 
 - #1160 tightens the shared report-ID validator to require canonical Base36 u64 bounds for both ID components. #1161 corrects a synthetic native-marker fixture to use a valid canonical ID; the validator remains strict. The final #1161 workflow passed all four CI jobs.
 

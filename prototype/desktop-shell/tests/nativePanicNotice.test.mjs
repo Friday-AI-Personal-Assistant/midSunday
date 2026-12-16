@@ -68,6 +68,16 @@ test("rejects malformed or unsafe clear revisions instead of acknowledging a mar
   assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", now), "suppressed");
 });
 
+test("marker handling rejects noncanonical report IDs and unrelated diagnostic codes", () => {
+  const current = marker("IDENTITY");
+  assert.equal(getNativePanicMarkerHandlingDecision({
+    ...current, reportId: current.reportId + "\n",
+  }, "2", "2", 0), "unavailable");
+  assert.equal(getNativePanicMarkerHandlingDecision({
+    ...current, code: "MS-APP-001",
+  }, "2", "2", 0), "unavailable");
+});
+
 test("notice acknowledgement requires persistence unless the marker was intentionally suppressed", () => {
   assert.equal(getNativePanicMarkerNoticeAction("stale", false), "discard");
   assert.equal(getNativePanicMarkerNoticeAction("unavailable", false), "show");

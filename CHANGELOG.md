@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1162: canonical generated diagnostic IDs (verified)
+- Generated report IDs now normalize leading zeroes in the Base36 entropy suffix while retaining a valid zero-only suffix. Regression tests cover both cases. #1162 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batches #1160–#1161: canonical diagnostic incident IDs (verified)
 - Tightened the shared report-ID validator to enforce canonical Base36 u64 bounds for both timestamp and sequence components. Corrected a synthetic panic-marker fixture that exceeded the supported bound; the validator remains strict. #1160's initial test run failed on that fixture, and #1161 passed Windows, Linux, macOS, and the repository secret scan.
 

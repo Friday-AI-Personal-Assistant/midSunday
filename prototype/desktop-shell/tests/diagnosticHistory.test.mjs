@@ -24,7 +24,8 @@ test("diagnostic report IDs share one allowlisted validation contract", () => {
   for (const id of [
     "", "MSR--1", "MSR-ABC123-", "MSR-ABC123-123456789ABCDE", "MSR-ABC123-private!",
     "MSR-00-1", "MSR-ABC123-01", "MSR-3W5E11264SGSG-1", "MSR-1-3W5E11264SGSG",
-    "MSR-12345678901234-1",
+    "MSR-12345678901234-1", "MSR-ABC123-1\n", "MSR-ABC123-1\r",
+    "MSR-ABC123-1\u2028", "MSR-ABC123-1\u2029",
   ]) {
     assert.equal(isValidDiagnosticReportId(id), false);
   }
@@ -34,7 +35,7 @@ test("native marker clear timestamps require canonical safe-integer decimal stri
   for (const timestamp of ["0", "1", "1800000000000", "9007199254740991"]) {
     assert.equal(isValidDiagnosticHistoryNativeMarkerClearBefore(timestamp), true);
   }
-  for (const timestamp of ["", "00", "01", "-1", "1.0", "9007199254740992", "12345678901234567"]) {
+  for (const timestamp of ["", "00", "01", "-1", "1.0", "9007199254740992", "12345678901234567", "1\n", "1\r", "1\u2028", "1\u2029"]) {
     assert.equal(isValidDiagnosticHistoryNativeMarkerClearBefore(timestamp), false);
   }
 });

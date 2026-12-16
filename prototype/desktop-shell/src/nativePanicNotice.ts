@@ -58,7 +58,8 @@ export function getNativePanicMarkerHandlingDecision(
   currentClearRevision: string | null,
   clearBeforeUnixMs: number | null,
 ): NativePanicMarkerHandlingDecision {
-  if (requestClearRevision === null || currentClearRevision === null
+  if (marker.code !== "MS-NATIVE-001" || !isValidDiagnosticReportId(marker.reportId)
+    || requestClearRevision === null || currentClearRevision === null
     || !isValidDiagnosticHistoryClearRevision(requestClearRevision) || !isValidDiagnosticHistoryClearRevision(currentClearRevision)
     || clearBeforeUnixMs === null || !Number.isSafeInteger(clearBeforeUnixMs) || clearBeforeUnixMs < 0
     || !Number.isSafeInteger(marker.occurredAtUnixMs) || marker.occurredAtUnixMs < 0) {

@@ -45,7 +45,8 @@ test("report IDs use one bounded shared allowlist", () => {
   for (const id of [
     "", "MSR--1", "MSR-ABC123-", "MSR-ABC123-123456789ABCDE", "MSR-ABC123-private!",
     "MSR-00-1", "MSR-ABC123-01", "MSR-3W5E11264SGSG-1", "MSR-1-3W5E11264SGSG",
-    "MSR-12345678901234-1",
+    "MSR-12345678901234-1", "MSR-ABC123-1\n", "MSR-ABC123-1\r",
+    "MSR-ABC123-1\u2028", "MSR-ABC123-1\u2029",
   ]) {
     assert.equal(isValidDiagnosticReportId(id), false);
   }

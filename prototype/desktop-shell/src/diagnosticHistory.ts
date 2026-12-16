@@ -54,8 +54,9 @@ function parseDiagnosticHistoryOrNull(raw: string | null, nowUnixMs: number): Di
 
 /** Shared canonical validator for the persisted native-marker clear timestamp. */
 export function isValidDiagnosticHistoryNativeMarkerClearBefore(value: string): boolean {
-  if (!/^(0|[1-9]\d{0,15})$/.test(value)) return false;
-  const parsed = Number(value);
+  const match = /^(0|[1-9]\d{0,15})$/.exec(value);
+  if (match === null || match[0] !== value) return false;
+  const parsed = Number(match[0]);
   return Number.isSafeInteger(parsed) && parsed >= 0;
 }
 
@@ -66,8 +67,9 @@ function parseNativeMarkerClearBeforeOrNull(raw: string | null): number | null {
 
 /** Shared canonical validator for the persisted history-clear revision. */
 export function isValidDiagnosticHistoryClearRevision(value: string): boolean {
-  if (!/^(0|[1-9]\d{0,15})$/.test(value)) return false;
-  const parsed = Number(value);
+  const match = /^(0|[1-9]\d{0,15})$/.exec(value);
+  if (match === null || match[0] !== value) return false;
+  const parsed = Number(match[0]);
   return Number.isSafeInteger(parsed) && parsed >= 0;
 }
 
