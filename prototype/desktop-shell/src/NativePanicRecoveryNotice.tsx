@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import { getDiagnosticHistoryClearRevision, getDiagnosticHistoryNativeMarkerClearBefore, recordDiagnosticHistoryIncident } from "./diagnosticHistory";
-import { getNativePanicMarkerHandlingDecision, getUnseenNativePanicMarker, NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, type NativePanicMarker } from "./nativePanicNotice";
+import { getNativePanicMarkerHandlingDecision, getNativePanicMarkerNoticeAction, getUnseenNativePanicMarker, NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, type NativePanicMarker } from "./nativePanicNotice";
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 export function NativePanicRecoveryNotice() {
@@ -26,13 +26,14 @@ export function NativePanicRecoveryNotice() {
         getDiagnosticHistoryClearRevision(),
         getDiagnosticHistoryNativeMarkerClearBefore(),
       );
-      // A clear that happened while native markers were loading invalidates this response.
-      if (decision === "stale") return;
-
-      // Do not acknowledge a marker until its history record is safely persisted.
-      // If storage is unavailable, show the notice but allow the next launch to retry.
-      if (decision === "unavailable"
-        || (decision === "record" && !recordDiagnosticHistoryIncident(latest, latest.occurredAtUnixMs))) {
+      // Persist a record decision before allowing the marker to be acknowledged.
+      const historyPersisted = decision === "record"
+        ? recordDiagnosticHistoryIncident(latest, latest.occurredAtUnixMs)
+        : false;
+      const action = getNativePanicMarkerNoticeAction(decision, historyPersisted);
+      if (action === "discard") return;
+      // Unavailable storage or a failed history write leaves the notice visible for a later retry.
+      if (action === "show") {
         setMarker(latest);
         return;
       }

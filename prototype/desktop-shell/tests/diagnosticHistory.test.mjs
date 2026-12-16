@@ -4,12 +4,21 @@ import {
   appendDiagnosticHistoryEntry, clearDiagnosticHistory, importNativeDiagnosticMarkers, DIAGNOSTIC_HISTORY_LIMIT, DIAGNOSTIC_HISTORY_RETENTION_MS,
   DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
   DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
-  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, getDiagnosticHistoryClearRevision, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
+  DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, getDiagnosticHistoryClearRevision, isValidDiagnosticHistoryClearRevision, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
   filterDiagnosticHistoryEntries, getDiagnosticHistoryNativeMarkerClearBefore, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, readDiagnosticHistoryState, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
 const now = 1_797_000_000_000;
 const incident = (n) => ({ code: "MS-DB-001", reportId: "MSR-" + n.toString(36).toUpperCase() + "-ABC123" });
+
+test("history-clear revisions share one canonical safe-integer validation contract", () => {
+  for (const revision of ["0", "1", "9007199254740991"]) {
+    assert.equal(isValidDiagnosticHistoryClearRevision(revision), true);
+  }
+  for (const revision of ["", "01", "-1", "1.0", "9007199254740992", "12345678901234567"]) {
+    assert.equal(isValidDiagnosticHistoryClearRevision(revision), false);
+  }
+});
 
 test("missing history-clear revision is the initial zero revision, but storage failure is unavailable", () => {
   const previousWindow = globalThis.window;

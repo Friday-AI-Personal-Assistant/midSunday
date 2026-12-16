@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getNativePanicMarkerHandlingDecision,
+  getNativePanicMarkerNoticeAction,
   getUnseenNativePanicMarker,
 } from "../src/nativePanicNotice.ts";
 
@@ -63,7 +64,16 @@ test("rejects malformed or unsafe clear revisions instead of acknowledging a mar
   }
   assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", 0), "record");
   assert.equal(getNativePanicMarkerHandlingDecision(current, "1", "1", 0), "record");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "9007199254740991", "9007199254740991", 0), "record");
   assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", now), "suppressed");
+});
+
+test("notice acknowledgement requires persistence unless the marker was intentionally suppressed", () => {
+  assert.equal(getNativePanicMarkerNoticeAction("stale", false), "discard");
+  assert.equal(getNativePanicMarkerNoticeAction("unavailable", false), "show");
+  assert.equal(getNativePanicMarkerNoticeAction("record", false), "show");
+  assert.equal(getNativePanicMarkerNoticeAction("record", true), "acknowledge");
+  assert.equal(getNativePanicMarkerNoticeAction("suppressed", false), "acknowledge");
 });
 
 test("records only markers newer than the valid history-clear cutoff", () => {

@@ -58,11 +58,16 @@ function parseNativeMarkerClearBeforeOrNull(raw: string | null): number | null {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+/** Shared canonical validator for the persisted history-clear revision. */
+export function isValidDiagnosticHistoryClearRevision(value: string): boolean {
+  if (!/^(0|[1-9]\d{0,15})$/.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0;
+}
+
 function parseDiagnosticHistoryClearRevisionOrNull(raw: string | null): number | null {
   if (raw === null) return 0;
-  if (!/^(0|[1-9]\d{0,15})$/.test(raw)) return null;
-  const value = Number(raw);
-  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return isValidDiagnosticHistoryClearRevision(raw) ? Number(raw) : null;
 }
 
 function parseNativeDiagnosticMarkerImportIdsOrNull(raw: string | null): string[] | null {

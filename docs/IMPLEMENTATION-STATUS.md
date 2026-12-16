@@ -2,10 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1151 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1154 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 
+- #1152–#1154 harden native panic clear-revision validation: #1152 introduced strict validation, #1153 corrected the escaped digit matcher, and #1154 corrected the marker-versus-clear-cutoff test expectation. The final workflow passed all four CI jobs.
 - #1151 acknowledges native panic markers only after successful history persistence or intentional suppression by a valid clear cutoff; it discards late responses after a concurrent clear. All four CI jobs passed.
 - #1150 validates all four stored diagnostic-history values before an incident write, refusing to mutate history when recovery metadata is unreadable; all four CI jobs passed.
 

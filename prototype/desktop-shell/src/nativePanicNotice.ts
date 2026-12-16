@@ -1,3 +1,5 @@
+import { isValidDiagnosticHistoryClearRevision } from "./diagnosticHistory";
+
 export type NativePanicMarker = {
   code: string;
   reportId: string;
@@ -5,17 +7,23 @@ export type NativePanicMarker = {
 };
 
 export type NativePanicMarkerHandlingDecision = "stale" | "unavailable" | "record" | "suppressed";
+export type NativePanicMarkerNoticeAction = "discard" | "show" | "acknowledge";
+
+/** Keeps notice acknowledgement coupled to successful persistence or intentional suppression. */
+export function getNativePanicMarkerNoticeAction(
+  decision: NativePanicMarkerHandlingDecision,
+  historyPersisted: boolean,
+): NativePanicMarkerNoticeAction {
+  if (decision === "stale") return "discard";
+  if (decision === "unavailable") return "show";
+  if (decision === "record") return historyPersisted ? "acknowledge" : "show";
+  return "acknowledge";
+}
 
 export const NATIVE_PANIC_NOTICE_LAST_SEEN_KEY = "midsunday-native-panic-notice-v1";
 const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MAX_NOTICE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-
-function isValidClearRevision(value: string): boolean {
-  if (!/^(0|[1-9]\d{0,15})$/.test(value)) return false;
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed >= 0;
-}
 
 /** Selects only the newest recent native panic marker, never its raw log content. */
 export function getUnseenNativePanicMarker(
@@ -51,7 +59,7 @@ export function getNativePanicMarkerHandlingDecision(
   clearBeforeUnixMs: number | null,
 ): NativePanicMarkerHandlingDecision {
   if (requestClearRevision === null || currentClearRevision === null
-    || !isValidClearRevision(requestClearRevision) || !isValidClearRevision(currentClearRevision)
+    || !isValidDiagnosticHistoryClearRevision(requestClearRevision) || !isValidDiagnosticHistoryClearRevision(currentClearRevision)
     || clearBeforeUnixMs === null || !Number.isSafeInteger(clearBeforeUnixMs) || clearBeforeUnixMs < 0
     || !Number.isSafeInteger(marker.occurredAtUnixMs) || marker.occurredAtUnixMs < 0) {
     return "unavailable";

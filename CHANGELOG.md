@@ -1,3 +1,6 @@
+## 2026-12-16 — Batches #1152–#1154: strict native panic clear revisions (verified)
+- Validate canonical, safe-integer clear revisions before handling native panic markers. #1152 exposed an over-escaped digit matcher; #1153 corrected it; #1154 corrected the clear-cutoff test expectation. The final #1154 workflow passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1151: reliable native panic notice acknowledgement (verified)
 - A native crash marker is acknowledged only after its history record is persisted or a valid Clear history cutoff intentionally suppresses it. Late marker responses are discarded after a concurrent history clear; #1151 passed Windows, Linux, macOS, and the repository secret scan.
 
