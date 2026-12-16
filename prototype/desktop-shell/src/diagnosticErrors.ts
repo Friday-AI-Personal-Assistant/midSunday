@@ -162,11 +162,25 @@ export function getDiagnosticErrorDefinition(code: string): DiagnosticErrorDefin
   return Object.prototype.hasOwnProperty.call(DIAGNOSTIC_ERROR_CATALOG, code) ? DIAGNOSTIC_ERROR_CATALOG[code] : null;
 }
 
+/** Generates non-secret correlation entropy, preferring the platform CSPRNG. */
+function createDiagnosticIncidentEntropy(): string {
+  try {
+    const cryptoApi = globalThis.crypto;
+    if (cryptoApi?.getRandomValues) {
+      const bytes = cryptoApi.getRandomValues(new Uint8Array(5));
+      let value = 0;
+      for (const byte of bytes) value = value * 256 + byte;
+      return value.toString(36).toUpperCase();
+    }
+  } catch { /* Fall back when Web Crypto is unavailable. */ }
+  return Math.random().toString(36).slice(2, 10).toUpperCase() || "0";
+}
+
 /** Creates a local correlation ID; it is an identifier, not a secret or security token. */
 export function createDiagnosticIncident(
   code: string,
   timestampMs: number,
-  entropy: string,
+  entropy?: string,
 ): { code: string; reportId: string } {
   if (!getDiagnosticErrorDefinition(code)) {
     throw new Error("Unknown diagnostic error code.");
@@ -176,7 +190,11 @@ export function createDiagnosticIncident(
   }
   // Base36 identifiers must use their canonical form: remove leading zeroes,
   // while retaining one zero when the supplied entropy contains only zeroes.
-  const suffix = entropy.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase().replace(/^0+(?=.)/, "");
+  if (entropy !== undefined && typeof entropy !== "string") {
+    throw new Error("Diagnostic incident entropy is invalid.");
+  }
+  const sourceEntropy = entropy ?? createDiagnosticIncidentEntropy();
+  const suffix = sourceEntropy.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase().replace(/^0+(?=.)/, "");
   if (!suffix) {
     throw new Error("Diagnostic incident identifier requires a non-empty suffix.");
   }

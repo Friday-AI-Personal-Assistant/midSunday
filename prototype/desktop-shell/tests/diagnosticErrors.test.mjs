@@ -69,6 +69,12 @@ test("incident ID generation always emits a canonical report ID when entropy sta
   assert.match(createDiagnosticIncident("MS-UI-001", 1_797_000_000_000, "00000000").reportId, /-0$/);
 });
 
+test("incident IDs generate canonical entropy when callers omit it", () => {
+  const incident = createDiagnosticIncident("MS-UI-001", 1_797_000_000_000);
+  assert.equal(isValidDiagnosticReportId(incident.reportId), true);
+  assert.match(incident.reportId, /^MSR-[0-9A-Z]+-[0-9A-Z]{1,8}$/);
+});
+
 test("incident IDs reject unknown codes, invalid timestamps, and empty entropy", () => {
   assert.throws(() => createDiagnosticIncident("MS-UNKNOWN-999", 1, "abc"));
   assert.throws(() => createDiagnosticIncident("MS-UI-001", -1, "abc"));

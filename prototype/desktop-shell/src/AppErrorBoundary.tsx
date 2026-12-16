@@ -19,7 +19,7 @@ export default class AppErrorBoundary extends React.Component<
   static getDerivedStateFromError(): AppErrorBoundaryState {
     return {
       hasError: true,
-      incident: createDiagnosticIncident("MS-UI-001", Date.now(), Math.random().toString(36).slice(2, 8)),
+      incident: createDiagnosticIncident("MS-UI-001", Date.now()),
       copyStatus: "",
     };
   }

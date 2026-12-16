@@ -20,7 +20,7 @@ type Props = {
 export function DiagnosticHealthFinding({ title, level, message, code, actionLabel, onAction }: Props) {
   const [incident] = useState(() => {
     if (!code || !getDiagnosticErrorDefinition(code)) return null;
-    return createDiagnosticIncident(code, Date.now(), Math.random().toString(36).slice(2, 8));
+    return createDiagnosticIncident(code, Date.now());
   });
   const [copyStatus, setCopyStatus] = useState("");
   useEffect(() => { if (incident) recordDiagnosticHistoryIncident(incident); }, [incident]);

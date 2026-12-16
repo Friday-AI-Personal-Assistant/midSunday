@@ -13,7 +13,7 @@ type Notice = { code: string; reportId: string };
 function createNotice(kind: "window-error" | "unhandled-rejection"): Notice | null {
   const code = getAsyncApplicationDiagnosticCode(kind);
   if (!code) return null;
-  return createDiagnosticIncident(code, Date.now(), Math.random().toString(36).slice(2, 8));
+  return createDiagnosticIncident(code, Date.now());
 }
 
 /** Observes uncaught global failures without reading, displaying, or storing raw error values. */

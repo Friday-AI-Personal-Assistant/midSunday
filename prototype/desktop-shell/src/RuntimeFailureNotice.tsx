@@ -12,7 +12,7 @@ export function RuntimeFailureNotice() {
   const [incident] = useState(() => {
     const code = getRuntimeDiagnosticCode("failed");
     return code
-      ? createDiagnosticIncident(code, Date.now(), Math.random().toString(36).slice(2, 8))
+      ? createDiagnosticIncident(code, Date.now())
       : null;
   });
   const [copyStatus, setCopyStatus] = useState("");

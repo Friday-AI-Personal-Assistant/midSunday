@@ -1,3 +1,5 @@
+> **2026-12-16 verified diagnostic ID validation:** #1163 rejects trailing line terminators in canonical IDs and requires native panic markers to carry the native error code; #1164 corrects the synthetic test fixture. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified generated diagnostic IDs:** #1162 normalizes leading zeroes in generated Base36 report-ID suffixes and preserves the valid all-zero case. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified diagnostic incident IDs:** #1160 enforces canonical Base36 u64 bounds for both report-ID components; #1161 corrects the synthetic native-marker test fixture without weakening validation. Windows, Linux, macOS, and the repository secret scan passed.
