@@ -12,7 +12,7 @@ const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MAX_NOTICE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function isValidClearRevision(value: string): boolean {
-  if (!/^(0|[1-9]\\d{0,15})$/.test(value)) return false;
+  if (!/^(0|[1-9]\d{0,15})$/.test(value)) return false;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0;
 }
