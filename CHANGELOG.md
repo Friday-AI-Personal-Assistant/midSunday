@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1189: reject invalid Restore Worker result codes (verified)
+- Added process-level cases for operation-inappropriate results and worker failure results. The parent rejects both as UnexpectedResult. #1189 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1188: reject invalid Restore Worker responses (verified)
 - Added process-level regressions for mismatched request IDs/nonces, unsupported versions, zero correlation values, and unknown response fields. The parent rejects each invalid response; #1188 passed Windows, Linux, macOS, and the repository secret scan.
 

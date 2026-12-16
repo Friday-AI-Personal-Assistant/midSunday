@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1188 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1189 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1189 verifies rejection of operation-inappropriate and failure result codes in real child-process responses. All four CI jobs passed.
 
 - #1188 verifies end-to-end rejection of mismatched request IDs/nonces, unsupported versions, zero correlation values, and unknown response fields. All four CI jobs passed.
 

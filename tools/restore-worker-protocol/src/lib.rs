@@ -178,9 +178,38 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
     Ok(response)
 }
 
+/// A failed group-termination request is not silently treated as successful
+/// cleanup. NotFound means the supervised group has already disappeared.
+fn group_termination_confirmed(result: std::io::Result<()>) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+/// Join a completed helper thread, but never let cleanup wait beyond its
+/// shared deadline. Dropping an unfinished handle detaches it; callers must
+/// report incomplete containment rather than claiming cleanup succeeded.
+fn join_thread_bounded<T>(
+    handle: std::thread::JoinHandle<T>,
+    until: std::time::Instant,
+) -> bool {
+    while !handle.is_finished() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+        true
+    } else {
+        drop(handle);
+        false
+    }
+}
+
 /// Best-effort cleanup for every parent-side failure after spawn. Always reap
 /// the direct child before joining the stdout reader so the reader can observe
-/// EOF and release its thread.
+/// EOF and release its thread. Failure to request group termination is surfaced.
 fn terminate_group_bounded(
     group: &mut command_group::GroupChild,
     output_rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
@@ -190,8 +219,8 @@ fn terminate_group_bounded(
 ) -> bool {
     use std::time::{Duration, Instant};
     // Kill the whole process group even when its leader has already exited:
-    // a descendant may still hold the worker's stdout pipe open.
-    let _ = group.kill();
+    // a descendant may still hold one of the worker's protocol pipes open.
+    let termination_confirmed = group_termination_confirmed(group.kill());
     let until = Instant::now() + Duration::from_millis(500);
     let mut group_exited = leader_already_reaped;
     while !group_exited && Instant::now() < until {
@@ -202,14 +231,25 @@ fn terminate_group_bounded(
             Err(_) => break,
         }
     }
-    while !request_writer.is_finished() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let writer_done = request_writer.is_finished();
-    if writer_done { let _ = request_writer.join(); }
-    let reader_done = output_rx.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok();
-    if reader_done { let _ = output_reader.join(); }
-    group_exited && writer_done && reader_done
+    let writer_done = join_thread_bounded(request_writer, until);
+    let output_done = output_rx.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok();
+    let reader_done = join_thread_bounded(output_reader, until);
+    termination_confirmed && group_exited && writer_done && output_done && reader_done
+}
+
+/// Handle an output-reader failure after the direct worker has exited. A
+/// descendant may still own stdin, so do not perform an unbounded writer join.
+fn finish_after_output_failure(
+    group: &mut command_group::GroupChild,
+    output_reader: std::thread::JoinHandle<()>,
+    request_writer: std::thread::JoinHandle<()>,
+) -> bool {
+    use std::time::{Duration, Instant};
+    let termination_confirmed = group_termination_confirmed(group.kill());
+    let until = Instant::now() + Duration::from_millis(500);
+    let writer_done = join_thread_bounded(request_writer, until);
+    let reader_done = join_thread_bounded(output_reader, until);
+    termination_confirmed && writer_done && reader_done
 }
 
 fn encode_bounded<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
@@ -230,6 +270,35 @@ fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Proto
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_group_termination_errors_fail_closed_except_when_already_gone() {
+        assert!(group_termination_confirmed(Ok(())));
+        assert!(group_termination_confirmed(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "the process group is already gone",
+        ))));
+        assert!(!group_termination_confirmed(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "synthetic termination failure",
+        ))));
+    }
+
+    #[test]
+    fn bounded_thread_join_does_not_wait_for_an_unfinished_helper() {
+        use std::time::{Duration, Instant};
+
+        let handle = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let started = Instant::now();
+        let joined = join_thread_bounded(handle, started + Duration::from_millis(20));
+        assert!(!joined, "an unfinished helper must be detached, not joined indefinitely");
+        assert!(
+            started.elapsed() < Duration::from_millis(150),
+            "bounded cleanup must return before the helper finishes"
+        );
+    }
 
     #[test]
     fn ping_round_trips_with_fresh_nonzero_correlation_values() {
@@ -742,8 +811,18 @@ pub fn exchange_with_worker_cancellable(
         if status.is_some() && output.is_none() {
             match out_rx.try_recv() {
                 Ok(Ok(bytes)) => output = Some(bytes),
-                Ok(Err(error)) => { let _ = writer.join(); let _ = reader.join(); return Err(TransportError::OutputRead(error)); }
-                Err(TryRecvError::Disconnected) => { let _ = writer.join(); let _ = reader.join(); return Err(TransportError::OutputReaderPanicked); }
+                Ok(Err(error)) => {
+                    if !finish_after_output_failure(&mut group, reader, writer) {
+                        return Err(TransportError::ContainmentCleanupFailed);
+                    }
+                    return Err(TransportError::OutputRead(error));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if !finish_after_output_failure(&mut group, reader, writer) {
+                        return Err(TransportError::ContainmentCleanupFailed);
+                    }
+                    return Err(TransportError::OutputReaderPanicked);
+                }
                 Err(TryRecvError::Empty) => {}
             }
         }
