@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+test-fixtures = []
+
 [dependencies]
 command-group = "=5.0.1"
 rand = "0.8"
@@ -13,3 +17,8 @@ serde_json = "1"
 [[bin]]
 name = "restore-worker"
 path = "src/bin/restore-worker.rs"
+
+[[bin]]
+name = "restore-worker-mismatch-fixture"
+path = "src/bin/restore-worker-mismatch-fixture.rs"
+required-features = ["test-fixtures"]

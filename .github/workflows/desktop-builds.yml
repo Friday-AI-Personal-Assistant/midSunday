@@ -163,7 +163,7 @@ jobs:
         run: cargo test --manifest-path tools/restore-namespace-probe/Cargo.toml -- --nocapture
 
       - name: Test bounded Restore Worker protocol contract
-        run: cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml -- --nocapture
+        run: cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml --features test-fixtures -- --nocapture
 
       - name: Test bounded Restore broker protocol core
         run: cargo test --manifest-path tools/restore-broker-protocol/Cargo.toml -- --nocapture
