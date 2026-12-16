@@ -207,6 +207,43 @@ fn join_thread_bounded<T>(
     }
 }
 
+/// Join both completed transport helpers under one short cleanup grace.
+/// Their result messages have already been received, so neither helper is
+/// performing pipe I/O; this grace only lets the threads finish returning.
+fn join_success_threads_bounded(
+    writer: std::thread::JoinHandle<()>,
+    reader: std::thread::JoinHandle<()>,
+) -> bool {
+    use std::time::{Duration, Instant};
+    let until = Instant::now() + Duration::from_millis(500);
+    while (!writer.is_finished() || !reader.is_finished()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let writer_done = writer.is_finished();
+    let reader_done = reader.is_finished();
+    if writer_done { let _ = writer.join(); } else { drop(writer); }
+    if reader_done { let _ = reader.join(); } else { drop(reader); }
+    writer_done && reader_done
+}
+
+/// Terminate and reap a child when pipe setup fails before helper threads exist.
+/// Never use Child::wait here: even this early failure path must stay bounded.
+fn terminate_unconfigured_group_bounded(
+    group: &mut command_group::GroupChild,
+) -> bool {
+    use std::time::{Duration, Instant};
+    let termination_confirmed = group_termination_confirmed(group.kill());
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        match group.try_wait() {
+            Ok(Some(_)) => return termination_confirmed,
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// Best-effort cleanup for every parent-side failure after spawn. Always reap
 /// the direct child before joining the stdout reader so the reader can observe
 /// EOF and release its thread. Failure to request group termination is surfaced.
@@ -282,6 +319,24 @@ mod tests {
             std::io::ErrorKind::PermissionDenied,
             "synthetic termination failure",
         ))));
+    }
+
+    #[test]
+    fn successful_helper_threads_share_a_bounded_cleanup_grace() {
+        use std::time::Duration;
+        let writer = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(25)));
+        let reader = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(35)));
+        assert!(join_success_threads_bounded(writer, reader));
+    }
+
+    #[test]
+    fn successful_helper_cleanup_detaches_a_stalled_thread_within_its_grace() {
+        use std::time::{Duration, Instant};
+        let writer = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(700)));
+        let reader = std::thread::spawn(|| {});
+        let started = Instant::now();
+        assert!(!join_success_threads_bounded(writer, reader));
+        assert!(started.elapsed() < Duration::from_millis(650));
     }
 
     #[test]
@@ -755,11 +810,21 @@ pub fn exchange_with_worker_cancellable(
     };
     let stdout = match stdout {
         Some(pipe) => pipe,
-        None => { let _ = group.kill(); let _ = group.wait(); return Err(TransportError::WorkerFailed); }
+        None => {
+            if !terminate_unconfigured_group_bounded(&mut group) {
+                return Err(TransportError::ContainmentCleanupFailed);
+            }
+            return Err(TransportError::WorkerFailed);
+        }
     };
     let stdin = match stdin {
         Some(pipe) => pipe,
-        None => { let _ = group.kill(); let _ = group.wait(); return Err(TransportError::WorkerFailed); }
+        None => {
+            if !terminate_unconfigured_group_bounded(&mut group) {
+                return Err(TransportError::ContainmentCleanupFailed);
+            }
+            return Err(TransportError::WorkerFailed);
+        }
     };
 
     let (out_tx, out_rx) = sync_channel::<std::io::Result<Vec<u8>>>(1);
@@ -835,9 +900,7 @@ pub fn exchange_with_worker_cancellable(
     // The response and process exit are both observed, but the helper
     // threads still receive a bounded join so scheduler stalls cannot turn a
     // completed exchange into an unbounded wait past its deadline.
-    let writer_done = join_thread_bounded(writer, deadline);
-    let reader_done = join_thread_bounded(reader, deadline);
-    if !writer_done || !reader_done {
+    if !join_success_threads_bounded(writer, reader) {
         return Err(TransportError::ContainmentCleanupFailed);
     }
     if !status.expect("group completion observed").success() { return Err(TransportError::WorkerFailed); }

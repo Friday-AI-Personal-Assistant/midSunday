@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1190 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1191 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1191 distinguishes invalid caller requests from invalid worker responses and bounds successful helper-thread completion. All four CI jobs passed.
 
 - #1190 hardens process cleanup: failed termination requests are surfaced, output-reader failure cannot trigger an unbounded writer join, and helper-thread cleanup is bounded. All four CI jobs passed.
 

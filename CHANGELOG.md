@@ -1,6 +1,11 @@
-## 2026-12-16 — Batch #1191: bound successful Restore Worker completion and classify invalid requests (pending verification)
-- Distinguish invalid caller requests from invalid worker responses before spawning a child; bound the final helper-thread joins by the exchange deadline so normal completion cannot wait indefinitely.
-- Add a process-transport regression proving malformed caller input is rejected before spawn. Documentation records #1190 as the latest verified workflow.
+## 2026-12-16 — Batch #1192: close Restore Worker completion and setup cleanup gaps (pending verification)
+- Give successful transport helper threads one shared, bounded cleanup grace after their result messages arrive; detach and report incomplete cleanup if either thread remains stalled.
+- Replace unbounded child waits in post-spawn pipe-setup failure paths with bounded process-group termination and reaping.
+- Add regression coverage for shared helper cleanup timing. #1191 was verified across Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1191: bound successful Restore Worker completion and classify invalid requests (verified)
+- Distinguish invalid caller requests from invalid worker responses before spawning a child; bound final helper-thread joins so normal completion cannot wait indefinitely.
+- Add a process-transport regression proving malformed caller input is rejected before spawn. #1191 passed all four CI jobs.
 
 ## 2026-12-16 — Batch #1189: reject invalid Restore Worker result codes (verified)
 - Added process-level cases for operation-inappropriate results and worker failure results. The parent rejects both as UnexpectedResult. #1189 passed Windows, Linux, macOS, and the repository secret scan.
