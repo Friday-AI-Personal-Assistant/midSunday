@@ -1,3 +1,7 @@
+> **2026-12-16 verified Restore Worker read-error handling:** #1175 confirms transient Interrupted reads are retried and other output I/O failures are propagated rather than mistaken for EOF. Windows, Linux, macOS, and the repository secret scan passed.
+>
+> **2026-12-16 verified Restore Worker output draining:** #1174 retries interrupted reads and tests an 8 MiB child response while retaining only the bounded protocol prefix. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified Restore Worker response boundaries:** #1173 rejects malformed and oversized child responses and verifies bounded output retention. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified Restore Worker cancellation containment:** #1172 tests the escaped-descendant cancellation path on Unix and Job Object containment on Windows; cleanup is not reported as successful when a retained pipe prevents complete cleanup. Windows, Linux, macOS, and the repository secret scan passed.

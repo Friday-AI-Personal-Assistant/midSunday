@@ -1,3 +1,9 @@
+## 2026-12-16 — Batch #1175: preserve Restore Worker output read failures (verified)
+- Added regression coverage proving the bounded child-output reader retries transient Interrupted errors but propagates other I/O failures instead of treating a partial response as complete output. Documentation also reconciles the verified #1174 output-draining hardening. #1175 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1174: harden bounded Restore Worker output draining (verified)
+- The child-output reader retries interrupted reads. The process-transport regression streams 8 MiB from a child and confirms the response is rejected while retained output remains bounded. #1174 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1173: reject malformed and oversized worker responses (verified)
 - Added child-process regression fixtures proving malformed protocol output and oversized output are rejected; the transport retains only the bounded protocol prefix while draining excess output. #1173 passed Windows, Linux, macOS, and the repository secret scan.
 

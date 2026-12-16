@@ -1799,3 +1799,8 @@ Tests prove the second independent process cannot acquire the instance lock whil
 ## 15. Restore Worker response-boundary regression coverage (Batch #1173)
 
 The process-transport integration suite now launches deterministic child-process fixtures that consume a valid request and then emit either malformed protocol output or output larger than the protocol message limit. The parent transport must reject malformed output as a protocol error and reject oversized output as MessageTooLarge. The oversized fixture verifies that output draining remains bounded rather than retaining unbounded child output. These tests exercise the transport boundary only; they do not enable Restore or establish sandbox isolation. Workflow #1173 passed Windows, Linux, macOS, and the repository secret scan.
+
+
+## 16. Restore Worker bounded output error handling (Batch #1175)
+
+The bounded child-output reader retries transient `Interrupted` reads but propagates other I/O errors. A regression test supplies a partial prefix followed by a non-interrupted read error and verifies the error is returned rather than treating the prefix as a complete response. This protects the transport from accepting truncated output as if EOF had been reached. This is a reader-level test; it does not establish physical pipe failure behaviour, enable Restore, or prove OS sandbox isolation.

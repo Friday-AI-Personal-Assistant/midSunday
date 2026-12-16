@@ -326,6 +326,33 @@ mod tests {
     }
 
     #[test]
+    fn child_output_capture_propagates_non_interrupted_read_errors() {
+        struct FailAfterPrefix {
+            emitted_prefix: bool,
+        }
+
+        impl std::io::Read for FailAfterPrefix {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if !self.emitted_prefix {
+                    self.emitted_prefix = true;
+                    buffer[..4].copy_from_slice(b"part");
+                    return Ok(4);
+                }
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "synthetic output read failure",
+                ))
+            }
+        }
+
+        let error = read_bounded_output(FailAfterPrefix {
+            emitted_prefix: false,
+        })
+        .expect_err("non-interrupted output read errors must not be treated as EOF");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
     fn protocol_has_no_path_or_secret_payload_fields() {
         let request = Request::new_ping().unwrap();
         let encoded = String::from_utf8(encode_request(&request).unwrap()).unwrap();
