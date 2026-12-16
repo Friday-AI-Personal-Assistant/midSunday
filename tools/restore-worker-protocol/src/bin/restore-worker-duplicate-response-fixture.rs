@@ -1,7 +1,7 @@
-//! Test-only child process that duplicates each security-relevant response field.
+//! Test-only child process that duplicates one selected response field.
 //!
-//! The parent must reject ambiguous protocol objects rather than accepting
-//! whichever duplicate value the deserializer happens to select.
+//! Each invocation emits exactly one JSON object so the parent regression
+//! isolates duplicate-field rejection from trailing-output rejection.
 
 use midsunday_restore_worker_protocol::{
     decode_request, encode_response, Operation, Response, ResultCode, MAX_MESSAGE_BYTES,
@@ -16,6 +16,7 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let field = std::env::args().nth(1).ok_or("duplicate field selector is required")?;
     let mut input = Vec::with_capacity(MAX_MESSAGE_BYTES);
     io::stdin()
         .take((MAX_MESSAGE_BYTES + 1) as u64)
@@ -31,23 +32,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("encoded response was not a JSON object".into());
     }
 
-    let duplicates = [
-        ",\"version\":1".to_owned(),
-        format!(",\"request_id\":{}", serde_json::to_string(&request.request_id)?),
-        format!(",\"nonce\":{}", serde_json::to_string(&request.nonce)?),
-        format!(
-            ",\"result\":{}",
-            serde_json::to_string(&result_name(result))?
-        ),
-    ];
+    let duplicate = match field.as_str() {
+        "version" => ",\"version\":1".to_owned(),
+        "request_id" => format!(",\"request_id\":{}", serde_json::to_string(&request.request_id)?),
+        "nonce" => format!(",\"nonce\":{}", serde_json::to_string(&request.nonce)?),
+        "result" => format!(",\"result\":{}", serde_json::to_string(&result_name(result))?),
+        _ => return Err("unsupported duplicate field selector".into()),
+    };
+    json.pop();
+    json.push_str(&duplicate);
+    json.push('}');
+
     let mut stdout = io::stdout().lock();
-    for duplicate in duplicates {
-        let mut payload = json[..json.len() - 1].to_owned();
-        payload.push_str(&duplicate);
-        payload.push('}');
-        stdout.write_all(payload.as_bytes())?;
-        stdout.write_all(b"\n")?;
-    }
+    stdout.write_all(json.as_bytes())?;
     stdout.flush()?;
     Ok(())
 }
