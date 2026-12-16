@@ -1,3 +1,5 @@
+> **2026-12-16 verified diagnostic incident IDs:** #1160 enforces canonical Base36 u64 bounds for both report-ID components; #1161 corrects the synthetic native-marker test fixture without weakening validation. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified diagnostic catalogue compatibility:** #1159 replaces unsupported own-property calls with a TypeScript-target-compatible check while retaining inherited-key protection and the #1158 regression tests. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified diagnostic recovery validation:** #1157 reuses one canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths, and rejects noncanonical clear-cutoff metadata. Windows, Linux, macOS, and the repository secret scan passed.

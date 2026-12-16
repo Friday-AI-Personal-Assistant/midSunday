@@ -59,6 +59,15 @@ test("incident IDs distinguish separate occurrences while retaining the stable e
   assert.notEqual(first.reportId, second.reportId);
 });
 
+test("incident ID generation always emits a canonical report ID when entropy starts with zero", () => {
+  for (const entropy of ["0abc123", "0000-ABC123", "00000000"]) {
+    const incident = createDiagnosticIncident("MS-UI-001", 1_797_000_000_000, entropy);
+    assert.equal(isValidDiagnosticReportId(incident.reportId), true);
+  }
+  assert.match(createDiagnosticIncident("MS-UI-001", 1_797_000_000_000, "0abc123").reportId, /-ABC123$/);
+  assert.match(createDiagnosticIncident("MS-UI-001", 1_797_000_000_000, "00000000").reportId, /-0$/);
+});
+
 test("incident IDs reject unknown codes, invalid timestamps, and empty entropy", () => {
   assert.throws(() => createDiagnosticIncident("MS-UNKNOWN-999", 1, "abc"));
   assert.throws(() => createDiagnosticIncident("MS-UI-001", -1, "abc"));

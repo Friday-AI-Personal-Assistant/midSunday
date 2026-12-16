@@ -173,7 +173,9 @@ export function createDiagnosticIncident(
   if (!Number.isSafeInteger(timestampMs) || timestampMs < 0) {
     throw new Error("Diagnostic incident timestamp is invalid.");
   }
-  const suffix = entropy.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase();
+  // Base36 identifiers must use their canonical form: remove leading zeroes,
+  // while retaining one zero when the supplied entropy contains only zeroes.
+  const suffix = entropy.replace(/[^a-z0-9]/gi, "").slice(0, 8).toUpperCase().replace(/^0+(?=.)/, "");
   if (!suffix) {
     throw new Error("Diagnostic incident identifier requires a non-empty suffix.");
   }

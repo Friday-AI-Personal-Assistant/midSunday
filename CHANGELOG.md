@@ -1,3 +1,6 @@
+## 2026-12-16 — Batches #1160–#1161: canonical diagnostic incident IDs (verified)
+- Tightened the shared report-ID validator to enforce canonical Base36 u64 bounds for both timestamp and sequence components. Corrected a synthetic panic-marker fixture that exceeded the supported bound; the validator remains strict. #1160's initial test run failed on that fixture, and #1161 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1159: compatible diagnostic catalogue checks (verified)
 - Replaced unsupported TypeScript own-property checks with the compatible Object.prototype.hasOwnProperty.call form while preserving protection against inherited property names. This correction also carries forward the #1158 catalogue lookup tests; #1159 passed Windows, Linux, macOS, and the repository secret scan.
 
@@ -40,10 +43,6 @@
 
 ## 2026-12-15 — Batch #1139: canonical native panic identifiers (verified)
 - Native panic-log parsing now enforces the frontend's 13-character suffix limit and canonical Base36 representation. Malformed, oversized, and out-of-range identifiers are ignored. #1139 passed Windows, Linux, macOS, and the repository secret scan.
-
-## 2026-12-15 — Batch #1138: process-aware native panic report IDs (verified)
-- Native panic report IDs now include the process identity and per-process incident sequence, avoiding collisions between rapid restarts in the same timestamp second.
-- The frontend continues to accept legacy IDs and the new longer process-aware IDs. Regression tests cover cross-process uniqueness and legacy-log compatibility. #1138 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-15 — Batch #1138: process-aware native panic report IDs (verified)
 - Native panic report IDs now include the process identity and per-process incident sequence, avoiding collisions between rapid restarts in the same timestamp second.
