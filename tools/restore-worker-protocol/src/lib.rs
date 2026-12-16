@@ -56,6 +56,7 @@ pub enum ProtocolError {
     EmptyRequestId,
     EmptyNonce,
     ResponseMismatch,
+    UnexpectedResult,
 }
 
 impl fmt::Display for ProtocolError {
@@ -68,6 +69,7 @@ impl fmt::Display for ProtocolError {
             Self::EmptyRequestId => "request identifier must not be all zeroes",
             Self::EmptyNonce => "request nonce must not be all zeroes",
             Self::ResponseMismatch => "response does not match the active request",
+            Self::UnexpectedResult => "response result is not valid for the requested operation",
         };
         formatter.write_str(message)
     }
@@ -124,11 +126,19 @@ impl Response {
 
     /// Correlate a response to exactly one outstanding request.
     pub fn validate_for(&self, request: &Request) -> Result<(), ProtocolError> {
+        request.validate()?;
         if self.version != PROTOCOL_VERSION {
             return Err(ProtocolError::UnsupportedVersion);
         }
         if self.request_id != request.request_id || self.nonce != request.nonce {
             return Err(ProtocolError::ResponseMismatch);
+        }
+        let expected_result = match request.operation {
+            Operation::Ping => ResultCode::Pong,
+            Operation::Shutdown => ResultCode::ShuttingDown,
+        };
+        if self.result != expected_result {
+            return Err(ProtocolError::UnexpectedResult);
         }
         Ok(())
     }
@@ -241,6 +251,30 @@ mod tests {
         assert_eq!(
             unrelated.validate_for(&request),
             Err(ProtocolError::ResponseMismatch)
+        );
+    }
+
+    #[test]
+    fn response_result_must_match_the_requested_operation() {
+        let ping = Request::new_ping().unwrap();
+        let wrong_ping_result = Response::for_request(&ping, ResultCode::ShuttingDown);
+        assert_eq!(
+            wrong_ping_result.validate_for(&ping),
+            Err(ProtocolError::UnexpectedResult)
+        );
+
+        let mut shutdown = ping;
+        shutdown.operation = Operation::Shutdown;
+        let wrong_shutdown_result = Response::for_request(&shutdown, ResultCode::Pong);
+        assert_eq!(
+            wrong_shutdown_result.validate_for(&shutdown),
+            Err(ProtocolError::UnexpectedResult)
+        );
+
+        let unexpected_failure = Response::for_request(&shutdown, ResultCode::InternalFailure);
+        assert_eq!(
+            unexpected_failure.validate_for(&shutdown),
+            Err(ProtocolError::UnexpectedResult)
         );
     }
 

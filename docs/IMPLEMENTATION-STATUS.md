@@ -2,13 +2,14 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1174 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1175 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
 
 - #1172 verifies bounded cancellation cleanup when a Unix descendant escapes its process group but retains the worker output pipe; incomplete cleanup is surfaced. Windows Job Object containment is covered separately.
 - #1173 rejects malformed and oversized child responses while retaining only a bounded output prefix.
 - #1174 retries transient interrupted output reads and verifies an 8 MiB child response is drained without unbounded retention.
+- #1175 verifies non-interrupted child-output read failures are propagated instead of being mistaken for EOF.
 
 
 **Audit date:** 2026-12-16  
