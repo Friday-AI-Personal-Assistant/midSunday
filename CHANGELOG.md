@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1181: enforce deadlines after early worker responses (verified)
+- Added a test-only child that flushes a correctly correlated, operation-appropriate response and then remains running. The parent does not accept the early response; it enforces the deadline and terminates/reaps the child. #1181 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1180: reject valid Restore Worker output after failed exit (verified)
 - Added an end-to-end child-process regression proving a correctly correlated, operation-appropriate response is still rejected when the worker exits unsuccessfully. The parent returns WorkerFailed rather than accepting the response. #1180 passed Windows, Linux, macOS, and the repository secret scan.
 

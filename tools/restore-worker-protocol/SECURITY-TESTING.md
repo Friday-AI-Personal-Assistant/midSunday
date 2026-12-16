@@ -4,7 +4,7 @@
 
 The protocol crate includes fixed-seed mutation campaigns for both request and response decoding. The request campaign starts from a valid encoded ping and applies bounded byte mutations, truncations, and appended invalid bytes. It also includes a small structural corpus covering empty input, wrong JSON shapes, malformed JSON, invalid UTF-8, duplicate fields, unknown operations, and an input just over the configured size ceiling.
 
-The response campaign mutates a valid response and verifies that any accepted response retains the supported protocol version. The actual one-shot worker executable is also exercised with malformed and oversized inputs; each case must exit unsuccessfully and emit no stdout protocol response. Test-only executables, enabled only by the test-fixtures Cargo feature, verify rejection of an operation-inappropriate result, a valid response followed by a second JSON value, and a correctly correlated response followed by an unsuccessful process exit. These fixtures are not part of the normal worker binary.
+The response campaign mutates a valid response and verifies that any accepted response retains the supported protocol version. The actual one-shot worker executable is also exercised with malformed and oversized inputs; each case must exit unsuccessfully and emit no stdout protocol response. Test-only executables, enabled only by the test-fixtures Cargo feature, verify rejection of an operation-inappropriate result, a valid response followed by a second JSON value, a correctly correlated response followed by an unsuccessful process exit, and a valid response from a child that remains running beyond the deadline. These fixtures are not part of the normal worker binary.
 
 Run the normal Rust test suite for this crate:
 
