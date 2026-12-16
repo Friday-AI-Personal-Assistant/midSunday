@@ -60,7 +60,7 @@ test("does not show the same marker again after it has been acknowledged", () =>
 
 test("native panic notice shares the history retention and future-skew boundaries", () => {
   const oldestRetained = marker("OLDEST", now - DIAGNOSTIC_HISTORY_RETENTION_MS);
-  const furthestFuture = marker("FUTUREBOUNDARY", now + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS);
+  const furthestFuture = marker("FUTUREBDRY", now + DIAGNOSTIC_HISTORY_MAX_FUTURE_SKEW_MS);
   assert.equal(getUnseenNativePanicMarker([oldestRetained], null, now)?.reportId, oldestRetained.reportId);
   assert.equal(getUnseenNativePanicMarker([furthestFuture], null, now)?.reportId, furthestFuture.reportId);
   assert.equal(getUnseenNativePanicMarker([
