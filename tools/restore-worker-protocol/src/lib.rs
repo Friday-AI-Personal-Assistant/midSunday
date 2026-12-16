@@ -199,8 +199,7 @@ fn join_thread_bounded<T>(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     if handle.is_finished() {
-        let _ = handle.join();
-        true
+        handle.join().is_ok()
     } else {
         drop(handle);
         false
@@ -210,10 +209,17 @@ fn join_thread_bounded<T>(
 /// Join both completed transport helpers under one short cleanup grace.
 /// Their result messages have already been received, so neither helper is
 /// performing pipe I/O; this grace only lets the threads finish returning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuccessfulHelperJoinError {
+    WriterPanicked,
+    ReaderPanicked,
+    TimedOut,
+}
+
 fn join_success_threads_bounded(
     writer: std::thread::JoinHandle<()>,
     reader: std::thread::JoinHandle<()>,
-) -> bool {
+) -> Result<(), SuccessfulHelperJoinError> {
     use std::time::{Duration, Instant};
     let until = Instant::now() + Duration::from_millis(500);
     while (!writer.is_finished() || !reader.is_finished()) && Instant::now() < until {
@@ -221,9 +227,14 @@ fn join_success_threads_bounded(
     }
     let writer_done = writer.is_finished();
     let reader_done = reader.is_finished();
-    if writer_done { let _ = writer.join(); } else { drop(writer); }
-    if reader_done { let _ = reader.join(); } else { drop(reader); }
-    writer_done && reader_done
+    if !writer_done || !reader_done {
+        if writer_done { let _ = writer.join(); } else { drop(writer); }
+        if reader_done { let _ = reader.join(); } else { drop(reader); }
+        return Err(SuccessfulHelperJoinError::TimedOut);
+    }
+    writer.join().map_err(|_| SuccessfulHelperJoinError::WriterPanicked)?;
+    reader.join().map_err(|_| SuccessfulHelperJoinError::ReaderPanicked)?;
+    Ok(())
 }
 
 /// Terminate and reap a child when pipe setup fails before helper threads exist.
@@ -326,7 +337,24 @@ mod tests {
         use std::time::Duration;
         let writer = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(25)));
         let reader = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(35)));
-        assert!(join_success_threads_bounded(writer, reader));
+        assert_eq!(join_success_threads_bounded(writer, reader), Ok(()));
+    }
+
+    #[test]
+    fn successful_helper_cleanup_reports_writer_and_reader_panics() {
+        let writer = std::thread::spawn(|| panic!("synthetic writer panic"));
+        let reader = std::thread::spawn(|| {});
+        assert_eq!(
+            join_success_threads_bounded(writer, reader),
+            Err(SuccessfulHelperJoinError::WriterPanicked)
+        );
+
+        let writer = std::thread::spawn(|| {});
+        let reader = std::thread::spawn(|| panic!("synthetic reader panic"));
+        assert_eq!(
+            join_success_threads_bounded(writer, reader),
+            Err(SuccessfulHelperJoinError::ReaderPanicked)
+        );
     }
 
     #[test]
@@ -335,8 +363,17 @@ mod tests {
         let writer = std::thread::spawn(|| std::thread::sleep(Duration::from_millis(700)));
         let reader = std::thread::spawn(|| {});
         let started = Instant::now();
-        assert!(!join_success_threads_bounded(writer, reader));
+        assert_eq!(
+            join_success_threads_bounded(writer, reader),
+            Err(SuccessfulHelperJoinError::TimedOut)
+        );
         assert!(started.elapsed() < Duration::from_millis(650));
+    }
+
+    #[test]
+    fn bounded_thread_join_reports_a_panicked_helper_as_incomplete_cleanup() {
+        let handle = std::thread::spawn(|| panic!("synthetic cleanup panic"));
+        assert!(!join_thread_bounded(handle, std::time::Instant::now() + std::time::Duration::from_secs(1)));
     }
 
     #[test]
@@ -900,8 +937,11 @@ pub fn exchange_with_worker_cancellable(
     // The response and process exit are both observed, but the helper
     // threads still receive a bounded join so scheduler stalls cannot turn a
     // completed exchange into an unbounded wait past its deadline.
-    if !join_success_threads_bounded(writer, reader) {
-        return Err(TransportError::ContainmentCleanupFailed);
+    match join_success_threads_bounded(writer, reader) {
+        Ok(()) => {}
+        Err(SuccessfulHelperJoinError::WriterPanicked) => return Err(TransportError::WriterPanicked),
+        Err(SuccessfulHelperJoinError::ReaderPanicked) => return Err(TransportError::OutputReaderPanicked),
+        Err(SuccessfulHelperJoinError::TimedOut) => return Err(TransportError::ContainmentCleanupFailed),
     }
     if !status.expect("group completion observed").success() { return Err(TransportError::WorkerFailed); }
     let bytes = output.expect("stdout EOF observed");

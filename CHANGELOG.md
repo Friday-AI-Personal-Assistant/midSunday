@@ -1,7 +1,12 @@
-## 2026-12-16 — Batch #1192: close Restore Worker completion and setup cleanup gaps (pending verification)
+## 2026-12-16 — Batch #1193: surface Restore Worker helper-thread panics (pending verification)
+- Successful completion now distinguishes writer panic, output-reader panic, and cleanup timeout instead of silently treating every finished thread as successful.
+- Bounded cleanup joins also fail closed when a helper panics; add regression coverage for both successful-path and cleanup-path panics.
+- #1192 was verified across Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1192: close Restore Worker completion and setup cleanup gaps (verified)
 - Give successful transport helper threads one shared, bounded cleanup grace after their result messages arrive; detach and report incomplete cleanup if either thread remains stalled.
 - Replace unbounded child waits in post-spawn pipe-setup failure paths with bounded process-group termination and reaping.
-- Add regression coverage for shared helper cleanup timing. #1191 was verified across Windows, Linux, macOS, and the repository secret scan.
+- Add regression coverage for shared helper cleanup timing. #1191 passed Windows, Linux, macOS, and the repository secret scan. #1192 passed all four CI jobs.
 
 ## 2026-12-16 — Batch #1191: bound successful Restore Worker completion and classify invalid requests (verified)
 - Distinguish invalid caller requests from invalid worker responses before spawning a child; bound final helper-thread joins so normal completion cannot wait indefinitely.

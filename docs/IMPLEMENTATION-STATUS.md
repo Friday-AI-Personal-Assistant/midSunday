@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1191 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1192 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1192 bounds successful helper completion with a shared cleanup grace and replaces unbounded waits in post-spawn pipe-setup failures. All four CI jobs passed.
 
 - #1191 distinguishes invalid caller requests from invalid worker responses and bounds successful helper-thread completion. All four CI jobs passed.
 
