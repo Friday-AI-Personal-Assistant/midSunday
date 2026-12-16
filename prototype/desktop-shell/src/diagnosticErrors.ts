@@ -1,10 +1,18 @@
 export type DiagnosticSeverity = "info" | "warning" | "error" | "critical";
 
-const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
+const REPORT_ID_PATTERN = /^MSR-([0-9A-Z]{1,13})-([0-9A-Z]{1,13})$/;
+const MAX_BASE36_U64 = "3W5E11264SGSF";
 
-/** Shared allowlist for diagnostic report identifiers persisted or displayed by the UI. */
+function isCanonicalBase36U64(value: string): boolean {
+  if (!value || value.length > 13 || (value.length > 1 && value.startsWith("0"))) return false;
+  return value.length < 13 || value <= MAX_BASE36_U64;
+}
+
+/** Shared allowlist for canonical u64 Base36 diagnostic report identifiers. */
 export function isValidDiagnosticReportId(value: unknown): value is string {
-  return typeof value === "string" && REPORT_ID_PATTERN.test(value);
+  if (typeof value !== "string") return false;
+  const match = REPORT_ID_PATTERN.exec(value);
+  return match !== null && isCanonicalBase36U64(match[1]) && isCanonicalBase36U64(match[2]);
 }
 
 export type DiagnosticErrorDefinition = {

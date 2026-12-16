@@ -1,3 +1,5 @@
+> **2026-12-16 verified diagnostic catalogue compatibility:** #1159 replaces unsupported own-property calls with a TypeScript-target-compatible check while retaining inherited-key protection and the #1158 regression tests. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified diagnostic recovery validation:** #1157 reuses one canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths, and rejects noncanonical clear-cutoff metadata. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified recovery validation:** #1156 corrects the Node test-runner import for the shared native panic revision validator. Windows, Linux, macOS, and the repository secret scan passed.

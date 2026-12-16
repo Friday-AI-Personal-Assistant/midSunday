@@ -13,10 +13,19 @@ const now = 1_797_000_000_000;
 const incident = (n) => ({ code: "MS-DB-001", reportId: "MSR-" + n.toString(36).toUpperCase() + "-ABC123" });
 
 test("diagnostic report IDs share one allowlisted validation contract", () => {
-  for (const id of ["MSR-ABC123-1", "MSR-0-ABC123", "MSR-ABC123-123456789ABCD"]) {
+  for (const id of [
+    "MSR-ABC123-1",
+    "MSR-0-ABC123",
+    "MSR-ABC123-123456789ABCD",
+    "MSR-3W5E11264SGSF-3W5E11264SGSF",
+  ]) {
     assert.equal(isValidDiagnosticReportId(id), true);
   }
-  for (const id of ["", "MSR--1", "MSR-ABC123-", "MSR-ABC123-123456789ABCDE", "MSR-ABC123-private!"]) {
+  for (const id of [
+    "", "MSR--1", "MSR-ABC123-", "MSR-ABC123-123456789ABCDE", "MSR-ABC123-private!",
+    "MSR-00-1", "MSR-ABC123-01", "MSR-3W5E11264SGSG-1", "MSR-1-3W5E11264SGSG",
+    "MSR-12345678901234-1",
+  ]) {
     assert.equal(isValidDiagnosticReportId(id), false);
   }
 });

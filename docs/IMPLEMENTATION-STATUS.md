@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1157 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1159 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1159 corrects the own-property catalogue checks to use a TypeScript-target-compatible API while retaining protection against inherited keys; it carries forward the #1158 regression tests. All four CI jobs passed.
 
 - #1157 reuses one canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths; clear-cutoff metadata now rejects noncanonical numeric text. All four CI jobs passed.
 

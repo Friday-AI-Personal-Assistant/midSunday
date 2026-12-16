@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1159: compatible diagnostic catalogue checks (verified)
+- Replaced unsupported TypeScript own-property checks with the compatible Object.prototype.hasOwnProperty.call form while preserving protection against inherited property names. This correction also carries forward the #1158 catalogue lookup tests; #1159 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1157: shared diagnostic recovery validation (verified)
 - Reused the canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths. Clear-cutoff metadata now requires canonical nonnegative safe-integer text; malformed forms are rejected. The #1157 workflow passed Windows, Linux, macOS, and the repository secret scan.
 
