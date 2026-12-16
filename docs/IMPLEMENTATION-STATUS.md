@@ -2,9 +2,12 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1181 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1182 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1182 verifies that a valid response cannot bypass the execution deadline while the worker remains alive; the parent terminates and reaps the child. All four CI jobs passed.
+
 
 - #1181 verifies that a valid response flushed by a still-running worker is not accepted early; the parent enforces its deadline and terminates/reaps the child. All four CI jobs passed.
 

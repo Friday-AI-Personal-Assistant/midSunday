@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1182: enforce Restore Worker deadlines after valid responses (verified)
+- Added a test-only child that flushes a correctly correlated, operation-appropriate response and remains running. The parent enforces the execution deadline, terminates the child, and reaps it. #1182 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1181: enforce deadlines after early worker responses (verified)
 - Added a test-only child that flushes a correctly correlated, operation-appropriate response and then remains running. The parent does not accept the early response; it enforces the deadline and terminates/reaps the child. #1181 passed Windows, Linux, macOS, and the repository secret scan.
 
