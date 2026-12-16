@@ -1,3 +1,5 @@
+> **2026-12-16 verified Restore Worker response boundaries:** #1173 rejects malformed and oversized child responses and verifies bounded output retention. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified Restore Worker cancellation containment:** #1172 tests the escaped-descendant cancellation path on Unix and Job Object containment on Windows; cleanup is not reported as successful when a retained pipe prevents complete cleanup. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified native panic timestamp bounds:** #1170 shares the retention and future-skew constants between history and panic-notice validation; #1171 corrects the boundary-test fixture to a canonical report ID. Windows, Linux, macOS, and the repository secret scan passed.

@@ -2,11 +2,15 @@
 
 - #1172 verifies cancellation cleanup when a Unix descendant escapes its process group but retains the worker output pipe; cleanup failure is surfaced rather than reported as success. Windows Job Object containment is covered separately. All four CI jobs passed.
 
+## Restore Worker process transport
+
+- #1172 verifies bounded cancellation cleanup for escaped descendants; #1173 rejects malformed and oversized child responses while retaining only a bounded output prefix. Both workflows passed all four CI jobs.
+
 # Implementation status
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1172 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1173 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 

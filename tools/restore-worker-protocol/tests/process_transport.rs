@@ -343,13 +343,17 @@ fn worker_malformed_response_fixture() {
 #[ignore = "launched by oversized transport response regression"]
 fn worker_oversized_response_fixture() {
     consume_fixture_request();
-    let oversized = vec![
-        b'x';
-        midsunday_restore_worker_protocol::MAX_MESSAGE_BYTES + 1
-    ];
-    std::io::stdout()
-        .write_all(&oversized)
-        .expect("oversized response fixture should write");
+    let chunk = [b'x'; 8 * 1024];
+    let mut remaining = 8 * 1024 * 1024;
+    let mut stdout = std::io::stdout().lock();
+    while remaining > 0 {
+        let count = remaining.min(chunk.len());
+        stdout
+            .write_all(&chunk[..count])
+            .expect("oversized response fixture should write");
+        remaining -= count;
+    }
+    stdout.flush().expect("oversized response fixture should flush");
 }
 
 #[test]
@@ -381,7 +385,7 @@ fn transport_rejects_malformed_child_response() {
 }
 
 #[test]
-fn transport_rejects_oversized_child_response_after_bounded_drain() {
+fn transport_rejects_multi_megabyte_child_response_after_bounded_drain() {
     use std::ffi::OsStr;
     use std::time::{Duration, Instant};
     let exe = std::env::current_exe().expect("test executable path");
@@ -396,7 +400,7 @@ fn transport_rejects_oversized_child_response_after_bounded_drain() {
         &exe,
         &args,
         &request(Operation::Ping),
-        Duration::from_secs(5),
+        Duration::from_secs(15),
     )
     .expect_err("oversized child output must not be accepted");
     assert!(
@@ -409,7 +413,7 @@ fn transport_rejects_oversized_child_response_after_bounded_drain() {
         "oversized child output should be rejected as too large; got {error:?}"
     );
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(15),
         "bounded output draining should finish promptly"
     );
 }

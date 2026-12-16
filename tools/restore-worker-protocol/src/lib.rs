@@ -299,6 +299,33 @@ mod tests {
     }
 
     #[test]
+    fn child_output_capture_retries_interrupted_reads() {
+        struct InterruptOnce<R> {
+            inner: R,
+            interrupted: bool,
+        }
+
+        impl<R: std::io::Read> std::io::Read for InterruptOnce<R> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                self.inner.read(buffer)
+            }
+        }
+
+        let expected = b"worker response after an interrupted read".to_vec();
+        let reader = InterruptOnce {
+            inner: std::io::Cursor::new(expected.clone()),
+            interrupted: false,
+        };
+        let retained = read_bounded_output(reader)
+            .expect("a transient interrupted read should be retried");
+        assert_eq!(retained, expected);
+    }
+
+    #[test]
     fn protocol_has_no_path_or_secret_payload_fields() {
         let request = Request::new_ping().unwrap();
         let encoded = String::from_utf8(encode_request(&request).unwrap()).unwrap();
@@ -398,7 +425,11 @@ fn read_bounded_output<R: std::io::Read>(mut reader: R) -> std::io::Result<Vec<u
     let mut chunk = [0_u8; 1024];
 
     loop {
-        let count = reader.read(&mut chunk)?;
+        let count = match reader.read(&mut chunk) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
         if count == 0 {
             break;
         }

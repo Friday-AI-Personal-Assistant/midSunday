@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1173: reject malformed and oversized worker responses (verified)
+- Added child-process regression fixtures proving malformed protocol output and oversized output are rejected; the transport retains only the bounded protocol prefix while draining excess output. #1173 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1172: verify Restore Worker cancellation containment (verified)
 - Added a regression test proving cancellation does not claim successful cleanup when a Unix descendant escapes the process group and retains the output pipe; Windows Job Object containment is checked separately. #1172 passed Windows, Linux, macOS, and the repository secret scan.
 
