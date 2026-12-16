@@ -58,7 +58,7 @@ test("requires a stable readable clear revision before handling a marker", () =>
 });
 
 test("rejects malformed or unsafe clear revisions instead of acknowledging a marker", () => {
-  const current = marker("BAD-REVISION");
+  const current = marker("BADREVISION");
   for (const revision of ["", "01", "-1", "1.0", "9007199254740992", "12345678901234567"]) {
     assert.equal(getNativePanicMarkerHandlingDecision(current, revision, revision, 0), "unavailable");
   }
