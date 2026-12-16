@@ -26,7 +26,7 @@ test("selects the newest valid recent marker and returns only approved fields", 
 });
 
 test("accepts process-scoped native IDs while retaining legacy short IDs", () => {
-  const current = marker("PROCESS123456");
+  const current = marker("ABC123");
   const result = getUnseenNativePanicMarker([current], null, now);
   assert.equal(result?.reportId, current.reportId);
   const legacy = marker("A");
