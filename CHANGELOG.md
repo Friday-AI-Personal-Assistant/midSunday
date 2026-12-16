@@ -1,5 +1,5 @@
-## 2026-12-16 — Batch #1165: centralised diagnostic incident entropy (pending verification)
-- Diagnostic incident creation now generates its own correlation entropy, preferring Web Crypto and using a non-security fallback only when unavailable. UI call sites share the generator; injected entropy remains available for deterministic tests. Report IDs are not security tokens.
+## 2026-12-16 — Batch #1165: centralised diagnostic incident entropy (verified)
+- Diagnostic incident creation now generates its own correlation entropy, preferring Web Crypto and using a non-security fallback only when unavailable. UI call sites share the generator; injected entropy remains available for deterministic tests. Report IDs are not security tokens. #1165 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-16 — Batch #1162: canonical generated diagnostic IDs (verified)
 - Generated report IDs now normalize leading zeroes in the Base36 entropy suffix while retaining a valid zero-only suffix. Regression tests cover both cases. #1162 passed Windows, Linux, macOS, and the repository secret scan.

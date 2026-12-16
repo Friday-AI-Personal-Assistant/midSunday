@@ -1,3 +1,5 @@
+> **2026-12-16 verified diagnostic incident entropy:** #1165 centralises report-ID entropy generation, preferring Web Crypto and retaining a non-security fallback; UI call sites share the generator. Windows, Linux, macOS, and the repository secret scan passed.
+
 > **2026-12-16 verified diagnostic ID validation:** #1163 rejects trailing line terminators in canonical IDs and requires native panic markers to carry the native error code; #1164 corrects the synthetic test fixture. Windows, Linux, macOS, and the repository secret scan passed.
 
 > **2026-12-16 verified generated diagnostic IDs:** #1162 normalizes leading zeroes in generated Base36 report-ID suffixes and preserves the valid all-zero case. Windows, Linux, macOS, and the repository secret scan passed.

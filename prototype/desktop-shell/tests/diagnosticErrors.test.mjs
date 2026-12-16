@@ -75,6 +75,49 @@ test("incident IDs generate canonical entropy when callers omit it", () => {
   assert.match(incident.reportId, /^MSR-[0-9A-Z]+-[0-9A-Z]{1,8}$/);
 });
 
+function withGlobalValue(target, key, value, callback) {
+  const original = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: original?.enumerable ?? false,
+    writable: true,
+    value,
+  });
+  try { return callback(); }
+  finally {
+    if (original) Object.defineProperty(target, key, original);
+    else delete target[key];
+  }
+}
+
+test("incident IDs prefer five-byte Web Crypto entropy over the fallback", () => {
+  let requestedLength = 0;
+  withGlobalValue(globalThis, "crypto", {
+    getRandomValues(bytes) {
+      requestedLength = bytes.length;
+      bytes.set([0, 0, 0, 0, 35]);
+      return bytes;
+    },
+  }, () => withGlobalValue(Math, "random", () => {
+    throw new Error("Math.random must not be used when Web Crypto succeeds.");
+  }, () => {
+    const incident = createDiagnosticIncident("MS-UI-001", 1_797_000_000_000);
+    assert.equal(requestedLength, 5);
+    assert.match(incident.reportId, /-Z$/);
+    assert.equal(isValidDiagnosticReportId(incident.reportId), true);
+  }));
+});
+
+test("incident IDs use the non-security fallback when Web Crypto is unavailable or throws", () => {
+  for (const cryptoValue of [undefined, { getRandomValues() { throw new Error("unavailable"); } }]) {
+    withGlobalValue(globalThis, "crypto", cryptoValue, () => withGlobalValue(Math, "random", () => 0.5, () => {
+      const incident = createDiagnosticIncident("MS-UI-001", 1_797_000_000_000);
+      assert.match(incident.reportId, /-I$/);
+      assert.equal(isValidDiagnosticReportId(incident.reportId), true);
+    }));
+  }
+});
+
 test("incident IDs reject unknown codes, invalid timestamps, and empty entropy", () => {
   assert.throws(() => createDiagnosticIncident("MS-UNKNOWN-999", 1, "abc"));
   assert.throws(() => createDiagnosticIncident("MS-UI-001", -1, "abc"));

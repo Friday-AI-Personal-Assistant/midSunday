@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1164 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1165 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1165 centralises incident-ID entropy generation, preferring Web Crypto and retaining a clearly non-security fallback; UI call sites no longer duplicate entropy generation. All four CI jobs passed.
 
 - #1162 normalizes generated Base36 suffixes; #1163 rejects trailing line terminators and validates native panic marker identity; #1164 corrects the synthetic test fixture without weakening validation. All four CI jobs passed in #1162 and #1164.
 
