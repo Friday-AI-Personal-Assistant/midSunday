@@ -7,8 +7,11 @@ use std::ffi::OsStr;
 use std::time::Duration;
 
 #[test]
-fn transport_rejects_each_duplicate_security_relevant_response_field() {
-    for field in ["version", "request_id", "nonce", "result"] {
+fn transport_rejects_literal_and_escaped_duplicate_response_fields() {
+    for field in [
+        "version", "request_id", "nonce", "result",
+        "escaped_version", "escaped_request_id", "escaped_nonce", "escaped_result",
+    ] {
         let request = Request::new_ping().expect("OS randomness should be available");
         let error = exchange_with_worker_timeout(
             std::path::Path::new(env!("CARGO_BIN_EXE_restore-worker-duplicate-response-fixture")),

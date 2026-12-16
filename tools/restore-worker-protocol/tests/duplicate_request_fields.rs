@@ -17,6 +17,11 @@ fn duplicate_field_payloads() -> Vec<Vec<u8>> {
         format!(",\"request_id\":{}", serde_json::to_string(&request.request_id).unwrap()),
         format!(",\"nonce\":{}", serde_json::to_string(&request.nonce).unwrap()),
         ",\"operation\":\"ping\"".to_owned(),
+        // JSON escape sequences are decoded before object-field matching.
+        ",\"ver\\u0073ion\":1".to_owned(),
+        format!(",\"request_\\u0069d\":{}", serde_json::to_string(&request.request_id).unwrap()),
+        format!(",\"n\\u006fnce\":{}", serde_json::to_string(&request.nonce).unwrap()),
+        ",\"operat\\u0069on\":\"ping\"".to_owned(),
     ];
 
     suffixes
@@ -31,7 +36,7 @@ fn duplicate_field_payloads() -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn decoder_rejects_duplicate_security_relevant_request_fields() {
+fn decoder_rejects_literal_and_escaped_duplicate_request_fields() {
     for payload in duplicate_field_payloads() {
         assert!(payload.len() <= MAX_MESSAGE_BYTES);
         let mut child = Command::new(worker())

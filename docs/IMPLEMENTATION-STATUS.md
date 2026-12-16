@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1184 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1186 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1186 adds process-level duplicate-response coverage for version, request ID, nonce, and result. Each duplicated field is tested independently; all four CI jobs passed.
+
+- #1187 extends duplicate-field coverage to JSON-escaped field-name spellings for requests and responses, preventing alternate spellings from bypassing duplicate detection.
 
 - #1184 exercises the real worker with each security-relevant request field duplicated (version, request ID, nonce, and operation); ambiguous requests fail closed without protocol output. All four CI jobs passed.
 
