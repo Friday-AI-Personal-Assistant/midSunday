@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1184: reject duplicate Restore Worker request fields (verified)
+- Added process-level regressions that duplicate each security-relevant request field (version, request ID, nonce, and operation). The real worker rejects ambiguous requests without protocol output. #1184 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1183: enforce Restore Worker request boundaries (verified)
 - Test the real worker at the exact 4 KB request limit, one byte over the limit, and with a second JSON value after the first request. The worker accepts only the exact-limit valid request and fails closed for oversized or ambiguous input. #1183 passed Windows, Linux, macOS, and the repository secret scan.
 

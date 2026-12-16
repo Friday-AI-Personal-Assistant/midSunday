@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1183 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1184 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1184 exercises the real worker with each security-relevant request field duplicated (version, request ID, nonce, and operation); ambiguous requests fail closed without protocol output. All four CI jobs passed.
 
 - #1183 exercises the actual worker at the exact request-size ceiling, one byte over it, and with a second JSON value appended; ambiguous and oversized requests fail closed. All four CI jobs passed.
 
