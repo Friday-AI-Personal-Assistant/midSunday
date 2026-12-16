@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1177: remove noisy protocol fixture harness (verified)
+- Removed the operation-mismatch child fixture that launched the Rust test harness and polluted stdout. The direct protocol unit tests still verify that operation/result mismatches are rejected. #1177 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1175: preserve Restore Worker output read failures (verified)
 - Added regression coverage proving the bounded child-output reader retries transient Interrupted errors but propagates other I/O failures instead of treating a partial response as complete output. Documentation also reconciles the verified #1174 output-draining hardening. #1175 passed Windows, Linux, macOS, and the repository secret scan.
 

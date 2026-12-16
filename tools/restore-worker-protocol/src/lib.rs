@@ -124,12 +124,24 @@ impl Response {
         }
     }
 
-    /// Correlate a response to exactly one outstanding request.
-    pub fn validate_for(&self, request: &Request) -> Result<(), ProtocolError> {
-        request.validate()?;
+    /// Validate the response's standalone structural invariants.
+    pub fn validate(&self) -> Result<(), ProtocolError> {
         if self.version != PROTOCOL_VERSION {
             return Err(ProtocolError::UnsupportedVersion);
         }
+        if self.request_id.iter().all(|byte| *byte == 0) {
+            return Err(ProtocolError::EmptyRequestId);
+        }
+        if self.nonce.iter().all(|byte| *byte == 0) {
+            return Err(ProtocolError::EmptyNonce);
+        }
+        Ok(())
+    }
+
+    /// Correlate a structurally valid response to exactly one outstanding request.
+    pub fn validate_for(&self, request: &Request) -> Result<(), ProtocolError> {
+        request.validate()?;
+        self.validate()?;
         if self.request_id != request.request_id || self.nonce != request.nonce {
             return Err(ProtocolError::ResponseMismatch);
         }
@@ -156,17 +168,13 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, ProtocolError> {
 }
 
 pub fn encode_response(response: &Response) -> Result<Vec<u8>, ProtocolError> {
-    if response.version != PROTOCOL_VERSION {
-        return Err(ProtocolError::UnsupportedVersion);
-    }
+    response.validate()?;
     encode_bounded(response)
 }
 
 pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
     let response: Response = decode_bounded(bytes)?;
-    if response.version != PROTOCOL_VERSION {
-        return Err(ProtocolError::UnsupportedVersion);
-    }
+    response.validate()?;
     Ok(response)
 }
 
@@ -252,6 +260,35 @@ mod tests {
             unrelated.validate_for(&request),
             Err(ProtocolError::ResponseMismatch)
         );
+    }
+
+    #[test]
+    fn response_codec_rejects_zeroed_correlation_values() {
+        let request = Request::new_ping().unwrap();
+        let valid = Response::for_request(&request, ResultCode::Pong);
+
+        let mut zero_request_id = valid.clone();
+        zero_request_id.request_id = [0; 16];
+        assert_eq!(
+            zero_request_id.validate(),
+            Err(ProtocolError::EmptyRequestId)
+        );
+        assert_eq!(
+            encode_response(&zero_request_id),
+            Err(ProtocolError::EmptyRequestId)
+        );
+        let raw = serde_json::to_vec(&zero_request_id).unwrap();
+        assert_eq!(
+            decode_response(&raw),
+            Err(ProtocolError::EmptyRequestId)
+        );
+
+        let mut zero_nonce = valid;
+        zero_nonce.nonce = [0; 32];
+        assert_eq!(zero_nonce.validate(), Err(ProtocolError::EmptyNonce));
+        assert_eq!(encode_response(&zero_nonce), Err(ProtocolError::EmptyNonce));
+        let raw = serde_json::to_vec(&zero_nonce).unwrap();
+        assert_eq!(decode_response(&raw), Err(ProtocolError::EmptyNonce));
     }
 
     #[test]
@@ -464,6 +501,9 @@ mod tests {
             }
 
             if let Ok(response) = decode_response(&candidate) {
+                response
+                    .validate()
+                    .expect("accepted responses must satisfy standalone invariants");
                 assert_eq!(response.version, PROTOCOL_VERSION);
             }
         }
