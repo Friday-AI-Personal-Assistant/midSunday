@@ -61,8 +61,9 @@ test("rejects malformed or unsafe clear revisions instead of acknowledging a mar
   for (const revision of ["", "01", "-1", "1.0", "9007199254740992", "12345678901234567"]) {
     assert.equal(getNativePanicMarkerHandlingDecision(current, revision, revision, 0), "unavailable");
   }
-  assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", 0), "suppressed");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", 0), "record");
   assert.equal(getNativePanicMarkerHandlingDecision(current, "1", "1", 0), "record");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "0", "0", now), "suppressed");
 });
 
 test("records only markers newer than the valid history-clear cutoff", () => {
