@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1172: verify Restore Worker cancellation containment (verified)
+- Added a regression test proving cancellation does not claim successful cleanup when a Unix descendant escapes the process group and retains the output pipe; Windows Job Object containment is checked separately. #1172 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batches #1170–#1171: shared native panic timestamp boundaries (verified)
 - Centralise the diagnostic-history retention and future-skew limits used by native panic notice selection.
 - Correct the boundary-test marker to use a canonical report ID without changing the validator or production selection logic. #1171 passed Windows, Linux, macOS, and the repository secret scan.

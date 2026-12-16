@@ -1794,3 +1794,8 @@ A separate `.midsunday-instance.lock` now provides lifetime single-instance excl
 Tests prove the second independent process cannot acquire the instance lock while the first holds it, that the instance and restore lock domains can be held together, and that Unix symlink and Windows reparse-point instance-lock paths are rejected without modifying their targets.
 
 **Evidence boundary:** This establishes cooperative single-instance exclusion for midSunday processes using this lock protocol. It does not defend against arbitrary same-user programs that bypass application startup or provide general external SQLite-client coordination.
+
+
+## 15. Restore Worker response-boundary regression coverage (Batch #1173)
+
+The process-transport integration suite now launches deterministic child-process fixtures that consume a valid request and then emit either malformed protocol output or output larger than the protocol message limit. The parent transport must reject malformed output as a protocol error and reject oversized output as MessageTooLarge. The oversized fixture verifies that output draining remains bounded rather than retaining unbounded child output. These tests exercise the transport boundary only; they do not enable Restore or establish sandbox isolation.

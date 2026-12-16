@@ -1,8 +1,12 @@
+## Restore Worker process transport
+
+- #1172 verifies cancellation cleanup when a Unix descendant escapes its process group but retains the worker output pipe; cleanup failure is surfaced rather than reported as success. Windows Job Object containment is covered separately. All four CI jobs passed.
+
 # Implementation status
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1171 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1172 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
 

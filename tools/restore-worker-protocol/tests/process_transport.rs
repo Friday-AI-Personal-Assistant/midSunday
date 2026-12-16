@@ -329,6 +329,91 @@ fn cancellation_reports_incomplete_cleanup_for_an_escaped_descendant() {
 }
 
 
+
+#[test]
+#[ignore = "launched by malformed transport response regression"]
+fn worker_malformed_response_fixture() {
+    consume_fixture_request();
+    std::io::stdout()
+        .write_all(b"{not-json}")
+        .expect("malformed response fixture should write");
+}
+
+#[test]
+#[ignore = "launched by oversized transport response regression"]
+fn worker_oversized_response_fixture() {
+    consume_fixture_request();
+    let oversized = vec![
+        b'x';
+        midsunday_restore_worker_protocol::MAX_MESSAGE_BYTES + 1
+    ];
+    std::io::stdout()
+        .write_all(&oversized)
+        .expect("oversized response fixture should write");
+}
+
+#[test]
+fn transport_rejects_malformed_child_response() {
+    use std::ffi::OsStr;
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_malformed_response_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let error = exchange_with_worker_timeout(
+        &exe,
+        &args,
+        &request(Operation::Ping),
+        std::time::Duration::from_secs(5),
+    )
+    .expect_err("malformed child output must not be accepted");
+    assert!(
+        matches!(
+            error,
+            TransportError::InvalidResponse(
+                midsunday_restore_worker_protocol::ProtocolError::MalformedMessage
+            )
+        ),
+        "malformed child output should be a protocol error; got {error:?}"
+    );
+}
+
+#[test]
+fn transport_rejects_oversized_child_response_after_bounded_drain() {
+    use std::ffi::OsStr;
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe().expect("test executable path");
+    let args = [
+        OsStr::new("--exact"),
+        OsStr::new("worker_oversized_response_fixture"),
+        OsStr::new("--ignored"),
+        OsStr::new("--nocapture"),
+    ];
+    let started = Instant::now();
+    let error = exchange_with_worker_timeout(
+        &exe,
+        &args,
+        &request(Operation::Ping),
+        Duration::from_secs(5),
+    )
+    .expect_err("oversized child output must not be accepted");
+    assert!(
+        matches!(
+            error,
+            TransportError::InvalidResponse(
+                midsunday_restore_worker_protocol::ProtocolError::MessageTooLarge
+            )
+        ),
+        "oversized child output should be rejected as too large; got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "bounded output draining should finish promptly"
+    );
+}
+
 #[test]
 fn worker_rejects_deterministic_malformed_input_corpus_without_stdout() {
     let mut corpus = vec![
