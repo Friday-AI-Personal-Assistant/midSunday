@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-16  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1149 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1150 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Diagnostic history
+
+- #1150 validates all four stored diagnostic-history values before an incident write, refusing to mutate history when recovery metadata is unreadable; all four CI jobs passed.
 
 - #1149 validates native-marker clear cutoff and history-clear revision metadata before imports and destructive clearing; malformed recovery metadata is surfaced as unavailable. All four CI jobs passed.
 - #1147 protects the native-marker import ledger: malformed, oversized, unsupported, or invalid-ID metadata is treated as unavailable, and import/clear operations refuse to overwrite it. #1148 removes an unused local binding without changing behaviour; both runs passed all four CI jobs.

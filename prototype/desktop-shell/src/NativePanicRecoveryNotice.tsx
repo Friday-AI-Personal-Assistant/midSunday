@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatDiagnosticIncidentSummary, getDiagnosticErrorDefinition } from "./diagnosticErrors";
 import { getDiagnosticHistoryClearRevision, getDiagnosticHistoryNativeMarkerClearBefore, recordDiagnosticHistoryIncident } from "./diagnosticHistory";
-import { getUnseenNativePanicMarker, NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, type NativePanicMarker } from "./nativePanicNotice";
+import { getNativePanicMarkerHandlingDecision, getUnseenNativePanicMarker, NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, type NativePanicMarker } from "./nativePanicNotice";
 import { DiagnosticSeverityLabel } from "./DiagnosticSeverityLabel";
 
 export function NativePanicRecoveryNotice() {
@@ -19,13 +19,26 @@ export function NativePanicRecoveryNotice() {
       catch { /* The notice can still be shown when local storage is unavailable. */ }
       const latest = getUnseenNativePanicMarker(markers, lastSeen, Date.now());
       if (!latest || !active) return;
-      try { window.localStorage.setItem(NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, latest.reportId); }
-      catch { /* The current session still receives the recovery notice. */ }
-      const clearBefore = getDiagnosticHistoryNativeMarkerClearBefore();
-      if (getDiagnosticHistoryClearRevision() === clearRevisionAtRequest
-        && clearBefore !== null && latest.occurredAtUnixMs > clearBefore) {
-        recordDiagnosticHistoryIncident(latest, latest.occurredAtUnixMs);
+
+      const decision = getNativePanicMarkerHandlingDecision(
+        latest,
+        clearRevisionAtRequest,
+        getDiagnosticHistoryClearRevision(),
+        getDiagnosticHistoryNativeMarkerClearBefore(),
+      );
+      // A clear that happened while native markers were loading invalidates this response.
+      if (decision === "stale") return;
+
+      // Do not acknowledge a marker until its history record is safely persisted.
+      // If storage is unavailable, show the notice but allow the next launch to retry.
+      if (decision === "unavailable"
+        || (decision === "record" && !recordDiagnosticHistoryIncident(latest, latest.occurredAtUnixMs))) {
+        setMarker(latest);
+        return;
       }
+
+      try { window.localStorage.setItem(NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, latest.reportId); }
+      catch { /* The current session still receives the recovery notice; a later launch may retry. */ }
       setMarker(latest);
     }).catch(() => { /* Native crash markers are optional and never block startup. */ });
     return () => { active = false; };

@@ -1,3 +1,6 @@
+## 2026-12-16 — Batch #1150: guard diagnostic incident writes on recovery metadata (verified)
+- Incident recording now validates history, native-marker import ledger, clear cutoff, and clear revision before writing; unreadable recovery metadata leaves existing history unchanged. #1150 passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-16 — Batch #1149: validate diagnostic recovery metadata (verified)
 - Validate the native-marker clear cutoff and history-clear revision before marker imports or destructive history clearing. The Diagnostics view reports unavailable history when recovery metadata is malformed; startup panic notices do not add markers when the cutoff cannot be trusted. #1149 passed Windows, Linux, macOS, and the repository secret scan.
 

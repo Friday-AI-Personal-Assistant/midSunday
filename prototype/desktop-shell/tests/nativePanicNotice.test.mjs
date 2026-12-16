@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUnseenNativePanicMarker } from "../src/nativePanicNotice.ts";
+import {
+  getNativePanicMarkerHandlingDecision,
+  getUnseenNativePanicMarker,
+} from "../src/nativePanicNotice.ts";
 
 const now = 1_800_000_000_000;
 const marker = (sequence, occurredAtUnixMs = now) => ({
@@ -44,4 +47,24 @@ test("ignores expired, future-dated, malformed and unknown markers", () => {
 test("invalid marker collections or clocks fail closed", () => {
   assert.equal(getUnseenNativePanicMarker(null, null, now), null);
   assert.equal(getUnseenNativePanicMarker([marker("A")], null, -1), null);
+});
+
+test("requires a stable readable clear revision before handling a marker", () => {
+  const current = marker("REVISION");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, null, null, 0), "stale");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "2", "3", 0), "stale");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "2", "2", null), "unavailable");
+});
+
+test("records only markers newer than the valid history-clear cutoff", () => {
+  const current = marker("NEW", now);
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "4", "4", now - 1), "record");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "4", "4", now), "suppressed");
+  assert.equal(getNativePanicMarkerHandlingDecision(marker("OLD", now - 1), "4", "4", now), "suppressed");
+});
+
+test("rejects invalid marker timestamps and clear cutoffs", () => {
+  const current = marker("INVALID");
+  assert.equal(getNativePanicMarkerHandlingDecision({ ...current, occurredAtUnixMs: -1 }, "1", "1", 0), "unavailable");
+  assert.equal(getNativePanicMarkerHandlingDecision(current, "1", "1", -1), "unavailable");
 });

@@ -4,6 +4,8 @@ export type NativePanicMarker = {
   occurredAtUnixMs: number;
 };
 
+export type NativePanicMarkerHandlingDecision = "stale" | "unavailable" | "record" | "suppressed";
+
 export const NATIVE_PANIC_NOTICE_LAST_SEEN_KEY = "midsunday-native-panic-notice-v1";
 const REPORT_ID_PATTERN = /^MSR-[0-9A-Z]+-[A-Z0-9]{1,13}$/;
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -29,4 +31,23 @@ export function getUnseenNativePanicMarker(
   const latest = valid[0];
   if (!latest || latest.reportId === lastSeenReportId) return null;
   return { code: latest.code, reportId: latest.reportId, occurredAtUnixMs: latest.occurredAtUnixMs };
+}
+
+/**
+ * Prevents a late native-marker response from crossing a history clear. A marker
+ * is acknowledged only when its history write succeeded or a valid clear cutoff
+ * proves that it was intentionally suppressed.
+ */
+export function getNativePanicMarkerHandlingDecision(
+  marker: NativePanicMarker,
+  requestClearRevision: string | null,
+  currentClearRevision: string | null,
+  clearBeforeUnixMs: number | null,
+): NativePanicMarkerHandlingDecision {
+  if (requestClearRevision === null || currentClearRevision !== requestClearRevision) return "stale";
+  if (!Number.isSafeInteger(marker.occurredAtUnixMs) || marker.occurredAtUnixMs < 0
+    || clearBeforeUnixMs === null || !Number.isSafeInteger(clearBeforeUnixMs) || clearBeforeUnixMs < 0) {
+    return "unavailable";
+  }
+  return marker.occurredAtUnixMs > clearBeforeUnixMs ? "record" : "suppressed";
 }
