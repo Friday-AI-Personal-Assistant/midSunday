@@ -51,6 +51,20 @@ function parseDiagnosticHistoryOrNull(raw: string | null, nowUnixMs: number): Di
   } catch { return null; }
 }
 
+function parseNativeMarkerClearBeforeOrNull(raw: string | null): number | null {
+  if (raw === null) return 0;
+  if (!/^\d{1,16}$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function parseDiagnosticHistoryClearRevisionOrNull(raw: string | null): number | null {
+  if (raw === null) return 0;
+  if (!/^(0|[1-9]\d{0,15})$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 function parseNativeDiagnosticMarkerImportIdsOrNull(raw: string | null): string[] | null {
   if (raw === null) return [];
   if (!raw || raw.length > MAX_NATIVE_MARKER_IMPORT_RAW_LENGTH) return null;
@@ -97,8 +111,23 @@ function readDiagnosticHistoryOrNull(): DiagnosticHistoryEntry[] | null {
 }
 
 export function readDiagnosticHistoryState(): { entries: DiagnosticHistoryEntry[]; available: boolean } {
-  const entries = readDiagnosticHistoryOrNull();
-  return { entries: entries ?? [], available: entries !== null };
+  let historyRaw: string | null;
+  let ledgerRaw: string | null;
+  let clearBeforeRaw: string | null;
+  let clearRevisionRaw: string | null;
+  try {
+    const storage = window.localStorage;
+    historyRaw = storage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
+    ledgerRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);
+    clearBeforeRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY);
+    clearRevisionRaw = storage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY);
+  } catch { return { entries: [], available: false }; }
+  const entries = parseDiagnosticHistoryOrNull(historyRaw, Date.now());
+  const ledger = parseNativeDiagnosticMarkerImportIdsOrNull(ledgerRaw);
+  const clearBefore = parseNativeMarkerClearBeforeOrNull(clearBeforeRaw);
+  const clearRevision = parseDiagnosticHistoryClearRevisionOrNull(clearRevisionRaw);
+  const available = entries !== null && ledger !== null && clearBefore !== null && clearRevision !== null;
+  return { entries: entries ?? [], available };
 }
 
 export function readDiagnosticHistory(): DiagnosticHistoryEntry[] {
@@ -131,18 +160,22 @@ export function importNativeDiagnosticMarkers(markers: unknown, nowUnixMs: numbe
   let previousHistory: string | null;
   let previousLedger: string | null;
   let clearBeforeRaw: string | null;
+  let clearRevisionRaw: string | null;
   try {
     storage = window.localStorage;
     previousHistory = storage.getItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
     previousLedger = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY);
     clearBeforeRaw = storage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY);
+    clearRevisionRaw = storage.getItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY);
   } catch { return false; }
 
   const current = parseDiagnosticHistoryOrNull(previousHistory, nowUnixMs);
-  // Do not replace history or its deduplication ledger when either stored value is unreadable.
-  if (current === null || parseNativeDiagnosticMarkerImportIdsOrNull(previousLedger) === null) return false;
-  const clearBeforeValue = Number(clearBeforeRaw);
-  const clearBefore = Number.isSafeInteger(clearBeforeValue) && clearBeforeValue > 0 ? clearBeforeValue : 0;
+  // Do not replace history or recovery metadata when any stored value is unreadable.
+  if (current === null
+    || parseNativeDiagnosticMarkerImportIdsOrNull(previousLedger) === null
+    || parseNativeMarkerClearBeforeOrNull(clearBeforeRaw) === null
+    || parseDiagnosticHistoryClearRevisionOrNull(clearRevisionRaw) === null) return false;
+  const clearBefore = parseNativeMarkerClearBeforeOrNull(clearBeforeRaw)!;
   const plan = prepareNativeDiagnosticMarkerImport(markers, previousLedger, nowUnixMs, clearBefore);
   const nextEntries = normalizeDiagnosticHistory([...current, ...plan.entries], nowUnixMs);
   const nextHistory = serializeDiagnosticHistory(nextEntries, nowUnixMs);
@@ -194,8 +227,15 @@ export function clearDiagnosticHistory(): boolean {
   const importedIds = parseNativeDiagnosticMarkerImportIdsOrNull(
     previousValues.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY) ?? null,
   );
-  // Clear is destructive: refuse it when either source of recovery metadata is unreadable.
-  if (currentHistory === null || importedIds === null) return false;
+  const clearBefore = parseNativeMarkerClearBeforeOrNull(
+    previousValues.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY) ?? null,
+  );
+  const currentRevision = parseDiagnosticHistoryClearRevisionOrNull(
+    previousValues.get(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY) ?? null,
+  );
+  // Clear is destructive: refuse it when any stored history or recovery metadata is unreadable.
+  if (currentHistory === null || importedIds === null || clearBefore === null
+    || currentRevision === null || currentRevision === Number.MAX_SAFE_INTEGER) return false;
 
   try {
     // Preserve native marker IDs already visible in history before deleting it.
@@ -208,9 +248,7 @@ export function clearDiagnosticHistory(): boolean {
     );
     // Suppress native markers that predate this clear, including markers not yet imported.
     storage.setItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, String(nowUnixMs));
-    const currentRevision = Number(previousValues.get(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY));
-    const nextRevision = Number.isSafeInteger(currentRevision) && currentRevision >= 0 ? currentRevision + 1 : 1;
-    storage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(nextRevision));
+    storage.setItem(DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(currentRevision + 1));
     storage.removeItem(DIAGNOSTIC_HISTORY_STORAGE_KEY);
   } catch {
     // localStorage has no multi-key transaction; restore the snapshot if a write fails.
@@ -287,11 +325,12 @@ export function getDiagnosticHistoryClearRevision(): string | null {
 }
 
 /** Returns the timestamp before which native markers stay suppressed after Clear history. */
-export function getDiagnosticHistoryNativeMarkerClearBefore(): number {
+export function getDiagnosticHistoryNativeMarkerClearBefore(): number | null {
   try {
-    const value = Number(window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY));
-    return Number.isSafeInteger(value) && value > 0 ? value : 0;
-  } catch { return 0; }
+    return parseNativeMarkerClearBeforeOrNull(
+      window.localStorage.getItem(DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY),
+    );
+  } catch { return null; }
 }
 
 /** Filters the bounded incident list using only trusted catalogue metadata and stable identifiers. */

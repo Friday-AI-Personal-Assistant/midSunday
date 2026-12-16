@@ -21,8 +21,9 @@ export function NativePanicRecoveryNotice() {
       if (!latest || !active) return;
       try { window.localStorage.setItem(NATIVE_PANIC_NOTICE_LAST_SEEN_KEY, latest.reportId); }
       catch { /* The current session still receives the recovery notice. */ }
+      const clearBefore = getDiagnosticHistoryNativeMarkerClearBefore();
       if (getDiagnosticHistoryClearRevision() === clearRevisionAtRequest
-        && latest.occurredAtUnixMs > getDiagnosticHistoryNativeMarkerClearBefore()) {
+        && clearBefore !== null && latest.occurredAtUnixMs > clearBefore) {
         recordDiagnosticHistoryIncident(latest, latest.occurredAtUnixMs);
       }
       setMarker(latest);

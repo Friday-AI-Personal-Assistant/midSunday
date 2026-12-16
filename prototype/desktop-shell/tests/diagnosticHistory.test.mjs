@@ -5,7 +5,7 @@ import {
   DIAGNOSTIC_HISTORY_MAX_SCANNED_ENTRIES, DIAGNOSTIC_HISTORY_STORAGE_KEY,
   DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY,
   DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, prepareNativeDiagnosticMarkerImport, recordDiagnosticHistoryIncident, serializeNativeDiagnosticMarkerImportIds,
-  filterDiagnosticHistoryEntries, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, serializeDiagnosticHistory,
+  filterDiagnosticHistoryEntries, getDiagnosticHistoryNativeMarkerClearBefore, getDiagnosticIncidentDetails, normalizeDiagnosticHistory, parseDiagnosticHistory, readDiagnosticHistoryState, serializeDiagnosticHistory,
 } from "../src/diagnosticHistory.ts";
 
 const now = 1_797_000_000_000;
@@ -435,6 +435,118 @@ test("clear history refuses an unreadable native import ledger without writing",
       assert.equal(clearDiagnosticHistory(), false);
       assert.equal(writes, 0);
       assert.equal(values.get(DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
+
+test("native marker import refuses malformed clear cutoff and clear revision metadata", () => {
+  const cases = [
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "not-a-timestamp"],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "-1"],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "9007199254740992"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "not-a-revision"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "-1"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "9007199254740992"],
+  ];
+  for (const [key, raw] of cases) {
+    const values = new Map([[key, raw]]);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(name) { return values.get(name) ?? null; },
+        setItem(name, value) { writes += 1; values.set(name, String(value)); },
+        removeItem(name) { writes += 1; values.delete(name); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(importNativeDiagnosticMarkers([{
+        code: "MS-NATIVE-001", reportId: "MSR-ABC123-METADATA", occurredAtUnixMs: now,
+      }], now), false);
+      assert.equal(writes, 0);
+      assert.equal(values.get(key), raw);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
+
+test("native marker clear cutoff getter distinguishes missing from corrupt metadata", () => {
+  for (const [raw, expected] of [[null, 0], ["123", 123], ["corrupt", null], ["-1", null], ["9007199254740992", null]]) {
+    const previousWindow = globalThis.window;
+    globalThis.window = {
+      localStorage: { getItem() { return raw; } },
+    };
+    try {
+      assert.equal(getDiagnosticHistoryNativeMarkerClearBefore(), expected);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
+test("history availability includes native recovery metadata integrity", () => {
+  for (const [key, raw] of [
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "corrupt"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "corrupt"],
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_IMPORT_KEY, "{broken"],
+  ]) {
+    const values = new Map([[key, raw]]);
+    const previousWindow = globalThis.window;
+    globalThis.window = {
+      localStorage: {
+        getItem(name) { return values.get(name) ?? null; },
+        setItem(name, value) { values.set(name, String(value)); },
+        removeItem(name) { values.delete(name); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      const state = readDiagnosticHistoryState();
+      assert.equal(state.available, false);
+      assert.deepEqual(state.entries, []);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+  }
+});
+
+test("clear history refuses malformed cutoff and revision metadata without mutation", () => {
+  for (const [key, raw] of [
+    [DIAGNOSTIC_HISTORY_NATIVE_MARKER_CLEAR_BEFORE_KEY, "corrupt"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, "corrupt"],
+    [DIAGNOSTIC_HISTORY_CLEAR_REVISION_KEY, String(Number.MAX_SAFE_INTEGER)],
+  ]) {
+    const values = new Map([
+      [DIAGNOSTIC_HISTORY_STORAGE_KEY, serializeDiagnosticHistory([{
+        code: "MS-NATIVE-001", reportId: "MSR-ABC123-KEEP", occurredAtUnixMs: now,
+      }], now)],
+      [key, raw],
+    ]);
+    const before = new Map(values);
+    const previousWindow = globalThis.window;
+    let writes = 0;
+    globalThis.window = {
+      localStorage: {
+        getItem(name) { return values.get(name) ?? null; },
+        setItem(name, value) { writes += 1; values.set(name, String(value)); },
+        removeItem(name) { writes += 1; values.delete(name); },
+      },
+      dispatchEvent() { return true; },
+    };
+    try {
+      assert.equal(clearDiagnosticHistory(), false);
+      assert.equal(writes, 0);
+      assert.deepEqual(values, before);
     } finally {
       if (previousWindow === undefined) delete globalThis.window;
       else globalThis.window = previousWindow;

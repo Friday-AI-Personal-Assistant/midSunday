@@ -1,3 +1,7 @@
+## 2026-12-16 — Batches #1147–#1148: protect unreadable diagnostic recovery metadata (verified)
+- Refuse native-marker imports and destructive history clears when the import ledger is malformed or unsupported; preserve existing stored values rather than replacing recovery metadata that cannot be interpreted.
+- #1147 adds strict validation for the native marker import ledger. #1148 removes an unused binding without changing that validation. Both workflows passed Windows, Linux, macOS, and the repository secret scan.
+
 ## 2026-12-15 — Batch #1146: preserve unreadable diagnostic history (verified)
 - Distinguish an empty history from malformed, oversized, or unsupported stored data. Incident recording and native-marker imports refuse to overwrite unreadable history; the Diagnostics view shows a separate warning and disables Clear history. #1146 passed Windows, Linux, macOS, and the repository secret scan.
 
