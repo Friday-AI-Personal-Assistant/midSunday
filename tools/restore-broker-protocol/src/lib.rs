@@ -30,6 +30,7 @@ pub enum ProtocolError {
     LengthOverflow,
     DecoderFailed,
     DecoderFinished,
+    MissingResponse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +256,78 @@ fn frame_length_from_header(header: &[u8]) -> Result<usize, ProtocolError> {
     HEADER_LEN.checked_add(payload_len).ok_or(ProtocolError::LengthOverflow)
 }
 
+/// Incremental receiver for exactly one response to one outstanding request.
+/// A malformed or mismatched response permanently poisons the receiver. Once a
+/// response is accepted, further bytes are rejected; callers must create a new
+/// receiver for the next request/response exchange.
+#[derive(Debug)]
+pub struct ResponseStream {
+    request: Request,
+    decoder: FrameDecoder,
+    failed: bool,
+    finished: bool,
+    response_received: bool,
+}
+
+impl ResponseStream {
+    pub fn new(request: &Request) -> Result<Self, ProtocolError> {
+        validate_shape(request)?;
+        Ok(Self {
+            request: request.clone(),
+            decoder: FrameDecoder::new(),
+            failed: false,
+            finished: false,
+            response_received: false,
+        })
+    }
+
+    /// Returns the exact number of bytes consumed and at most one correlated response.
+    pub fn push(&mut self, input: &[u8]) -> Result<(usize, Option<Response>), ProtocolError> {
+        if self.failed { return Err(ProtocolError::DecoderFailed); }
+        if self.finished || self.response_received {
+            return Err(ProtocolError::DecoderFinished);
+        }
+        let (consumed, frame) = match self.decoder.push(input) {
+            Ok(result) => result,
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
+        };
+        let Some(frame) = frame else { return Ok((consumed, None)); };
+        let response = match Response::decode(&frame) {
+            Ok(response) => response,
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
+        };
+        if let Err(error) = response.validate_for(&self.request) {
+            self.failed = true;
+            return Err(error);
+        }
+        self.response_received = true;
+        Ok((consumed, Some(response)))
+    }
+
+    /// Close the response stream. EOF before a complete response is an error.
+    pub fn finish(&mut self) -> Result<(), ProtocolError> {
+        if self.failed { return Err(ProtocolError::DecoderFailed); }
+        if self.finished { return Ok(()); }
+        if let Err(error) = self.decoder.finish() {
+            self.failed = true;
+            return Err(error);
+        }
+        self.finished = true;
+        if self.response_received {
+            Ok(())
+        } else {
+            self.failed = true;
+            Err(ProtocolError::MissingResponse)
+        }
+    }
+}
+
 /// Per-connection state. IDs must increase strictly; session values are supplied
 /// by the future service. They are correlation values, NOT authentication secrets.
 #[derive(Debug)]
@@ -462,6 +535,71 @@ mod tests {
         response = Response::for_request(&req);
         response.operation = OP_PING;
         assert_eq!(response.encode(), Err(ProtocolError::UnexpectedResponseOperation));
+    }
+
+    #[test]
+    fn response_stream_handles_fragmentation_and_requires_exactly_one_response() {
+        let request = request(11);
+        let response = Response::for_request(&request).encode().unwrap();
+        for split in 0..=response.len() {
+            let mut stream = ResponseStream::new(&request).unwrap();
+            let (used, first) = stream.push(&response[..split]).unwrap();
+            assert_eq!(used, split);
+            if split < response.len() {
+                assert!(first.is_none());
+                let (used, second) = stream.push(&response[split..]).unwrap();
+                assert_eq!(used, response.len() - split);
+                assert_eq!(second.unwrap(), Response::for_request(&request));
+            } else {
+                assert_eq!(first.unwrap(), Response::for_request(&request));
+            }
+            assert_eq!(stream.finish(), Ok(()));
+            assert_eq!(stream.push(&[]), Err(ProtocolError::DecoderFinished));
+        }
+    }
+
+    #[test]
+    fn response_stream_reports_coalesced_remainder_without_accepting_second_response() {
+        let request = request(12);
+        let response = Response::for_request(&request).encode().unwrap();
+        let joined = [response.clone(), response.clone()].concat();
+        let mut stream = ResponseStream::new(&request).unwrap();
+        let (used, decoded) = stream.push(&joined).unwrap();
+        assert_eq!(used, response.len());
+        assert_eq!(decoded.unwrap(), Response::for_request(&request));
+        assert_eq!(&joined[used..], response.as_slice());
+        assert_eq!(stream.push(&joined[used..]), Err(ProtocolError::DecoderFinished));
+        assert_eq!(stream.finish(), Ok(()));
+    }
+
+    #[test]
+    fn response_stream_poisoning_rejects_mismatches_and_malformed_frames() {
+        let request = request(13);
+        let mut wrong = Response::for_request(&request);
+        wrong.nonce += 1;
+        let mut stream = ResponseStream::new(&request).unwrap();
+        assert_eq!(stream.push(&wrong.encode().unwrap()), Err(ProtocolError::ResponseMismatch));
+        assert_eq!(stream.push(&Response::for_request(&request).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+
+        let mut malformed = Response::for_request(&request).encode().unwrap();
+        malformed[0] = b'X';
+        let mut stream = ResponseStream::new(&request).unwrap();
+        assert_eq!(stream.push(&malformed), Err(ProtocolError::BadMagic));
+        assert_eq!(stream.push(&Response::for_request(&request).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+    }
+
+    #[test]
+    fn response_stream_rejects_eof_before_response_and_truncated_response() {
+        let request = request(14);
+        let mut stream = ResponseStream::new(&request).unwrap();
+        assert_eq!(stream.finish(), Err(ProtocolError::MissingResponse));
+        assert_eq!(stream.push(&Response::for_request(&request).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+
+        let bytes = Response::for_request(&request).encode().unwrap();
+        let mut stream = ResponseStream::new(&request).unwrap();
+        stream.push(&bytes[..HEADER_LEN - 1]).unwrap();
+        assert_eq!(stream.finish(), Err(ProtocolError::TruncatedHeader));
+        assert_eq!(stream.push(&bytes), Err(ProtocolError::DecoderFailed));
     }
 
     #[test]

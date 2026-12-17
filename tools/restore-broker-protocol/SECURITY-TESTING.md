@@ -18,7 +18,9 @@ These values are correlation and sequencing fields only. Session IDs and nonces 
 
 Responses use separate response operation codes and must match the request ID, session ID, and nonce, as well as the expected operation. Requests and responses reject unknown operations, nonzero payloads, invalid versions, and zero correlation values.
 
-Regression tests cover every request fragmentation boundary, multiple frames delivered in one input buffer, partial-frame EOF, clean EOF closure, malformed-header poisoning, session sequencing, replay/cross-session poisoning, and response correlation.
+ResponseStream applies the same bounded incremental framing and terminal EOF rules on the response side. It is bound to one validated outstanding request, accepts exactly one matching response, reports coalesced trailing bytes without consuming them, and permanently rejects malformed, mismatched, duplicate, or post-completion input. EOF before a response is reported as MissingResponse; partial response EOF retains the more specific truncated-header/frame error.
+
+Regression tests cover every request fragmentation boundary, multiple frames delivered in one input buffer, partial-frame EOF, clean EOF closure, malformed-header poisoning, session sequencing, replay/cross-session poisoning, response fragmentation, response correlation, coalesced trailing data, duplicate response rejection, and EOF without a response.
 
 Run the tests with:
 

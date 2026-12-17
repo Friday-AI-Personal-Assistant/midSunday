@@ -1,14 +1,15 @@
 ## Restore broker protocol
 
 - #1205 adds bounded incremental framing and correlated response contracts; all four CI jobs passed.
-- #1206 integrates framing with session validation, makes EOF terminal, and poisons streams after malformed, replayed, or cross-session requests. Its first CI run failed on all three platform builds because two truncated-frame test fixtures sliced beyond the 36-byte zero-payload frame; production protocol code was not implicated. #1207 corrects the fixtures and is awaiting verification.
+- #1206 integrates framing with session validation, makes EOF terminal, and poisons streams after malformed, replayed, or cross-session requests. #1207 corrects the truncated-frame test fixtures; all four CI jobs passed.
+- #1208 adds a response-side stream bound to one outstanding request. It accepts exactly one correlated response, rejects malformed/mismatched/duplicate input, preserves coalesced trailing bytes as unconsumed, and distinguishes missing responses from truncated EOF. Awaiting verification.
 - The broker remains a test-only protocol contract: no I/O, IPC endpoint, process launch, peer authentication, or Restore authority.
 
 # Implementation status
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1205 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1207 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
 

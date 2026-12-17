@@ -1,9 +1,15 @@
-## 2026-12-17 — Batch #1207: correct Restore broker truncated-frame fixtures (pending verification)
+## 2026-12-17 — Batch #1208: enforce correlated Restore broker response streams (pending verification)
+- Add ResponseStream, bound to one validated outstanding request, using the shared bounded decoder and requiring exactly one correctly correlated response.
+- Reject malformed or mismatched responses permanently, report EOF without a response, preserve truncated-EOF errors, and reject duplicate/post-completion input while reporting coalesced trailing bytes as unconsumed.
+- Add response fragmentation, correlation, duplicate, coalesced-remainder, and EOF regression coverage.
+- Reconcile #1206 and #1207 as verified: #1206's production session/EOF changes were retained; #1207 corrected only the truncated-frame test fixtures. #1207 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batch #1207: correct Restore broker truncated-frame fixtures (verified)
 - Correct the EOF regression fixtures to declare a non-empty payload in the frame header before supplying a deliberately partial payload; the protocol's fixed request encoder correctly emits zero-payload 36-byte frames.
 - Assert the decoder retains then clears the partial frame and remains poisoned after truncated EOF; exercise the same validly framed truncation through SessionStream.
-- #1206 failed Windows, Linux, and macOS because both tests sliced beyond the 36-byte zero-payload frame; the repository secret scan passed.
+- #1206 failed Windows, Linux, and macOS because both tests sliced beyond the 36-byte zero-payload frame; the repository secret scan passed. #1207 passed all four CI jobs.
 
-## 2026-12-17 — Batch #1206: bind stream framing to session lifecycle (implementation pending CI correction)
+## 2026-12-17 — Batch #1206: bind stream framing to session lifecycle (verified)
 - Make clean EOF terminal and truncated EOF permanently poison the frame decoder; reject any bytes supplied after stream closure.
 - Add SessionStream to combine bounded incremental framing with session/nonce validation and strictly increasing request IDs; protocol violations poison the connection without resynchronisation.
 - Remove the redundant bounded accepted-ID history; the monotonic high-water mark is sufficient to reject duplicate and older IDs.
