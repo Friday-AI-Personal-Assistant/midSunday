@@ -1841,3 +1841,10 @@ The public `Response::for_accepted_request` constructor now consumes the opaque 
 The public `ResponseStream::new` constructor now consumes an opaque `AcceptedRequest` rather than accepting any decoded `Request`. The response receiver therefore cannot be created through the public API until the request has passed session ID/nonce and monotonic sequence validation. Consuming the capability also prevents the same accepted value from being reused to create multiple response receivers or to construct a separate response. A compile-fail doctest verifies the one-use ownership boundary.
 
 **Evidence boundary:** This is an in-process protocol API guard. It does not authenticate the sender, bind a future IPC connection to the receiver, enforce transport routing, or prevent retransmission of an already-created response. The broker remains test-only with no I/O, process launch, or Restore authority.
+
+
+## 96. Separate inbound acceptance from outbound response tracking (2026-12-17)
+
+The broker protocol now models the two directions of a request/response exchange with distinct non-cloneable capabilities. `AcceptedRequest` is produced by the receiving `Session`/`SessionStream` after validating an inbound frame and remains the required input to the worker bridge and public response construction. `OutstandingRequest` is produced by a separate `OutgoingSession` after registering a locally sent request; `ResponseStream` consumes this capability when binding its one-response receiver. Shared validation keeps version, operation shape, session/nonce, and monotonic request-ID rules consistent across both directions.
+
+This prevents the client-side response receiver from depending on a token whose meaning is server-side request acceptance. The distinction is an in-process API invariant only; it does not authenticate peers, perform transport I/O, or enable Restore. The broker remains a test-only protocol contract.

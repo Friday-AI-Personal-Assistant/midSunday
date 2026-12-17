@@ -18,7 +18,7 @@ These values are correlation and sequencing fields only. Session IDs and nonces 
 
 Responses use separate response operation codes and must match the request ID, session ID, and nonce, as well as the expected operation. Requests and responses reject unknown operations, nonzero payloads, invalid versions, and zero correlation values.
 
-ResponseStream applies the same bounded incremental framing and terminal EOF rules on the response side. It is bound to one validated outstanding request, accepts exactly one matching response, reports coalesced trailing bytes without consuming them, and permanently rejects malformed, mismatched, duplicate, or post-completion input. EOF before a response is reported as MissingResponse; partial response EOF retains the more specific truncated-header/frame error.
+ResponseStream applies the same bounded incremental framing and terminal EOF rules on the response side. It consumes an `OutstandingRequest` registered by the sending endpoint, not an `AcceptedRequest` produced by the receiving endpoint. These are separate non-cloneable capabilities: inbound requests are accepted by `Session`, while outbound requests are registered by `OutgoingSession`. The receiver accepts exactly one matching response, reports coalesced trailing bytes without consuming them, and permanently rejects malformed, mismatched, duplicate, or post-completion input. EOF before a response is reported as MissingResponse; partial response EOF retains the more specific truncated-header/frame error.
 
 Regression tests cover every request fragmentation boundary, multiple frames delivered in one input buffer, partial-frame EOF, clean EOF closure, malformed-header poisoning, session sequencing, replay/cross-session poisoning, response fragmentation, response correlation, coalesced trailing data, duplicate response rejection, and EOF without a response. Random session generation is tested deterministically for a reserved-zero retry followed by success, exhaustion of the fixed retry budget, immediate entropy-source failure, and successful use of the generated values in a SessionStream request.
 
@@ -47,7 +47,9 @@ The generated values are freshness/correlation data only. They are not a peer-au
 
 ## Accepted-request boundary
 
-The session validator returns an opaque `AcceptedRequest`, not a plain decoded `Request`. Its fields are private and it can only be created after session ID, nonce, and strictly increasing request ID checks. `SessionStream` returns the same accepted type. The broker-to-worker bridge consumes it, preventing ordinary callers from passing an arbitrary decoded request or reusing one accepted value for multiple exchanges. The type is intentionally not Clone.
+The receiving session returns an opaque `AcceptedRequest`, not a plain decoded `Request`. Its fields are private and it can only be created after session ID, nonce, and strictly increasing request ID checks. `SessionStream` returns the same accepted type. The broker-to-worker bridge consumes it, preventing ordinary callers from passing an arbitrary decoded request or reusing one accepted value for multiple exchanges. The type is intentionally not Clone.
+
+The sending endpoint uses a separate `OutgoingSession` to register requests before transmission. Registration validates version, shape, session/nonce, and monotonic request-ID invariants, then returns a non-cloneable `OutstandingRequest`. `ResponseStream` consumes this outbound capability. Keeping the types distinct prevents an inbound acceptance token from being mistaken for a locally sent request awaiting a response.
 
 This is an in-process API guard, not peer authentication or IPC isolation. The future native broker must authenticate and isolate peers independently.
 
@@ -69,3 +71,8 @@ This is deliberately a narrow in-process API invariant. A caller can still dupli
 `ResponseStream::new` now consumes an opaque `AcceptedRequest` instead of accepting an arbitrary decoded `Request`. This ensures the public response receiver can only be bound to a request that has passed the session's version, shape, session/nonce, and monotonic request-ID checks. The capability is consumed when the receiver is created, so the same accepted value cannot also be used to create a second receiver or construct a response through the public accepted-request constructor. A compile-fail doctest checks reuse rejection.
 
 This is an in-process API boundary. It does not authenticate the peer that supplied the request, ensure that the transport routes bytes to the correct receiver, or prevent duplication of a response after it has been created. A future broker must enforce those properties at the authenticated IPC and connection-lifecycle layers.
+
+
+## Separate inbound and outbound request capabilities
+
+Regression coverage verifies that OutgoingSession rejects wrong-session, invalid, duplicate, and out-of-order requests without consuming an ID on validation failure. Random outgoing-session values are exercised through registration. Compile-fail examples prove ResponseStream rejects AcceptedRequest and that an OutstandingRequest cannot be reused after receiver construction.

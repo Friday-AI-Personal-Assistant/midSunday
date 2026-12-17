@@ -1,4 +1,11 @@
-## 2026-12-17 — Batch #1220: require accepted requests for broker response streams (pending verification)
+## 2026-12-17 — Batch #1221: separate outbound response tracking from inbound request acceptance (pending verification)
+- Introduce a distinct non-cloneable OutstandingRequest capability, registered by an OutgoingSession for requests this endpoint sends.
+- Bind ResponseStream to OutstandingRequest rather than AcceptedRequest; keep AcceptedRequest for inbound session validation, worker bridging, and broker response construction.
+- Share session/sequence validation across inbound and outbound paths; test wrong-session, invalid, duplicate, and out-of-order outgoing requests plus capability misuse at compile time.
+- Reconcile #1220 as verified after all four CI jobs passed.
+
+## 2026-12-17 — Batch #1220: require accepted requests for broker response streams (verified)
+- All four CI jobs passed. #1221 corrects the role distinction: inbound AcceptedRequest remains for worker bridging; ResponseStream now requires a distinct outbound OutstandingRequest.
 - Change ResponseStream construction to consume an opaque AcceptedRequest, preventing callers from binding the public response receiver to an arbitrary decoded Request.
 - Add a compile-fail doctest proving the accepted capability cannot be reused to create another response stream.
 - Reconcile #1219 as verified after all four CI jobs passed; clarify the response receiver's in-process boundary and remaining transport responsibilities.

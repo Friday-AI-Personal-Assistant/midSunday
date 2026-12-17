@@ -156,6 +156,54 @@ impl AcceptedRequest {
     pub fn request(&self) -> &Request { &self.request }
 }
 
+/// A request registered by this endpoint for which one response is outstanding.
+/// This is distinct from AcceptedRequest, which represents an inbound request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OutstandingRequest { request: Request }
+
+impl OutstandingRequest {
+    pub fn request(&self) -> &Request { &self.request }
+}
+
+/// Per-connection state for requests sent by this endpoint. IDs increase strictly.
+#[derive(Debug)]
+pub struct OutgoingSession {
+    session_id: u64,
+    nonce: u64,
+    last_request_id: u64,
+}
+
+impl OutgoingSession {
+    pub fn new(session_id: u64, nonce: u64) -> Result<Self, ProtocolError> {
+        if session_id == 0 || nonce == 0 {
+            return Err(ProtocolError::ZeroSessionValue);
+        }
+        Ok(Self { session_id, nonce, last_request_id: 0 })
+    }
+
+    pub fn new_random() -> Result<Self, ProtocolError> {
+        let (session_id, nonce) = random_session_values()?;
+        Self::new(session_id, nonce)
+    }
+
+    pub fn session_values(&self) -> (u64, u64) { (self.session_id, self.nonce) }
+
+    /// Register a request before sending it. The returned non-cloneable token
+    /// can be consumed by exactly one ResponseStream.
+    pub fn register_outgoing(
+        &mut self,
+        request: Request,
+    ) -> Result<OutstandingRequest, ProtocolError> {
+        validate_request_sequence(
+            self.session_id,
+            self.nonce,
+            &mut self.last_request_id,
+            &request,
+        )?;
+        Ok(OutstandingRequest { request })
+    }
+}
+
 /// Explicit, single-exchange adapter between the broker's fixed-frame ping
 /// contract and the worker's bounded JSON ping contract. The two protocols
 /// intentionally retain independent correlation values; this object holds
@@ -375,10 +423,9 @@ fn frame_length_from_header(header: &[u8]) -> Result<usize, ProtocolError> {
     Ok(parse_frame_header(header)?.frame_len)
 }
 
-/// Incremental receiver for exactly one response to one outstanding request.
-/// A malformed or mismatched response permanently poisons the receiver. Once a
-/// response is accepted, further bytes are rejected; callers must create a new
-/// receiver for the next request/response exchange.
+/// Incremental receiver for exactly one response to a request registered by
+/// the sending endpoint. A malformed or mismatched response permanently poisons
+/// the receiver. Once a response is accepted, further bytes are rejected.
 #[derive(Debug)]
 pub struct ResponseStream {
     request: Request,
@@ -389,10 +436,10 @@ pub struct ResponseStream {
 }
 
 impl ResponseStream {
-    /// Bind the response receiver to a request accepted by its session.
+    /// Bind the response receiver to an outgoing request registered by this
+    /// endpoint. This is distinct from AcceptedRequest, which is inbound.
     ///
-    /// The accepted capability is consumed so it cannot also be used to create
-    /// another response receiver or response through the public constructors.
+    /// The outstanding capability is consumed so it cannot be reused.
     ///
     /// ```compile_fail
     /// use restore_broker_protocol::{Request, ResponseStream, Session, VERSION, OP_PING};
@@ -403,10 +450,21 @@ impl ResponseStream {
     /// let accepted = Session::new(42, 77).unwrap()
     ///     .accept(&request.encode().unwrap()).unwrap();
     /// let _stream = ResponseStream::new(accepted);
-    /// let _second_stream = ResponseStream::new(accepted);
     /// ```
-    pub fn new(accepted: AcceptedRequest) -> Result<Self, ProtocolError> {
-        let request = accepted.request();
+    ///
+    /// ```compile_fail
+    /// use restore_broker_protocol::{OutgoingSession, Request, ResponseStream, VERSION, OP_PING};
+    /// let request = Request {
+    ///     version: VERSION, operation: OP_PING, request_id: 1,
+    ///     session_id: 42, nonce: 77, payload: Vec::new(),
+    /// };
+    /// let mut outgoing = OutgoingSession::new(42, 77).unwrap();
+    /// let pending = outgoing.register_outgoing(request).unwrap();
+    /// let _first = ResponseStream::new(pending);
+    /// let _second = ResponseStream::new(pending);
+    /// ```
+    pub fn new(outstanding: OutstandingRequest) -> Result<Self, ProtocolError> {
+        let request = outstanding.request();
         validate_shape(request)?;
         Ok(Self {
             request: request.clone(),
@@ -489,6 +547,28 @@ fn generate_session_values_with(
     Err(ProtocolError::RandomUnavailable)
 }
 
+fn random_session_values() -> Result<(u64, u64), ProtocolError> {
+    let mut random = rand::rngs::OsRng;
+    generate_session_values_with(|bytes| random.try_fill_bytes(bytes).map_err(|_| ()))
+}
+
+fn validate_request_sequence(
+    session_id: u64,
+    nonce: u64,
+    last_request_id: &mut u64,
+    request: &Request,
+) -> Result<(), ProtocolError> {
+    validate_shape(request)?;
+    if request.session_id != session_id || request.nonce != nonce {
+        return Err(ProtocolError::WrongSession);
+    }
+    if request.request_id <= *last_request_id {
+        return Err(ProtocolError::ReplayedOrOutOfOrderRequest);
+    }
+    *last_request_id = request.request_id;
+    Ok(())
+}
+
 /// Per-connection state. IDs must increase strictly. Session values are
 /// correlation values, NOT authentication secrets.
 #[derive(Debug)]
@@ -512,10 +592,7 @@ impl Session {
     /// The bounded retry avoids an unbounded loop if the RNG repeatedly yields zero.
     /// These values do not authenticate a peer or replace transport isolation.
     pub fn new_random() -> Result<Self, ProtocolError> {
-        let mut random = rand::rngs::OsRng;
-        let (session_id, nonce) = generate_session_values_with(|bytes| {
-            random.try_fill_bytes(bytes).map_err(|_| ())
-        })?;
+        let (session_id, nonce) = random_session_values()?;
         Self::new(session_id, nonce)
     }
 
@@ -524,13 +601,12 @@ impl Session {
 
     pub fn accept(&mut self, bytes: &[u8]) -> Result<AcceptedRequest, ProtocolError> {
         let request = Request::decode(bytes)?;
-        if request.session_id != self.session_id || request.nonce != self.nonce {
-            return Err(ProtocolError::WrongSession);
-        }
-        if request.request_id <= self.last_request_id {
-            return Err(ProtocolError::ReplayedOrOutOfOrderRequest);
-        }
-        self.last_request_id = request.request_id;
+        validate_request_sequence(
+            self.session_id,
+            self.nonce,
+            &mut self.last_request_id,
+            &request,
+        )?;
         Ok(AcceptedRequest { request })
     }
 }
@@ -621,6 +697,11 @@ mod tests {
     fn accepted(request: &Request) -> AcceptedRequest {
         Session::new(request.session_id, request.nonce).unwrap()
             .accept(&request.encode().unwrap()).unwrap()
+    }
+
+    fn outstanding(request: &Request) -> OutstandingRequest {
+        let mut outgoing = OutgoingSession::new(request.session_id, request.nonce).unwrap();
+        outgoing.register_outgoing(request.clone()).unwrap()
     }
 
     #[test]
@@ -854,6 +935,42 @@ mod tests {
     }
 
     #[test]
+    fn outgoing_session_tracks_one_response_per_registered_request() {
+        let mut outgoing = OutgoingSession::new(42, 77).unwrap();
+        let first = outgoing.register_outgoing(request(1)).unwrap();
+        assert_eq!(first.request().request_id, 1);
+        let second = outgoing.register_outgoing(request(2)).unwrap();
+        assert_eq!(second.request().request_id, 2);
+        assert_eq!(outgoing.register_outgoing(request(2)), Err(ProtocolError::ReplayedOrOutOfOrderRequest));
+        assert_eq!(outgoing.register_outgoing(request(1)), Err(ProtocolError::ReplayedOrOutOfOrderRequest));
+    }
+
+    #[test]
+    fn outgoing_session_rejects_wrong_session_and_invalid_requests_without_consuming_id() {
+        let mut outgoing = OutgoingSession::new(42, 77).unwrap();
+        let mut wrong_session = request(1);
+        wrong_session.nonce = 78;
+        assert_eq!(outgoing.register_outgoing(wrong_session), Err(ProtocolError::WrongSession));
+        let mut invalid = request(1);
+        invalid.operation = 999;
+        assert_eq!(outgoing.register_outgoing(invalid), Err(ProtocolError::UnknownOperation));
+        assert_eq!(outgoing.register_outgoing(request(1)).unwrap().request().request_id, 1);
+    }
+
+    #[test]
+    fn outgoing_session_random_values_register_a_correlated_request() {
+        let mut outgoing = OutgoingSession::new_random().unwrap();
+        let (session_id, nonce) = outgoing.session_values();
+        assert_ne!(session_id, 0);
+        assert_ne!(nonce, 0);
+        let request = Request {
+            version: VERSION, operation: OP_PING, request_id: 1,
+            session_id, nonce, payload: Vec::new(),
+        };
+        assert_eq!(outgoing.register_outgoing(request.clone()).unwrap().request(), &request);
+    }
+
+    #[test]
     fn accepts_monotonic_ids_and_rejects_duplicate_or_replay() {
         let mut session = Session::new(42, 77).unwrap();
         assert_eq!(session.accept(&request(1).encode().unwrap()).unwrap().request().request_id, 1);
@@ -937,7 +1054,7 @@ mod tests {
         let request = request(11);
         let response = Response::for_request(&request).unwrap().encode().unwrap();
         for split in 0..=response.len() {
-            let mut stream = ResponseStream::new(accepted(&request)).unwrap();
+            let mut stream = ResponseStream::new(outstanding(&request)).unwrap();
             let (used, first) = stream.push(&response[..split]).unwrap();
             assert_eq!(used, split);
             if split < response.len() {
@@ -958,7 +1075,7 @@ mod tests {
         let request = request(12);
         let response = Response::for_request(&request).unwrap().encode().unwrap();
         let joined = [response.clone(), response.clone()].concat();
-        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
+        let mut stream = ResponseStream::new(outstanding(&request)).unwrap();
         let (used, decoded) = stream.push(&joined).unwrap();
         assert_eq!(used, response.len());
         assert_eq!(decoded.unwrap(), Response::for_request(&request).unwrap());
@@ -972,13 +1089,13 @@ mod tests {
         let request = request(13);
         let mut wrong = Response::for_request(&request).unwrap();
         wrong.nonce += 1;
-        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
+        let mut stream = ResponseStream::new(outstanding(&request)).unwrap();
         assert_eq!(stream.push(&wrong.encode().unwrap()), Err(ProtocolError::ResponseMismatch));
         assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
         let mut malformed = Response::for_request(&request).unwrap().encode().unwrap();
         malformed[0] = b'X';
-        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
+        let mut stream = ResponseStream::new(outstanding(&request)).unwrap();
         assert_eq!(stream.push(&malformed), Err(ProtocolError::BadMagic));
         assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
     }
@@ -986,12 +1103,12 @@ mod tests {
     #[test]
     fn response_stream_rejects_eof_before_response_and_truncated_response() {
         let request = request(14);
-        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
+        let mut stream = ResponseStream::new(outstanding(&request)).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::MissingResponse));
         assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
         let bytes = Response::for_request(&request).unwrap().encode().unwrap();
-        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
+        let mut stream = ResponseStream::new(outstanding(&request)).unwrap();
         stream.push(&bytes[..HEADER_LEN - 1]).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::TruncatedHeader));
         assert_eq!(stream.push(&bytes), Err(ProtocolError::DecoderFailed));
