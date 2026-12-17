@@ -1,10 +1,12 @@
 # Implementation status
 
-**Audit date:** 2026-12-16  
+**Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1192 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1193 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1193 distinguishes successful-path writer and reader panics from cleanup timeout; bounded joins report panicked cleanup helpers as incomplete. All four CI jobs passed.
 
 - #1192 bounds successful helper completion with a shared cleanup grace and replaces unbounded waits in post-spawn pipe-setup failures. All four CI jobs passed.
 

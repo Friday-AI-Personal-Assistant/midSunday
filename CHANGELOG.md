@@ -1,4 +1,9 @@
-## 2026-12-16 — Batch #1193: surface Restore Worker helper-thread panics (pending verification)
+## 2026-12-17 — Batch #1194: join all completed Restore Worker helpers after panic (pending verification)
+- Successful completion now joins both helper handles before classifying a panic, preventing an early writer-panic return from silently detaching the reader or hiding a second panic.
+- Add regression coverage proving the other helper is joined after a panic and both panic outcomes are collected.
+- #1193 passed Windows, Linux, macOS, and the repository-history secret scan.
+
+## 2026-12-16 — Batch #1193: surface Restore Worker helper-thread panics (verified)
 - Successful completion now distinguishes writer panic, output-reader panic, and cleanup timeout instead of silently treating every finished thread as successful.
 - Bounded cleanup joins also fail closed when a helper panics; add regression coverage for both successful-path and cleanup-path panics.
 - #1192 was verified across Windows, Linux, macOS, and the repository secret scan.

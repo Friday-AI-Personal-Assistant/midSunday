@@ -232,9 +232,16 @@ fn join_success_threads_bounded(
         if reader_done { let _ = reader.join(); } else { drop(reader); }
         return Err(SuccessfulHelperJoinError::TimedOut);
     }
-    writer.join().map_err(|_| SuccessfulHelperJoinError::WriterPanicked)?;
-    reader.join().map_err(|_| SuccessfulHelperJoinError::ReaderPanicked)?;
-    Ok(())
+    // Always collect both handles before classifying failure. Returning on
+    // the first panic would detach the other completed helper and hide a
+    // second panic from the transport's cleanup accounting.
+    let writer_result = writer.join();
+    let reader_result = reader.join();
+    match (writer_result, reader_result) {
+        (Err(_), _) => Err(SuccessfulHelperJoinError::WriterPanicked),
+        (Ok(()), Err(_)) => Err(SuccessfulHelperJoinError::ReaderPanicked),
+        (Ok(()), Ok(())) => Ok(()),
+    }
 }
 
 /// Terminate and reap a child when pipe setup fails before helper threads exist.
@@ -354,6 +361,33 @@ mod tests {
         assert_eq!(
             join_success_threads_bounded(writer, reader),
             Err(SuccessfulHelperJoinError::ReaderPanicked)
+        );
+    }
+
+    #[test]
+    fn successful_helper_cleanup_joins_reader_even_when_writer_panics() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let reader_joined = Arc::new(AtomicBool::new(false));
+        let reader_marker = Arc::clone(&reader_joined);
+        let writer = std::thread::spawn(|| panic!("synthetic writer panic"));
+        let reader = std::thread::spawn(move || {
+            reader_marker.store(true, Ordering::Release);
+        });
+        assert_eq!(
+            join_success_threads_bounded(writer, reader),
+            Err(SuccessfulHelperJoinError::WriterPanicked)
+        );
+        assert!(reader_joined.load(Ordering::Acquire),
+            "reader must be joined even when writer panics");
+    }
+
+    #[test]
+    fn successful_helper_cleanup_collects_both_panics() {
+        let writer = std::thread::spawn(|| panic!("synthetic writer panic"));
+        let reader = std::thread::spawn(|| panic!("synthetic reader panic"));
+        assert_eq!(
+            join_success_threads_bounded(writer, reader),
+            Err(SuccessfulHelperJoinError::WriterPanicked)
         );
     }
 
