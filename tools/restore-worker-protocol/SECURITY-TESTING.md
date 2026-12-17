@@ -29,3 +29,8 @@ Helper-thread startup regressions exercise cleanup after reader creation failure
 
 
 Launch-deadline regressions verify that an already-expired (zero-duration) budget does not start the worker. The transport checks cancellation and the deadline immediately before process creation, then checks again as soon as synchronous process creation returns and before helper threads are started. If the budget expires during process creation, it closes the pipes and performs bounded child cleanup. The operating-system process-creation call itself cannot be interrupted.
+
+
+
+
+Completion-boundary regressions cover the case where the main polling loop begins an iteration before the deadline but only observes both child exit and complete stdout after it. The transport now classifies cancellation/deadline at the exact completion-observation boundary, then performs bounded helper joins; cancellation arriving during those joins is also honoured before returning a response. The bounded helper-join grace is cleanup time, not additional worker execution time.

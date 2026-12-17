@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1202 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1203 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1203 checks cancellation and the deadline immediately before and after synchronous process creation; a zero-duration deadline is tested not to launch the child. All four CI jobs passed.
 
 - #1202 replaces panic-on-failure helper thread creation with fallible named builders. Reader- and writer-thread startup failures now close pipes and perform bounded child termination/reaping; writer-start failure also observes stdout EOF and joins the existing reader. All four CI jobs passed.
 

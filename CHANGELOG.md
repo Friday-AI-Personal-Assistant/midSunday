@@ -1,3 +1,9 @@
+## 2026-12-17 — Batch #1204: enforce the Restore Worker completion boundary (pending verification)
+- Recheck cancellation and the execution deadline when both process exit and complete protocol output have been observed, closing a polling-loop boundary race.
+- Treat the bounded helper-thread join as cleanup after worker completion, not extra execution time.
+- Honour cancellation that arrives during helper joining before returning a successful response.
+- Add deterministic tests for before-deadline, exact-deadline, and cancellation-priority outcomes.
+
 ## 2026-12-17 — Batch #1202: fail closed when Restore Worker helper threads cannot start (verified)
 - Replace panic-on-failure helper thread creation with named, fallible thread builders.
 - If stdout-reader creation fails, close the remaining pipe and terminate/reap the child before returning a safe helper-start error.

@@ -178,6 +178,22 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response, ProtocolError> {
     Ok(response)
 }
 
+/// Classify cancellation and deadline state at the moment the complete
+/// worker response and process exit have both been observed.
+fn completion_interruption(
+    cancelled: bool,
+    now: std::time::Instant,
+    deadline: std::time::Instant,
+) -> Option<TransportError> {
+    if cancelled {
+        Some(TransportError::Cancelled)
+    } else if now >= deadline {
+        Some(TransportError::Timeout)
+    } else {
+        None
+    }
+}
+
 /// A failed group-termination request is not silently treated as successful
 /// cleanup. NotFound means the supervised group has already disappeared.
 fn group_termination_confirmed(result: std::io::Result<()>) -> bool {
@@ -351,6 +367,25 @@ fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Proto
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_gate_accepts_only_before_deadline_without_cancellation() {
+        let start = std::time::Instant::now();
+        let deadline = start + std::time::Duration::from_secs(1);
+        assert!(completion_interruption(false, start, deadline).is_none());
+        assert!(matches!(
+            completion_interruption(false, deadline, deadline),
+            Some(TransportError::Timeout)
+        ));
+        assert!(matches!(
+            completion_interruption(true, start, deadline),
+            Some(TransportError::Cancelled)
+        ));
+        assert!(matches!(
+            completion_interruption(true, deadline, deadline),
+            Some(TransportError::Cancelled)
+        ));
+    }
 
     #[test]
     #[ignore = "launched as a child-process fixture by helper-thread cleanup tests"]
@@ -1177,14 +1212,27 @@ pub fn exchange_with_worker_cancellable(
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // The response and process exit are both observed, but the helper
-    // threads still receive a bounded join so scheduler stalls cannot turn a
-    // completed exchange into an unbounded wait past its deadline.
+    // Recheck at the completion boundary: the loop's initial deadline
+    // check can precede the final status/output observations by a few steps.
+    // Helper joining is bounded cleanup after completion, not worker execution.
+    let completion_error = completion_interruption(
+        cancellation.is_cancelled(),
+        Instant::now(),
+        deadline,
+    );
     match join_success_threads_bounded(writer, reader) {
         Ok(()) => {}
         Err(SuccessfulHelperJoinError::WriterPanicked) => return Err(TransportError::WriterPanicked),
         Err(SuccessfulHelperJoinError::ReaderPanicked) => return Err(TransportError::OutputReaderPanicked),
         Err(SuccessfulHelperJoinError::TimedOut) => return Err(TransportError::ContainmentCleanupFailed),
+    }
+    // Cancellation may arrive during the bounded helper join. Honour it
+    // before exposing a successful response to the caller.
+    if cancellation.is_cancelled() {
+        return Err(TransportError::Cancelled);
+    }
+    if let Some(error) = completion_error {
+        return Err(error);
     }
     if !status.expect("group completion observed").success() { return Err(TransportError::WorkerFailed); }
     let bytes = output.expect("stdout EOF observed");
