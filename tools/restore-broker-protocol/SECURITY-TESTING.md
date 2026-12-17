@@ -76,3 +76,8 @@ This is an in-process API boundary. It does not authenticate the peer that suppl
 ## Separate inbound and outbound request capabilities
 
 Regression coverage verifies that OutgoingSession rejects wrong-session, invalid, duplicate, and out-of-order requests without consuming an ID on validation failure. Random outgoing-session values are exercised through registration. Compile-fail examples prove ResponseStream rejects AcceptedRequest and that an OutstandingRequest cannot be reused after receiver construction.
+
+
+## Cross-protocol wire integration
+
+The `worker_bridge_wire_roundtrip` integration tests exercise the complete typed bridge across both serialized contracts: broker request encode/decode and session acceptance, worker request encode/decode, worker response encode/decode, bridge validation/mapping, and broker response encode/decode with original correlation preserved. Negative cases verify that a decoded worker response with the wrong nonce or a failure result is rejected, malformed worker JSON is rejected before bridge completion, and a cross-session broker frame never reaches the bridge. These tests do not launch the worker process or implement broker IPC.

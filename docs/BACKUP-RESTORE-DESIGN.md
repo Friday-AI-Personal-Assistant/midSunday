@@ -1848,3 +1848,10 @@ The public `ResponseStream::new` constructor now consumes an opaque `AcceptedReq
 The broker protocol now models the two directions of a request/response exchange with distinct non-cloneable capabilities. `AcceptedRequest` is produced by the receiving `Session`/`SessionStream` after validating an inbound frame and remains the required input to the worker bridge and public response construction. `OutstandingRequest` is produced by a separate `OutgoingSession` after registering a locally sent request; `ResponseStream` consumes this capability when binding its one-response receiver. Shared validation keeps version, operation shape, session/nonce, and monotonic request-ID rules consistent across both directions.
 
 This prevents the client-side response receiver from depending on a token whose meaning is server-side request acceptance. The distinction is an in-process API invariant only; it does not authenticate peers, perform transport I/O, or enable Restore. The broker remains a test-only protocol contract.
+
+
+## 97. Verify broker-to-worker bridge across both wire formats (2026-12-17)
+
+Added process-independent integration coverage that exercises the broker and worker codecs on the same exchange. A broker Ping is encoded and accepted by its session, mapped to a separately correlated worker Ping, encoded and decoded through the worker JSON protocol, answered with a worker Pong, decoded and validated by the bridge, and translated into a broker Pong that is encoded/decoded again. Assertions verify the original broker request/session/nonce correlation survives the complete round trip.
+
+Negative integration cases reject a wrong worker nonce, a worker failure result, malformed worker JSON, and a cross-session broker request before bridge creation. This closes a gap between previously separate codec and typed-bridge tests. It remains process-independent: no worker executable, IPC endpoint, peer authentication, or Restore operation is introduced.

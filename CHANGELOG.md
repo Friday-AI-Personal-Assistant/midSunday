@@ -1,4 +1,10 @@
-## 2026-12-17 — Batch #1221: separate outbound response tracking from inbound request acceptance (pending verification)
+## 2026-12-17 — Batch #1222: exercise broker-worker bridge across both wire formats (pending verification)
+- Add cross-protocol integration tests that serialize and deserialize broker requests/responses and worker requests/responses through a complete ping bridge exchange.
+- Verify original broker correlation survives the full wire round trip; reject wrong worker nonce, worker failure result, malformed worker JSON, and cross-session broker input.
+- Reconcile #1221 as verified after all four CI jobs passed. Integration tests remain process-independent and do not enable IPC or Restore.
+
+## 2026-12-17 — Batch #1221: separate outbound response tracking from inbound request acceptance (verified)
+- All four CI jobs passed; Windows, Linux, macOS, and repository secret scan.
 - Introduce a distinct non-cloneable OutstandingRequest capability, registered by an OutgoingSession for requests this endpoint sends.
 - Bind ResponseStream to OutstandingRequest rather than AcceptedRequest; keep AcceptedRequest for inbound session validation, worker bridging, and broker response construction.
 - Share session/sequence validation across inbound and outbound paths; test wrong-session, invalid, duplicate, and out-of-order outgoing requests plus capability misuse at compile time.

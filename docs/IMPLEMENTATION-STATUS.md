@@ -1,6 +1,7 @@
 ## Restore broker protocol
 
-- #1221 separates inbound AcceptedRequest from outbound OutstandingRequest. OutgoingSession registers local requests with shared session/sequence validation; ResponseStream consumes the one-use outbound capability, while WorkerBridgeExchange continues to require inbound acceptance. Awaiting verification.
+- #1222 adds cross-protocol wire integration tests covering broker and worker encode/decode, complete ping mapping, preserved broker correlation, and malformed/mismatched worker response rejection. Awaiting verification.
+- #1221 separates inbound AcceptedRequest from outbound OutstandingRequest. OutgoingSession registers local requests with shared session/sequence validation; ResponseStream consumes the one-use outbound capability, while WorkerBridgeExchange continues to require inbound acceptance. All four CI jobs passed.
 - #1220 binds ResponseStream to a consumed request capability. Its initial use of inbound AcceptedRequest exposed a client/server role mismatch; #1221 replaces it with the distinct outbound capability. All four CI jobs passed.
 - #1219 makes public broker response construction consume the non-cloneable AcceptedRequest, preventing the same accepted capability from minting multiple responses through that API. A compile-fail doctest verifies the moved value cannot be reused. All four CI jobs passed.
 - #1218 requires the opaque AcceptedRequest for public broker response construction and retains it through worker-bridge completion. All four CI jobs passed.
@@ -21,7 +22,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1220 — Windows, Linux, macOS, and the repository secret scan passed. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1221 — Windows, Linux, macOS, and the repository secret scan passed. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 
