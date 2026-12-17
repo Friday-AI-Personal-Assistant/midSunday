@@ -1,3 +1,8 @@
+## 2026-12-17 — Batch #1218: carry accepted requests through broker responses (pending verification)
+- Restrict public broker response construction to opaque session-accepted requests; keep plain-request response construction private for internal protocol fixtures.
+- Retain the non-cloneable accepted request for the full worker bridge exchange and use it to create the broker response only after worker-response validation.
+- Extend the security-testing and Restore design notes; this remains an in-process API boundary, not peer authentication or Restore enablement.
+
 ## 2026-12-17 — Batch #1217: correct accepted-request test integration (pending verification)
 - Update SessionStream tests to access request data through the new AcceptedRequest accessor.
 - Correct the invalid-request regression fixture to mutate a valid encoded frame, since the public encoder correctly rejects a zero request ID.

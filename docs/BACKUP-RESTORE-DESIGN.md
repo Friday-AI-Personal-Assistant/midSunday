@@ -1822,3 +1822,8 @@ The deterministic constructor remains available for tests and for a future servi
 ## 92. Require session-accepted requests at the broker bridge boundary (2026-12-17)
 
 `Session::accept` and `SessionStream::push` now return an opaque, non-cloneable `AcceptedRequest` with private request fields. `WorkerBridgeExchange::begin` consumes this value rather than accepting a plain `Request`, preventing ordinary callers from bypassing session ID/nonce matching and monotonic request sequencing or reusing one accepted value for multiple exchanges. This is an in-process type-level guard only; it does not authenticate a peer or replace future native broker identity and isolation controls. The crate remains test-only with no I/O, IPC, process launch, or Restore authority. Restore remains unavailable.
+
+
+## 93. Carry accepted broker requests through response construction (2026-12-17)
+
+The broker's public response-construction API now requires an opaque `AcceptedRequest`, rather than an arbitrary decoded `Request`. The worker bridge retains that accepted value for the full exchange and uses it to construct the broker response only after validating the worker response against the independent worker request. The plain-request constructor is private to the crate for protocol fixture generation and internal validation. This extends the session-acceptance boundary across request handling and response creation; it remains an in-process API guard, not peer authentication, IPC isolation, or Restore authority. Restore remains unavailable.

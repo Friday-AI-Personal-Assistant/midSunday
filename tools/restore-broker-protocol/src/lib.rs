@@ -88,7 +88,12 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn for_request(request: &Request) -> Result<Self, ProtocolError> {
+    /// Construct a broker response only from a request that passed session validation.
+    pub fn for_accepted_request(accepted: &AcceptedRequest) -> Result<Self, ProtocolError> {
+        Self::for_request(accepted.request())
+    }
+
+    fn for_request(request: &Request) -> Result<Self, ProtocolError> {
         validate_shape(request)?;
         let operation = response_operation_for(request.operation)?;
         Ok(Self {
@@ -141,7 +146,7 @@ impl AcceptedRequest {
 /// the mapping for the lifetime of one exchange.
 #[derive(Debug)]
 pub struct WorkerBridgeExchange {
-    broker_request: Request,
+    accepted_broker_request: AcceptedRequest,
     worker_request: midsunday_restore_worker_protocol::Request,
 }
 
@@ -170,7 +175,7 @@ impl WorkerBridgeExchange {
     /// Begin a supported broker ping. Status remains unsupported until the
     /// worker protocol defines an equivalent operation and result contract.
     pub fn begin(accepted_request: AcceptedRequest) -> Result<Self, WorkerBridgeError> {
-        let broker_request = &accepted_request.request;
+        let broker_request = accepted_request.request();
         validate_shape(broker_request).map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         if broker_request.operation != OP_PING {
             return Err(WorkerBridgeError::UnsupportedBrokerOperation);
@@ -178,7 +183,7 @@ impl WorkerBridgeExchange {
         let worker_request = midsunday_restore_worker_protocol::Request::new_ping()
             .map_err(WorkerBridgeError::WorkerRequestCreationFailed)?;
         Ok(Self {
-            broker_request: broker_request.clone(),
+            accepted_broker_request: accepted_request,
             worker_request,
         })
     }
@@ -198,10 +203,11 @@ impl WorkerBridgeExchange {
         worker_response
             .validate_for(&self.worker_request)
             .map_err(WorkerBridgeError::InvalidWorkerResponse)?;
-        let broker_response = Response::for_request(&self.broker_request)
+        let broker_request = self.accepted_broker_request.request();
+        let broker_response = Response::for_accepted_request(&self.accepted_broker_request)
             .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         broker_response
-            .validate_for(&self.broker_request)
+            .validate_for(broker_request)
             .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         Ok(broker_response)
     }
@@ -595,7 +601,7 @@ mod tests {
             midsunday_restore_worker_protocol::ResultCode::Pong,
         );
         let broker_response = bridge.complete(&worker_response).unwrap();
-        assert_eq!(broker_response, Response::for_request(&broker_request).unwrap());
+        assert_eq!(broker_response, Response::for_accepted_request(&accepted(&broker_request)).unwrap());
         assert_eq!(broker_response.request_id, broker_request.request_id);
         assert_eq!(broker_response.session_id, broker_request.session_id);
         assert_eq!(broker_response.nonce, broker_request.nonce);
