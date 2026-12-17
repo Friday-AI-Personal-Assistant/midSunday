@@ -2,9 +2,13 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1199 — Windows, Linux, macOS, and the repository secret scan passed. #1197 and #1198 failed because the missing-worker fixture still used a relative path; #1199 corrected it.
+**Latest verified workflow:** Run #1201 — Windows, Linux, macOS, and the repository secret scan passed. #1200 failed on Windows because a Unix-only import was not gated; #1201 corrected it.
 
 ## Restore Worker process transport
+
+- #1201 gates the Unix executable-permission API correctly; the launch-target checks now pass on Windows, Linux, and macOS. #1200 passed macOS, Linux, and the secret scan but failed Windows; #1201 passed all four jobs.
+
+- #1200 validates worker targets before launch: absolute and canonical paths, regular-file type, final-component link/reparse-point rejection, and Unix execute permissions. These are preflight checks, not binary authentication or race-free file pinning. All four jobs passed in #1201.
 
 - #1199 corrects the missing-worker regression to use an absolute nonexistent path, keeping it distinct from the relative-path rejection test. All four CI jobs passed.
 

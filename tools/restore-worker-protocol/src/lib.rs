@@ -262,6 +262,32 @@ fn terminate_unconfigured_group_bounded(
     false
 }
 
+/// Clean up when the stdout reader exists but the request-writer thread
+/// could not be created. The failed thread spawn drops its closure and stdin;
+/// terminate the process group, observe stdout EOF, and join the reader boundedly.
+fn finish_after_writer_spawn_failure(
+    group: &mut command_group::GroupChild,
+    output_rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    output_reader: std::thread::JoinHandle<()>,
+) -> bool {
+    use std::time::{Duration, Instant};
+    let termination_confirmed = group_termination_confirmed(group.kill());
+    let until = Instant::now() + Duration::from_millis(500);
+    let mut group_exited = false;
+    while !group_exited && Instant::now() < until {
+        match group.try_wait() {
+            Ok(Some(_)) => group_exited = true,
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => break,
+        }
+    }
+    let output_done = output_rx
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+        .is_ok();
+    let reader_done = join_thread_bounded(output_reader, until);
+    termination_confirmed && group_exited && output_done && reader_done
+}
+
 /// Best-effort cleanup for every parent-side failure after spawn. Always reap
 /// the direct child before joining the stdout reader so the reader can observe
 /// EOF and release its thread. Failure to request group termination is surfaced.
@@ -325,6 +351,75 @@ fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Proto
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "launched as a child-process fixture by helper-thread cleanup tests"]
+    fn helper_thread_spawn_failure_child_fixture() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+
+    fn spawn_helper_thread_cleanup_fixture() -> command_group::GroupChild {
+        use command_group::CommandGroup;
+        use std::process::{Command, Stdio};
+        let executable = std::env::current_exe().expect("test executable path should exist");
+        let mut command = Command::new(executable);
+        command
+            .args([
+                "--exact",
+                "tests::helper_thread_spawn_failure_child_fixture",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        command.group_spawn().expect("cleanup fixture should spawn")
+    }
+
+    #[test]
+    fn reader_thread_creation_failure_path_terminates_and_reaps_the_child() {
+        let mut group = spawn_helper_thread_cleanup_fixture();
+        let child = group.inner();
+        let stdout = child.stdout.take().expect("stdout pipe should exist");
+        let stdin = child.stdin.take().expect("stdin pipe should exist");
+        drop(stdout);
+        drop(stdin);
+
+        let started = std::time::Instant::now();
+        assert!(terminate_unconfigured_group_bounded(&mut group));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn writer_thread_creation_failure_path_terminates_and_joins_the_reader() {
+        let mut group = spawn_helper_thread_cleanup_fixture();
+        let child = group.inner();
+        let stdout = child.stdout.take().expect("stdout pipe should exist");
+        let stdin = child.stdin.take().expect("stdin pipe should exist");
+        // A failed Builder::spawn drops the writer closure and its stdin pipe.
+        drop(stdin);
+
+        let (output_tx, output_rx) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::Builder::new()
+            .name("midsunday-restore-worker-test-reader".to_owned())
+            .spawn(move || { let _ = output_tx.send(read_bounded_output(stdout)); })
+            .expect("test reader should spawn");
+        let started = std::time::Instant::now();
+        assert!(finish_after_writer_spawn_failure(&mut group, &output_rx, reader));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn helper_thread_spawn_errors_have_safe_user_facing_text() {
+        let error = TransportError::HelperThreadSpawn(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "synthetic private operating-system detail",
+        ));
+        assert_eq!(
+            error.to_string(),
+            "Restore Worker transport helper could not be started"
+        );
+    }
 
     #[test]
     fn process_group_termination_errors_fail_closed_except_when_already_gone() {
@@ -804,6 +899,7 @@ fn is_worker_reparse_point(_metadata: &std::fs::Metadata) -> bool {
 #[derive(Debug)]
 pub enum TransportError {
     Spawn(std::io::Error),
+    HelperThreadSpawn(std::io::Error),
     Write(std::io::Error),
     Wait(std::io::Error),
     OutputRead(std::io::Error),
@@ -825,6 +921,7 @@ impl fmt::Display for TransportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Spawn(_) => formatter.write_str("Restore Worker could not be started"),
+            Self::HelperThreadSpawn(_) => formatter.write_str("Restore Worker transport helper could not be started"),
             Self::Write(_) => formatter.write_str("Restore Worker request could not be sent"),
             Self::Wait(_) => formatter.write_str("Restore Worker process could not be collected"),
             Self::OutputRead(_) => formatter.write_str("Restore Worker output could not be read"),
@@ -967,14 +1064,41 @@ pub fn exchange_with_worker_cancellable(
     };
 
     let (out_tx, out_rx) = sync_channel::<std::io::Result<Vec<u8>>>(1);
-    let reader = std::thread::spawn(move || { let _ = out_tx.send(read_bounded_output(stdout)); });
+    let reader = match std::thread::Builder::new()
+        .name("midsunday-restore-worker-stdout".to_owned())
+        .spawn(move || { let _ = out_tx.send(read_bounded_output(stdout)); })
+    {
+        Ok(handle) => handle,
+        Err(error) => {
+            // A failed spawn drops the closure (and its stdout handle).
+            // Close stdin too, then terminate/reap before returning.
+            drop(stdin);
+            if !terminate_unconfigured_group_bounded(&mut group) {
+                return Err(TransportError::ContainmentCleanupFailed);
+            }
+            return Err(TransportError::HelperThreadSpawn(error));
+        }
+    };
     let (write_tx, write_rx) = sync_channel::<std::io::Result<()>>(1);
-    let writer = std::thread::spawn(move || {
-        let mut pipe = stdin;
-        let result = pipe.write_all(&payload);
-        drop(pipe);
-        let _ = write_tx.send(result);
-    });
+    let writer = match std::thread::Builder::new()
+        .name("midsunday-restore-worker-stdin".to_owned())
+        .spawn(move || {
+            let mut pipe = stdin;
+            let result = pipe.write_all(&payload);
+            drop(pipe);
+            let _ = write_tx.send(result);
+        })
+    {
+        Ok(handle) => handle,
+        Err(error) => {
+            // The failed spawn drops its closure and closes the child's stdin.
+            // Do not leave the already-running stdout reader detached.
+            if !finish_after_writer_spawn_failure(&mut group, &out_rx, reader) {
+                return Err(TransportError::ContainmentCleanupFailed);
+            }
+            return Err(TransportError::HelperThreadSpawn(error));
+        }
+    };
 
     let mut status = None;
     let mut wrote = false;

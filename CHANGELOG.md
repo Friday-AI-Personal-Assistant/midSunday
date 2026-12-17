@@ -1,8 +1,15 @@
-## 2026-12-17 — Batch #1197–#1201: validate Restore Worker launch targets (pending verification)
+## 2026-12-17 — Batch #1202: fail closed when Restore Worker helper threads cannot start (pending verification)
+- Replace panic-on-failure helper thread creation with named, fallible thread builders.
+- If stdout-reader creation fails, close the remaining pipe and terminate/reap the child before returning a safe helper-start error.
+- If request-writer creation fails, terminate/reap the child, observe stdout EOF, and join the already-started reader under the shared cleanup bound.
+- Add child-process regressions for both cleanup paths and verify helper-start errors do not expose operating-system details.
+
+## 2026-12-17 — Batches #1200–#1201: validate Restore Worker launch targets (verified)
 - Require absolute worker paths, canonicalize accepted targets, and reject final-component symlinks/reparse points, non-regular files, and Unix files without execute permission.
 - Add cross-platform process-level regressions for directory targets and Unix regressions for symlink and non-executable targets.
 - Keep environment isolation and deterministic child working-directory checks from #1197; #1199 corrected the absolute missing-worker fixture after #1197 and #1198 failed on all three platform builds.
-- #1199 passed Windows, Linux, macOS, and the repository secret scan. #1200 adds executable-target preflight hardening; code review caught a Unix-only import that needed platform gating, corrected in #1201 before verification.
+- #1200 passed macOS, Linux, and the repository secret scan but failed Windows because the Unix-only permission import was not gated. #1201 added the platform gate and passed all four CI jobs.
+
 
 
 ## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (verified)
