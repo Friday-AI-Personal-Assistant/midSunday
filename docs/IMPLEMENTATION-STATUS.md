@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1193 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1194 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1194 joins both completed helper handles before classifying panic outcomes, preventing an early panic return from detaching the other helper. All four CI jobs passed.
 
 - #1193 distinguishes successful-path writer and reader panics from cleanup timeout; bounded joins report panicked cleanup helpers as incomplete. All four CI jobs passed.
 

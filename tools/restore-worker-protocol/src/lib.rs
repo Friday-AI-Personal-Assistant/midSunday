@@ -873,6 +873,14 @@ pub fn exchange_with_worker_cancellable(
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
 
     let mut command = std::process::Command::new(executable);
+    // The worker handles only the bounded protocol and needs no application
+    // credentials, user configuration, or inherited process environment.
+    // Keep the Windows system root for reliable system DLL resolution.
+    command.env_clear();
+    #[cfg(windows)]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", system_root);
+    }
     command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut group = command.group_spawn().map_err(TransportError::Spawn)?;
     let (stdout, stdin) = {

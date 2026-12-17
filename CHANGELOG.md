@@ -1,7 +1,13 @@
-## 2026-12-17 — Batch #1194: join all completed Restore Worker helpers after panic (pending verification)
+## 2026-12-17 — Batch #1195: isolate Restore Worker process environment (pending verification)
+- Clear inherited parent environment variables before launching the worker; retain only Windows `SystemRoot` for system DLL resolution.
+- Add a real child-process regression proving a parent-only environment variable is not visible to the worker.
+- #1194 passed Windows, Linux, macOS, and the repository-history secret scan.
+
+## 2026-12-17 — Batch #1194: join all completed Restore Worker helpers after panic (verified)
 - Successful completion now joins both helper handles before classifying a panic, preventing an early writer-panic return from silently detaching the reader or hiding a second panic.
 - Add regression coverage proving the other helper is joined after a panic and both panic outcomes are collected.
 - #1193 passed Windows, Linux, macOS, and the repository-history secret scan.
+- #1194 passed all four CI jobs.
 
 ## 2026-12-16 — Batch #1193: surface Restore Worker helper-thread panics (verified)
 - Successful completion now distinguishes writer panic, output-reader panic, and cleanup timeout instead of silently treating every finished thread as successful.
