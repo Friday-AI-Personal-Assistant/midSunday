@@ -364,6 +364,26 @@ fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Proto
     serde_json::from_slice(bytes).map_err(|_| ProtocolError::MalformedMessage)
 }
 
+
+/// Run the production worker's one-request stdin/stdout protocol loop.
+/// The executable and bridge test fixture both call this exact implementation.
+pub fn run_worker_stdio() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    let mut input = Vec::with_capacity(MAX_MESSAGE_BYTES);
+    std::io::stdin().take((MAX_MESSAGE_BYTES + 1) as u64).read_to_end(&mut input)?;
+    let request = decode_request(&input)?;
+    let result = match request.operation {
+        Operation::Ping => ResultCode::Pong,
+        Operation::Shutdown => ResultCode::ShuttingDown,
+    };
+    let response = Response::for_request(&request, result);
+    let encoded = encode_response(&response)?;
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&encoded)?;
+    stdout.flush()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

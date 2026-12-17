@@ -1,7 +1,5 @@
-use restore_broker_protocol::{
-    Request as BrokerRequest, Response as BrokerResponse, Session, WorkerBridgeError,
-    WorkerBridgeExchange, OP_PING, VERSION,
-};
+use restore_broker_protocol::{Request as BrokerRequest, Response as BrokerResponse, Session, OP_PING, VERSION};
+use restore_worker_bridge::{WorkerBridgeError, WorkerBridgeExchange};
 use midsunday_restore_worker_protocol::{
     decode_request as decode_worker_request, decode_response as decode_worker_response,
     encode_request as encode_worker_request, encode_response as encode_worker_response,

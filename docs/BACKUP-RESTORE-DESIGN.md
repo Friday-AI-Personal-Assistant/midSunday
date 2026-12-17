@@ -1855,3 +1855,12 @@ This prevents the client-side response receiver from depending on a token whose 
 Added process-independent integration coverage that exercises the broker and worker codecs on the same exchange. A broker Ping is encoded and accepted by its session, mapped to a separately correlated worker Ping, encoded and decoded through the worker JSON protocol, answered with a worker Pong, decoded and validated by the bridge, and translated into a broker Pong that is encoded/decoded again. Assertions verify the original broker request/session/nonce correlation survives the complete round trip.
 
 Negative integration cases reject a wrong worker nonce, a worker failure result, malformed worker JSON, and a cross-session broker request before bridge creation. This closes a gap between previously separate codec and typed-bridge tests. It remains process-independent: no worker executable, IPC endpoint, peer authentication, or Restore operation is introduced.
+
+
+## 98. Separate broker protocol from worker process orchestration (2026-12-17)
+
+The broker protocol crate now contains only broker framing, session validation, and response correlation. Broker-to-worker protocol translation has moved into the separate `restore-worker-bridge` crate, which depends on both protocol contracts and owns the call to the bounded Restore Worker process transport. Its execution entry points accept only a non-cloneable `AcceptedRequest`, reject unsupported broker status before process launch, propagate worker spawn/timeout/cancellation failures, validate the worker response, and then construct the broker response using the original accepted correlation values.
+
+Process-level integration tests use a test-only executable that calls the exact same `run_worker_stdio` implementation as the production Restore Worker binary. They verify successful bridge execution, unsupported-operation rejection before launch, spawn failure propagation, timeout propagation, and pre-cancellation. The broker protocol crate itself remains free of worker dependencies and process I/O.
+
+**Evidence boundary:** This is a local child-process bridge for the existing harmless Ping contract. It does not implement a broker IPC endpoint, peer authentication, OS-level isolation, backup/restore data handling, or production Restore authority. Restore remains unavailable.

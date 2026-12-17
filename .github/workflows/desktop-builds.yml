@@ -168,6 +168,9 @@ jobs:
       - name: Test bounded Restore broker protocol core
         run: cargo test --manifest-path tools/restore-broker-protocol/Cargo.toml -- --nocapture
 
+      - name: Test bounded Restore Worker bridge and process integration
+        run: cargo test --manifest-path tools/restore-worker-bridge/Cargo.toml --features test-fixtures -- --nocapture
+
       - name: Test cross-platform Restore Worker process-group containment probe
         run: cargo test --manifest-path tools/restore-process-group-probe/Cargo.toml -- --nocapture
 

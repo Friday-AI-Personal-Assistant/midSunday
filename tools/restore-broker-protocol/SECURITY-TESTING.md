@@ -1,6 +1,6 @@
 # Restore broker protocol security testing
 
-The broker protocol remains a test-only contract. It performs no I/O, opens no named pipe, launches no process, and authorizes no filesystem or Restore operation.
+The broker protocol remains a test-only contract. It performs no I/O, opens no named pipe, launches no process, and authorizes no filesystem or Restore operation. Worker process orchestration and protocol translation live in the separate `restore-worker-bridge` crate.
 
 ## Bounded stream framing and EOF
 
@@ -47,7 +47,7 @@ The generated values are freshness/correlation data only. They are not a peer-au
 
 ## Accepted-request boundary
 
-The receiving session returns an opaque `AcceptedRequest`, not a plain decoded `Request`. Its fields are private and it can only be created after session ID, nonce, and strictly increasing request ID checks. `SessionStream` returns the same accepted type. The broker-to-worker bridge consumes it, preventing ordinary callers from passing an arbitrary decoded request or reusing one accepted value for multiple exchanges. The type is intentionally not Clone.
+The receiving session returns an opaque `AcceptedRequest`, not a plain decoded `Request`. Its fields are private and it can only be created after session ID, nonce, and strictly increasing request ID checks. `SessionStream` returns the same accepted type. The separate `restore-worker-bridge` crate consumes it, preventing ordinary callers from passing an arbitrary decoded request or reusing one accepted value for multiple exchanges. The type is intentionally not Clone.
 
 The sending endpoint uses a separate `OutgoingSession` to register requests before transmission. Registration validates version, shape, session/nonce, and monotonic request-ID invariants, then returns a non-cloneable `OutstandingRequest`. `ResponseStream` consumes this outbound capability. Keeping the types distinct prevents an inbound acceptance token from being mistaken for a locally sent request awaiting a response.
 
@@ -56,7 +56,7 @@ This is an in-process API guard, not peer authentication or IPC isolation. The f
 
 ## Accepted-request response construction
 
-The broker response constructor exposed to callers accepts only an `AcceptedRequest`; the plain-`Request` constructor is private to the crate. The worker bridge retains the accepted value for the full exchange and uses it to construct the broker response after validating the worker response. This carries the session-validation boundary through both sides of the broker exchange. Internal protocol tests may use the private constructor to generate arbitrary valid response fixtures; this is not part of the public API. The type boundary remains in-process only and does not authenticate peers.
+The broker response constructor exposed to callers accepts only an `AcceptedRequest`; the plain-`Request` constructor is private to the crate. The separate worker bridge retains the accepted value for the full exchange and uses it to construct the broker response after validating the worker response. This carries the session-validation boundary through both sides of the broker exchange. Internal protocol tests may use the private constructor to generate arbitrary valid response fixtures; this is not part of the public API. The type boundary remains in-process only and does not authenticate peers.
 
 
 ## One-shot accepted-request response construction

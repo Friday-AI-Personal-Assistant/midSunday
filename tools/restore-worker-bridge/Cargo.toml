@@ -1,0 +1,23 @@
+[package]
+name = "restore-worker-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+test-fixtures = []
+
+[dependencies]
+restore-broker-protocol = { path = "../restore-broker-protocol" }
+midsunday-restore-worker-protocol = { path = "../restore-worker-protocol" }
+
+[[bin]]
+name = "restore-worker-bridge-fixture"
+path = "src/bin/restore-worker-bridge-fixture.rs"
+required-features = ["test-fixtures"]
+
+[[bin]]
+name = "restore-worker-bridge-hang-fixture"
+path = "src/bin/restore-worker-bridge-hang-fixture.rs"
+required-features = ["test-fixtures"]

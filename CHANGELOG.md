@@ -1,4 +1,11 @@
-## 2026-12-17 — Batch #1222: exercise broker-worker bridge across both wire formats (pending verification)
+## 2026-12-17 — Batch #1223: separate and execute the Restore Worker bridge (pending verification)
+- Move broker-to-worker translation out of the broker protocol crate into a dedicated bridge crate, keeping broker framing independent from worker process orchestration.
+- Add bounded execution, timeout, and cancellation entry points that accept only a session-validated broker request and preserve original broker correlation after worker validation.
+- Exercise the shared production worker stdio loop through a test-only process fixture; cover successful process exchange, unsupported status rejection before launch, spawn failure, timeout, and pre-cancellation.
+- Move cross-protocol wire integration tests into the bridge crate. Restore remains unavailable; this is not broker IPC, peer authentication, or a Restore operation.
+
+## 2026-12-17 — Batch #1222: exercise broker-worker bridge across both wire formats (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
 - Add cross-protocol integration tests that serialize and deserialize broker requests/responses and worker requests/responses through a complete ping bridge exchange.
 - Verify original broker correlation survives the full wire round trip; reject wrong worker nonce, worker failure result, malformed worker JSON, and cross-session broker input.
 - Reconcile #1221 as verified after all four CI jobs passed. Integration tests remain process-independent and do not enable IPC or Restore.
