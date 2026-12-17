@@ -1,8 +1,8 @@
-## 2026-12-17 — Batch #1197–#1200: validate Restore Worker launch targets (pending verification)
+## 2026-12-17 — Batch #1197–#1201: validate Restore Worker launch targets (pending verification)
 - Require absolute worker paths, canonicalize accepted targets, and reject final-component symlinks/reparse points, non-regular files, and Unix files without execute permission.
 - Add cross-platform process-level regressions for directory targets and Unix regressions for symlink and non-executable targets.
 - Keep environment isolation and deterministic child working-directory checks from #1197; #1199 corrected the absolute missing-worker fixture after #1197 and #1198 failed on all three platform builds.
-- #1199 passed Windows, Linux, macOS, and the repository secret scan. #1200 adds the executable-target preflight hardening; its verification is pending.
+- #1199 passed Windows, Linux, macOS, and the repository secret scan. #1200 adds executable-target preflight hardening; code review caught a Unix-only import that needed platform gating, corrected in #1201 before verification.
 
 
 ## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (verified)

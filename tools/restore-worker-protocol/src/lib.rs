@@ -758,6 +758,7 @@ fn read_bounded_output<R: std::io::Read>(mut reader: R) -> std::io::Result<Vec<u
 /// Reject ambiguous worker targets and resolve accepted paths before process creation.
 /// This is a preflight check, not an executable-authentication or race-free pinning boundary.
 fn resolve_worker_executable(executable: &std::path::Path) -> Result<std::path::PathBuf, TransportError> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     if !executable.is_absolute() {
         return Err(TransportError::ExecutablePathNotAbsolute);
