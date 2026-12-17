@@ -32,3 +32,8 @@ CI compilation and these protocol tests do not prove a Windows named-pipe implem
 ## Shared frame-header validation
 
 Direct request decoding, direct response decoding, and incremental stream framing now use one fixed-header parser. It applies the same magic, version, payload ceiling, and checked frame-length rules before request- or response-specific operation/correlation validation. Regression coverage compares request and response decoder outcomes for truncated headers, invalid magic, unsupported versions, oversized payload declarations, and trailing bytes. This reduces the risk that one direction accepts a frame shape rejected by the other; it does not add transport I/O, peer authentication, or Restore authority.
+
+
+## Checked response construction
+
+The broker response constructor is fallible and validates the complete request before creating a response. Request-operation to response-operation mapping is shared with response correlation validation, so unsupported operations cannot produce a placeholder response with an invalid operation code. Regression coverage rejects unsupported versions, zero request/session values, unknown operations, and unexpected request payloads before response construction.

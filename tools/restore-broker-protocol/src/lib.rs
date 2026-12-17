@@ -85,14 +85,17 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn for_request(request: &Request) -> Self {
-        let operation = match request.operation {
-            OP_PING => OP_PONG,
-            OP_STATUS => OP_STATUS_RESULT,
-            _ => 0,
-        };
-        Self { version: request.version, operation, request_id: request.request_id,
-            session_id: request.session_id, nonce: request.nonce, payload: Vec::new() }
+    pub fn for_request(request: &Request) -> Result<Self, ProtocolError> {
+        validate_shape(request)?;
+        let operation = response_operation_for(request.operation)?;
+        Ok(Self {
+            version: request.version,
+            operation,
+            request_id: request.request_id,
+            session_id: request.session_id,
+            nonce: request.nonce,
+            payload: Vec::new(),
+        })
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
@@ -110,11 +113,7 @@ impl Response {
     pub fn validate_for(&self, request: &Request) -> Result<(), ProtocolError> {
         validate_shape(request)?;
         validate_response_shape(self)?;
-        let expected_operation = match request.operation {
-            OP_PING => OP_PONG,
-            OP_STATUS => OP_STATUS_RESULT,
-            _ => return Err(ProtocolError::UnknownOperation),
-        };
+        let expected_operation = response_operation_for(request.operation)?;
         if self.request_id != request.request_id || self.session_id != request.session_id
             || self.nonce != request.nonce || self.operation != expected_operation {
             return Err(ProtocolError::ResponseMismatch);
@@ -186,11 +185,20 @@ impl WorkerBridgeExchange {
         worker_response
             .validate_for(&self.worker_request)
             .map_err(WorkerBridgeError::InvalidWorkerResponse)?;
-        let broker_response = Response::for_request(&self.broker_request);
+        let broker_response = Response::for_request(&self.broker_request)
+            .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         broker_response
             .validate_for(&self.broker_request)
             .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         Ok(broker_response)
+    }
+}
+
+fn response_operation_for(operation: u16) -> Result<u16, ProtocolError> {
+    match operation {
+        OP_PING => Ok(OP_PONG),
+        OP_STATUS => Ok(OP_STATUS_RESULT),
+        _ => Err(ProtocolError::UnknownOperation),
     }
 }
 
@@ -514,7 +522,7 @@ mod tests {
             midsunday_restore_worker_protocol::ResultCode::Pong,
         );
         let broker_response = bridge.complete(&worker_response).unwrap();
-        assert_eq!(broker_response, Response::for_request(&broker_request));
+        assert_eq!(broker_response, Response::for_request(&broker_request).unwrap());
         assert_eq!(broker_response.request_id, broker_request.request_id);
         assert_eq!(broker_response.session_id, broker_request.session_id);
         assert_eq!(broker_response.nonce, broker_request.nonce);
@@ -591,7 +599,7 @@ mod tests {
     #[test]
     fn request_and_response_decoders_share_frame_boundary_validation() {
         let request = request(21);
-        let response = Response::for_request(&request).encode().unwrap();
+        let response = Response::for_request(&request).unwrap().encode().unwrap();
         let cases = [
             {
                 let mut bytes = response.clone();
@@ -689,11 +697,29 @@ mod tests {
 
 
     #[test]
+    fn response_constructor_rejects_invalid_requests_before_building_response() {
+        let mut invalid = request(1);
+        invalid.version = VERSION + 1;
+        assert_eq!(Response::for_request(&invalid), Err(ProtocolError::UnsupportedVersion));
+        invalid = request(0);
+        assert_eq!(Response::for_request(&invalid), Err(ProtocolError::ZeroRequestId));
+        invalid = request(1);
+        invalid.session_id = 0;
+        assert_eq!(Response::for_request(&invalid), Err(ProtocolError::ZeroSessionValue));
+        invalid = request(1);
+        invalid.operation = 99;
+        assert_eq!(Response::for_request(&invalid), Err(ProtocolError::UnknownOperation));
+        invalid = request(1);
+        invalid.payload.push(1);
+        assert_eq!(Response::for_request(&invalid), Err(ProtocolError::UnexpectedPayload));
+    }
+
+    #[test]
     fn response_round_trips_and_correlates_to_both_request_operations() {
         for operation in [OP_PING, OP_STATUS] {
             let mut req = request(7);
             req.operation = operation;
-            let response = Response::for_request(&req);
+            let response = Response::for_request(&req).unwrap();
             assert_eq!(Response::decode(&response.encode().unwrap()).unwrap(), response);
             assert_eq!(response.validate_for(&req), Ok(()));
         }
@@ -702,10 +728,10 @@ mod tests {
     #[test]
     fn response_rejects_wrong_correlation_and_invalid_result_shape() {
         let req = request(7);
-        let mut response = Response::for_request(&req);
+        let mut response = Response::for_request(&req).unwrap();
         response.nonce += 1;
         assert_eq!(response.validate_for(&req), Err(ProtocolError::ResponseMismatch));
-        response = Response::for_request(&req);
+        response = Response::for_request(&req).unwrap();
         response.operation = OP_STATUS_RESULT;
         assert_eq!(response.validate_for(&req), Err(ProtocolError::ResponseMismatch));
         response = Response::for_request(&req);
@@ -728,7 +754,7 @@ mod tests {
                 assert!(first.is_none());
                 let (used, second) = stream.push(&response[split..]).unwrap();
                 assert_eq!(used, response.len() - split);
-                assert_eq!(second.unwrap(), Response::for_request(&request));
+                assert_eq!(second.unwrap(), Response::for_request(&request).unwrap());
             } else {
                 assert_eq!(first.unwrap(), Response::for_request(&request));
             }
@@ -754,7 +780,7 @@ mod tests {
     #[test]
     fn response_stream_poisoning_rejects_mismatches_and_malformed_frames() {
         let request = request(13);
-        let mut wrong = Response::for_request(&request);
+        let mut wrong = Response::for_request(&request).unwrap();
         wrong.nonce += 1;
         let mut stream = ResponseStream::new(&request).unwrap();
         assert_eq!(stream.push(&wrong.encode().unwrap()), Err(ProtocolError::ResponseMismatch));

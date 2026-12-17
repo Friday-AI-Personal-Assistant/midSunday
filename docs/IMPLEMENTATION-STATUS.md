@@ -1,6 +1,7 @@
 ## Restore broker protocol
 
-- #1211 removes the invalid `Copy` derive from `WorkerBridgeError` and distinguishes worker-request creation failures from invalid worker responses. Awaiting verification.
+- #1212 makes broker response construction validate the complete request and shares response-operation mapping with correlation validation. Awaiting verification.
+- #1211 removes the invalid `Copy` derive from `WorkerBridgeError` and distinguishes worker-request creation failures from invalid worker responses. All four CI jobs passed.
 - #1210 adds a single-exchange adapter for broker ping to worker ping. Its first CI run failed on all three platform builds because the error enum derived `Copy` despite containing non-`Copy` protocol errors; the repository secret scan passed. The bridge design itself remains under verification.
 - #1209 centralises fixed-header parsing across direct request/response decoding and incremental framing; request and response decoders now share identical header-boundary errors. All four CI jobs passed.
 - #1208 adds a response-side stream bound to one outstanding request. It accepts exactly one correlated response, rejects malformed/mismatched/duplicate input, preserves coalesced trailing bytes as unconsumed, and distinguishes missing responses from truncated EOF. All four CI jobs passed.
@@ -11,7 +12,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1209 — Windows, Linux, macOS, and the repository secret scan passed. #1210 failed platform compilation; #1211 is the correction awaiting verification.
+**Latest verified workflow:** Run #1211 — Windows, Linux, macOS, and the repository secret scan passed. #1210 failed platform compilation; #1211 corrected it.
 
 ## Restore Worker process transport
 
