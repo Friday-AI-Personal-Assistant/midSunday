@@ -12,8 +12,13 @@
 - Remove the invalid `Copy` derive from the bridge error type and distinguish worker-request creation failures from invalid worker responses. All four CI jobs passed.
 - Make broker response construction fallible: validate the complete request before creating a response, share the operation mapping with response validation, and test malformed/unsupported request rejection. The first CI run failed on all three platform builds because 11 broker tests still used the old infallible constructor return type; the repository secret scan passed.
 
-## 2026-12-17 — Batch #1213: update broker tests for checked response construction (pending verification)
-- Update the remaining broker protocol test call sites to explicitly unwrap valid response construction results, including response encoding, stream comparisons, and malformed-response fixtures. Keep invalid-request assertions checking returned protocol errors directly.
+## 2026-12-17 — Batch #1213: update broker tests for checked response construction (verified)
+- Update all remaining valid-response test call sites for the fallible constructor; the final workflow passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batch #1214: generate fresh Restore broker session values (pending verification)
+- Add OS-random, nonzero session-ID and nonce generation for Session and SessionStream, with bounded retries and explicit failure if randomness is unavailable.
+- Expose read-only session correlation values for a future authenticated transport handshake; document that these values are not peer authentication and do not provide IPC isolation.
+- Add regressions for zero-value rejection, byte decoding, and stable nonzero values across a session/stream lifetime.
 
 ## 2026-12-17 — Batch #1209: unify Restore broker frame validation (verified)
 - Consolidate fixed-header parsing into one bounded parser shared by direct request/response decoding and incremental stream framing.

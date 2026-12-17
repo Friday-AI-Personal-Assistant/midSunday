@@ -12,7 +12,7 @@ EOF is terminal. A clean finish closes the decoder and all later input is reject
 
 SessionStream couples incremental framing to one session. Each complete frame is decoded and checked against the configured session ID and nonce, and request IDs must increase strictly. A malformed frame, cross-session request, or duplicate/out-of-order request permanently poisons that stream; no byte-level resynchronisation is attempted. The session retains only its last accepted request ID, which is sufficient for strict monotonic replay rejection.
 
-These values are correlation and sequencing fields only. Session IDs and nonces are not authentication credentials and do not establish a security boundary. A future broker must authenticate the peer and apply OS-level isolation independently.
+These values are correlation and sequencing fields only. Session IDs and nonces are not authentication credentials and do not establish a security boundary. `Session::new_random` and `SessionStream::new_random` generate nonzero 64-bit values using the OS-backed random generator, with bounded retries if either reserved zero value is produced. The read-only `session_values` accessor exposes the pair for a future transport handshake. A future broker must authenticate the peer before establishing the session, protect the handshake in the authenticated transport, and apply OS-level isolation independently. Random correlation values do not authenticate the peer.
 
 ## Bidirectional correlation
 
@@ -37,3 +37,9 @@ Direct request decoding, direct response decoding, and incremental stream framin
 ## Checked response construction
 
 The broker response constructor is fallible and validates the complete request before creating a response. Request-operation to response-operation mapping is shared with response correlation validation, so unsupported operations cannot produce a placeholder response with an invalid operation code. Regression coverage rejects unsupported versions, zero request/session values, unknown operations, and unexpected request payloads before response construction.
+
+## Fresh session correlation values
+
+The protocol can construct a session with caller-supplied values for deterministic tests or with fresh OS-random nonzero values for future service use. The random constructor rejects unavailable randomness and bounds retries if the reserved zero value is produced. SessionStream exposes the same read-only pair so a future authenticated transport can communicate the correlation context. Tests cover zero-value rejection, little-endian decoding, nonzero construction, and stable values during a stream lifetime.
+
+The generated values are freshness/correlation data only. They are not a peer-authentication token, access-control decision, or substitute for a protected handshake and OS-level isolation.

@@ -1,6 +1,8 @@
 //! Test-only, bounded request framing for the future Windows Restore broker.
 //! This crate performs no I/O and exposes no filesystem, process, or Restore operation.
 
+use rand::RngCore;
+
 pub const MAGIC: [u8; 4] = *b"MSRB";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 36;
@@ -22,6 +24,7 @@ pub enum ProtocolError {
     UnexpectedPayload,
     ZeroRequestId,
     ZeroSessionValue,
+    RandomUnavailable,
     WrongSession,
     ReplayedOrOutOfOrderRequest,
     UnexpectedResponseOperation,
@@ -412,8 +415,16 @@ impl ResponseStream {
     }
 }
 
-/// Per-connection state. IDs must increase strictly; session values are supplied
-/// by the future service. They are correlation values, NOT authentication secrets.
+/// Convert 16 OS-random bytes into nonzero correlation values. Zero values
+/// are reserved by the wire contract and cause the caller to retry generation.
+fn session_values_from_bytes(bytes: [u8; 16]) -> Option<(u64, u64)> {
+    let session_id = u64::from_le_bytes(bytes[0..8].try_into().expect("fixed session ID slice"));
+    let nonce = u64::from_le_bytes(bytes[8..16].try_into().expect("fixed nonce slice"));
+    if session_id == 0 || nonce == 0 { None } else { Some((session_id, nonce)) }
+}
+
+/// Per-connection state. IDs must increase strictly. Session values are
+/// correlation values, NOT authentication secrets.
 #[derive(Debug)]
 pub struct Session {
     session_id: u64,
@@ -422,12 +433,32 @@ pub struct Session {
 }
 
 impl Session {
+    /// Construct a session from values supplied by a future authenticated
+    /// transport handshake. This deterministic constructor is also useful in tests.
     pub fn new(session_id: u64, nonce: u64) -> Result<Self, ProtocolError> {
         if session_id == 0 || nonce == 0 {
             return Err(ProtocolError::ZeroSessionValue);
         }
         Ok(Self { session_id, nonce, last_request_id: 0 })
     }
+
+    /// Generate fresh, nonzero correlation values using the operating system RNG.
+    /// The bounded retry avoids an unbounded loop if the RNG repeatedly yields zero.
+    /// These values do not authenticate a peer or replace transport isolation.
+    pub fn new_random() -> Result<Self, ProtocolError> {
+        let mut random = rand::rngs::OsRng;
+        for _ in 0..8 {
+            let mut bytes = [0_u8; 16];
+            random.try_fill_bytes(&mut bytes).map_err(|_| ProtocolError::RandomUnavailable)?;
+            if let Some((session_id, nonce)) = session_values_from_bytes(bytes) {
+                return Self::new(session_id, nonce);
+            }
+        }
+        Err(ProtocolError::RandomUnavailable)
+    }
+
+    /// Return the non-secret wire correlation values for a future handshake.
+    pub fn session_values(&self) -> (u64, u64) { (self.session_id, self.nonce) }
 
     pub fn accept(&mut self, bytes: &[u8]) -> Result<Request, ProtocolError> {
         let request = Request::decode(bytes)?;
@@ -456,12 +487,26 @@ pub struct SessionStream {
 
 impl SessionStream {
     pub fn new(session_id: u64, nonce: u64) -> Result<Self, ProtocolError> {
+        Self::from_session(Session::new(session_id, nonce)?)
+    }
+
+    /// Create a stream with fresh OS-random correlation values.
+    pub fn new_random() -> Result<Self, ProtocolError> {
+        Self::from_session(Session::new_random()?)
+    }
+
+    fn from_session(session: Session) -> Result<Self, ProtocolError> {
         Ok(Self {
-            session: Session::new(session_id, nonce)?,
+            session,
             decoder: FrameDecoder::new(),
             failed: false,
             finished: false,
         })
+    }
+
+    /// Return the non-secret correlation values expected on this stream.
+    pub fn session_values(&self) -> (u64, u64) {
+        self.session.session_values()
     }
 
     /// Returns the exact number of bytes consumed and at most one validated request.
@@ -661,6 +706,30 @@ mod tests {
         req = request(1);
         req.nonce = 0;
         assert_eq!(req.encode(), Err(ProtocolError::ZeroSessionValue));
+    }
+
+    #[test]
+    fn random_session_value_parser_rejects_zero_and_preserves_nonzero_values() {
+        let mut bytes = [0_u8; 16];
+        assert_eq!(session_values_from_bytes(bytes), None);
+        bytes[0..8].copy_from_slice(&42_u64.to_le_bytes());
+        assert_eq!(session_values_from_bytes(bytes), None);
+        bytes[8..16].copy_from_slice(&77_u64.to_le_bytes());
+        assert_eq!(session_values_from_bytes(bytes), Some((42, 77)));
+    }
+
+    #[test]
+    fn random_session_and_stream_expose_stable_nonzero_correlation_values() {
+        let session = Session::new_random().unwrap();
+        let session_values = session.session_values();
+        assert_ne!(session_values.0, 0);
+        assert_ne!(session_values.1, 0);
+
+        let stream = SessionStream::new_random().unwrap();
+        let stream_values = stream.session_values();
+        assert_ne!(stream_values.0, 0);
+        assert_ne!(stream_values.1, 0);
+        assert_eq!(stream.session_values(), stream_values);
     }
 
     #[test]
