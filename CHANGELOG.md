@@ -1,9 +1,9 @@
-## 2026-12-17 — Batch #1197–#1199: make Restore Worker launch context deterministic (pending verification)
-- Correct the missing-worker test to use an absolute nonexistent path; #1197 and #1198 exposed that the earlier attempted fixture edit had not applied, so all three platform builds still rejected the relative path before spawn.
-- Correct the missing-worker regression to use an absolute nonexistent path under the new absolute-path requirement; keep the relative-path rejection test separate.
-- Require an absolute worker executable path so launch does not depend on PATH or the caller's working directory.
-- Start the child from `/` on Unix or `SystemRoot` on Windows, while keeping the inherited environment cleared.
-- Add process-level checks for relative-path rejection and the child working directory on all supported platforms.
+## 2026-12-17 — Batch #1197–#1200: validate Restore Worker launch targets (pending verification)
+- Require absolute worker paths, canonicalize accepted targets, and reject final-component symlinks/reparse points, non-regular files, and Unix files without execute permission.
+- Add cross-platform process-level regressions for directory targets and Unix regressions for symlink and non-executable targets.
+- Keep environment isolation and deterministic child working-directory checks from #1197; #1199 corrected the absolute missing-worker fixture after #1197 and #1198 failed on all three platform builds.
+- #1199 passed Windows, Linux, macOS, and the repository secret scan. #1200 adds the executable-target preflight hardening; its verification is pending.
+
 
 ## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (verified)
 - Replace the Rust test-harness child with a dedicated test-only executable so harness output cannot contaminate protocol stdout.

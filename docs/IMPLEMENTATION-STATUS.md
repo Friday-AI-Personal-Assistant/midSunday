@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1196 — Windows, Linux, macOS, and the repository secret scan passed. #1197 and #1198 failed in the same process-transport test because the missing-worker fixture still used a relative path; #1199 corrects that fixture and is pending verification.
+**Latest verified workflow:** Run #1199 — Windows, Linux, macOS, and the repository secret scan passed. #1197 and #1198 failed because the missing-worker fixture still used a relative path; #1199 corrected it.
 
 ## Restore Worker process transport
+
+- #1199 corrects the missing-worker regression to use an absolute nonexistent path, keeping it distinct from the relative-path rejection test. All four CI jobs passed.
 
 - #1195 clears inherited environment variables before worker launch; #1196 replaces the contaminated harness fixture with a dedicated executable and verifies environment isolation. #1196 passed all four CI jobs.
 

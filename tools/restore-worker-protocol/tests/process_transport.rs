@@ -112,6 +112,51 @@ fn relative_worker_executable_paths_are_rejected_before_spawn() {
 }
 
 #[test]
+fn worker_directories_are_rejected_before_spawn() {
+    let error = exchange_with_worker(
+        &std::env::temp_dir(),
+        &request(Operation::Ping),
+    )
+    .expect_err("a directory must never be launched as the worker");
+    assert!(matches!(error, TransportError::ExecutablePathNotRegularFile));
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_final_symlink_paths_are_rejected_before_spawn() {
+    use std::os::unix::fs::symlink;
+    let link = std::env::temp_dir().join(format!(
+        "midsunday-restore-worker-link-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&link);
+    symlink(worker(), &link).expect("test symlink should be created");
+    let error = exchange_with_worker(&link, &request(Operation::Ping))
+        .expect_err("a final-component symlink must not be launched");
+    std::fs::remove_file(&link).expect("test symlink should be removed");
+    assert!(matches!(error, TransportError::ExecutablePathNotRegularFile));
+}
+
+#[cfg(unix)]
+#[test]
+fn worker_files_without_execute_permissions_are_rejected_before_spawn() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir().join(format!(
+        "midsunday-restore-worker-nonexec-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    std::fs::write(&path, b"not an executable").expect("test file should be created");
+    let mut permissions = std::fs::metadata(&path).expect("test metadata").permissions();
+    permissions.set_mode(0o600);
+    std::fs::set_permissions(&path, permissions).expect("test permissions should be set");
+    let error = exchange_with_worker(&path, &request(Operation::Ping))
+        .expect_err("a non-executable file must be rejected before spawn");
+    std::fs::remove_file(&path).expect("test file should be removed");
+    assert!(matches!(error, TransportError::ExecutablePathNotExecutable));
+}
+
+#[test]
 fn worker_does_not_inherit_parent_environment() {
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
         "test harness should provide a parent-only environment variable");

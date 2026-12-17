@@ -755,6 +755,50 @@ fn read_bounded_output<R: std::io::Read>(mut reader: R) -> std::io::Result<Vec<u
     Ok(retained)
 }
 
+/// Reject ambiguous worker targets and resolve accepted paths before process creation.
+/// This is a preflight check, not an executable-authentication or race-free pinning boundary.
+fn resolve_worker_executable(executable: &std::path::Path) -> Result<std::path::PathBuf, TransportError> {
+    use std::os::unix::fs::PermissionsExt;
+    if !executable.is_absolute() {
+        return Err(TransportError::ExecutablePathNotAbsolute);
+    }
+
+    let metadata = std::fs::symlink_metadata(executable).map_err(TransportError::Spawn)?;
+    if metadata.file_type().is_symlink() || is_worker_reparse_point(&metadata) || !metadata.is_file() {
+        return Err(TransportError::ExecutablePathNotRegularFile);
+    }
+    #[cfg(unix)]
+    if metadata.permissions().mode() & 0o111 == 0 {
+        return Err(TransportError::ExecutablePathNotExecutable);
+    }
+
+    let resolved = std::fs::canonicalize(executable).map_err(TransportError::Spawn)?;
+    let resolved_metadata = std::fs::symlink_metadata(&resolved).map_err(TransportError::Spawn)?;
+    if resolved_metadata.file_type().is_symlink()
+        || is_worker_reparse_point(&resolved_metadata)
+        || !resolved_metadata.is_file()
+    {
+        return Err(TransportError::ExecutablePathNotRegularFile);
+    }
+    #[cfg(unix)]
+    if resolved_metadata.permissions().mode() & 0o111 == 0 {
+        return Err(TransportError::ExecutablePathNotExecutable);
+    }
+    Ok(resolved)
+}
+
+#[cfg(windows)]
+fn is_worker_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_worker_reparse_point(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// Errors returned by the real child-process transport.
 #[derive(Debug)]
 pub enum TransportError {
@@ -770,6 +814,8 @@ pub enum TransportError {
     ContainmentCleanupFailed,
     InvalidTimeout,
     ExecutablePathNotAbsolute,
+    ExecutablePathNotRegularFile,
+    ExecutablePathNotExecutable,
     WorkerFailed,
     InvalidResponse(ProtocolError),
 }
@@ -789,6 +835,8 @@ impl fmt::Display for TransportError {
             Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
             Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
             Self::ExecutablePathNotAbsolute => formatter.write_str("Restore Worker executable path must be absolute"),
+            Self::ExecutablePathNotRegularFile => formatter.write_str("Restore Worker executable must be a regular file, not a link or directory"),
+            Self::ExecutablePathNotExecutable => formatter.write_str("Restore Worker executable does not have an executable permission bit"),
             Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
             Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
         }
@@ -871,13 +919,11 @@ pub fn exchange_with_worker_cancellable(
 
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
     let payload = encode_request(request).map_err(TransportError::InvalidRequest)?;
-    if !executable.is_absolute() {
-        return Err(TransportError::ExecutablePathNotAbsolute);
-    }
+    let executable_path = resolve_worker_executable(executable)?;
     let deadline = Instant::now().checked_add(timeout).ok_or(TransportError::InvalidTimeout)?;
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
 
-    let mut command = std::process::Command::new(executable);
+    let mut command = std::process::Command::new(&executable_path);
     // The worker needs no application credentials, inherited environment,
     // or caller working directory. Use a predictable system directory.
     #[cfg(windows)]
@@ -889,7 +935,7 @@ pub fn exchange_with_worker_cancellable(
     if let Some(system_root) = system_root {
         command.env("SystemRoot", &system_root);
         command.current_dir(std::path::Path::new(&system_root));
-    } else if let Some(parent) = executable.parent() {
+    } else if let Some(parent) = executable_path.parent() {
         // SystemRoot is normally present; use the absolute executable parent
         // as a deterministic fallback if the variable is absent.
         command.current_dir(parent);
