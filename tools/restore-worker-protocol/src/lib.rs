@@ -956,10 +956,11 @@ pub fn exchange_with_worker(
 
 /// Run one request against a dedicated child process with an explicit deadline.
 ///
-/// The deadline covers request delivery and process execution after spawn.
-/// On timeout, the supervised process group is terminated and the leader is
-/// reaped before returning. Unix descendants can escape with setsid/setpgid;
-/// this is lifecycle protection, not an OS sandbox or a guarantee against escape.
+/// The deadline starts after request and executable preflight and covers
+/// process creation, request delivery, and worker execution. Process creation
+/// is synchronous and cannot be interrupted; if it returns after the deadline,
+/// the child is terminated before transport helper threads are started. Unix
+/// descendants can escape with setsid/setpgid; this is not an OS sandbox.
 pub fn exchange_with_worker_timeout(
     executable: &std::path::Path,
     args: &[&std::ffi::OsStr],
@@ -1039,11 +1040,27 @@ pub fn exchange_with_worker_cancellable(
         command.current_dir(parent);
     }
     command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    // Avoid launching a child when the budget expired during preflight or
+    // command setup, and observe cancellation as close to spawn as possible.
+    if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
+    if Instant::now() >= deadline { return Err(TransportError::Timeout); }
     let mut group = command.group_spawn().map_err(TransportError::Spawn)?;
     let (stdout, stdin) = {
         let child = group.inner();
         (child.stdout.take(), child.stdin.take())
     };
+    // Process creation itself is synchronous. If it consumed the remaining
+    // budget (or cancellation arrived during it), close both pipes and reap
+    // the child before creating any helper threads.
+    if cancellation.is_cancelled() || Instant::now() >= deadline {
+        let was_cancelled = cancellation.is_cancelled();
+        drop(stdout);
+        drop(stdin);
+        if !terminate_unconfigured_group_bounded(&mut group) {
+            return Err(TransportError::ContainmentCleanupFailed);
+        }
+        return Err(if was_cancelled { TransportError::Cancelled } else { TransportError::Timeout });
+    }
     let stdout = match stdout {
         Some(pipe) => pipe,
         None => {

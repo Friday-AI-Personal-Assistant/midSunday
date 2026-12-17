@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1201 — Windows, Linux, macOS, and the repository secret scan passed. #1200 failed on Windows because a Unix-only import was not gated; #1201 corrected it.
+**Latest verified workflow:** Run #1202 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1202 replaces panic-on-failure helper thread creation with fallible named builders. Reader- and writer-thread startup failures now close pipes and perform bounded child termination/reaping; writer-start failure also observes stdout EOF and joins the existing reader. All four CI jobs passed.
 
 - #1201 gates the Unix executable-permission API correctly; the launch-target checks now pass on Windows, Linux, and macOS. #1200 passed macOS, Linux, and the secret scan but failed Windows; #1201 passed all four jobs.
 

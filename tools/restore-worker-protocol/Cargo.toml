@@ -52,3 +52,8 @@ required-features = ["test-fixtures"]
 name = "restore-worker-environment-fixture"
 path = "src/bin/restore-worker-environment-fixture.rs"
 required-features = ["test-fixtures"]
+
+[[bin]]
+name = "restore-worker-launch-marker-fixture"
+path = "src/bin/restore-worker-launch-marker-fixture.rs"
+required-features = ["test-fixtures"]

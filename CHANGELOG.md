@@ -1,8 +1,9 @@
-## 2026-12-17 — Batch #1202: fail closed when Restore Worker helper threads cannot start (pending verification)
+## 2026-12-17 — Batch #1202: fail closed when Restore Worker helper threads cannot start (verified)
 - Replace panic-on-failure helper thread creation with named, fallible thread builders.
 - If stdout-reader creation fails, close the remaining pipe and terminate/reap the child before returning a safe helper-start error.
 - If request-writer creation fails, terminate/reap the child, observe stdout EOF, and join the already-started reader under the shared cleanup bound.
 - Add child-process regressions for both cleanup paths and verify helper-start errors do not expose operating-system details.
+- #1202 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-17 — Batches #1200–#1201: validate Restore Worker launch targets (verified)
 - Require absolute worker paths, canonicalize accepted targets, and reject final-component symlinks/reparse points, non-regular files, and Unix files without execute permission.

@@ -174,6 +174,32 @@ fn worker_timeout_fixture() {
 }
 
 #[test]
+fn zero_deadline_does_not_launch_worker() {
+    use std::time::Duration;
+
+    let marker = std::env::temp_dir().join(format!(
+        "midsunday-restore-worker-launch-marker-{}.tmp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&marker);
+    let fixture = std::path::Path::new(
+        env!("CARGO_BIN_EXE_restore-worker-launch-marker-fixture")
+    );
+    let error = exchange_with_worker_timeout(
+        fixture,
+        &[marker.as_os_str()],
+        &request(Operation::Ping),
+        Duration::ZERO,
+    )
+    .expect_err("an already-expired deadline must not launch a worker");
+    assert!(matches!(error, TransportError::Timeout));
+    assert!(
+        !marker.exists(),
+        "the test worker must not execute when its launch budget is already expired"
+    );
+}
+
+#[test]
 fn unrepresentable_deadline_is_rejected_before_spawning() {
     use std::time::Duration;
 

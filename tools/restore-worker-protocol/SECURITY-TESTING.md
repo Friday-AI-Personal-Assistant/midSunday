@@ -25,3 +25,7 @@ Executable-target regressions verify that directories are rejected on every plat
 
 
 Helper-thread startup regressions exercise cleanup after reader creation failure and after writer creation failure. The latter verifies the already-running stdout reader reaches EOF and is joined after the child is terminated. These tests cover the cleanup paths without relying on exhausting the CI runner's thread quota.
+
+
+
+Launch-deadline regressions verify that an already-expired (zero-duration) budget does not start the worker. The transport checks cancellation and the deadline immediately before process creation, then checks again as soon as synchronous process creation returns and before helper threads are started. If the budget expires during process creation, it closes the pipes and performs bounded child cleanup. The operating-system process-creation call itself cannot be interrupted.
