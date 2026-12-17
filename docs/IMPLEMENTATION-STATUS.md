@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1194 — Windows, Linux, macOS, and the repository secret scan passed. #1195 failed on the new test fixture across all three platform builds; its correction is pending.
+**Latest verified workflow:** Run #1196 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1195 clears inherited environment variables before worker launch; #1196 replaces the contaminated harness fixture with a dedicated executable and verifies environment isolation. #1196 passed all four CI jobs.
 
 - #1194 joins both completed helper handles before classifying panic outcomes, preventing an early panic return from detaching the other helper. All four CI jobs passed.
 

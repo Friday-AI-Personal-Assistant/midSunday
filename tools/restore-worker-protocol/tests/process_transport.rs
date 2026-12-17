@@ -101,6 +101,14 @@ fn missing_worker_executable_is_reported_without_fallback() {
 
 
 #[test]
+fn relative_worker_executable_paths_are_rejected_before_spawn() {
+    let relative = std::path::Path::new("restore-worker");
+    let error = exchange_with_worker(relative, &request(Operation::Ping))
+        .expect_err("relative executable paths must not trigger PATH or CWD lookup");
+    assert!(matches!(error, TransportError::ExecutablePathNotAbsolute));
+}
+
+#[test]
 fn worker_does_not_inherit_parent_environment() {
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
         "test harness should provide a parent-only environment variable");

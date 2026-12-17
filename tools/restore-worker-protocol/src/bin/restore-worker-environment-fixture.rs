@@ -19,9 +19,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
         return Err("parent-only environment variable was inherited".into());
     }
+    #[cfg(unix)]
+    if std::env::current_dir()? != std::path::Path::new("/") {
+        return Err("worker inherited the parent working directory".into());
+    }
     #[cfg(windows)]
-    if std::env::var_os("SystemRoot").is_none() {
-        return Err("SystemRoot was not retained for Windows process startup".into());
+    {
+        let system_root = std::env::var_os("SystemRoot")
+            .ok_or("SystemRoot was not retained for Windows process startup")?;
+        if std::env::current_dir()? != std::path::Path::new(&system_root) {
+            return Err("worker did not start from the Windows system directory".into());
+        }
     }
 
     let mut input = Vec::with_capacity(MAX_MESSAGE_BYTES);

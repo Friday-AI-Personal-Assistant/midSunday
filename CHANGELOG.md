@@ -1,13 +1,17 @@
-## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (pending verification)
-- Replace the Rust test-harness child with a dedicated test-only executable so harness output cannot contaminate protocol stdout.
-- Keep the regression checking that parent-only environment variables are absent and Windows `SystemRoot` is retained.
-- #1195 exposed the fixture's stdout contamination on all three platform builds; the production environment-clearing change remains in place.
-- #1194 passed all four CI jobs.
+## 2026-12-17 — Batch #1197: make Restore Worker launch context deterministic (pending verification)
+- Require an absolute worker executable path so launch does not depend on PATH or the caller's working directory.
+- Start the child from `/` on Unix or `SystemRoot` on Windows, while keeping the inherited environment cleared.
+- Add process-level checks for relative-path rejection and the child working directory on all supported platforms.
 
-## 2026-12-17 — Batch #1195: isolate Restore Worker process environment (pending verification)
+## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (verified)
+- Replace the Rust test-harness child with a dedicated test-only executable so harness output cannot contaminate protocol stdout.
+- Verify parent-only environment variables are absent and Windows `SystemRoot` is retained.
+- #1195 exposed fixture stdout contamination on all three platform builds; #1196 corrected it and passed all four CI jobs.
+
+## 2026-12-17 — Batch #1195: isolate Restore Worker process environment (verified)
 - Clear inherited parent environment variables before launching the worker; retain only Windows `SystemRoot` for system DLL resolution.
 - Add a child-process regression proving a parent-only environment variable is not visible to the worker.
-- #1194 passed Windows, Linux, macOS, and the repository-history secret scan.
+- The #1195 fixture was corrected in #1196; the production environment-clearing change remained in place. #1196 passed all four CI jobs.
 
 ## 2026-12-17 — Batch #1194: join all completed Restore Worker helpers after panic (verified)
 - Successful completion now joins both helper handles before classifying a panic, preventing an early writer-panic return from silently detaching the reader or hiding a second panic.

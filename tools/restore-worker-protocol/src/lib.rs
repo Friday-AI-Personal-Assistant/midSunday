@@ -769,6 +769,7 @@ pub enum TransportError {
     Cancelled,
     ContainmentCleanupFailed,
     InvalidTimeout,
+    ExecutablePathNotAbsolute,
     WorkerFailed,
     InvalidResponse(ProtocolError),
 }
@@ -787,6 +788,7 @@ impl fmt::Display for TransportError {
             Self::Timeout => formatter.write_str("Restore Worker exceeded its execution deadline"),
             Self::Cancelled => formatter.write_str("Restore Worker exchange was cancelled"),
             Self::InvalidTimeout => formatter.write_str("Restore Worker deadline cannot be represented"),
+            Self::ExecutablePathNotAbsolute => formatter.write_str("Restore Worker executable path must be absolute"),
             Self::WorkerFailed => formatter.write_str("Restore Worker rejected the request or exited unsuccessfully"),
             Self::InvalidResponse(_) => formatter.write_str("Restore Worker returned an invalid response"),
         }
@@ -869,17 +871,27 @@ pub fn exchange_with_worker_cancellable(
 
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
     let payload = encode_request(request).map_err(TransportError::InvalidRequest)?;
+    if !executable.is_absolute() {
+        return Err(TransportError::ExecutablePathNotAbsolute);
+    }
     let deadline = Instant::now().checked_add(timeout).ok_or(TransportError::InvalidTimeout)?;
     if cancellation.is_cancelled() { return Err(TransportError::Cancelled); }
 
     let mut command = std::process::Command::new(executable);
-    // The worker handles only the bounded protocol and needs no application
-    // credentials, user configuration, or inherited process environment.
-    // Keep the Windows system root for reliable system DLL resolution.
+    // The worker needs no application credentials, inherited environment,
+    // or caller working directory. Use a predictable system directory.
+    let system_root = std::env::var_os("SystemRoot");
     command.env_clear();
+    #[cfg(unix)]
+    command.current_dir(std::path::Path::new("/"));
     #[cfg(windows)]
-    if let Some(system_root) = std::env::var_os("SystemRoot") {
-        command.env("SystemRoot", system_root);
+    if let Some(system_root) = system_root {
+        command.env("SystemRoot", &system_root);
+        command.current_dir(std::path::Path::new(&system_root));
+    } else if let Some(parent) = executable.parent() {
+        // SystemRoot is normally present; use the absolute executable parent
+        // as a deterministic fallback if the variable is absent.
+        command.current_dir(parent);
     }
     command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut group = command.group_spawn().map_err(TransportError::Spawn)?;
