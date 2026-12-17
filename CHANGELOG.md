@@ -1,3 +1,9 @@
+## 2026-12-17 — Batch #1225: harden worker stdio and active cancellation (pending verification)
+- Refactor the production worker's one-shot stdin/stdout handler into a shared reader/writer implementation used by both the executable and bridge fixture.
+- Test exact-limit requests, malformed/oversized/concatenated input rejection without protocol output, and the distinct Shutdown result.
+- Exercise cancellation after a worker child is already running; require Cancelled and bounded process cleanup.
+- Reconcile #1223 and #1224 as verified: the bridge separation and test-fixture correction each passed Windows, Linux, macOS, and repository secret scanning.
+
 ## 2026-12-17 — Batch #1223: separate and execute the Restore Worker bridge (pending verification)
 - Move broker-to-worker translation out of the broker protocol crate into a dedicated bridge crate, keeping broker framing independent from worker process orchestration.
 - Add bounded execution, timeout, and cancellation entry points that accept only a session-validated broker request and preserve original broker correlation after worker validation.

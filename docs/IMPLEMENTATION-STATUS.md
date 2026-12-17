@@ -1,6 +1,7 @@
 ## Restore Worker bridge
 
-- #1223 moves broker-to-worker translation and process orchestration into a dedicated crate. Its bounded execution API accepts only a session-validated broker request, propagates worker transport failures/timeouts/cancellation, and validates the worker response before restoring broker correlation. Process tests use the shared production worker stdio loop through a test-only executable fixture. Awaiting verification.
+- #1225 tests the shared worker stdio handler at the exact message limit, verifies malformed/oversized/concatenated input produces no protocol bytes, checks Shutdown result mapping, and exercises cancellation during an active child with bounded cleanup. Awaiting verification.
+- #1223 moves broker-to-worker translation and process orchestration into a dedicated crate. Its bounded execution API accepts only a session-validated broker request, propagates worker transport failures/timeouts/cancellation, and validates the worker response before restoring broker correlation. Process tests use the shared production worker stdio loop through a test-only executable fixture. All four CI jobs passed; #1224 corrected test attributes and also passed all four jobs.
 - #1222 adds cross-protocol wire integration tests covering broker and worker encode/decode, complete ping mapping, preserved broker correlation, and malformed/mismatched worker response rejection. All four CI jobs passed.
 
 ## Restore broker protocol
@@ -26,7 +27,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1222 — Windows, Linux, macOS, and the repository secret scan passed. #1223 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1224 — Windows, Linux, macOS, and the repository secret scan passed. #1225 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 

@@ -16,9 +16,13 @@ The process integration fixture calls the same `run_worker_stdio` function as th
 - Worker spawn failures propagated without fabricating a response.
 - Worker timeout propagated through the bridge.
 - Pre-cancelled exchanges rejected before child launch.
+- Cancellation during an active, non-responsive child execution returns Cancelled and completes within the bounded cleanup window.
 
 Run with:
 
     cargo test --manifest-path tools/restore-worker-bridge/Cargo.toml --features test-fixtures
 
 These tests exercise a harmless Ping process only. They do not prove authenticated IPC, service identity, sandboxing, private staging, crash recovery, Restore transaction safety, installer protection, or physical-device behaviour. Restore remains unavailable.
+
+
+The worker protocol crate separately tests the shared production stdio handler with an in-memory reader/writer: exact-limit acceptance, malformed/oversized/concatenated request rejection with no stdout bytes, and the defined Shutdown result. The handler validates and encodes the complete response before writing.

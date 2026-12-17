@@ -52,3 +52,21 @@ fn pre_cancelled_worker_exchange_is_rejected_before_child_launch() {
     assert!(matches!(result,
         Err(restore_worker_bridge::WorkerBridgeError::WorkerTransport(TransportError::Cancelled))));
 }
+
+#[test]
+fn cancellation_during_active_worker_execution_terminates_and_reaps_the_child() {
+    let cancellation = WorkerCancellation::new();
+    let signal = cancellation.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        signal.cancel();
+    });
+    let started = std::time::Instant::now();
+    let result = WorkerBridgeExchange::execute_cancellable(
+        accepted(OP_PING, 56), hang_worker(), std::time::Duration::from_secs(5), &cancellation);
+    canceller.join().expect("cancellation signal thread should finish");
+    assert!(matches!(result,
+        Err(restore_worker_bridge::WorkerBridgeError::WorkerTransport(TransportError::Cancelled))));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2),
+        "active cancellation should complete within the bounded cleanup window");
+}

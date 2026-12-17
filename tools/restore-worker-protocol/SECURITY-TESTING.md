@@ -34,3 +34,8 @@ Launch-deadline regressions verify that an already-expired (zero-duration) budge
 
 
 Completion-boundary regressions cover the case where the main polling loop begins an iteration before the deadline but only observes both child exit and complete stdout after it. The transport now classifies cancellation/deadline at the exact completion-observation boundary, then performs bounded helper joins; cancellation arriving during those joins is also honoured before returning a response. The bounded helper-join grace is cleanup time, not additional worker execution time.
+
+
+## Worker stdio handler boundary
+
+The production worker and the bridge process fixture share the same generic one-request I/O handler. Direct I/O tests verify an exactly maximum-sized valid request is accepted, malformed/oversized/concatenated requests fail without emitting any protocol bytes, and Shutdown receives its distinct defined result. The handler reads at most one byte beyond the configured limit and completes request validation and response encoding before writing to stdout.

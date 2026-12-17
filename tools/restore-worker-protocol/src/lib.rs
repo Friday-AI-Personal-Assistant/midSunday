@@ -367,26 +367,88 @@ fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Result<T, Proto
 
 /// Run the production worker's one-request stdin/stdout protocol loop.
 /// The executable and bridge test fixture both call this exact implementation.
-pub fn run_worker_stdio() -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::{Read, Write};
-    let mut input = Vec::with_capacity(MAX_MESSAGE_BYTES);
-    std::io::stdin().take((MAX_MESSAGE_BYTES + 1) as u64).read_to_end(&mut input)?;
-    let request = decode_request(&input)?;
+fn run_worker_io<R: std::io::Read, W: std::io::Write>(
+    input: R,
+    mut output: W,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(MAX_MESSAGE_BYTES);
+    input.take((MAX_MESSAGE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    let request = decode_request(&bytes)?;
     let result = match request.operation {
         Operation::Ping => ResultCode::Pong,
         Operation::Shutdown => ResultCode::ShuttingDown,
     };
     let response = Response::for_request(&request, result);
     let encoded = encode_response(&response)?;
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(&encoded)?;
-    stdout.flush()?;
+    // No protocol bytes are written until the complete request is read and
+    // validated and the complete response has been encoded successfully.
+    output.write_all(&encoded)?;
+    output.flush()?;
     Ok(())
+}
+
+/// Run the production worker's one-request stdin/stdout protocol loop.
+/// The executable and bridge test fixture both call this exact implementation.
+pub fn run_worker_stdio() -> Result<(), Box<dyn std::error::Error>> {
+    run_worker_io(std::io::stdin().lock(), std::io::stdout().lock())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn worker_stdio_accepts_a_request_at_the_exact_message_limit() {
+        let request = Request::new_ping().unwrap();
+        let mut input = encode_request(&request).unwrap();
+        input.resize(MAX_MESSAGE_BYTES, b' ');
+        assert_eq!(input.len(), MAX_MESSAGE_BYTES);
+        let mut output = Vec::new();
+        run_worker_io(std::io::Cursor::new(input), &mut output)
+            .expect("exact-limit request with valid trailing whitespace should be accepted");
+        let response = decode_response(&output).expect("worker should emit one valid response");
+        response.validate_for(&request).unwrap();
+        assert_eq!(response.result, ResultCode::Pong);
+    }
+
+    #[test]
+    fn worker_stdio_rejects_invalid_input_without_emitting_protocol_bytes() {
+        let request = Request::new_ping().unwrap();
+        let valid = encode_request(&request).unwrap();
+        let mut duplicate = valid.clone();
+        duplicate.extend_from_slice(&valid);
+        let cases = [
+            (b"{malformed".to_vec(), ProtocolError::MalformedMessage),
+            (vec![b' '; MAX_MESSAGE_BYTES + 1], ProtocolError::MessageTooLarge),
+            (duplicate, ProtocolError::MalformedMessage),
+        ];
+
+        for (input, expected) in cases {
+            let mut output = Vec::new();
+            let error = run_worker_io(std::io::Cursor::new(input), &mut output)
+                .expect_err("invalid one-shot input must fail closed");
+            assert_eq!(
+                error.downcast_ref::<ProtocolError>(),
+                Some(&expected)
+            );
+            assert!(output.is_empty(), "invalid input must not produce a partial protocol response");
+        }
+    }
+
+    #[test]
+    fn worker_stdio_maps_shutdown_to_its_distinct_result() {
+        let mut request = Request::new_ping().unwrap();
+        request.operation = Operation::Shutdown;
+        let input = encode_request(&request).unwrap();
+        let mut output = Vec::new();
+        run_worker_io(std::io::Cursor::new(input), &mut output)
+            .expect("valid shutdown request should receive its defined result");
+        let response = decode_response(&output).unwrap();
+        response.validate_for(&request).unwrap();
+        assert_eq!(response.result, ResultCode::ShuttingDown);
+    }
 
     #[test]
     fn completion_gate_accepts_only_before_deadline_without_cancellation() {

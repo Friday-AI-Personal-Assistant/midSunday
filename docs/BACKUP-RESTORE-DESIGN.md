@@ -1864,3 +1864,12 @@ The broker protocol crate now contains only broker framing, session validation, 
 Process-level integration tests use a test-only executable that calls the exact same `run_worker_stdio` implementation as the production Restore Worker binary. They verify successful bridge execution, unsupported-operation rejection before launch, spawn failure propagation, timeout propagation, and pre-cancellation. The broker protocol crate itself remains free of worker dependencies and process I/O.
 
 **Evidence boundary:** This is a local child-process bridge for the existing harmless Ping contract. It does not implement a broker IPC endpoint, peer authentication, OS-level isolation, backup/restore data handling, or production Restore authority. Restore remains unavailable.
+
+
+## 99. Exercise active worker cancellation and the production stdio handler (2026-12-17)
+
+The bridge integration suite now cancels a non-responsive worker after its child process is already running. The exchange must return the explicit Cancelled transport result and finish within the bounded process-cleanup window; pre-cancellation remains separately covered. This verifies the bridge propagates a live cancellation request through the existing process-group supervision path rather than only rejecting an already-cancelled token.
+
+The production worker's one-request stdin/stdout handler is now expressed as a shared generic reader/writer implementation. The actual worker executable and bridge fixture call the same handler. Direct tests cover a valid request padded to the exact message-size limit, malformed/oversized/concatenated request rejection without any protocol output, and the distinct Shutdown result. The handler validates the complete input and encodes the complete response before writing.
+
+**Evidence boundary:** These are process and handler regression tests for the harmless Ping/Shutdown protocol. They do not prove every OS-level descendant containment case, peer authentication, broker IPC, sandboxing, Restore transaction safety, crash recovery, installer protection, or physical-device behaviour. Restore remains unavailable.
