@@ -88,8 +88,24 @@ pub struct Response {
 }
 
 impl Response {
-    /// Construct a broker response only from a request that passed session validation.
-    pub fn for_accepted_request(accepted: &AcceptedRequest) -> Result<Self, ProtocolError> {
+    /// Construct one broker response by consuming a request that passed session validation.
+    ///
+    /// Consuming the opaque token prevents it from being used to construct a second
+    /// response through this API. This is an in-process construction guard, not a
+    /// guarantee that a transport sends the resulting response only once.
+    ///
+    /// ```compile_fail
+    /// use restore_broker_protocol::{Request, Response, Session, VERSION, OP_PING};
+    /// let request = Request {
+    ///     version: VERSION, operation: OP_PING, request_id: 1,
+    ///     session_id: 42, nonce: 77, payload: Vec::new(),
+    /// };
+    /// let accepted = Session::new(42, 77).unwrap()
+    ///     .accept(&request.encode().unwrap()).unwrap();
+    /// let _first = Response::for_accepted_request(accepted);
+    /// let _second = Response::for_accepted_request(accepted);
+    /// ```
+    pub fn for_accepted_request(accepted: AcceptedRequest) -> Result<Self, ProtocolError> {
         Self::for_request(accepted.request())
     }
 
@@ -203,11 +219,11 @@ impl WorkerBridgeExchange {
         worker_response
             .validate_for(&self.worker_request)
             .map_err(WorkerBridgeError::InvalidWorkerResponse)?;
-        let broker_request = self.accepted_broker_request.request();
-        let broker_response = Response::for_accepted_request(&self.accepted_broker_request)
+        let broker_request = self.accepted_broker_request.request().clone();
+        let broker_response = Response::for_accepted_request(self.accepted_broker_request)
             .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         broker_response
-            .validate_for(broker_request)
+            .validate_for(&broker_request)
             .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         Ok(broker_response)
     }
@@ -601,7 +617,7 @@ mod tests {
             midsunday_restore_worker_protocol::ResultCode::Pong,
         );
         let broker_response = bridge.complete(&worker_response).unwrap();
-        assert_eq!(broker_response, Response::for_accepted_request(&accepted(&broker_request)).unwrap());
+        assert_eq!(broker_response, Response::for_accepted_request(accepted(&broker_request)).unwrap());
         assert_eq!(broker_response.request_id, broker_request.request_id);
         assert_eq!(broker_response.session_id, broker_request.session_id);
         assert_eq!(broker_response.nonce, broker_request.nonce);

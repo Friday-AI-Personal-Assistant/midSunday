@@ -55,3 +55,10 @@ This is an in-process API guard, not peer authentication or IPC isolation. The f
 ## Accepted-request response construction
 
 The broker response constructor exposed to callers accepts only an `AcceptedRequest`; the plain-`Request` constructor is private to the crate. The worker bridge retains the accepted value for the full exchange and uses it to construct the broker response after validating the worker response. This carries the session-validation boundary through both sides of the broker exchange. Internal protocol tests may use the private constructor to generate arbitrary valid response fixtures; this is not part of the public API. The type boundary remains in-process only and does not authenticate peers.
+
+
+## One-shot accepted-request response construction
+
+The public response constructor consumes the opaque `AcceptedRequest` rather than borrowing it. This prevents the same accepted capability from being used repeatedly to mint multiple broker responses through the public constructor. A compile-fail doctest verifies that the accepted value cannot be reused after construction.
+
+This is deliberately a narrow in-process API invariant. A caller can still duplicate or retransmit an already-created response if a future transport permits it; transport-level write-once behaviour, peer authentication, IPC isolation, and request lifecycle ownership must be designed and tested separately. The broker crate remains test-only and has no transport I/O or Restore authority.

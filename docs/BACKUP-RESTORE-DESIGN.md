@@ -1827,3 +1827,10 @@ The deterministic constructor remains available for tests and for a future servi
 ## 93. Carry accepted broker requests through response construction (2026-12-17)
 
 The broker's public response-construction API now requires an opaque `AcceptedRequest`, rather than an arbitrary decoded `Request`. The worker bridge retains that accepted value for the full exchange and uses it to construct the broker response only after validating the worker response against the independent worker request. The plain-request constructor is private to the crate for protocol fixture generation and internal validation. This extends the session-acceptance boundary across request handling and response creation; it remains an in-process API guard, not peer authentication, IPC isolation, or Restore authority. Restore remains unavailable.
+
+
+## 94. Consume accepted broker requests when constructing responses (2026-12-17)
+
+The public `Response::for_accepted_request` constructor now consumes the opaque `AcceptedRequest` instead of borrowing it. Since the accepted value is non-cloneable, this prevents the same accepted-request capability from being reused to mint multiple broker responses through the public constructor. The worker bridge likewise transfers the accepted value into response creation after validating the worker-side response. A compile-fail doctest checks that a second construction attempt cannot reuse the moved capability.
+
+**Evidence boundary:** This is a one-shot in-process response-construction guard only. It does not prevent a caller from cloning or retransmitting an already-created response, establish transport-level exactly-once delivery, authenticate peers, or provide IPC isolation. The broker remains a test-only protocol contract with no I/O, process launch, or Restore authority.

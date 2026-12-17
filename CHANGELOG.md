@@ -1,12 +1,18 @@
-## 2026-12-17 — Batch #1218: carry accepted requests through broker responses (pending verification)
+## 2026-12-17 — Batch #1219: consume accepted requests for one-shot response construction (pending verification)
+- Make the public broker response constructor consume the non-cloneable AcceptedRequest, preventing the same accepted capability from minting multiple responses through that API.
+- Add a compile-fail doctest proving the accepted value cannot be reused after construction; the worker bridge transfers its retained capability into response creation.
+- Clarify that this is not transport-level exactly-once delivery: an already-created response may still be cloned or retransmitted.
+- Reconcile the #1218 and #1217 documentation with their verified four-job CI results.
+
+## 2026-12-17 — Batch #1218: carry accepted requests through broker responses (verified)
 - Restrict public broker response construction to opaque session-accepted requests; keep plain-request response construction private for internal protocol fixtures.
 - Retain the non-cloneable accepted request for the full worker bridge exchange and use it to create the broker response only after worker-response validation.
-- Extend the security-testing and Restore design notes; this remains an in-process API boundary, not peer authentication or Restore enablement.
+- All four CI jobs passed.
 
-## 2026-12-17 — Batch #1217: correct accepted-request test integration (pending verification)
+## 2026-12-17 — Batch #1217: correct accepted-request test integration (verified)
 - Update SessionStream tests to access request data through the new AcceptedRequest accessor.
 - Correct the invalid-request regression fixture to mutate a valid encoded frame, since the public encoder correctly rejects a zero request ID.
-- #1216's first workflow failed all three platform builds on four stale test field accesses; the repository secret scan passed.
+- #1216's first workflow failed all three platform builds on four stale test field accesses; #1217 corrected the fixtures and all four CI jobs passed.
 
 ## 2026-12-17 — Batch #1210: define the broker-to-worker exchange bridge (failed verification)
 - The bridge implementation compiled on none of the three platforms because `WorkerBridgeError` incorrectly derived `Copy` while carrying non-`Copy` protocol errors. The repository secret scan passed.

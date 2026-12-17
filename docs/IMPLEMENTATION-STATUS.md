@@ -1,6 +1,7 @@
 ## Restore broker protocol
 
-- #1218 requires the opaque AcceptedRequest for public broker response construction and retains it through worker-bridge completion. Awaiting verification.
+- #1219 makes public broker response construction consume the non-cloneable AcceptedRequest, preventing the same accepted capability from minting multiple responses through that API. A compile-fail doctest verifies the moved value cannot be reused. Awaiting verification.
+- #1218 requires the opaque AcceptedRequest for public broker response construction and retains it through worker-bridge completion. All four CI jobs passed.
 - #1217 corrects four SessionStream test accesses for AcceptedRequest and constructs the invalid-request test by corrupting a valid encoded frame. All four CI jobs passed; #1216's first run failed all three platform builds on stale test field accesses, while the repository secret scan passed.
 - #1216 requires a non-cloneable session-accepted request before the broker bridge can begin; plain decoded requests cannot bypass session/nonce/replay validation. Its first run failed all three platform builds on four stale test field accesses; the repository secret scan passed.
 - #1215 makes the session entropy retry/failure policy deterministic to test, covers bounded retry exhaustion and unavailable randomness, and verifies generated values work in SessionStream request validation. All four CI jobs passed.
@@ -18,7 +19,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1217 — Windows, Linux, macOS, and the repository secret scan passed. #1216 failed compilation on stale AcceptedRequest test accesses; #1217 corrected the fixtures. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1218 — Windows, Linux, macOS, and the repository secret scan passed. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 
