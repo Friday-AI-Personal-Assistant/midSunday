@@ -1,8 +1,12 @@
-## 2026-12-17 — Batch #1231: prove AppContainer-only private staging access (pending verification)
-- Add a Windows integration test that creates LocalService-owned staging directories with protected DACLs granting ALL APPLICATION PACKAGES for the normal access check, the exact AppContainer package SID for the restricted-token check, and SYSTEM.
-- Verify the AppContainer fixture can create/delete a staging marker while the same-user test process is denied marker reads, directory enumeration, and peer-file creation.
-- Require SeRestorePrivilege for owner assignment; grant the elevated test harness cleanup access only after isolation assertions.
-- Keep reparse-point, parent-path race, pre-opened-handle, administrator, signed-package, and production IPC boundaries explicitly open.
+## 2026-12-17 — Batch #1232: correct AppContainer staging access checks (pending verification)
+- Correct the Windows staging descriptor to grant the current user SID for the ordinary token access check and the exact AppContainer package SID for the restricted-token check; do not use the broad ALL APPLICATION PACKAGES ACE.
+- Apply an inheritable Low mandatory-integrity label so the Low-IL AppContainer can write to the staging directory while the same-user process remains blocked by the package-SID check.
+- Enable SeRestorePrivilege for LocalService ownership and SeSecurityPrivilege for the mandatory label; validate the current user SID from the process token before building the descriptor.
+- Preserve fail-closed same-user read/list/write denial assertions and the existing open staging/production security gates.
+
+## 2026-12-17 — Batch #1231: prove AppContainer-only private staging access (failed Windows verification)
+- Windows AppContainer fixture was denied when creating the staging marker; the initial DACL omitted the current user SID needed for the normal token access check and did not set a Low mandatory-integrity label.
+- Linux and the repository secret scan passed. macOS remained queued when the Windows failure was diagnosed.
 
 ## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (verified)
 - All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
