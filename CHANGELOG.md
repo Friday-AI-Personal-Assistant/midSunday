@@ -15,10 +15,15 @@
 ## 2026-12-17 — Batch #1213: update broker tests for checked response construction (verified)
 - Update all remaining valid-response test call sites for the fallible constructor; the final workflow passed Windows, Linux, macOS, and the repository secret scan.
 
-## 2026-12-17 — Batch #1214: generate fresh Restore broker session values (pending verification)
+## 2026-12-17 — Batch #1215: verify Restore broker session entropy failure paths (pending verification)
+- Centralise the bounded eight-attempt session-value generator behind a deterministic fill boundary, then test reserved-zero retry success, retry exhaustion, and immediate entropy-source failure.
+- Verify generated session values are usable to construct and validate a request on the matching SessionStream.
+- Correct the Restore design document's section numbering and reconcile the #1214 verification record.
+
+## 2026-12-17 — Batch #1214: generate fresh Restore broker session values (verified)
 - Add OS-random, nonzero session-ID and nonce generation for Session and SessionStream, with bounded retries and explicit failure if randomness is unavailable.
 - Expose read-only session correlation values for a future authenticated transport handshake; document that these values are not peer authentication and do not provide IPC isolation.
-- Add regressions for zero-value rejection, byte decoding, and stable nonzero values across a session/stream lifetime.
+- Add regressions for zero-value rejection, byte decoding, and stable nonzero values across a session/stream lifetime. All four CI jobs passed.
 
 ## 2026-12-17 — Batch #1209: unify Restore broker frame validation (verified)
 - Consolidate fixed-header parsing into one bounded parser shared by direct request/response decoding and incremental stream framing.

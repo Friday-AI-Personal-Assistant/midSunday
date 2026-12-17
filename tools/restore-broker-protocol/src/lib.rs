@@ -417,10 +417,27 @@ impl ResponseStream {
 
 /// Convert 16 OS-random bytes into nonzero correlation values. Zero values
 /// are reserved by the wire contract and cause the caller to retry generation.
+const SESSION_RANDOM_ATTEMPTS: usize = 8;
+
 fn session_values_from_bytes(bytes: [u8; 16]) -> Option<(u64, u64)> {
-    let session_id = u64::from_le_bytes(bytes[0..8].try_into().expect("fixed session ID slice"));
-    let nonce = u64::from_le_bytes(bytes[8..16].try_into().expect("fixed nonce slice"));
+    let session_id = u64::from_le_bytes(bytes[..8].try_into().expect("fixed session ID slice"));
+    let nonce = u64::from_le_bytes(bytes[8..].try_into().expect("fixed nonce slice"));
     if session_id == 0 || nonce == 0 { None } else { Some((session_id, nonce)) }
+}
+
+/// Keep the retry and failure policy independent of the operating-system RNG
+/// so every fail-closed branch can be tested deterministically.
+fn generate_session_values_with(
+    mut fill: impl FnMut(&mut [u8; 16]) -> Result<(), ()>,
+) -> Result<(u64, u64), ProtocolError> {
+    for _ in 0..SESSION_RANDOM_ATTEMPTS {
+        let mut bytes = [0_u8; 16];
+        fill(&mut bytes).map_err(|_| ProtocolError::RandomUnavailable)?;
+        if let Some(values) = session_values_from_bytes(bytes) {
+            return Ok(values);
+        }
+    }
+    Err(ProtocolError::RandomUnavailable)
 }
 
 /// Per-connection state. IDs must increase strictly. Session values are
@@ -447,14 +464,10 @@ impl Session {
     /// These values do not authenticate a peer or replace transport isolation.
     pub fn new_random() -> Result<Self, ProtocolError> {
         let mut random = rand::rngs::OsRng;
-        for _ in 0..8 {
-            let mut bytes = [0_u8; 16];
-            random.try_fill_bytes(&mut bytes).map_err(|_| ProtocolError::RandomUnavailable)?;
-            if let Some((session_id, nonce)) = session_values_from_bytes(bytes) {
-                return Self::new(session_id, nonce);
-            }
-        }
-        Err(ProtocolError::RandomUnavailable)
+        let (session_id, nonce) = generate_session_values_with(|bytes| {
+            random.try_fill_bytes(bytes).map_err(|_| ())
+        })?;
+        Self::new(session_id, nonce)
     }
 
     /// Return the non-secret wire correlation values for a future handshake.
@@ -719,17 +732,70 @@ mod tests {
     }
 
     #[test]
-    fn random_session_and_stream_expose_stable_nonzero_correlation_values() {
+    fn random_session_generation_retries_reserved_zero_values() {
+        let mut attempts = 0;
+        let values = generate_session_values_with(|bytes| {
+            attempts += 1;
+            if attempts == 1 {
+                *bytes = [0; 16];
+            } else {
+                bytes[..8].copy_from_slice(&42_u64.to_le_bytes());
+                bytes[8..].copy_from_slice(&77_u64.to_le_bytes());
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(values, (42, 77));
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn random_session_generation_fails_after_bounded_zero_retries() {
+        let mut attempts = 0;
+        let result = generate_session_values_with(|bytes| {
+            attempts += 1;
+            *bytes = [0; 16];
+            Ok(())
+        });
+        assert_eq!(result, Err(ProtocolError::RandomUnavailable));
+        assert_eq!(attempts, SESSION_RANDOM_ATTEMPTS);
+    }
+
+    #[test]
+    fn random_session_generation_fails_immediately_when_entropy_is_unavailable() {
+        let mut attempts = 0;
+        let result = generate_session_values_with(|_| {
+            attempts += 1;
+            Err(())
+        });
+        assert_eq!(result, Err(ProtocolError::RandomUnavailable));
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn random_session_and_stream_expose_stable_values_usable_by_the_protocol() {
         let session = Session::new_random().unwrap();
         let session_values = session.session_values();
         assert_ne!(session_values.0, 0);
         assert_ne!(session_values.1, 0);
 
-        let stream = SessionStream::new_random().unwrap();
+        let mut stream = SessionStream::new_random().unwrap();
         let stream_values = stream.session_values();
         assert_ne!(stream_values.0, 0);
         assert_ne!(stream_values.1, 0);
         assert_eq!(stream.session_values(), stream_values);
+
+        let request = Request {
+            version: VERSION,
+            operation: OP_PING,
+            request_id: 1,
+            session_id: stream_values.0,
+            nonce: stream_values.1,
+            payload: Vec::new(),
+        };
+        let frame = request.encode().unwrap();
+        let (consumed, accepted) = stream.push(&frame).unwrap();
+        assert_eq!(consumed, frame.len());
+        assert_eq!(accepted, Some(request));
     }
 
     #[test]

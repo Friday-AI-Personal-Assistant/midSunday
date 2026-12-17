@@ -1,6 +1,7 @@
 ## Restore broker protocol
 
-- #1214 adds OS-random nonzero session ID/nonce construction for Session and SessionStream, bounded generation retries, and read-only correlation accessors. Awaiting verification.
+- #1215 makes the session entropy retry/failure policy deterministic to test, covers bounded retry exhaustion and unavailable randomness, and verifies generated values work in SessionStream request validation. Awaiting verification.
+- #1214 adds OS-random nonzero session ID/nonce construction for Session and SessionStream, bounded generation retries, and read-only correlation accessors. All four CI jobs passed.
 - #1213 updates the remaining broker protocol test call sites for the fallible response constructor. All four CI jobs passed.
 - #1212 makes broker response construction validate the complete request and shares response-operation mapping with correlation validation. Its first CI run failed on all three platform builds because 11 tests still expected the old infallible return type; the repository secret scan passed.
 - #1211 removes the invalid `Copy` derive from `WorkerBridgeError` and distinguishes worker-request creation failures from invalid worker responses. All four CI jobs passed.
@@ -14,7 +15,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1213 — Windows, Linux, macOS, and the repository secret scan passed. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1214 — Windows, Linux, macOS, and the repository secret scan passed. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 

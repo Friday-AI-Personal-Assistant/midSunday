@@ -20,7 +20,7 @@ Responses use separate response operation codes and must match the request ID, s
 
 ResponseStream applies the same bounded incremental framing and terminal EOF rules on the response side. It is bound to one validated outstanding request, accepts exactly one matching response, reports coalesced trailing bytes without consuming them, and permanently rejects malformed, mismatched, duplicate, or post-completion input. EOF before a response is reported as MissingResponse; partial response EOF retains the more specific truncated-header/frame error.
 
-Regression tests cover every request fragmentation boundary, multiple frames delivered in one input buffer, partial-frame EOF, clean EOF closure, malformed-header poisoning, session sequencing, replay/cross-session poisoning, response fragmentation, response correlation, coalesced trailing data, duplicate response rejection, and EOF without a response.
+Regression tests cover every request fragmentation boundary, multiple frames delivered in one input buffer, partial-frame EOF, clean EOF closure, malformed-header poisoning, session sequencing, replay/cross-session poisoning, response fragmentation, response correlation, coalesced trailing data, duplicate response rejection, and EOF without a response. Random session generation is tested deterministically for a reserved-zero retry followed by success, exhaustion of the fixed retry budget, immediate entropy-source failure, and successful use of the generated values in a SessionStream request.
 
 Run the tests with:
 
