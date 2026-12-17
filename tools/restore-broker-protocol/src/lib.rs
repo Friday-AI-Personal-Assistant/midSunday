@@ -134,10 +134,11 @@ pub struct WorkerBridgeExchange {
     worker_request: midsunday_restore_worker_protocol::Request,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerBridgeError {
     InvalidBrokerRequest(ProtocolError),
     UnsupportedBrokerOperation,
+    WorkerRequestCreationFailed(midsunday_restore_worker_protocol::ProtocolError),
     InvalidWorkerResponse(midsunday_restore_worker_protocol::ProtocolError),
 }
 
@@ -146,6 +147,7 @@ impl std::fmt::Display for WorkerBridgeError {
         match self {
             Self::InvalidBrokerRequest(_) => formatter.write_str("broker request is invalid"),
             Self::UnsupportedBrokerOperation => formatter.write_str("broker operation has no worker equivalent"),
+            Self::WorkerRequestCreationFailed(_) => formatter.write_str("worker request could not be created"),
             Self::InvalidWorkerResponse(_) => formatter.write_str("worker response is invalid for this broker exchange"),
         }
     }
@@ -162,7 +164,7 @@ impl WorkerBridgeExchange {
             return Err(WorkerBridgeError::UnsupportedBrokerOperation);
         }
         let worker_request = midsunday_restore_worker_protocol::Request::new_ping()
-            .map_err(WorkerBridgeError::InvalidWorkerResponse)?;
+            .map_err(WorkerBridgeError::WorkerRequestCreationFailed)?;
         Ok(Self {
             broker_request: broker_request.clone(),
             worker_request,
