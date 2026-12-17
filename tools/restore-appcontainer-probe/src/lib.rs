@@ -58,3 +58,28 @@ fn profile_creation_and_derivation_resolve_the_same_valid_sid() {
     assert_ne!(unsafe { GetLengthSid(derived.as_ptr()) }, 0);
     assert_eq!(unsafe { EqualSid(created.as_ptr(), derived.as_ptr()) }, 1);
 }
+
+#[cfg(windows)]
+pub fn profile_local_data_path(sid: &OwnedSid) -> io::Result<std::path::PathBuf> {
+    use std::{ffi::c_void, os::windows::ffi::OsStringExt};
+    #[link(name = "userenv")]
+    extern "system" { fn GetAppContainerFolderPath(psz_app_container_sid: *const u16, path: *mut *mut u16) -> i32; }
+    #[link(name = "advapi32")]
+    extern "system" { fn ConvertSidToStringSidW(sid: *mut c_void, sid_string: *mut *mut u16) -> i32; }
+    #[link(name = "ole32")]
+    extern "system" { fn CoTaskMemFree(memory: *const c_void); }
+    #[link(name = "kernel32")]
+    extern "system" { fn LocalFree(memory: *mut c_void) -> *mut c_void; }
+    let mut sid_string: *mut u16 = ptr::null_mut();
+    if unsafe { ConvertSidToStringSidW(sid.as_ptr(), &mut sid_string) } == 0 { return Err(io::Error::last_os_error()); }
+    let mut raw_path: *mut u16 = ptr::null_mut();
+    let result = unsafe { GetAppContainerFolderPath(sid_string, &mut raw_path) };
+    unsafe { LocalFree(sid_string as *mut c_void); }
+    if result < 0 { return Err(io::Error::new(io::ErrorKind::Other, format!("GetAppContainerFolderPath failed with HRESULT 0x{:08X}", result as u32))); }
+    if raw_path.is_null() { return Err(io::Error::new(io::ErrorKind::InvalidData, "GetAppContainerFolderPath returned a null path")); }
+    let mut length = 0usize;
+    unsafe { while *raw_path.add(length) != 0 { length += 1; } }
+    let path = unsafe { std::path::PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(raw_path, length))) };
+    unsafe { CoTaskMemFree(raw_path as *const c_void); }
+    Ok(path)
+}

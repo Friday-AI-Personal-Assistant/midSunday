@@ -1,3 +1,7 @@
+## Windows AppContainer proof
+
+- #1227 consolidates process creation for the AppContainer probe. Before resume it verifies the exact package SID and zero capabilities, confirms kill-on-close Job Object membership, proves first-instruction ordering with a marker, and verifies an explicitly inheritable parent event is not inherited. The profile-storage negative test now uses the same launch gate. Awaiting verification.
+
 ## Restore Worker bridge
 
 - #1226 replaces timing-based active-cancellation testing with a readiness handshake. The test-only hang fixture validates the request and writes a unique marker before cancellation; arbitrary arguments remain unavailable in default builds. Awaiting verification.
@@ -26,7 +30,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1225 — Windows, Linux, macOS, and the repository secret scan passed. #1226 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1226 — Windows, Linux, macOS, and the repository secret scan passed. #1227 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 

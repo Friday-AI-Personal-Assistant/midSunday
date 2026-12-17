@@ -113,3 +113,12 @@ No production launcher, AppContainer profile, staging ACL, brokered resource tra
 - [CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw) — extended startup information and process creation.
 - [AppContainer isolation](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) — file, process, and network isolation properties.
 - [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) — descendant lifecycle and kill-on-close configuration.
+
+
+## 8. Shared pre-execution proof gate (Batch #1227, 2026-12-17)
+
+The Windows AppContainer probe now uses one shared test-only launcher for process-lifecycle and profile-storage checks. The launcher creates the separate fixture suspended with the AppContainer security-capabilities process attribute and explicitly disables handle inheritance. Before returning a resumable child, it verifies the AppContainer token flag, validates that the returned package SID pointer and declared SID extent are contained in the returned token-information buffer, compares the exact SID with the expected profile, validates the capability-list count against its returned buffer, and requires zero capabilities. It then configures a kill-on-close Job Object, assigns the still-suspended process, and confirms job membership. Any failure returns an error and the process guard terminates the child; no unsandboxed fallback is introduced.
+
+The fixture writes a marker as its first application-level action. The launch-order test proves the marker is absent while suspended and appears only after token verification and Job Object assignment have completed and the parent explicitly resumes the thread. The same test marks a parent event handle inheritable and verifies the child cannot use it, exercising `bInheritHandles = FALSE`. Both existing tests now use the shared launcher rather than maintaining independent process-creation and Job Object implementations.
+
+**Evidence boundary:** This improves the probe's launch-order and token-verification evidence. It does not establish private staging ACLs, same-user staging denial, network denial, descendant containment under every Windows condition, brokered IPC, signed-package/installer behaviour, or production Restore safety. The AppContainer profile local-data directory remains an explicitly rejected private-staging candidate. Restore remains unavailable.

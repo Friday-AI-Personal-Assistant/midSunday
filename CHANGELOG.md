@@ -1,5 +1,13 @@
-## 2026-12-17 — Batch #1226: make active worker cancellation deterministic (pending verification)
-- Replace sleep-based cancellation timing with a test-only readiness handshake: the fixture validates the complete request and creates a unique marker before cancellation.
+## 2026-12-17 — Batch #1227: unify and verify the AppContainer launch gate (pending verification)
+- Share one Windows test launcher between process-lifecycle and profile-storage probes.
+- Validate the child token's AppContainer flag, exact package SID pointer/extent, and bounded zero-capability list before the child can resume.
+- Verify kill-on-close Job Object assignment before resume; add a first-instruction marker to prove launch ordering.
+- Create an explicitly inheritable parent event and prove the child does not receive it because CreateProcessW is called with handle inheritance disabled.
+- Keep the profile-folder same-user read as a negative result; this is not private staging and no production Restore launcher is enabled.
+
+## 2026-12-17 — Batch #1226: make active worker cancellation deterministic (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
+- Replace sleep-based cancellation timing with a test-only readiness handshake: the fixture validates the complete request and creates a unique marker before the parent cancels.
 - Keep arbitrary child arguments unavailable in default builds; the fixture-only bridge entry point is gated by `test-fixtures`.
 
 ## 2026-12-17 — Batch #1225: harden worker stdio and active cancellation (verified)
