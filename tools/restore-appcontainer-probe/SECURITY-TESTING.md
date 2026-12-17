@@ -19,3 +19,12 @@ Run on Windows with:
     cargo test --manifest-path tools/restore-appcontainer-probe/Cargo.toml -- --nocapture
 
 This does not prove private staging ACLs, same-user staging denial, network denial, descendant containment, brokered handle transfer, signed-package behaviour, installer integration, or production Restore safety. The AppContainer profile local-data directory remains a rejected private-staging candidate. Restore remains unavailable.
+
+
+## AppContainer-only private staging proof
+
+A Windows-only test creates unique LocalService-owned staging parent/root directories with protected DACLs. The DACL grants access to ALL APPLICATION PACKAGES for the normal AppContainer access check, the exact AppContainer package SID for its restricted-token access check, and SYSTEM. The interactive user's SID and broad user groups are absent. SeRestorePrivilege is required for owner assignment; the test fails closed if unavailable.
+
+A dedicated AppContainer fixture writes and removes a marker. The same-user test process must be denied marker reads, directory enumeration, and peer-file creation. The elevated harness receives cleanup access only after those denial assertions.
+
+This is a hosted Windows API proof for the tested ACL and token. Reparse-point substitution, parent-path races, pre-opened handles, local-administrator access, signed-package behaviour, and production brokered handle transfer remain unproven. The profile's default local-data directory remains rejected as private staging. Restore remains unavailable.

@@ -1,7 +1,14 @@
-## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (pending verification)
+## 2026-12-17 — Batch #1231: prove AppContainer-only private staging access (pending verification)
+- Add a Windows integration test that creates LocalService-owned staging directories with protected DACLs granting ALL APPLICATION PACKAGES for the normal access check, the exact AppContainer package SID for the restricted-token check, and SYSTEM.
+- Verify the AppContainer fixture can create/delete a staging marker while the same-user test process is denied marker reads, directory enumeration, and peer-file creation.
+- Require SeRestorePrivilege for owner assignment; grant the elevated test harness cleanup access only after isolation assertions.
+- Keep reparse-point, parent-path race, pre-opened-handle, administrator, signed-package, and production IPC boundaries explicitly open.
+
+## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
 - Capture the connected client PID and named-pipe session ID for each accepted Windows service connection.
 - Compare the pipe session ID with TokenSessionId from the impersonated client token; fail closed on mismatch.
-- Record both accepted client PIDs and require the intended and same-SID clients to be distinct processes. Both still receive PONG, preserving the explicit finding that SID/session/PID correlation does not authenticate an executable.
+- Record both accepted client PIDs and require the intended and same-SID clients to be distinct processes. Both still receive PONG, so PID/session correlation is not executable authentication.
 - Update the service probe's security guide with the new evidence and limitations.
 
 ## 2026-12-17 — Batch #1229: remove unreliable inherited-handle probe (verified)

@@ -1,6 +1,11 @@
+## Windows AppContainer private staging
+
+- #1231 adds a Windows-only test of a LocalService-owned staging parent/root whose protected DACL grants ALL APPLICATION PACKAGES for the normal access check, the exact package SID for the restricted-token check, and SYSTEM. The AppContainer fixture must write/delete a marker; the same-user test process must be denied read, enumeration, and peer-file creation. Cleanup access is granted to the elevated harness only after denial checks. Awaiting CI verification.
+- The default AppContainer profile local-data folder remains rejected as private staging. Reparse-point/parent-path race, pre-opened-handle, local-administrator, signed-package, and production brokered-handle gates remain.
+
 ## Windows named-pipe client identity probe
 
-- #1230 captures the named-pipe client's OS-reported PID and session ID, compares the latter with TokenSessionId from the impersonated client token, and requires the intended and same-SID clients to be distinct PIDs. This confirms process/session correlation only; both same-SID clients still receive PONG, and executable authentication remains unresolved. Awaiting verification.
+- #1230 captures the named-pipe client's OS-reported PID and session ID, compares the latter with TokenSessionId from the impersonated client token, and requires the intended and same-SID clients to be distinct PIDs. This confirms process/session correlation only; both same-SID clients still receive PONG, and executable authentication remains unresolved. All four CI jobs passed.
 
 ## Windows AppContainer proof
 
@@ -35,7 +40,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1229 — Windows, Linux, macOS, and the repository secret scan passed. #1230 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1230 — Windows, Linux, macOS, and the repository secret scan passed. #1231 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 
