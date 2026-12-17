@@ -4,13 +4,16 @@
 ## 2026-12-17 — Batch #1211: correct broker bridge error classification (verified)
 - The correction removes the invalid `Copy` derive and distinguishes worker-request creation failures from invalid worker responses. All four CI jobs passed.
 
-## 2026-12-17 — Batch #1212: make broker response construction fail closed (pending verification)
+## 2026-12-17 — Batch #1212: make broker response construction fail closed (failed verification)
 - Add an explicit single-exchange adapter between the broker's fixed-frame ping and the worker's bounded JSON ping protocols, keeping their correlation values separate and retaining the mapping only for one exchange.
 - Validate the broker request before creating a worker request; validate the worker response against its worker request before translating a response to the original broker correlation.
 - Reject broker status requests until the worker protocol defines an equivalent status operation; do not silently map different semantics.
 - Add cross-protocol success, unsupported-operation, invalid-request, mismatched-response, and wrong-result regressions. This remains a protocol adapter only, not IPC, peer authentication, or Restore authority.
 - Remove the invalid `Copy` derive from the bridge error type and distinguish worker-request creation failures from invalid worker responses. All four CI jobs passed.
-- Make broker response construction fallible: validate the complete request before creating a response, share the operation mapping with response validation, and test malformed/unsupported request rejection.
+- Make broker response construction fallible: validate the complete request before creating a response, share the operation mapping with response validation, and test malformed/unsupported request rejection. The first CI run failed on all three platform builds because 11 broker tests still used the old infallible constructor return type; the repository secret scan passed.
+
+## 2026-12-17 — Batch #1213: update broker tests for checked response construction (pending verification)
+- Update the remaining broker protocol test call sites to explicitly unwrap valid response construction results, including response encoding, stream comparisons, and malformed-response fixtures. Keep invalid-request assertions checking returned protocol errors directly.
 
 ## 2026-12-17 — Batch #1209: unify Restore broker frame validation (verified)
 - Consolidate fixed-header parsing into one bounded parser shared by direct request/response decoding and incremental stream framing.

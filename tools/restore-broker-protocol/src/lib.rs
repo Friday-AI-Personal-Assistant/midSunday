@@ -734,10 +734,10 @@ mod tests {
         response = Response::for_request(&req).unwrap();
         response.operation = OP_STATUS_RESULT;
         assert_eq!(response.validate_for(&req), Err(ProtocolError::ResponseMismatch));
-        response = Response::for_request(&req);
+        response = Response::for_request(&req).unwrap();
         response.payload.push(1);
         assert_eq!(response.encode(), Err(ProtocolError::UnexpectedPayload));
-        response = Response::for_request(&req);
+        response = Response::for_request(&req).unwrap();
         response.operation = OP_PING;
         assert_eq!(response.encode(), Err(ProtocolError::UnexpectedResponseOperation));
     }
@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn response_stream_handles_fragmentation_and_requires_exactly_one_response() {
         let request = request(11);
-        let response = Response::for_request(&request).encode().unwrap();
+        let response = Response::for_request(&request).unwrap().encode().unwrap();
         for split in 0..=response.len() {
             let mut stream = ResponseStream::new(&request).unwrap();
             let (used, first) = stream.push(&response[..split]).unwrap();
@@ -756,7 +756,7 @@ mod tests {
                 assert_eq!(used, response.len() - split);
                 assert_eq!(second.unwrap(), Response::for_request(&request).unwrap());
             } else {
-                assert_eq!(first.unwrap(), Response::for_request(&request));
+                assert_eq!(first.unwrap(), Response::for_request(&request).unwrap());
             }
             assert_eq!(stream.finish(), Ok(()));
             assert_eq!(stream.push(&[]), Err(ProtocolError::DecoderFinished));
@@ -766,12 +766,12 @@ mod tests {
     #[test]
     fn response_stream_reports_coalesced_remainder_without_accepting_second_response() {
         let request = request(12);
-        let response = Response::for_request(&request).encode().unwrap();
+        let response = Response::for_request(&request).unwrap().encode().unwrap();
         let joined = [response.clone(), response.clone()].concat();
         let mut stream = ResponseStream::new(&request).unwrap();
         let (used, decoded) = stream.push(&joined).unwrap();
         assert_eq!(used, response.len());
-        assert_eq!(decoded.unwrap(), Response::for_request(&request));
+        assert_eq!(decoded.unwrap(), Response::for_request(&request).unwrap());
         assert_eq!(&joined[used..], response.as_slice());
         assert_eq!(stream.push(&joined[used..]), Err(ProtocolError::DecoderFinished));
         assert_eq!(stream.finish(), Ok(()));
@@ -784,13 +784,13 @@ mod tests {
         wrong.nonce += 1;
         let mut stream = ResponseStream::new(&request).unwrap();
         assert_eq!(stream.push(&wrong.encode().unwrap()), Err(ProtocolError::ResponseMismatch));
-        assert_eq!(stream.push(&Response::for_request(&request).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+        assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
-        let mut malformed = Response::for_request(&request).encode().unwrap();
+        let mut malformed = Response::for_request(&request).unwrap().encode().unwrap();
         malformed[0] = b'X';
         let mut stream = ResponseStream::new(&request).unwrap();
         assert_eq!(stream.push(&malformed), Err(ProtocolError::BadMagic));
-        assert_eq!(stream.push(&Response::for_request(&request).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+        assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
     }
 
     #[test]
@@ -798,9 +798,9 @@ mod tests {
         let request = request(14);
         let mut stream = ResponseStream::new(&request).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::MissingResponse));
-        assert_eq!(stream.push(&Response::for_request(&request).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+        assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
-        let bytes = Response::for_request(&request).encode().unwrap();
+        let bytes = Response::for_request(&request).unwrap().encode().unwrap();
         let mut stream = ResponseStream::new(&request).unwrap();
         stream.push(&bytes[..HEADER_LEN - 1]).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::TruncatedHeader));
