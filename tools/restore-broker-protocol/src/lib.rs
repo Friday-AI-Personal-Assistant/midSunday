@@ -613,9 +613,12 @@ mod tests {
 
     #[test]
     fn worker_bridge_rejects_invalid_broker_request_before_worker_creation() {
-        let broker_request = request(0);
+        // Encode a valid frame first, then corrupt the request-ID field on the wire.
+        // Request::encode correctly refuses to produce an invalid request itself.
+        let mut malformed_frame = request(1).encode().unwrap();
+        malformed_frame[12..20].copy_from_slice(&0u64.to_le_bytes());
         let mut session = Session::new(42, 77).unwrap();
-        assert_eq!(session.accept(&broker_request.encode().unwrap()), Err(ProtocolError::ZeroRequestId));
+        assert_eq!(session.accept(&malformed_frame), Err(ProtocolError::ZeroRequestId));
     }
 
     #[test]
@@ -1054,15 +1057,15 @@ mod tests {
         assert!(decoded.is_none());
         let (used, decoded) = stream.push(&first[10..]).unwrap();
         assert_eq!(used, first.len() - 10);
-        assert_eq!(decoded.unwrap().request_id, 1);
+        assert_eq!(decoded.unwrap().request().request_id, 1);
 
         let joined = [second.clone(), request(3).encode().unwrap()].concat();
         let (used, decoded) = stream.push(&joined).unwrap();
         assert_eq!(used, second.len());
-        assert_eq!(decoded.unwrap().request_id, 2);
+        assert_eq!(decoded.unwrap().request().request_id, 2);
         let (used, decoded) = stream.push(&joined[used..]).unwrap();
         assert_eq!(used, joined.len() - second.len());
-        assert_eq!(decoded.unwrap().request_id, 3);
+        assert_eq!(decoded.unwrap().request().request_id, 3);
         assert_eq!(stream.finish(), Ok(()));
         assert_eq!(stream.push(&[]), Err(ProtocolError::DecoderFinished));
     }
@@ -1071,7 +1074,7 @@ mod tests {
     fn session_stream_poisoning_prevents_replay_and_cross_session_resync() {
         let mut replay = SessionStream::new(42, 77).unwrap();
         let frame = request(1).encode().unwrap();
-        assert_eq!(replay.push(&frame).unwrap().1.unwrap().request_id, 1);
+        assert_eq!(replay.push(&frame).unwrap().1.unwrap().request().request_id, 1);
         assert_eq!(replay.push(&frame), Err(ProtocolError::ReplayedOrOutOfOrderRequest));
         assert_eq!(replay.push(&request(2).encode().unwrap()), Err(ProtocolError::DecoderFailed));
 

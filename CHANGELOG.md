@@ -1,3 +1,8 @@
+## 2026-12-17 — Batch #1217: correct accepted-request test integration (pending verification)
+- Update SessionStream tests to access request data through the new AcceptedRequest accessor.
+- Correct the invalid-request regression fixture to mutate a valid encoded frame, since the public encoder correctly rejects a zero request ID.
+- #1216's first workflow failed all three platform builds on four stale test field accesses; the repository secret scan passed.
+
 ## 2026-12-17 — Batch #1210: define the broker-to-worker exchange bridge (failed verification)
 - The bridge implementation compiled on none of the three platforms because `WorkerBridgeError` incorrectly derived `Copy` while carrying non-`Copy` protocol errors. The repository secret scan passed.
 
