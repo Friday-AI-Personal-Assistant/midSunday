@@ -1,6 +1,7 @@
 ## Windows AppContainer proof
 
-- #1227 consolidates process creation for the AppContainer probe. Before resume it verifies the exact package SID and zero capabilities, confirms kill-on-close Job Object membership, proves first-instruction ordering with a marker, and verifies an explicitly inheritable parent event is not inherited. The profile-storage negative test now uses the same launch gate. Awaiting verification.
+- #1229 removes the unreliable child-side numeric-handle query that caused Windows status `0xC0000008`. The launcher still passes `bInheritHandles = FALSE`; the probe does not claim runtime verification of the child's handle table. Token/SID/capability verification, suspended ordering, Job Object assignment, and the first-instruction marker remain. Awaiting verification.
+- #1228 corrected #1227's Windows API import but then failed at runtime in the handle probe. #1227 initially failed Windows compilation on the misplaced import; Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker bridge
 
@@ -30,7 +31,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1226 — Windows, Linux, macOS, and the repository secret scan passed. #1227 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1226 — Windows, Linux, macOS, and the repository secret scan passed. #1229 is awaiting verification; #1227 and #1228 failed Windows as recorded above. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
 
 ## Restore Worker process transport
 

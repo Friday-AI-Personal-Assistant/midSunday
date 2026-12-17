@@ -1,9 +1,15 @@
-## 2026-12-17 — Batch #1227: unify and verify the AppContainer launch gate (pending verification)
-- Share one Windows test launcher between process-lifecycle and profile-storage probes.
-- Validate the child token's AppContainer flag, exact package SID pointer/extent, and bounded zero-capability list before the child can resume.
-- Verify kill-on-close Job Object assignment before resume; add a first-instruction marker to prove launch ordering.
-- Create an explicitly inheritable parent event and prove the child does not receive it because CreateProcessW is called with handle inheritance disabled.
-- Keep the profile-folder same-user read as a negative result; this is not private staging and no production Restore launcher is enabled.
+## 2026-12-17 — Batch #1229: remove unreliable inherited-handle probe (pending verification)
+- Keep the launcher's explicit `bInheritHandles = FALSE` setting.
+- Remove the child-side check that queried a parent process's numeric handle value. Windows may reuse that numeric value for an unrelated child handle; the probe caused the fixture to terminate with status `0xC0000008`.
+- Retain suspended launch, token/SID/capability verification, Job Object assignment, and the first-instruction marker. Document the exact evidence boundary.
+- #1227 failed Windows compilation because GetHandleInformation was imported from the wrong Windows API module; #1228 corrected the import but then failed at runtime in the handle probe. Linux, macOS, and the repository secret scan passed in both runs.
+
+## 2026-12-17 — Batch #1228: correct Windows handle API import (failed verification)
+- Corrected #1227's misplaced GetHandleInformation import. Windows compilation succeeded, but the child-side numeric-handle probe caused the fixture to exit with status `0xC0000008`; #1229 removes that unreliable probe.
+
+## 2026-12-17 — Batch #1227: unify and verify the AppContainer launch gate (failed verification)
+- Shared the Windows test launcher between process-lifecycle and profile-storage probes; added suspended launch, token/SID/capability verification, Job Object assignment, and a first-instruction marker.
+- The Windows build failed because GetHandleInformation was imported from the wrong API module. Linux, macOS, and the repository secret scan passed.
 
 ## 2026-12-17 — Batch #1226: make active worker cancellation deterministic (verified)
 - All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
