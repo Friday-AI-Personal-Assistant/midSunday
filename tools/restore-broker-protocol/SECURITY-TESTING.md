@@ -62,3 +62,10 @@ The broker response constructor exposed to callers accepts only an `AcceptedRequ
 The public response constructor consumes the opaque `AcceptedRequest` rather than borrowing it. This prevents the same accepted capability from being used repeatedly to mint multiple broker responses through the public constructor. A compile-fail doctest verifies that the accepted value cannot be reused after construction.
 
 This is deliberately a narrow in-process API invariant. A caller can still duplicate or retransmit an already-created response if a future transport permits it; transport-level write-once behaviour, peer authentication, IPC isolation, and request lifecycle ownership must be designed and tested separately. The broker crate remains test-only and has no transport I/O or Restore authority.
+
+
+## Accepted-request response receiver boundary
+
+`ResponseStream::new` now consumes an opaque `AcceptedRequest` instead of accepting an arbitrary decoded `Request`. This ensures the public response receiver can only be bound to a request that has passed the session's version, shape, session/nonce, and monotonic request-ID checks. The capability is consumed when the receiver is created, so the same accepted value cannot also be used to create a second receiver or construct a response through the public accepted-request constructor. A compile-fail doctest checks reuse rejection.
+
+This is an in-process API boundary. It does not authenticate the peer that supplied the request, ensure that the transport routes bytes to the correct receiver, or prevent duplication of a response after it has been created. A future broker must enforce those properties at the authenticated IPC and connection-lifecycle layers.

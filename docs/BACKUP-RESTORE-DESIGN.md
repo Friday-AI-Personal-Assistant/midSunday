@@ -1834,3 +1834,10 @@ The broker's public response-construction API now requires an opaque `AcceptedRe
 The public `Response::for_accepted_request` constructor now consumes the opaque `AcceptedRequest` instead of borrowing it. Since the accepted value is non-cloneable, this prevents the same accepted-request capability from being reused to mint multiple broker responses through the public constructor. The worker bridge likewise transfers the accepted value into response creation after validating the worker-side response. A compile-fail doctest checks that a second construction attempt cannot reuse the moved capability.
 
 **Evidence boundary:** This is a one-shot in-process response-construction guard only. It does not prevent a caller from cloning or retransmitting an already-created response, establish transport-level exactly-once delivery, authenticate peers, or provide IPC isolation. The broker remains a test-only protocol contract with no I/O, process launch, or Restore authority.
+
+
+## 95. Bind broker response streams to session-accepted requests (2026-12-17)
+
+The public `ResponseStream::new` constructor now consumes an opaque `AcceptedRequest` rather than accepting any decoded `Request`. The response receiver therefore cannot be created through the public API until the request has passed session ID/nonce and monotonic sequence validation. Consuming the capability also prevents the same accepted value from being reused to create multiple response receivers or to construct a separate response. A compile-fail doctest verifies the one-use ownership boundary.
+
+**Evidence boundary:** This is an in-process protocol API guard. It does not authenticate the sender, bind a future IPC connection to the receiver, enforce transport routing, or prevent retransmission of an already-created response. The broker remains test-only with no I/O, process launch, or Restore authority.

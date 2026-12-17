@@ -389,7 +389,24 @@ pub struct ResponseStream {
 }
 
 impl ResponseStream {
-    pub fn new(request: &Request) -> Result<Self, ProtocolError> {
+    /// Bind the response receiver to a request accepted by its session.
+    ///
+    /// The accepted capability is consumed so it cannot also be used to create
+    /// another response receiver or response through the public constructors.
+    ///
+    /// ```compile_fail
+    /// use restore_broker_protocol::{Request, ResponseStream, Session, VERSION, OP_PING};
+    /// let request = Request {
+    ///     version: VERSION, operation: OP_PING, request_id: 1,
+    ///     session_id: 42, nonce: 77, payload: Vec::new(),
+    /// };
+    /// let accepted = Session::new(42, 77).unwrap()
+    ///     .accept(&request.encode().unwrap()).unwrap();
+    /// let _stream = ResponseStream::new(accepted);
+    /// let _second_stream = ResponseStream::new(accepted);
+    /// ```
+    pub fn new(accepted: AcceptedRequest) -> Result<Self, ProtocolError> {
+        let request = accepted.request();
         validate_shape(request)?;
         Ok(Self {
             request: request.clone(),
@@ -920,7 +937,7 @@ mod tests {
         let request = request(11);
         let response = Response::for_request(&request).unwrap().encode().unwrap();
         for split in 0..=response.len() {
-            let mut stream = ResponseStream::new(&request).unwrap();
+            let mut stream = ResponseStream::new(accepted(&request)).unwrap();
             let (used, first) = stream.push(&response[..split]).unwrap();
             assert_eq!(used, split);
             if split < response.len() {
@@ -941,7 +958,7 @@ mod tests {
         let request = request(12);
         let response = Response::for_request(&request).unwrap().encode().unwrap();
         let joined = [response.clone(), response.clone()].concat();
-        let mut stream = ResponseStream::new(&request).unwrap();
+        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
         let (used, decoded) = stream.push(&joined).unwrap();
         assert_eq!(used, response.len());
         assert_eq!(decoded.unwrap(), Response::for_request(&request).unwrap());
@@ -955,13 +972,13 @@ mod tests {
         let request = request(13);
         let mut wrong = Response::for_request(&request).unwrap();
         wrong.nonce += 1;
-        let mut stream = ResponseStream::new(&request).unwrap();
+        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
         assert_eq!(stream.push(&wrong.encode().unwrap()), Err(ProtocolError::ResponseMismatch));
         assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
         let mut malformed = Response::for_request(&request).unwrap().encode().unwrap();
         malformed[0] = b'X';
-        let mut stream = ResponseStream::new(&request).unwrap();
+        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
         assert_eq!(stream.push(&malformed), Err(ProtocolError::BadMagic));
         assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
     }
@@ -969,12 +986,12 @@ mod tests {
     #[test]
     fn response_stream_rejects_eof_before_response_and_truncated_response() {
         let request = request(14);
-        let mut stream = ResponseStream::new(&request).unwrap();
+        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::MissingResponse));
         assert_eq!(stream.push(&Response::for_request(&request).unwrap().encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
         let bytes = Response::for_request(&request).unwrap().encode().unwrap();
-        let mut stream = ResponseStream::new(&request).unwrap();
+        let mut stream = ResponseStream::new(accepted(&request)).unwrap();
         stream.push(&bytes[..HEADER_LEN - 1]).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::TruncatedHeader));
         assert_eq!(stream.push(&bytes), Err(ProtocolError::DecoderFailed));

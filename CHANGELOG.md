@@ -1,8 +1,12 @@
-## 2026-12-17 — Batch #1219: consume accepted requests for one-shot response construction (pending verification)
+## 2026-12-17 — Batch #1220: require accepted requests for broker response streams (pending verification)
+- Change ResponseStream construction to consume an opaque AcceptedRequest, preventing callers from binding the public response receiver to an arbitrary decoded Request.
+- Add a compile-fail doctest proving the accepted capability cannot be reused to create another response stream.
+- Reconcile #1219 as verified after all four CI jobs passed; clarify the response receiver's in-process boundary and remaining transport responsibilities.
+
+## 2026-12-17 — Batch #1219: consume accepted requests for one-shot response construction (verified)
 - Make the public broker response constructor consume the non-cloneable AcceptedRequest, preventing the same accepted capability from minting multiple responses through that API.
 - Add a compile-fail doctest proving the accepted value cannot be reused after construction; the worker bridge transfers its retained capability into response creation.
-- Clarify that this is not transport-level exactly-once delivery: an already-created response may still be cloned or retransmitted.
-- Reconcile the #1218 and #1217 documentation with their verified four-job CI results.
+- All four CI jobs passed. This is not transport-level exactly-once delivery: an already-created response may still be cloned or retransmitted.
 
 ## 2026-12-17 — Batch #1218: carry accepted requests through broker responses (verified)
 - Restrict public broker response construction to opaque session-accepted requests; keep plain-request response construction private for internal protocol fixtures.
