@@ -3,6 +3,9 @@
 // It is test-only: it does not expose a production broker or accept Restore requests.
 #define UNICODE
 #define _UNICODE
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
@@ -395,6 +398,15 @@ static std::wstring TokenUserSid(HANDLE token) {
         throw std::runtime_error("GetTokenInformation(TokenUser) returned a truncated structure");
     PSID sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
     return SidText(ValidateTokenBufferSid(buffer, sid, "GetTokenInformation(TokenUser)", sizeof(TOKEN_USER)));
+}
+static DWORD TokenSessionIdValue(HANDLE token) {
+    DWORD session_id = 0;
+    DWORD returned = 0;
+    Check(GetTokenInformation(token, TokenSessionId, &session_id, sizeof(session_id), &returned),
+        "GetTokenInformation(TokenSessionId)");
+    if (returned != sizeof(session_id))
+        throw std::runtime_error("GetTokenInformation(TokenSessionId) returned an unexpected byte count");
+    return session_id;
 }
 static std::vector<std::wstring> ParseTokenSidListBuffer(const std::vector<BYTE>& buffer) {
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
@@ -1698,6 +1710,14 @@ static void RunPipeServer() {
             Check(SetNamedPipeHandleState(pipe_owner.value,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after malformed frame)");
             continue;
         }
+        DWORD client_process_id = 0;
+        DWORD pipe_session_id = 0;
+        Check(GetNamedPipeClientProcessId(pipe_owner.value, &client_process_id),
+            "GetNamedPipeClientProcessId");
+        Check(GetNamedPipeClientSessionId(pipe_owner.value, &pipe_session_id),
+            "GetNamedPipeClientSessionId");
+        if (client_process_id == 0)
+            throw std::runtime_error("named-pipe client process ID is zero");
         if(!ImpersonateNamedPipeClient(pipe_owner.value))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
         struct ScopedImpersonation {
             bool active = true;
@@ -1716,11 +1736,19 @@ static void RunPipeServer() {
         const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token.value);
         const DWORD token_error=GetLastError();
         std::wstring client_sid;
-        if(token_ok)client_sid=TokenUserSid(client_token.value);
+        DWORD token_session_id = 0;
+        if(token_ok) {
+            client_sid=TokenUserSid(client_token.value);
+            token_session_id=TokenSessionIdValue(client_token.value);
+        }
         client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
         impersonation.RevertChecked();
         if(!token_ok||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
             throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
+        if (token_session_id != pipe_session_id)
+            throw std::runtime_error("named-pipe session ID does not match the impersonated client token session");
+        AppendServiceReport(L"pipe-client-pid=" + std::to_wstring(client_process_id));
+        AppendServiceReport(L"pipe-client-session=" + std::to_wstring(pipe_session_id));
         const char response[]="PONG";DWORD written=0;
         if(!WriteFile(pipe_owner.value,response,4,&written,nullptr)||written!=4)
             throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
@@ -3165,6 +3193,34 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const auto first_accept = report.find(L"pipe=accepted");
     if (first_accept == std::wstring::npos || report.find(L"pipe=accepted", first_accept + 1) == std::wstring::npos)
         throw std::runtime_error("service did not record both valid same-SID pipe sessions");
+
+    std::vector<DWORD> accepted_client_pids;
+    std::vector<DWORD> accepted_client_sessions;
+    {
+        std::wistringstream identity_lines(report);
+        std::wstring identity_line;
+        while (std::getline(identity_lines, identity_line)) {
+            if (identity_line.rfind(L"pipe-client-pid=", 0) == 0) {
+                const std::wstring raw = identity_line.substr(16);
+                size_t consumed = 0;
+                const unsigned long value = std::stoul(raw, &consumed);
+                if (consumed != raw.size() || value == 0 || value > MAXDWORD)
+                    throw std::runtime_error("named-pipe client PID report is invalid");
+                accepted_client_pids.push_back(static_cast<DWORD>(value));
+            } else if (identity_line.rfind(L"pipe-client-session=", 0) == 0) {
+                const std::wstring raw = identity_line.substr(20);
+                size_t consumed = 0;
+                const unsigned long value = std::stoul(raw, &consumed);
+                if (consumed != raw.size() || value > MAXDWORD)
+                    throw std::runtime_error("named-pipe client session report is invalid");
+                accepted_client_sessions.push_back(static_cast<DWORD>(value));
+            }
+        }
+    }
+    if (accepted_client_pids.size() != 2 || accepted_client_pids[0] == accepted_client_pids[1])
+        throw std::runtime_error("intended and same-SID pipe clients were not observed as two distinct process IDs");
+    if (accepted_client_sessions.size() != 2)
+        throw std::runtime_error("service did not report both connected-client session IDs");
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);

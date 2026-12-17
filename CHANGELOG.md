@@ -1,4 +1,11 @@
-## 2026-12-17 — Batch #1229: remove unreliable inherited-handle probe (pending verification)
+## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (pending verification)
+- Capture the connected client PID and named-pipe session ID for each accepted Windows service connection.
+- Compare the pipe session ID with TokenSessionId from the impersonated client token; fail closed on mismatch.
+- Record both accepted client PIDs and require the intended and same-SID clients to be distinct processes. Both still receive PONG, preserving the explicit finding that SID/session/PID correlation does not authenticate an executable.
+- Update the service probe's security guide with the new evidence and limitations.
+
+## 2026-12-17 — Batch #1229: remove unreliable inherited-handle probe (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
 - Keep the launcher's explicit `bInheritHandles = FALSE` setting.
 - Remove the child-side check that queried a parent process's numeric handle value. Windows may reuse that numeric value for an unrelated child handle; the probe caused the fixture to terminate with status `0xC0000008`.
 - Retain suspended launch, token/SID/capability verification, Job Object assignment, and the first-instruction marker. Document the exact evidence boundary.
