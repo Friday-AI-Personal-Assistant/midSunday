@@ -1,4 +1,9 @@
-## 2026-12-17 — Batch #1208: enforce correlated Restore broker response streams (pending verification)
+## 2026-12-17 — Batch #1209: unify Restore broker frame validation (pending verification)
+- Consolidate fixed-header parsing into one bounded parser shared by direct request/response decoding and incremental stream framing.
+- Remove divergent request-versus-response header parsing paths; checked frame-length calculation and common error classification now come from the same validation routine.
+- Add parity regressions proving both decoders reject truncated headers, bad magic, unsupported versions, oversized payload declarations, and trailing bytes identically.
+
+## 2026-12-17 — Batch #1208: enforce correlated Restore broker response streams (verified)
 - Add ResponseStream, bound to one validated outstanding request, using the shared bounded decoder and requiring exactly one correctly correlated response.
 - Reject malformed or mismatched responses permanently, report EOF without a response, preserve truncated-EOF errors, and reject duplicate/post-completion input while reporting coalesced trailing bytes as unconsumed.
 - Add response fragmentation, correlation, duplicate, coalesced-remainder, and EOF regression coverage.

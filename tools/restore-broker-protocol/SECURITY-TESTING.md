@@ -27,3 +27,8 @@ Run the tests with:
     cargo test --manifest-path tools/restore-broker-protocol/Cargo.toml
 
 CI compilation and these protocol tests do not prove a Windows named-pipe implementation, service identity, private staging ACL, or a functioning Restore transaction. Restore remains unavailable.
+
+
+## Shared frame-header validation
+
+Direct request decoding, direct response decoding, and incremental stream framing now use one fixed-header parser. It applies the same magic, version, payload ceiling, and checked frame-length rules before request- or response-specific operation/correlation validation. Regression coverage compares request and response decoder outcomes for truncated headers, invalid magic, unsupported versions, oversized payload declarations, and trailing bytes. This reduces the risk that one direction accepts a frame shape rejected by the other; it does not add transport I/O, peer authentication, or Restore authority.

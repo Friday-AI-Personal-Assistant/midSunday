@@ -51,22 +51,9 @@ impl Request {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
-        if bytes.len() < HEADER_LEN { return Err(ProtocolError::TruncatedHeader); }
-        if bytes[0..4] != MAGIC { return Err(ProtocolError::BadMagic); }
-        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
-        let operation = u16::from_le_bytes([bytes[6], bytes[7]]);
-        let payload_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        if payload_len > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
-        if bytes.len() != HEADER_LEN + payload_len { return Err(ProtocolError::LengthMismatch); }
-        let request = Self {
-            version,
-            operation,
-            request_id: u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
-            session_id: u64::from_le_bytes(bytes[20..28].try_into().unwrap()),
-            nonce: u64::from_le_bytes(bytes[28..36].try_into().unwrap()),
-            payload: bytes[HEADER_LEN..].to_vec(),
-        };
+        let (version, operation, request_id, session_id, nonce, payload) =
+            decode_frame_fields(bytes)?;
+        let request = Self { version, operation, request_id, session_id, nonce, payload };
         validate_shape(&request)?;
         Ok(request)
     }
@@ -163,20 +150,44 @@ fn encode_frame(version: u16, operation: u16, request_id: u64, session_id: u64,
     Ok(out)
 }
 
-fn decode_frame_fields(bytes: &[u8]) -> Result<(u16, u16, u64, u64, u64, Vec<u8>), ProtocolError> {
-    if bytes.len() < HEADER_LEN { return Err(ProtocolError::TruncatedHeader); }
-    if bytes[0..4] != MAGIC { return Err(ProtocolError::BadMagic); }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+#[derive(Debug, Clone, Copy)]
+struct FrameHeader {
+    version: u16,
+    operation: u16,
+    request_id: u64,
+    session_id: u64,
+    nonce: u64,
+    payload_len: usize,
+    frame_len: usize,
+}
+
+/// Parse and validate the fixed header once for every direct and streaming
+/// decoder. Payload bytes are not copied or retained by this helper.
+fn parse_frame_header(header: &[u8]) -> Result<FrameHeader, ProtocolError> {
+    if header.len() < HEADER_LEN { return Err(ProtocolError::TruncatedHeader); }
+    if header[0..4] != MAGIC { return Err(ProtocolError::BadMagic); }
+    let version = u16::from_le_bytes([header[4], header[5]]);
     if version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
-    let payload_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let payload_len = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
     if payload_len > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
-    let expected = HEADER_LEN.checked_add(payload_len).ok_or(ProtocolError::LengthOverflow)?;
-    if bytes.len() != expected { return Err(ProtocolError::LengthMismatch); }
-    Ok((version, u16::from_le_bytes([bytes[6], bytes[7]]),
-        u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
-        u64::from_le_bytes(bytes[20..28].try_into().unwrap()),
-        u64::from_le_bytes(bytes[28..36].try_into().unwrap()),
-        bytes[HEADER_LEN..].to_vec()))
+    let frame_len = HEADER_LEN.checked_add(payload_len).ok_or(ProtocolError::LengthOverflow)?;
+    Ok(FrameHeader {
+        version,
+        operation: u16::from_le_bytes([header[6], header[7]]),
+        request_id: u64::from_le_bytes(header[12..20].try_into().unwrap()),
+        session_id: u64::from_le_bytes(header[20..28].try_into().unwrap()),
+        nonce: u64::from_le_bytes(header[28..36].try_into().unwrap()),
+        payload_len,
+        frame_len,
+    })
+}
+
+fn decode_frame_fields(bytes: &[u8]) -> Result<(u16, u16, u64, u64, u64, Vec<u8>), ProtocolError> {
+    let header = parse_frame_header(bytes)?;
+    if bytes.len() != header.frame_len { return Err(ProtocolError::LengthMismatch); }
+    debug_assert_eq!(header.payload_len, bytes.len() - HEADER_LEN);
+    Ok((header.version, header.operation, header.request_id, header.session_id,
+        header.nonce, bytes[HEADER_LEN..].to_vec()))
 }
 
 /// Incremental bounded decoder for byte-stream transports. Each call emits at
@@ -247,13 +258,7 @@ impl FrameDecoder {
 }
 
 fn frame_length_from_header(header: &[u8]) -> Result<usize, ProtocolError> {
-    if header.len() < HEADER_LEN { return Err(ProtocolError::TruncatedHeader); }
-    if header[0..4] != MAGIC { return Err(ProtocolError::BadMagic); }
-    let version = u16::from_le_bytes([header[4], header[5]]);
-    if version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
-    let payload_len = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
-    if payload_len > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
-    HEADER_LEN.checked_add(payload_len).ok_or(ProtocolError::LengthOverflow)
+    Ok(parse_frame_header(header)?.frame_len)
 }
 
 /// Incremental receiver for exactly one response to one outstanding request.
@@ -445,6 +450,44 @@ mod tests {
         let mut bytes = request(1).encode().unwrap();
         bytes[4] = 2;
         assert_eq!(Request::decode(&bytes), Err(ProtocolError::UnsupportedVersion));
+    }
+
+    #[test]
+    fn request_and_response_decoders_share_frame_boundary_validation() {
+        let request = request(21);
+        let response = Response::for_request(&request).encode().unwrap();
+        let cases = [
+            {
+                let mut bytes = response.clone();
+                bytes.truncate(HEADER_LEN - 1);
+                (bytes, ProtocolError::TruncatedHeader)
+            },
+            {
+                let mut bytes = response.clone();
+                bytes[0] = b'X';
+                (bytes, ProtocolError::BadMagic)
+            },
+            {
+                let mut bytes = response.clone();
+                bytes[4..6].copy_from_slice(&2u16.to_le_bytes());
+                (bytes, ProtocolError::UnsupportedVersion)
+            },
+            {
+                let mut bytes = response.clone();
+                bytes[8..12].copy_from_slice(&((MAX_PAYLOAD + 1) as u32).to_le_bytes());
+                (bytes, ProtocolError::OversizedPayload)
+            },
+            {
+                let mut bytes = response.clone();
+                bytes.push(0);
+                (bytes, ProtocolError::LengthMismatch)
+            },
+        ];
+
+        for (bytes, expected) in cases {
+            assert_eq!(Request::decode(&bytes), Err(expected.clone()));
+            assert_eq!(Response::decode(&bytes), Err(expected));
+        }
     }
 
     #[test]
