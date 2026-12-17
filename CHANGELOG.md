@@ -15,7 +15,12 @@
 ## 2026-12-17 — Batch #1213: update broker tests for checked response construction (verified)
 - Update all remaining valid-response test call sites for the fallible constructor; the final workflow passed Windows, Linux, macOS, and the repository secret scan.
 
-## 2026-12-17 — Batch #1215: verify Restore broker session entropy failure paths (pending verification)
+## 2026-12-17 — Batch #1216: require session-accepted requests at the broker bridge (pending verification)
+- Add a non-cloneable opaque `AcceptedRequest` created only after session ID, nonce, and monotonic request-ID validation.
+- Make the broker bridge consume the accepted value, preventing direct use of arbitrary decoded requests and reuse of one accepted value for multiple exchanges.
+- Document the in-process type boundary and clarify that it is not peer authentication or IPC isolation.
+
+## 2026-12-17 — Batch #1215: verify Restore broker session entropy failure paths (verified)
 - Centralise the bounded eight-attempt session-value generator behind a deterministic fill boundary, then test reserved-zero retry success, retry exhaustion, and immediate entropy-source failure.
 - Verify generated session values are usable to construct and validate a request on the matching SessionStream.
 - Correct the Restore design document's section numbering and reconcile the #1214 verification record.

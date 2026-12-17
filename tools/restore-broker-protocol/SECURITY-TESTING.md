@@ -43,3 +43,10 @@ The broker response constructor is fallible and validates the complete request b
 The protocol can construct a session with caller-supplied values for deterministic tests or with fresh OS-random nonzero values for future service use. The random constructor rejects unavailable randomness and bounds retries if the reserved zero value is produced. SessionStream exposes the same read-only pair so a future authenticated transport can communicate the correlation context. Tests cover zero-value rejection, little-endian decoding, nonzero construction, and stable values during a stream lifetime.
 
 The generated values are freshness/correlation data only. They are not a peer-authentication token, access-control decision, or substitute for a protected handshake and OS-level isolation.
+
+
+## Accepted-request boundary
+
+The session validator returns an opaque `AcceptedRequest`, not a plain decoded `Request`. Its fields are private and it can only be created after session ID, nonce, and strictly increasing request ID checks. `SessionStream` returns the same accepted type. The broker-to-worker bridge consumes it, preventing ordinary callers from passing an arbitrary decoded request or reusing one accepted value for multiple exchanges. The type is intentionally not Clone.
+
+This is an in-process API guard, not peer authentication or IPC isolation. The future native broker must authenticate and isolate peers independently.

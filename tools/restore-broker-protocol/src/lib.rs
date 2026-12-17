@@ -126,6 +126,15 @@ impl Response {
 }
 
 
+/// A request accepted by a specific session after correlation and replay checks.
+/// Private fields prevent construction from an arbitrary decoded request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AcceptedRequest { request: Request }
+
+impl AcceptedRequest {
+    pub fn request(&self) -> &Request { &self.request }
+}
+
 /// Explicit, single-exchange adapter between the broker's fixed-frame ping
 /// contract and the worker's bounded JSON ping contract. The two protocols
 /// intentionally retain independent correlation values; this object holds
@@ -160,7 +169,8 @@ impl std::error::Error for WorkerBridgeError {}
 impl WorkerBridgeExchange {
     /// Begin a supported broker ping. Status remains unsupported until the
     /// worker protocol defines an equivalent operation and result contract.
-    pub fn begin(broker_request: &Request) -> Result<Self, WorkerBridgeError> {
+    pub fn begin(accepted_request: AcceptedRequest) -> Result<Self, WorkerBridgeError> {
+        let broker_request = &accepted_request.request;
         validate_shape(broker_request).map_err(WorkerBridgeError::InvalidBrokerRequest)?;
         if broker_request.operation != OP_PING {
             return Err(WorkerBridgeError::UnsupportedBrokerOperation);
@@ -473,7 +483,7 @@ impl Session {
     /// Return the non-secret wire correlation values for a future handshake.
     pub fn session_values(&self) -> (u64, u64) { (self.session_id, self.nonce) }
 
-    pub fn accept(&mut self, bytes: &[u8]) -> Result<Request, ProtocolError> {
+    pub fn accept(&mut self, bytes: &[u8]) -> Result<AcceptedRequest, ProtocolError> {
         let request = Request::decode(bytes)?;
         if request.session_id != self.session_id || request.nonce != self.nonce {
             return Err(ProtocolError::WrongSession);
@@ -482,7 +492,7 @@ impl Session {
             return Err(ProtocolError::ReplayedOrOutOfOrderRequest);
         }
         self.last_request_id = request.request_id;
-        Ok(request)
+        Ok(AcceptedRequest { request })
     }
 }
 
@@ -523,7 +533,7 @@ impl SessionStream {
     }
 
     /// Returns the exact number of bytes consumed and at most one validated request.
-    pub fn push(&mut self, input: &[u8]) -> Result<(usize, Option<Request>), ProtocolError> {
+    pub fn push(&mut self, input: &[u8]) -> Result<(usize, Option<AcceptedRequest>), ProtocolError> {
         if self.failed { return Err(ProtocolError::DecoderFailed); }
         if self.finished { return Err(ProtocolError::DecoderFinished); }
         let (consumed, frame) = match self.decoder.push(input) {
@@ -569,10 +579,15 @@ mod tests {
             session_id: 42, nonce: 77, payload: vec![] }
     }
 
+    fn accepted(request: &Request) -> AcceptedRequest {
+        Session::new(request.session_id, request.nonce).unwrap()
+            .accept(&request.encode().unwrap()).unwrap()
+    }
+
     #[test]
     fn worker_bridge_maps_one_ping_exchange_between_protocols() {
         let broker_request = request(31);
-        let bridge = WorkerBridgeExchange::begin(&broker_request).unwrap();
+        let bridge = WorkerBridgeExchange::begin(accepted(&broker_request)).unwrap();
         let worker_request = bridge.worker_request().clone();
         assert_eq!(worker_request.operation, midsunday_restore_worker_protocol::Operation::Ping);
         let worker_response = midsunday_restore_worker_protocol::Response::for_request(
@@ -591,7 +606,7 @@ mod tests {
         let mut broker_request = request(32);
         broker_request.operation = OP_STATUS;
         assert_eq!(
-            WorkerBridgeExchange::begin(&broker_request).err(),
+            WorkerBridgeExchange::begin(accepted(&broker_request)).err(),
             Some(WorkerBridgeError::UnsupportedBrokerOperation),
         );
     }
@@ -599,16 +614,14 @@ mod tests {
     #[test]
     fn worker_bridge_rejects_invalid_broker_request_before_worker_creation() {
         let broker_request = request(0);
-        assert_eq!(
-            WorkerBridgeExchange::begin(&broker_request).err(),
-            Some(WorkerBridgeError::InvalidBrokerRequest(ProtocolError::ZeroRequestId)),
-        );
+        let mut session = Session::new(42, 77).unwrap();
+        assert_eq!(session.accept(&broker_request.encode().unwrap()), Err(ProtocolError::ZeroRequestId));
     }
 
     #[test]
     fn worker_bridge_rejects_mismatched_or_wrong_result_worker_responses() {
         let broker_request = request(33);
-        let bridge = WorkerBridgeExchange::begin(&broker_request).unwrap();
+        let bridge = WorkerBridgeExchange::begin(accepted(&broker_request)).unwrap();
         let mut mismatched = midsunday_restore_worker_protocol::Response::for_request(
             bridge.worker_request(),
             midsunday_restore_worker_protocol::ResultCode::Pong,
@@ -621,7 +634,7 @@ mod tests {
             )),
         );
 
-        let bridge = WorkerBridgeExchange::begin(&broker_request).unwrap();
+        let bridge = WorkerBridgeExchange::begin(accepted(&broker_request)).unwrap();
         let wrong_result = midsunday_restore_worker_protocol::Response::for_request(
             bridge.worker_request(),
             midsunday_restore_worker_protocol::ResultCode::ShuttingDown,
@@ -795,14 +808,14 @@ mod tests {
         let frame = request.encode().unwrap();
         let (consumed, accepted) = stream.push(&frame).unwrap();
         assert_eq!(consumed, frame.len());
-        assert_eq!(accepted, Some(request));
+        assert_eq!(accepted.unwrap().request(), &request);
     }
 
     #[test]
     fn accepts_monotonic_ids_and_rejects_duplicate_or_replay() {
         let mut session = Session::new(42, 77).unwrap();
-        assert_eq!(session.accept(&request(1).encode().unwrap()).unwrap().request_id, 1);
-        assert_eq!(session.accept(&request(2).encode().unwrap()).unwrap().request_id, 2);
+        assert_eq!(session.accept(&request(1).encode().unwrap()).unwrap().request().request_id, 1);
+        assert_eq!(session.accept(&request(2).encode().unwrap()).unwrap().request().request_id, 2);
         assert_eq!(session.accept(&request(2).encode().unwrap()), Err(ProtocolError::ReplayedOrOutOfOrderRequest));
         assert_eq!(session.accept(&request(1).encode().unwrap()), Err(ProtocolError::ReplayedOrOutOfOrderRequest));
     }
