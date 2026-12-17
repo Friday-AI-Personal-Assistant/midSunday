@@ -1,4 +1,5 @@
-## 2026-12-17 — Batch #1197: make Restore Worker launch context deterministic (pending verification)
+## 2026-12-17 — Batch #1197–#1198: make Restore Worker launch context deterministic (pending verification)
+- Correct the missing-worker regression to use an absolute nonexistent path under the new absolute-path requirement; keep the relative-path rejection test separate.
 - Require an absolute worker executable path so launch does not depend on PATH or the caller's working directory.
 - Start the child from `/` on Unix or `SystemRoot` on Windows, while keeping the inherited environment cleared.
 - Add process-level checks for relative-path rejection and the child working directory on all supported platforms.

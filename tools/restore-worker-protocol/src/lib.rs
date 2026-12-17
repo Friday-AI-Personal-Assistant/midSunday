@@ -880,6 +880,7 @@ pub fn exchange_with_worker_cancellable(
     let mut command = std::process::Command::new(executable);
     // The worker needs no application credentials, inherited environment,
     // or caller working directory. Use a predictable system directory.
+    #[cfg(windows)]
     let system_root = std::env::var_os("SystemRoot");
     command.env_clear();
     #[cfg(unix)]
