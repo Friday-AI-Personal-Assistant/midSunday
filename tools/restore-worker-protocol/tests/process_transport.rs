@@ -89,9 +89,12 @@ fn invalid_request_is_reported_before_attempting_to_spawn() {
 #[test]
 fn missing_worker_executable_is_reported_without_fallback() {
     let request = request(Operation::Ping);
-    let missing = std::path::Path::new("definitely-not-a-real-midSunday-worker");
+    let missing = std::env::current_dir()
+        .expect("current directory")
+        .join("definitely-not-a-real-midSunday-worker");
+    assert!(missing.is_absolute());
     assert!(matches!(
-        exchange_with_worker(missing, &request),
+        exchange_with_worker(&missing, &request),
         Err(TransportError::Spawn(_))
     ));
 }

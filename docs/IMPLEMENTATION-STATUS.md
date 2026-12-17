@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1196 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1196 — Windows, Linux, macOS, and the repository secret scan passed. #1197 and #1198 failed in the same process-transport test because the missing-worker fixture still used a relative path; #1199 corrects that fixture and is pending verification.
 
 ## Restore Worker process transport
 
