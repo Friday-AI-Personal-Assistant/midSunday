@@ -1,8 +1,12 @@
+## Restore broker protocol
+
+- #1205 adds bounded incremental framing and correlated response contracts. #1206 integrates framing with session validation, makes EOF terminal, and poisons streams after malformed, replayed, or cross-session requests. #1205 passed all four CI jobs; #1206 is awaiting verification.
+
 # Implementation status
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1204 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1205 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
 

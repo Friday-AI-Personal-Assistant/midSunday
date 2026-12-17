@@ -2,17 +2,23 @@
 
 The broker protocol remains a test-only contract. It performs no I/O, opens no named pipe, launches no process, and authorizes no filesystem or Restore operation.
 
-## Bounded stream framing
+## Bounded stream framing and EOF
 
-FrameDecoder accepts arbitrary byte-stream fragments and emits at most one complete frame per call. It reports the exact number of bytes consumed so a caller can preserve coalesced trailing frames. The decoder retains no more than one maximum-sized frame (HEADER_LEN + MAX_PAYLOAD), rejects invalid magic/version/oversized lengths before buffering a payload, and becomes permanently failed after a malformed header. EOF with a partial header or payload is rejected rather than treated as a complete message.
+FrameDecoder accepts arbitrary byte-stream fragments and emits at most one complete frame per call. It reports the exact number of bytes consumed so a caller can preserve coalesced trailing frames. It retains at most one maximum-sized frame (HEADER_LEN + MAX_PAYLOAD), rejects invalid magic/version/oversized lengths before buffering a payload, and becomes permanently failed after a malformed header.
 
-Regression tests cover every split point of a request frame, multiple frames delivered in one input buffer, partial payload buffering, truncated EOF, malformed-header poisoning, and the configured buffer bound.
+EOF is terminal. A clean finish closes the decoder and all later input is rejected. EOF with a partial header or payload poisons the decoder, clears buffered bytes, and rejects any later attempt to complete the frame.
+
+## Session stream and replay handling
+
+SessionStream couples incremental framing to one session. Each complete frame is decoded and checked against the configured session ID and nonce, and request IDs must increase strictly. A malformed frame, cross-session request, or duplicate/out-of-order request permanently poisons that stream; no byte-level resynchronisation is attempted. The session retains only its last accepted request ID, which is sufficient for strict monotonic replay rejection.
+
+These values are correlation and sequencing fields only. Session IDs and nonces are not authentication credentials and do not establish a security boundary. A future broker must authenticate the peer and apply OS-level isolation independently.
 
 ## Bidirectional correlation
 
-Requests support only the fixed ping and status operations with empty payloads. Responses use separate response operation codes and must match the request ID, session ID, and nonce, as well as the expected operation. Both directions reject unknown operations, nonzero payloads, invalid versions, and zero correlation values.
+Responses use separate response operation codes and must match the request ID, session ID, and nonce, as well as the expected operation. Requests and responses reject unknown operations, nonzero payloads, invalid versions, and zero correlation values.
 
-Session IDs and nonces are correlation values only. They are not authentication credentials and do not establish a security boundary. A future broker must authenticate the peer and apply OS-level isolation independently.
+Regression tests cover every request fragmentation boundary, multiple frames delivered in one input buffer, partial-frame EOF, clean EOF closure, malformed-header poisoning, session sequencing, replay/cross-session poisoning, and response correlation.
 
 Run the tests with:
 

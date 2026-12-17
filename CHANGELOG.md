@@ -1,8 +1,15 @@
-## 2026-12-17 — Batch #1205: complete bounded Restore broker framing (pending verification)
+## 2026-12-17 — Batch #1206: bind stream framing to session lifecycle (pending verification)
+- Make clean EOF terminal and truncated EOF permanently poison the frame decoder; reject any bytes supplied after stream closure.
+- Add SessionStream to combine bounded incremental framing with session/nonce validation and strictly increasing request IDs; protocol violations poison the connection without resynchronisation.
+- Remove the redundant bounded accepted-ID history; the monotonic high-water mark is sufficient to reject duplicate and older IDs.
+- Test fragmented and coalesced requests, clean/truncated EOF, post-close writes, replay, cross-session requests, and fail-closed stream behaviour.
+
+## 2026-12-17 — Batch #1205: complete bounded Restore broker framing (verified)
 - Add a bounded incremental frame decoder for fragmented and coalesced byte-stream input, with exact consumption reporting and fail-closed handling after malformed headers.
 - Add the matching response frame contract with request/session/nonce correlation and operation-specific response codes.
 - Test all request fragmentation boundaries, coalesced frames, truncated EOF, invalid-header poisoning, response correlation, and payload/operation rejection.
 - Keep the broker protocol test-only: it performs no I/O, creates no IPC endpoint, and grants no Restore authority.
+- #1205 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-17 — Batch #1204: enforce the Restore Worker completion boundary (verified)
 - Recheck cancellation and the execution deadline when both process exit and complete protocol output have been observed, closing a polling-loop boundary race.

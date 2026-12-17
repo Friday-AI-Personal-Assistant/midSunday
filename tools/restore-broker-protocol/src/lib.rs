@@ -1,8 +1,6 @@
 //! Test-only, bounded request framing for the future Windows Restore broker.
 //! This crate performs no I/O and exposes no filesystem, process, or Restore operation.
 
-use std::collections::VecDeque;
-
 pub const MAGIC: [u8; 4] = *b"MSRB";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 36;
@@ -31,6 +29,7 @@ pub enum ProtocolError {
     TruncatedFrame,
     LengthOverflow,
     DecoderFailed,
+    DecoderFinished,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +185,7 @@ pub struct FrameDecoder {
     buffer: Vec<u8>,
     expected_len: Option<usize>,
     failed: bool,
+    finished: bool,
 }
 
 impl FrameDecoder {
@@ -194,6 +194,7 @@ impl FrameDecoder {
 
     pub fn push(&mut self, input: &[u8]) -> Result<(usize, Option<Vec<u8>>), ProtocolError> {
         if self.failed { return Err(ProtocolError::DecoderFailed); }
+        if self.finished { return Err(ProtocolError::DecoderFinished); }
         let mut consumed = 0;
         loop {
             if self.buffer.len() < HEADER_LEN {
@@ -223,11 +224,24 @@ impl FrameDecoder {
         }
     }
 
-    pub fn finish(&self) -> Result<(), ProtocolError> {
+    /// Mark the byte stream as permanently closed. A truncated EOF poisons
+    /// the decoder so callers cannot append bytes after observing end-of-stream.
+    pub fn finish(&mut self) -> Result<(), ProtocolError> {
         if self.failed { return Err(ProtocolError::DecoderFailed); }
-        if self.buffer.is_empty() { Ok(()) }
-        else if self.buffer.len() < HEADER_LEN { Err(ProtocolError::TruncatedHeader) }
-        else { Err(ProtocolError::TruncatedFrame) }
+        if self.finished { return Ok(()); }
+        if self.buffer.is_empty() {
+            self.finished = true;
+            return Ok(());
+        }
+        let error = if self.buffer.len() < HEADER_LEN {
+            ProtocolError::TruncatedHeader
+        } else {
+            ProtocolError::TruncatedFrame
+        };
+        self.failed = true;
+        self.buffer.clear();
+        self.expected_len = None;
+        Err(error)
     }
 }
 
@@ -248,7 +262,6 @@ pub struct Session {
     session_id: u64,
     nonce: u64,
     last_request_id: u64,
-    accepted: VecDeque<u64>,
 }
 
 impl Session {
@@ -256,7 +269,7 @@ impl Session {
         if session_id == 0 || nonce == 0 {
             return Err(ProtocolError::ZeroSessionValue);
         }
-        Ok(Self { session_id, nonce, last_request_id: 0, accepted: VecDeque::new() })
+        Ok(Self { session_id, nonce, last_request_id: 0 })
     }
 
     pub fn accept(&mut self, bytes: &[u8]) -> Result<Request, ProtocolError> {
@@ -268,12 +281,68 @@ impl Session {
             return Err(ProtocolError::ReplayedOrOutOfOrderRequest);
         }
         self.last_request_id = request.request_id;
-        self.accepted.push_back(request.request_id);
-        if self.accepted.len() > 128 { self.accepted.pop_front(); }
         Ok(request)
     }
+}
 
-    pub fn accepted_count(&self) -> usize { self.accepted.len() }
+
+/// Couples incremental framing with session validation. A malformed, replayed,
+/// or cross-session frame permanently poisons this stream; no resynchronisation
+/// is attempted after a protocol violation.
+#[derive(Debug)]
+pub struct SessionStream {
+    session: Session,
+    decoder: FrameDecoder,
+    failed: bool,
+    finished: bool,
+}
+
+impl SessionStream {
+    pub fn new(session_id: u64, nonce: u64) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            session: Session::new(session_id, nonce)?,
+            decoder: FrameDecoder::new(),
+            failed: false,
+            finished: false,
+        })
+    }
+
+    /// Returns the exact number of bytes consumed and at most one validated request.
+    pub fn push(&mut self, input: &[u8]) -> Result<(usize, Option<Request>), ProtocolError> {
+        if self.failed { return Err(ProtocolError::DecoderFailed); }
+        if self.finished { return Err(ProtocolError::DecoderFinished); }
+        let (consumed, frame) = match self.decoder.push(input) {
+            Ok(result) => result,
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
+        };
+        let Some(frame) = frame else { return Ok((consumed, None)); };
+        match self.session.accept(&frame) {
+            Ok(request) => Ok((consumed, Some(request))),
+            Err(error) => {
+                self.failed = true;
+                Err(error)
+            }
+        }
+    }
+
+    /// Close the stream. Partial frames and all later writes are rejected.
+    pub fn finish(&mut self) -> Result<(), ProtocolError> {
+        if self.failed { return Err(ProtocolError::DecoderFailed); }
+        if self.finished { return Ok(()); }
+        match self.decoder.finish() {
+            Ok(()) => {
+                self.finished = true;
+                Ok(())
+            }
+            Err(error) => {
+                self.failed = true;
+                Err(error)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -455,6 +524,75 @@ mod tests {
         invalid[0] = b'X';
         assert_eq!(decoder.push(&invalid), Err(ProtocolError::BadMagic));
         assert_eq!(decoder.push(&request(1).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+    }
+
+
+    #[test]
+    fn decoder_eof_is_terminal_for_clean_and_truncated_streams() {
+        let mut decoder = FrameDecoder::new();
+        assert_eq!(decoder.finish(), Ok(()));
+        assert_eq!(decoder.finish(), Ok(()));
+        assert_eq!(decoder.push(&request(1).encode().unwrap()), Err(ProtocolError::DecoderFinished));
+
+        let mut decoder = FrameDecoder::new();
+        decoder.push(&request(1).encode().unwrap()[..HEADER_LEN - 1]).unwrap();
+        assert_eq!(decoder.finish(), Err(ProtocolError::TruncatedHeader));
+        assert_eq!(decoder.buffered_len(), 0);
+        assert_eq!(decoder.push(&request(1).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+
+        let mut decoder = FrameDecoder::new();
+        let frame = request(1).encode().unwrap();
+        decoder.push(&frame[..HEADER_LEN + 1]).unwrap();
+        assert_eq!(decoder.finish(), Err(ProtocolError::TruncatedFrame));
+        assert_eq!(decoder.push(&frame), Err(ProtocolError::DecoderFailed));
+    }
+
+    #[test]
+    fn session_stream_validates_fragmented_and_coalesced_requests_in_order() {
+        let first = request(1).encode().unwrap();
+        let second = request(2).encode().unwrap();
+        let mut stream = SessionStream::new(42, 77).unwrap();
+
+        let (used, decoded) = stream.push(&first[..10]).unwrap();
+        assert_eq!(used, 10);
+        assert!(decoded.is_none());
+        let (used, decoded) = stream.push(&first[10..]).unwrap();
+        assert_eq!(used, first.len() - 10);
+        assert_eq!(decoded.unwrap().request_id, 1);
+
+        let joined = [second.clone(), request(3).encode().unwrap()].concat();
+        let (used, decoded) = stream.push(&joined).unwrap();
+        assert_eq!(used, second.len());
+        assert_eq!(decoded.unwrap().request_id, 2);
+        let (used, decoded) = stream.push(&joined[used..]).unwrap();
+        assert_eq!(used, joined.len() - second.len());
+        assert_eq!(decoded.unwrap().request_id, 3);
+        assert_eq!(stream.finish(), Ok(()));
+        assert_eq!(stream.push(&[]), Err(ProtocolError::DecoderFinished));
+    }
+
+    #[test]
+    fn session_stream_poisoning_prevents_replay_and_cross_session_resync() {
+        let mut replay = SessionStream::new(42, 77).unwrap();
+        let frame = request(1).encode().unwrap();
+        assert_eq!(replay.push(&frame).unwrap().1.unwrap().request_id, 1);
+        assert_eq!(replay.push(&frame), Err(ProtocolError::ReplayedOrOutOfOrderRequest));
+        assert_eq!(replay.push(&request(2).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+
+        let mut cross = SessionStream::new(42, 77).unwrap();
+        let mut wrong = request(1);
+        wrong.session_id = 99;
+        assert_eq!(cross.push(&wrong.encode().unwrap()), Err(ProtocolError::WrongSession));
+        assert_eq!(cross.push(&request(1).encode().unwrap()), Err(ProtocolError::DecoderFailed));
+    }
+
+    #[test]
+    fn session_stream_truncated_eof_is_terminal() {
+        let mut stream = SessionStream::new(42, 77).unwrap();
+        let frame = request(1).encode().unwrap();
+        stream.push(&frame[..HEADER_LEN + 2]).unwrap();
+        assert_eq!(stream.finish(), Err(ProtocolError::TruncatedFrame));
+        assert_eq!(stream.push(&frame), Err(ProtocolError::DecoderFailed));
     }
 
     #[test]
