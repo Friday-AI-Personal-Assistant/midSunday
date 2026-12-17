@@ -541,10 +541,15 @@ mod tests {
         assert_eq!(decoder.push(&request(1).encode().unwrap()), Err(ProtocolError::DecoderFailed));
 
         let mut decoder = FrameDecoder::new();
-        let frame = request(1).encode().unwrap();
-        decoder.push(&frame[..HEADER_LEN + 1]).unwrap();
+        let mut partial_frame = request(1).encode().unwrap();
+        // Declare a five-byte payload, then provide only one byte of it.
+        partial_frame[8..12].copy_from_slice(&5u32.to_le_bytes());
+        partial_frame.push(0);
+        decoder.push(&partial_frame).unwrap();
+        assert_eq!(decoder.buffered_len(), HEADER_LEN + 1);
         assert_eq!(decoder.finish(), Err(ProtocolError::TruncatedFrame));
-        assert_eq!(decoder.push(&frame), Err(ProtocolError::DecoderFailed));
+        assert_eq!(decoder.buffered_len(), 0);
+        assert_eq!(decoder.push(&partial_frame), Err(ProtocolError::DecoderFailed));
     }
 
     #[test]
@@ -589,10 +594,13 @@ mod tests {
     #[test]
     fn session_stream_truncated_eof_is_terminal() {
         let mut stream = SessionStream::new(42, 77).unwrap();
-        let frame = request(1).encode().unwrap();
-        stream.push(&frame[..HEADER_LEN + 2]).unwrap();
+        let mut partial_frame = request(1).encode().unwrap();
+        // Declare a two-byte payload, but deliver only its first byte.
+        partial_frame[8..12].copy_from_slice(&2u32.to_le_bytes());
+        partial_frame.push(0);
+        stream.push(&partial_frame).unwrap();
         assert_eq!(stream.finish(), Err(ProtocolError::TruncatedFrame));
-        assert_eq!(stream.push(&frame), Err(ProtocolError::DecoderFailed));
+        assert_eq!(stream.push(&partial_frame), Err(ProtocolError::DecoderFailed));
     }
 
     #[test]

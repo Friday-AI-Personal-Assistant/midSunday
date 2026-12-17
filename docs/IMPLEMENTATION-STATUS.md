@@ -1,6 +1,8 @@
 ## Restore broker protocol
 
-- #1205 adds bounded incremental framing and correlated response contracts. #1206 integrates framing with session validation, makes EOF terminal, and poisons streams after malformed, replayed, or cross-session requests. #1205 passed all four CI jobs; #1206 is awaiting verification.
+- #1205 adds bounded incremental framing and correlated response contracts; all four CI jobs passed.
+- #1206 integrates framing with session validation, makes EOF terminal, and poisons streams after malformed, replayed, or cross-session requests. Its first CI run failed on all three platform builds because two truncated-frame test fixtures sliced beyond the 36-byte zero-payload frame; production protocol code was not implicated. #1207 corrects the fixtures and is awaiting verification.
+- The broker remains a test-only protocol contract: no I/O, IPC endpoint, process launch, peer authentication, or Restore authority.
 
 # Implementation status
 

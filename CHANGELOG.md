@@ -1,4 +1,9 @@
-## 2026-12-17 — Batch #1206: bind stream framing to session lifecycle (pending verification)
+## 2026-12-17 — Batch #1207: correct Restore broker truncated-frame fixtures (pending verification)
+- Correct the EOF regression fixtures to declare a non-empty payload in the frame header before supplying a deliberately partial payload; the protocol's fixed request encoder correctly emits zero-payload 36-byte frames.
+- Assert the decoder retains then clears the partial frame and remains poisoned after truncated EOF; exercise the same validly framed truncation through SessionStream.
+- #1206 failed Windows, Linux, and macOS because both tests sliced beyond the 36-byte zero-payload frame; the repository secret scan passed.
+
+## 2026-12-17 — Batch #1206: bind stream framing to session lifecycle (implementation pending CI correction)
 - Make clean EOF terminal and truncated EOF permanently poison the frame decoder; reject any bytes supplied after stream closure.
 - Add SessionStream to combine bounded incremental framing with session/nonce validation and strictly increasing request IDs; protocol violations poison the connection without resynchronisation.
 - Remove the redundant bounded accepted-ID history; the monotonic high-water mark is sufficient to reject duplicate and older IDs.
