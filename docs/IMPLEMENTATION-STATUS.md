@@ -1,7 +1,8 @@
 ## Windows AppContainer private staging
 
-- #1232 corrects the staging access descriptor: current user SID grants the normal token access check, exact package SID grants the AppContainer restricted-token check, and an inheritable Low mandatory-integrity label permits Low-IL writes. The broader ALL APPLICATION PACKAGES ACE is removed. SeRestorePrivilege and SeSecurityPrivilege are explicitly enabled. Awaiting CI verification.
-- #1231 failed Windows runtime verification: the AppContainer could not create its marker under the initial descriptor. Linux and the repository secret scan passed; macOS was still queued at diagnosis.
+- #1233 removes the interactive user SID allow ACE that let the same-user process read the worker marker. The DACL again pairs ALL APPLICATION PACKAGES for the AppContainer normal access check with the exact package SID for the restricted-token check; the inheritable Low mandatory-integrity label remains for worker writes. Awaiting CI verification.
+- #1232 failed Windows isolation verification: the worker could write, but the explicit current-user ACE also let the same-user process read the marker.
+- #1231 failed Windows worker-write verification: the AppContainer received access denied when creating the marker; #1232 added the Low mandatory-integrity label but over-granted the interactive user SID.
 - The default AppContainer profile local-data folder remains rejected as private staging. Reparse-point/parent-path race, pre-opened-handle, local-administrator, signed-package, and production brokered-handle gates remain.
 
 ## Windows named-pipe client identity probe

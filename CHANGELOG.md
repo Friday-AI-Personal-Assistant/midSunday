@@ -5,7 +5,7 @@
 - Preserve fail-closed same-user read/list/write denial assertions and the existing open staging/production security gates.
 
 ## 2026-12-17 — Batch #1231: prove AppContainer-only private staging access (failed Windows verification)
-- Windows AppContainer fixture was denied when creating the staging marker; the initial DACL omitted the current user SID needed for the normal token access check and did not set a Low mandatory-integrity label.
+- Windows AppContainer fixture was denied when creating the staging marker because the initial descriptor lacked the Low mandatory-integrity label required for Low-IL writes.
 - Linux and the repository secret scan passed. macOS remained queued when the Windows failure was diagnosed.
 
 ## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (verified)
