@@ -1,5 +1,5 @@
 use midsunday_restore_worker_protocol::{
-    decode_request, encode_response, exchange_with_worker, exchange_with_worker_cancellable, exchange_with_worker_timeout,
+    exchange_with_worker, exchange_with_worker_cancellable, exchange_with_worker_timeout,
     Operation, Request, ResultCode, Response, TransportError,
     WorkerCancellation,
 };
@@ -99,39 +99,15 @@ fn missing_worker_executable_is_reported_without_fallback() {
 
 
 
-#[test]
-#[ignore = "launched as a child-process fixture by the environment-isolation regression test"]
-fn worker_environment_isolation_fixture() {
-    use std::io::Read;
-    let mut payload = Vec::new();
-    std::io::stdin().read_to_end(&mut payload).expect("request should be readable");
-    let request = decode_request(&payload).expect("request should be valid");
-    if std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
-        std::process::exit(3);
-    }
-    #[cfg(windows)]
-    if std::env::var_os("SystemRoot").is_none() {
-        std::process::exit(4);
-    }
-    let result = match request.operation {
-        Operation::Ping => ResultCode::Pong,
-        Operation::Shutdown => ResultCode::ShuttingDown,
-    };
-    let response = encode_response(&Response::for_request(&request, result))
-        .expect("response should encode");
-    std::io::stdout().write_all(&response).expect("response should write");
-}
 
 #[test]
 fn worker_does_not_inherit_parent_environment() {
-    use std::ffi::OsStr;
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
         "test harness should provide a parent-only environment variable");
-    let executable = std::env::current_exe().expect("test executable path should exist");
-    let args = [OsStr::new("--exact"), OsStr::new("worker_environment_isolation_fixture"), OsStr::new("--ignored"), OsStr::new("--nocapture")];
+    let executable = std::path::Path::new(env!("CARGO_BIN_EXE_restore-worker-environment-fixture"));
     let request = request(Operation::Ping);
-    let response = exchange_with_worker_timeout(&executable, &args, &request, std::time::Duration::from_secs(5))
-        .expect("worker should run with a sanitized environment");
+    let response = exchange_with_worker(executable, &request)
+        .expect("dedicated worker fixture should run with a sanitized environment");
     assert_eq!(response, Response::for_request(&request, ResultCode::Pong));
 }
 

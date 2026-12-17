@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1194 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1194 — Windows, Linux, macOS, and the repository secret scan passed. #1195 failed on the new test fixture across all three platform builds; its correction is pending.
 
 ## Restore Worker process transport
 

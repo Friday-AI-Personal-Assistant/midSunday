@@ -1,6 +1,12 @@
+## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (pending verification)
+- Replace the Rust test-harness child with a dedicated test-only executable so harness output cannot contaminate protocol stdout.
+- Keep the regression checking that parent-only environment variables are absent and Windows `SystemRoot` is retained.
+- #1195 exposed the fixture's stdout contamination on all three platform builds; the production environment-clearing change remains in place.
+- #1194 passed all four CI jobs.
+
 ## 2026-12-17 — Batch #1195: isolate Restore Worker process environment (pending verification)
 - Clear inherited parent environment variables before launching the worker; retain only Windows `SystemRoot` for system DLL resolution.
-- Add a real child-process regression proving a parent-only environment variable is not visible to the worker.
+- Add a child-process regression proving a parent-only environment variable is not visible to the worker.
 - #1194 passed Windows, Linux, macOS, and the repository-history secret scan.
 
 ## 2026-12-17 — Batch #1194: join all completed Restore Worker helpers after panic (verified)
