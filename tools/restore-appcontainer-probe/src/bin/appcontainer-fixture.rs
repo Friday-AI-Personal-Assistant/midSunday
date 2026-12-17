@@ -1,7 +1,6 @@
 #[cfg(windows)]
 fn main(){
- use windows_sys::Win32::Foundation::{GetLastError,HANDLE};
- use windows_sys::Win32::System::Threading::GetHandleInformation;
+ use windows_sys::Win32::Foundation::{GetHandleInformation,GetLastError,HANDLE};
  let args:Vec<std::ffi::OsString>=std::env::args_os().skip(1).collect();let mut i=0usize;
  while i<args.len(){let option=args[i].to_string_lossy();
   if option=="--write-marker"||option=="--delete-marker"{if i+1>=args.len(){std::process::exit(10);}
