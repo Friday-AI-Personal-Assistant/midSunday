@@ -621,20 +621,11 @@ mod tests {
             session_id: 42, nonce: 77, payload: vec![] }
     }
 
-    fn accepted(request: &Request) -> AcceptedRequest {
-        Session::new(request.session_id, request.nonce).unwrap()
-            .accept(&request.encode().unwrap()).unwrap()
-    }
-
     fn outstanding(request: &Request) -> OutstandingRequest {
         let mut outgoing = OutgoingSession::new(request.session_id, request.nonce).unwrap();
         outgoing.register_outgoing(request.clone()).unwrap()
     }
 
-    #[test]
-    #[test]
-    #[test]
-    #[test]
     #[test]
     fn round_trip_fixed_ping_and_status() {
         for operation in [1, 2] {
