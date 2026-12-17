@@ -123,6 +123,75 @@ impl Response {
     }
 }
 
+
+/// Explicit, single-exchange adapter between the broker's fixed-frame ping
+/// contract and the worker's bounded JSON ping contract. The two protocols
+/// intentionally retain independent correlation values; this object holds
+/// the mapping for the lifetime of one exchange.
+#[derive(Debug)]
+pub struct WorkerBridgeExchange {
+    broker_request: Request,
+    worker_request: midsunday_restore_worker_protocol::Request,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerBridgeError {
+    InvalidBrokerRequest(ProtocolError),
+    UnsupportedBrokerOperation,
+    InvalidWorkerResponse(midsunday_restore_worker_protocol::ProtocolError),
+}
+
+impl std::fmt::Display for WorkerBridgeError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidBrokerRequest(_) => formatter.write_str("broker request is invalid"),
+            Self::UnsupportedBrokerOperation => formatter.write_str("broker operation has no worker equivalent"),
+            Self::InvalidWorkerResponse(_) => formatter.write_str("worker response is invalid for this broker exchange"),
+        }
+    }
+}
+
+impl std::error::Error for WorkerBridgeError {}
+
+impl WorkerBridgeExchange {
+    /// Begin a supported broker ping. Status remains unsupported until the
+    /// worker protocol defines an equivalent operation and result contract.
+    pub fn begin(broker_request: &Request) -> Result<Self, WorkerBridgeError> {
+        validate_shape(broker_request).map_err(WorkerBridgeError::InvalidBrokerRequest)?;
+        if broker_request.operation != OP_PING {
+            return Err(WorkerBridgeError::UnsupportedBrokerOperation);
+        }
+        let worker_request = midsunday_restore_worker_protocol::Request::new_ping()
+            .map_err(WorkerBridgeError::InvalidWorkerResponse)?;
+        Ok(Self {
+            broker_request: broker_request.clone(),
+            worker_request,
+        })
+    }
+
+    /// The worker-side request to encode and send through the existing worker transport.
+    pub fn worker_request(&self) -> &midsunday_restore_worker_protocol::Request {
+        &self.worker_request
+    }
+
+    /// Complete this exchange exactly once, consuming the mapping state. A
+    /// worker response is accepted only after its own request/nonce/result
+    /// validation, then translated back to the original broker correlation.
+    pub fn complete(
+        self,
+        worker_response: &midsunday_restore_worker_protocol::Response,
+    ) -> Result<Response, WorkerBridgeError> {
+        worker_response
+            .validate_for(&self.worker_request)
+            .map_err(WorkerBridgeError::InvalidWorkerResponse)?;
+        let broker_response = Response::for_request(&self.broker_request);
+        broker_response
+            .validate_for(&self.broker_request)
+            .map_err(WorkerBridgeError::InvalidBrokerRequest)?;
+        Ok(broker_response)
+    }
+}
+
 fn validate_response_shape(response: &Response) -> Result<(), ProtocolError> {
     if response.version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
     if response.request_id == 0 { return Err(ProtocolError::ZeroRequestId); }
@@ -430,6 +499,71 @@ mod tests {
     fn request(id: u64) -> Request {
         Request { version: VERSION, operation: 1, request_id: id,
             session_id: 42, nonce: 77, payload: vec![] }
+    }
+
+    #[test]
+    fn worker_bridge_maps_one_ping_exchange_between_protocols() {
+        let broker_request = request(31);
+        let bridge = WorkerBridgeExchange::begin(&broker_request).unwrap();
+        let worker_request = bridge.worker_request().clone();
+        assert_eq!(worker_request.operation, midsunday_restore_worker_protocol::Operation::Ping);
+        let worker_response = midsunday_restore_worker_protocol::Response::for_request(
+            &worker_request,
+            midsunday_restore_worker_protocol::ResultCode::Pong,
+        );
+        let broker_response = bridge.complete(&worker_response).unwrap();
+        assert_eq!(broker_response, Response::for_request(&broker_request));
+        assert_eq!(broker_response.request_id, broker_request.request_id);
+        assert_eq!(broker_response.session_id, broker_request.session_id);
+        assert_eq!(broker_response.nonce, broker_request.nonce);
+    }
+
+    #[test]
+    fn worker_bridge_rejects_unsupported_status_operation() {
+        let mut broker_request = request(32);
+        broker_request.operation = OP_STATUS;
+        assert_eq!(
+            WorkerBridgeExchange::begin(&broker_request).err(),
+            Some(WorkerBridgeError::UnsupportedBrokerOperation),
+        );
+    }
+
+    #[test]
+    fn worker_bridge_rejects_invalid_broker_request_before_worker_creation() {
+        let broker_request = request(0);
+        assert_eq!(
+            WorkerBridgeExchange::begin(&broker_request).err(),
+            Some(WorkerBridgeError::InvalidBrokerRequest(ProtocolError::ZeroRequestId)),
+        );
+    }
+
+    #[test]
+    fn worker_bridge_rejects_mismatched_or_wrong_result_worker_responses() {
+        let broker_request = request(33);
+        let bridge = WorkerBridgeExchange::begin(&broker_request).unwrap();
+        let mut mismatched = midsunday_restore_worker_protocol::Response::for_request(
+            bridge.worker_request(),
+            midsunday_restore_worker_protocol::ResultCode::Pong,
+        );
+        mismatched.nonce[0] ^= 1;
+        assert_eq!(
+            bridge.complete(&mismatched).err(),
+            Some(WorkerBridgeError::InvalidWorkerResponse(
+                midsunday_restore_worker_protocol::ProtocolError::ResponseMismatch,
+            )),
+        );
+
+        let bridge = WorkerBridgeExchange::begin(&broker_request).unwrap();
+        let wrong_result = midsunday_restore_worker_protocol::Response::for_request(
+            bridge.worker_request(),
+            midsunday_restore_worker_protocol::ResultCode::ShuttingDown,
+        );
+        assert_eq!(
+            bridge.complete(&wrong_result).err(),
+            Some(WorkerBridgeError::InvalidWorkerResponse(
+                midsunday_restore_worker_protocol::ProtocolError::UnexpectedResult,
+            )),
+        );
     }
 
     #[test]

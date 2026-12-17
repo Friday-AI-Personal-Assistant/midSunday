@@ -1,6 +1,7 @@
 ## Restore broker protocol
 
-- #1209 centralises fixed-header parsing across direct request/response decoding and incremental framing; request and response decoders now share identical header-boundary errors. Awaiting verification.
+- #1210 adds a single-exchange adapter for broker ping to worker ping. It validates both sides independently, preserves original broker correlation on the returned response, rejects unsupported broker status rather than inventing a mapping, and consumes the exchange mapping on completion. Awaiting verification.
+- #1209 centralises fixed-header parsing across direct request/response decoding and incremental framing; request and response decoders now share identical header-boundary errors. All four CI jobs passed.
 - #1208 adds a response-side stream bound to one outstanding request. It accepts exactly one correlated response, rejects malformed/mismatched/duplicate input, preserves coalesced trailing bytes as unconsumed, and distinguishes missing responses from truncated EOF. All four CI jobs passed.
 - #1206 integrates framing with session validation, makes EOF terminal, and poisons streams after malformed, replayed, or cross-session requests. #1207 corrects the truncated-frame test fixtures; all four CI jobs passed.
 - The broker remains a test-only protocol contract: no I/O, IPC endpoint, process launch, peer authentication, or Restore authority.
@@ -9,7 +10,7 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1208 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1209 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
 

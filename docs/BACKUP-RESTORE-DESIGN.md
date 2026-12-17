@@ -1804,3 +1804,9 @@ The process-transport integration suite now launches deterministic child-process
 ## 16. Restore Worker bounded output error handling (Batch #1175)
 
 The bounded child-output reader retries transient `Interrupted` reads but propagates other I/O errors. A regression test supplies a partial prefix followed by a non-interrupted read error and verifies the error is returned rather than treating the prefix as a complete response. This protects the transport from accepting truncated output as if EOF had been reached. This is a reader-level test; it does not establish physical pipe failure behaviour, enable Restore, or prove OS sandbox isolation.
+
+## 90. Explicit broker-to-worker protocol exchange bridge (Batch #1210, 2026-12-17)
+
+The broker's fixed-frame protocol and the worker's bounded JSON protocol are separate contracts with different correlation fields. A private, single-exchange adapter now makes the supported boundary explicit: it accepts only a valid broker ping, creates a fresh worker ping with independent worker request/nonce values, retains the mapping for that exchange, validates the worker response against the exact worker request, and only then creates the broker response using the original broker request/session/nonce values. The exchange object is consumed on completion so the mapping cannot be reused accidentally.
+
+Broker status requests are deliberately rejected by the adapter because the worker protocol currently has no equivalent status operation. No status semantics are fabricated. This is a protocol translation primitive only; it does not connect an IPC endpoint, authenticate either peer, launch the worker, or grant Restore authority. Restore remains unavailable pending the separately documented native transport, identity, isolation, transaction, crash-recovery, and physical-device gates.

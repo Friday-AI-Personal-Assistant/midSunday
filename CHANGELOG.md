@@ -1,7 +1,13 @@
-## 2026-12-17 — Batch #1209: unify Restore broker frame validation (pending verification)
+## 2026-12-17 — Batch #1210: define the broker-to-worker exchange bridge (pending verification)
+- Add an explicit single-exchange adapter between the broker's fixed-frame ping and the worker's bounded JSON ping protocols, keeping their correlation values separate and retaining the mapping only for one exchange.
+- Validate the broker request before creating a worker request; validate the worker response against its worker request before translating a response to the original broker correlation.
+- Reject broker status requests until the worker protocol defines an equivalent status operation; do not silently map different semantics.
+- Add cross-protocol success, unsupported-operation, invalid-request, mismatched-response, and wrong-result regressions. This remains a protocol adapter only, not IPC, peer authentication, or Restore authority.
+
+## 2026-12-17 — Batch #1209: unify Restore broker frame validation (verified)
 - Consolidate fixed-header parsing into one bounded parser shared by direct request/response decoding and incremental stream framing.
 - Remove divergent request-versus-response header parsing paths; checked frame-length calculation and common error classification now come from the same validation routine.
-- Add parity regressions proving both decoders reject truncated headers, bad magic, unsupported versions, oversized payload declarations, and trailing bytes identically.
+- Add parity regressions proving both decoders reject truncated headers, bad magic, unsupported versions, oversized payload declarations, and trailing bytes identically. #1209 passed all four CI jobs.
 
 ## 2026-12-17 — Batch #1208: enforce correlated Restore broker response streams (verified)
 - Add ResponseStream, bound to one validated outstanding request, using the shared bounded decoder and requiring exactly one correctly correlated response.
