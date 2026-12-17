@@ -7,6 +7,11 @@ pub const MAGIC: [u8; 4] = *b"MSRB";
 pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 36;
 pub const MAX_PAYLOAD: usize = 64;
+pub const MAX_FRAME_BYTES: usize = HEADER_LEN + MAX_PAYLOAD;
+pub const OP_PING: u16 = 1;
+pub const OP_STATUS: u16 = 2;
+pub const OP_PONG: u16 = 0x8001;
+pub const OP_STATUS_RESULT: u16 = 0x8002;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtocolError {
@@ -21,6 +26,11 @@ pub enum ProtocolError {
     ZeroSessionValue,
     WrongSession,
     ReplayedOrOutOfOrderRequest,
+    UnexpectedResponseOperation,
+    ResponseMismatch,
+    TruncatedFrame,
+    LengthOverflow,
+    DecoderFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,16 +47,7 @@ impl Request {
     /// Encode only the two harmless zero-payload test operations.
     pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
         validate_shape(self)?;
-        let mut out = Vec::with_capacity(HEADER_LEN + self.payload.len());
-        out.extend_from_slice(&MAGIC);
-        out.extend_from_slice(&self.version.to_le_bytes());
-        out.extend_from_slice(&self.operation.to_le_bytes());
-        out.extend_from_slice(&(self.payload.len() as u32).to_le_bytes());
-        out.extend_from_slice(&self.request_id.to_le_bytes());
-        out.extend_from_slice(&self.session_id.to_le_bytes());
-        out.extend_from_slice(&self.nonce.to_le_bytes());
-        out.extend_from_slice(&self.payload);
-        Ok(out)
+        encode_frame(self.version, self.operation, self.request_id, self.session_id, self.nonce, &self.payload)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
@@ -79,10 +80,165 @@ fn validate_shape(request: &Request) -> Result<(), ProtocolError> {
     }
     if request.payload.len() > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
     match request.operation {
-        1 | 2 if request.payload.is_empty() => Ok(()), // ping / fixed status probe
-        1 | 2 => Err(ProtocolError::UnexpectedPayload),
+        OP_PING | OP_STATUS if request.payload.is_empty() => Ok(()),
+        OP_PING | OP_STATUS => Err(ProtocolError::UnexpectedPayload),
         _ => Err(ProtocolError::UnknownOperation),
     }
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub version: u16,
+    pub operation: u16,
+    pub request_id: u64,
+    pub session_id: u64,
+    pub nonce: u64,
+    pub payload: Vec<u8>,
+}
+
+impl Response {
+    pub fn for_request(request: &Request) -> Self {
+        let operation = match request.operation {
+            OP_PING => OP_PONG,
+            OP_STATUS => OP_STATUS_RESULT,
+            _ => 0,
+        };
+        Self { version: request.version, operation, request_id: request.request_id,
+            session_id: request.session_id, nonce: request.nonce, payload: Vec::new() }
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        validate_response_shape(self)?;
+        encode_frame(self.version, self.operation, self.request_id, self.session_id, self.nonce, &self.payload)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
+        let (version, operation, request_id, session_id, nonce, payload) = decode_frame_fields(bytes)?;
+        let response = Self { version, operation, request_id, session_id, nonce, payload };
+        validate_response_shape(&response)?;
+        Ok(response)
+    }
+
+    pub fn validate_for(&self, request: &Request) -> Result<(), ProtocolError> {
+        validate_shape(request)?;
+        validate_response_shape(self)?;
+        let expected_operation = match request.operation {
+            OP_PING => OP_PONG,
+            OP_STATUS => OP_STATUS_RESULT,
+            _ => return Err(ProtocolError::UnknownOperation),
+        };
+        if self.request_id != request.request_id || self.session_id != request.session_id
+            || self.nonce != request.nonce || self.operation != expected_operation {
+            return Err(ProtocolError::ResponseMismatch);
+        }
+        Ok(())
+    }
+}
+
+fn validate_response_shape(response: &Response) -> Result<(), ProtocolError> {
+    if response.version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
+    if response.request_id == 0 { return Err(ProtocolError::ZeroRequestId); }
+    if response.session_id == 0 || response.nonce == 0 { return Err(ProtocolError::ZeroSessionValue); }
+    if response.payload.len() > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
+    if !response.payload.is_empty() { return Err(ProtocolError::UnexpectedPayload); }
+    match response.operation {
+        OP_PONG | OP_STATUS_RESULT => Ok(()),
+        _ => Err(ProtocolError::UnexpectedResponseOperation),
+    }
+}
+
+fn encode_frame(version: u16, operation: u16, request_id: u64, session_id: u64,
+    nonce: u64, payload: &[u8]) -> Result<Vec<u8>, ProtocolError> {
+    if payload.len() > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
+    let mut out = Vec::with_capacity(HEADER_LEN + payload.len());
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&operation.to_le_bytes());
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(&request_id.to_le_bytes());
+    out.extend_from_slice(&session_id.to_le_bytes());
+    out.extend_from_slice(&nonce.to_le_bytes());
+    out.extend_from_slice(payload);
+    Ok(out)
+}
+
+fn decode_frame_fields(bytes: &[u8]) -> Result<(u16, u16, u64, u64, u64, Vec<u8>), ProtocolError> {
+    if bytes.len() < HEADER_LEN { return Err(ProtocolError::TruncatedHeader); }
+    if bytes[0..4] != MAGIC { return Err(ProtocolError::BadMagic); }
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
+    let payload_len = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    if payload_len > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
+    let expected = HEADER_LEN.checked_add(payload_len).ok_or(ProtocolError::LengthOverflow)?;
+    if bytes.len() != expected { return Err(ProtocolError::LengthMismatch); }
+    Ok((version, u16::from_le_bytes([bytes[6], bytes[7]]),
+        u64::from_le_bytes(bytes[12..20].try_into().unwrap()),
+        u64::from_le_bytes(bytes[20..28].try_into().unwrap()),
+        u64::from_le_bytes(bytes[28..36].try_into().unwrap()),
+        bytes[HEADER_LEN..].to_vec()))
+}
+
+/// Incremental bounded decoder for byte-stream transports. Each call emits at
+/// most one frame and reports exactly how many input bytes it consumed.
+#[derive(Debug, Default)]
+pub struct FrameDecoder {
+    buffer: Vec<u8>,
+    expected_len: Option<usize>,
+    failed: bool,
+}
+
+impl FrameDecoder {
+    pub fn new() -> Self { Self::default() }
+    pub fn buffered_len(&self) -> usize { self.buffer.len() }
+
+    pub fn push(&mut self, input: &[u8]) -> Result<(usize, Option<Vec<u8>>), ProtocolError> {
+        if self.failed { return Err(ProtocolError::DecoderFailed); }
+        let mut consumed = 0;
+        loop {
+            if self.buffer.len() < HEADER_LEN {
+                let take = (HEADER_LEN - self.buffer.len()).min(input.len() - consumed);
+                self.buffer.extend_from_slice(&input[consumed..consumed + take]);
+                consumed += take;
+                if self.buffer.len() < HEADER_LEN { return Ok((consumed, None)); }
+                self.expected_len = match frame_length_from_header(&self.buffer) {
+                    Ok(value) => Some(value),
+                    Err(error) => {
+                        self.failed = true;
+                        self.buffer.clear();
+                        return Err(error);
+                    }
+                };
+            }
+            let expected = self.expected_len.expect("complete header sets frame length");
+            if self.buffer.len() < expected {
+                let take = (expected - self.buffer.len()).min(input.len() - consumed);
+                self.buffer.extend_from_slice(&input[consumed..consumed + take]);
+                consumed += take;
+                if self.buffer.len() < expected { return Ok((consumed, None)); }
+            }
+            let frame = std::mem::take(&mut self.buffer);
+            self.expected_len = None;
+            return Ok((consumed, Some(frame)));
+        }
+    }
+
+    pub fn finish(&self) -> Result<(), ProtocolError> {
+        if self.failed { return Err(ProtocolError::DecoderFailed); }
+        if self.buffer.is_empty() { Ok(()) }
+        else if self.buffer.len() < HEADER_LEN { Err(ProtocolError::TruncatedHeader) }
+        else { Err(ProtocolError::TruncatedFrame) }
+    }
+}
+
+fn frame_length_from_header(header: &[u8]) -> Result<usize, ProtocolError> {
+    if header.len() < HEADER_LEN { return Err(ProtocolError::TruncatedHeader); }
+    if header[0..4] != MAGIC { return Err(ProtocolError::BadMagic); }
+    let version = u16::from_le_bytes([header[4], header[5]]);
+    if version != VERSION { return Err(ProtocolError::UnsupportedVersion); }
+    let payload_len = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
+    if payload_len > MAX_PAYLOAD { return Err(ProtocolError::OversizedPayload); }
+    HEADER_LEN.checked_add(payload_len).ok_or(ProtocolError::LengthOverflow)
 }
 
 /// Per-connection state. IDs must increase strictly; session values are supplied
@@ -208,6 +364,97 @@ mod tests {
         assert_eq!(session.accept(&malformed), Err(ProtocolError::UnknownOperation));
         // Rejection must not advance the sequence number.
         assert!(session.accept(&request(1).encode().unwrap()).is_ok());
+    }
+
+
+    #[test]
+    fn response_round_trips_and_correlates_to_both_request_operations() {
+        for operation in [OP_PING, OP_STATUS] {
+            let mut req = request(7);
+            req.operation = operation;
+            let response = Response::for_request(&req);
+            assert_eq!(Response::decode(&response.encode().unwrap()).unwrap(), response);
+            assert_eq!(response.validate_for(&req), Ok(()));
+        }
+    }
+
+    #[test]
+    fn response_rejects_wrong_correlation_and_invalid_result_shape() {
+        let req = request(7);
+        let mut response = Response::for_request(&req);
+        response.nonce += 1;
+        assert_eq!(response.validate_for(&req), Err(ProtocolError::ResponseMismatch));
+        response = Response::for_request(&req);
+        response.operation = OP_STATUS_RESULT;
+        assert_eq!(response.validate_for(&req), Err(ProtocolError::ResponseMismatch));
+        response = Response::for_request(&req);
+        response.payload.push(1);
+        assert_eq!(response.encode(), Err(ProtocolError::UnexpectedPayload));
+        response = Response::for_request(&req);
+        response.operation = OP_PING;
+        assert_eq!(response.encode(), Err(ProtocolError::UnexpectedResponseOperation));
+    }
+
+    #[test]
+    fn stream_decoder_handles_every_fragment_boundary() {
+        let bytes = request(9).encode().unwrap();
+        for split in 0..=bytes.len() {
+            let mut decoder = FrameDecoder::new();
+            let (first_used, first_frame) = decoder.push(&bytes[..split]).unwrap();
+            assert_eq!(first_used, split);
+            if split < bytes.len() {
+                assert!(first_frame.is_none());
+                let (second_used, second_frame) = decoder.push(&bytes[split..]).unwrap();
+                assert_eq!(second_used, bytes.len() - split);
+                assert_eq!(Request::decode(&second_frame.unwrap()).unwrap(), request(9));
+            } else {
+                assert_eq!(Request::decode(&first_frame.unwrap()).unwrap(), request(9));
+            }
+            assert_eq!(decoder.finish(), Ok(()));
+            assert_eq!(decoder.buffered_len(), 0);
+        }
+    }
+
+    #[test]
+    fn stream_decoder_emits_one_frame_and_reports_coalesced_remainder() {
+        let first = request(1).encode().unwrap();
+        let second = request(2).encode().unwrap();
+        let joined = [first.clone(), second.clone()].concat();
+        let mut decoder = FrameDecoder::new();
+        let (used, frame) = decoder.push(&joined).unwrap();
+        assert_eq!(used, first.len());
+        assert_eq!(frame.unwrap(), first);
+        let (used, frame) = decoder.push(&joined[used..]).unwrap();
+        assert_eq!(used, second.len());
+        assert_eq!(frame.unwrap(), second);
+        assert_eq!(decoder.finish(), Ok(()));
+    }
+
+    #[test]
+    fn stream_decoder_bounds_partial_payload_and_rejects_truncated_eof() {
+        let mut bytes = request(3).encode().unwrap();
+        bytes[8..12].copy_from_slice(&(MAX_PAYLOAD as u32).to_le_bytes());
+        bytes.extend_from_slice(&vec![0; MAX_PAYLOAD]);
+        let mut decoder = FrameDecoder::new();
+        let (used, frame) = decoder.push(&bytes[..HEADER_LEN + 5]).unwrap();
+        assert_eq!(used, HEADER_LEN + 5);
+        assert!(frame.is_none());
+        assert_eq!(decoder.buffered_len(), HEADER_LEN + 5);
+        assert!(decoder.buffered_len() <= MAX_FRAME_BYTES);
+        assert_eq!(decoder.finish(), Err(ProtocolError::TruncatedFrame));
+
+        let mut decoder = FrameDecoder::new();
+        decoder.push(&bytes[..HEADER_LEN - 1]).unwrap();
+        assert_eq!(decoder.finish(), Err(ProtocolError::TruncatedHeader));
+    }
+
+    #[test]
+    fn stream_decoder_fails_closed_after_invalid_header() {
+        let mut decoder = FrameDecoder::new();
+        let mut invalid = request(1).encode().unwrap();
+        invalid[0] = b'X';
+        assert_eq!(decoder.push(&invalid), Err(ProtocolError::BadMagic));
+        assert_eq!(decoder.push(&request(1).encode().unwrap()), Err(ProtocolError::DecoderFailed));
     }
 
     #[test]

@@ -1,8 +1,15 @@
-## 2026-12-17 — Batch #1204: enforce the Restore Worker completion boundary (pending verification)
+## 2026-12-17 — Batch #1205: complete bounded Restore broker framing (pending verification)
+- Add a bounded incremental frame decoder for fragmented and coalesced byte-stream input, with exact consumption reporting and fail-closed handling after malformed headers.
+- Add the matching response frame contract with request/session/nonce correlation and operation-specific response codes.
+- Test all request fragmentation boundaries, coalesced frames, truncated EOF, invalid-header poisoning, response correlation, and payload/operation rejection.
+- Keep the broker protocol test-only: it performs no I/O, creates no IPC endpoint, and grants no Restore authority.
+
+## 2026-12-17 — Batch #1204: enforce the Restore Worker completion boundary (verified)
 - Recheck cancellation and the execution deadline when both process exit and complete protocol output have been observed, closing a polling-loop boundary race.
 - Treat the bounded helper-thread join as cleanup after worker completion, not extra execution time.
 - Honour cancellation that arrives during helper joining before returning a successful response.
 - Add deterministic tests for before-deadline, exact-deadline, and cancellation-priority outcomes.
+- #1204 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-17 — Batch #1202: fail closed when Restore Worker helper threads cannot start (verified)
 - Replace panic-on-failure helper thread creation with named, fallible thread builders.

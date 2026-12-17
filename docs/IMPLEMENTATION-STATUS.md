@@ -2,9 +2,11 @@
 
 **Audit date:** 2026-12-17  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1203 — Windows, Linux, macOS, and the repository secret scan passed.
+**Latest verified workflow:** Run #1204 — Windows, Linux, macOS, and the repository secret scan passed.
 
 ## Restore Worker process transport
+
+- #1204 closes the completion-observation deadline race and honours cancellation during bounded helper joins. All four CI jobs passed.
 
 - #1203 checks cancellation and the deadline immediately before and after synchronous process creation; a zero-duration deadline is tested not to launch the child. All four CI jobs passed.
 
