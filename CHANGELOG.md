@@ -1,3 +1,14 @@
+## 2026-12-18 — Batch #1268: restore shared station security and harden crash-fixture cleanup (pending verification)
+- Capture the original Session 0 service-window-station DACL before the temporary AppContainer access grant and restore it through an RAII guard on normal and exceptional exits.
+- Open crash-fixture files/directories with `FILE_FLAG_OPEN_REPARSE_POINT`, inspect the opened object, and apply cleanup ownership/DACL changes through the handle rather than following a path to a reparse target.
+- Reject reparse points and device objects during recursive cleanup; remove temporary cleanup checkpoint spam while retaining actionable API errors.
+- Reconcile the Restore audit and probe documentation through #1267. This batch is not verified until Windows, Linux, macOS, and the repository secret scan pass.
+
+## 2026-12-18 — Windows Restore probe review through #1267 (verified baseline)
+- Runs #1231–#1266 repeatedly failed the Windows Restore service/private-staging job while the other matrix jobs generally passed. The failures exposed distinct ACL, profile/launch, Session 0 desktop, elevated-token test, and cleanup issues; they were not one single root cause.
+- #1267 passed all four CI jobs. Its Windows log confirms the exact abandoned-tree enumeration/cleanup failure from #1266 is fixed and the LocalService AppContainer differential launches successfully with an **unrestricted** service SID.
+- The result does not verify AppContainer launch with a restricted service SID, does not authenticate same-SID named-pipe clients, and does not enable production Restore. Both same-SID clients still receive PONG; PID/session observations are correlation only.
+
 ## 2026-12-17 — Batch #1232: correct AppContainer staging access checks (pending verification)
 - Correct the Windows staging descriptor to grant the current user SID for the ordinary token access check and the exact AppContainer package SID for the restricted-token check; do not use the broad ALL APPLICATION PACKAGES ACE.
 - Apply an inheritable Low mandatory-integrity label so the Low-IL AppContainer can write to the staging directory while the same-user process remains blocked by the package-SID check.

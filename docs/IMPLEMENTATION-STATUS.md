@@ -1,9 +1,10 @@
-## Windows AppContainer private staging
+## Windows Restore service, AppContainer launch, and private staging
 
-- #1233 removes the interactive user SID allow ACE that let the same-user process read the worker marker. The DACL again pairs ALL APPLICATION PACKAGES for the AppContainer normal access check with the exact package SID for the restricted-token check; the inheritable Low mandatory-integrity label remains for worker writes. Awaiting CI verification.
-- #1232 failed Windows isolation verification: the worker could write, but the explicit current-user ACE also let the same-user process read the marker.
-- #1231 failed Windows worker-write verification: the AppContainer received access denied when creating the marker; #1232 added the Low mandatory-integrity label but over-granted the interactive user SID.
-- The default AppContainer profile local-data folder remains rejected as private staging. Reparse-point/parent-path race, pre-opened-handle, local-administrator, signed-package, and production brokered-handle gates remain.
+- #1231–#1266 repeatedly failed the Windows Restore service/private-staging job while the other CI jobs generally passed. The failures exposed several distinct issues: AppContainer staging access, service-profile provisioning and process startup, Session 0 window-station access, elevated-runner same-user test assumptions, and abandoned-tree cleanup. The sequence was not evidence that the restricted-service-SID launch had been solved.
+- #1267 is the first complete passing result for this differential launch path. All four CI jobs passed. The Windows log confirms a LocalService AppContainer child launched with an **unrestricted** service SID, exact package SID, zero capabilities, Job Object containment before resume, successful staging-marker write, abrupt-exit marker retention, and successful abandoned-tree cleanup.
+- #1267 does **not** prove AppContainer launch with `SERVICE_SID_TYPE_RESTRICTED`; that remains an open experiment. It also does not prove authenticated IPC: #1230 and the later same-SID probe show that both intended and hostile same-SID clients receive PONG. PID/session correlation is not executable authentication.
+- The #1267 implementation temporarily changes the shared Session 0 service-window-station DACL. Batch #1268 adds capture/restore on normal and exceptional exits, handle-based no-follow cleanup, and fail-closed rejection of reparse points. These changes are pending CI verification.
+- The worker staging design remains a test-only proof. Reparse-point resistance, parent-path races, pre-opened handles, local-administrator resistance, signed-package validation, brokered handle authority, authenticated IPC, transaction safety, crash/restart recovery, and production integration remain stop gates. Restore remains unavailable.
 
 ## Windows named-pipe client identity probe
 
@@ -40,9 +41,9 @@
 
 # Implementation status
 
-**Audit date:** 2026-12-17  
+**Audit date:** 2026-12-18  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1230 — Windows, Linux, macOS, and the repository secret scan passed. #1231 failed its Windows staging test; #1232 is awaiting verification. #1217 corrected the AcceptedRequest test fixtures after #1216's stale field accesses. #1212 failed broker test compilation; #1213 corrected the remaining call sites.
+**Latest verified workflow:** Run #1267 — Windows, Linux, macOS, and the repository secret scan passed. #1231–#1266 had repeated Windows Restore-probe failures; #1267 resolved the immediate cleanup failure and verified the unrestricted-service-SID AppContainer differential. Batch #1268 security hardening is pending verification.
 
 ## Restore Worker process transport
 

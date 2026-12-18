@@ -1,6 +1,14 @@
 # Windows Restore Worker AppContainer launch design
 
-**Status:** Batch #600 engineering design and proof plan. This document is not an implementation and does not enable Restore.
+**Status:** Engineering design and proof plan; this document does not enable Restore.
+
+## Evidence update through #1267
+
+The test-only Windows probe now has a successful LocalService-to-AppContainer differential launch. Run #1267 passed all four CI jobs and verified the child token's LocalService user identity, exact AppContainer package SID, empty capability list, kill-on-close Job Object assignment before resume, staging-marker write, abrupt-exit marker retention, and abandoned-tree cleanup.
+
+The successful launch uses `SERVICE_SID_TYPE_UNRESTRICTED`. It is not evidence that the same launch works with `SERVICE_SID_TYPE_RESTRICTED`; the restricted configuration remains unverified. The service temporarily adjusts the existing Session 0 window-station DACL so the AppContainer can initialize its private desktop. Batch #1268 adds an RAII capture/restore guard for that shared DACL and no-follow, reparse-point-rejecting cleanup for the disposable crash fixture. Those hardening changes are pending CI verification.
+
+The probe still does not authenticate same-SID named-pipe peers, establish production brokered IPC, verify complete network/handle isolation, validate a signed installer, or implement transaction-safe Restore. Restore remains disabled.
 
 ## 1. Objective and security boundary
 

@@ -285,6 +285,59 @@ struct ScopedDesktopHandle {
         value = nullptr;
     }
 };
+
+// Preserve the shared Session 0 station DACL while the disposable AppContainer
+// child is attached to its private desktop. The destructor is a fail-safe for
+// exceptional exits; the normal path calls RestoreChecked and reports failure.
+struct ScopedUserObjectDaclRestore {
+    HWINSTA station = nullptr;
+    std::vector<BYTE> original_descriptor;
+    SECURITY_INFORMATION restore_information = DACL_SECURITY_INFORMATION;
+    bool active = false;
+
+    explicit ScopedUserObjectDaclRestore(HWINSTA target) : station(target) {
+        if (!station) throw std::runtime_error("window-station DACL restore guard received a null handle");
+        SECURITY_INFORMATION requested = DACL_SECURITY_INFORMATION;
+        DWORD required = 0;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL sized = GetUserObjectSecurity(station, &requested, nullptr, 0, &required);
+        const DWORD sizing_error = GetLastError();
+        if (sized || sizing_error != ERROR_INSUFFICIENT_BUFFER || required == 0)
+            throw std::runtime_error("GetUserObjectSecurity(window-station DACL sizing) failed with Win32 error " +
+                std::to_string(sizing_error));
+        original_descriptor.resize(required);
+        Check(GetUserObjectSecurity(station, &requested,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
+            static_cast<DWORD>(original_descriptor.size()), &required),
+            "GetUserObjectSecurity(original Session 0 station DACL)");
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        Check(GetSecurityDescriptorControl(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
+            &control, &revision), "GetSecurityDescriptorControl(original station DACL)");
+        restore_information |= (control & SE_DACL_PROTECTED) != 0
+            ? PROTECTED_DACL_SECURITY_INFORMATION
+            : UNPROTECTED_DACL_SECURITY_INFORMATION;
+        active = true;
+    }
+
+    ScopedUserObjectDaclRestore(const ScopedUserObjectDaclRestore&) = delete;
+    ScopedUserObjectDaclRestore& operator=(const ScopedUserObjectDaclRestore&) = delete;
+
+    void RestoreChecked() {
+        if (!active) return;
+        Check(SetUserObjectSecurity(station, &restore_information,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data())),
+            "SetUserObjectSecurity(restore original Session 0 station DACL)");
+        active = false;
+    }
+
+    ~ScopedUserObjectDaclRestore() {
+        if (active)
+            (void)SetUserObjectSecurity(station, &restore_information,
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()));
+    }
+};
 static void EnablePrivilege(const wchar_t* name) {
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
@@ -889,6 +942,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // attach to a separately protected desktop.
     HWINSTA service_station = GetProcessWindowStation();
     Check(service_station != nullptr, "GetProcessWindowStation(AppContainer host)");
+    ScopedUserObjectDaclRestore station_dacl_restore(service_station);
     const std::wstring station_sddl =
         L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
         L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
@@ -1044,6 +1098,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
 
     AppendServiceReport(L"appcontainer=LocalService-user+exact-package-SID+zero-capabilities+job-contained");
     AppendServiceReport(L"appcontainer=worker-write-verified");
+    station_dacl_restore.RestoreChecked();
+    AppendServiceReport(L"appcontainer-host-station-dacl=restored");
 }
 
 static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
@@ -2927,30 +2983,37 @@ static void RemoveTreeAndVerify(const std::wstring& path, const char* label) {
 
 static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     const std::wstring& harness_sid) {
-    std::wcerr << L"cleanup-tree: enter " << path << L"\\n"; std::wcerr.flush();
-    const DWORD attributes = GetFileAttributesW(path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES)
-        throw std::runtime_error("GetFileAttributesW(cleanup ownership) failed with Win32 error " +
+    // Open the object itself rather than following a reparse point. Omitting
+    // FILE_SHARE_DELETE prevents the checked path from being renamed/replaced
+    // while its security is changed and its immediate children are enumerated.
+    ScopedFileHandle object;
+    object.value = CreateFileW(path.c_str(),
+        READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (object.value == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("CreateFileW(cleanup object, no-follow) failed with Win32 error " +
             std::to_string(GetLastError()));
-    const bool is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    std::wcerr << L"cleanup-tree: attributes read; directory=" << is_directory << L"\\n"; std::wcerr.flush();
 
-    // Build the owner SID and DACL independently. Avoid parsing a security
-    // descriptor back into component pointers: the hosted Windows runner
-    // crashes in GetSecurityDescriptorOwner despite successful SDDL conversion.
+    BY_HANDLE_FILE_INFORMATION information{};
+    Check(GetFileInformationByHandle(object.value, &information),
+        "GetFileInformationByHandle(cleanup object)");
+    if ((information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        throw std::runtime_error("refusing crash-fixture cleanup through a reparse point");
+    if ((information.dwFileAttributes & FILE_ATTRIBUTE_DEVICE) != 0)
+        throw std::runtime_error("refusing crash-fixture cleanup of a device object");
+    const bool is_directory = (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+
+    // Build owner and DACL independently, then apply them to the opened object
+    // handle so a final-component reparse target is never modified.
     ScopedLocalAllocation<PSID> owner_sid;
     Check(ConvertStringSidToSidW(harness_sid.c_str(), &owner_sid.value),
         "ConvertStringSidToSidW(cleanup owner)");
-    std::wcerr << L"cleanup-tree: owner SID converted\\n"; std::wcerr.flush();
-
     EXPLICIT_ACCESSW access{};
     access.grfAccessPermissions = FILE_ALL_ACCESS;
     access.grfAccessMode = SET_ACCESS;
-    // The ACE must apply to this directory as well as its descendants:
-    // INHERIT_ONLY would grant child cleanup rights but still deny enumeration
-    // of this directory itself.
     access.grfInheritance = is_directory
-        ? (SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+        ? SUB_CONTAINERS_AND_OBJECTS_INHERIT
         : NO_INHERITANCE;
     BuildTrusteeWithSidW(&access.Trustee, owner_sid.value);
     ScopedLocalAllocation<PACL> cleanup_acl;
@@ -2958,33 +3021,26 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     if (acl_result != ERROR_SUCCESS)
         throw std::runtime_error("SetEntriesInAclW(cleanup access) failed with Win32 error " +
             std::to_string(acl_result));
-    std::wcerr << L"cleanup-tree: cleanup ACL built\\n"; std::wcerr.flush();
 
-    // This runs only after the crash-retention assertions, for disposable
-    // fixture cleanup. The private directory's isolation ACL remains intact
-    // until this final cleanup phase.
-    const DWORD owner_result = SetNamedSecurityInfoW(
-        const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
-        owner_sid.value, nullptr, nullptr, nullptr);
+    const DWORD owner_result = SetSecurityInfo(object.value, SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION, owner_sid.value, nullptr, nullptr, nullptr);
     if (owner_result != ERROR_SUCCESS)
-        throw std::runtime_error("SetNamedSecurityInfoW(cleanup owner) failed with Win32 error " +
+        throw std::runtime_error("SetSecurityInfo(cleanup owner) failed with Win32 error " +
             std::to_string(owner_result));
-    std::wcerr << L"cleanup-tree: owner set\\n"; std::wcerr.flush();
-
-    const DWORD dacl_result = SetNamedSecurityInfoW(
-        const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+    const DWORD dacl_result = SetSecurityInfo(object.value, SE_FILE_OBJECT,
         DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
         nullptr, nullptr, cleanup_acl.value, nullptr);
     if (dacl_result != ERROR_SUCCESS)
-        throw std::runtime_error("SetNamedSecurityInfoW(cleanup DACL) failed with Win32 error " +
+        throw std::runtime_error("SetSecurityInfo(cleanup DACL) failed with Win32 error " +
             std::to_string(dacl_result));
-    std::wcerr << L"cleanup-tree: DACL set\\n"; std::wcerr.flush();
 
     cleanup_acl.CloseChecked("LocalFree(cleanup ACL)");
     owner_sid.CloseChecked("LocalFree(cleanup owner SID)");
-    if (!is_directory) return;
+    if (!is_directory) {
+        object.CloseChecked("CloseHandle(cleanup file)");
+        return;
+    }
 
-    std::wcerr << L"cleanup-tree: begin enumeration\\n"; std::wcerr.flush();
     std::error_code iteration_error;
     std::filesystem::directory_iterator iterator(
         std::filesystem::path(path), iteration_error);
@@ -2993,14 +3049,16 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
             iteration_error.message());
     const std::filesystem::directory_iterator end;
     while (iterator != end) {
+        // Each child is independently opened with OPEN_REPARSE_POINT by the
+        // recursive call. Links and junctions are rejected, never followed.
         const std::wstring child = iterator->path().wstring();
-        std::wcerr << L"cleanup-tree: recurse child\\n"; std::wcerr.flush();
         GrantHarnessCleanupAccessToTree(child, harness_sid);
         iterator.increment(iteration_error);
         if (iteration_error)
             throw std::runtime_error("cannot continue crash-fixture cleanup enumeration: " +
                 iteration_error.message());
     }
+    object.CloseChecked("CloseHandle(cleanup directory)");
 }
 
 template <typename Action>
@@ -4005,12 +4063,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The service-created AppContainer-private child intentionally has no
     // harness ACE. After proving crash retention, reclaim only this disposable
     // fixture subtree with the already-enabled SeRestorePrivilege.
-    std::wcerr << L"cleanup-stage: inspect private root\\n"; std::wcerr.flush();
-    if (GetFileAttributesW(appcontainer_private_root.c_str()) != INVALID_FILE_ATTRIBUTES)
-        GrantHarnessCleanupAccessToTree(appcontainer_private_root, harness_sid);
-    std::wcerr << L"cleanup-stage: reclaim complete; remove staging root\\n"; std::wcerr.flush();
+    GrantHarnessCleanupAccessToTree(appcontainer_private_root, harness_sid);
     RemoveTreeAndVerify(cleanup.staging_root, "abandoned staging root");
-    std::wcerr << L"cleanup-stage: staging root removed\\n"; std::wcerr.flush();
     RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();

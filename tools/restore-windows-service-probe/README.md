@@ -1,6 +1,6 @@
 # Windows Restore service and protected-staging probe (test-only)
 
-Windows-only native Stage A/B proof plus the first Stage C named-pipe authorization slice. The Visual Studio x64 CI job builds this executable and registers it temporarily as a LocalService service with a restricted per-service SID.
+Windows-only native Stage A/B proof plus the named-pipe authorization and AppContainer launch differential. The Visual Studio x64 CI job builds this executable and registers a disposable LocalService service. The service-identity proof configures a restricted service SID; the separate AppContainer launch differential deliberately uses an unrestricted service SID because the restricted configuration has not passed the AppContainer process-start test.
 
 The harness creates two uniquely named disposable local **standard-user** accounts. Both are verified as distinct user SIDs, their LogonUserW token user SID must match the SID resolved for that exact account, and each token must be a member of BUILTIN Users but not BUILTIN Administrators. The no-CRT control executable must start under each account before the pipe test. The accounts are removed during cleanup.
 
@@ -10,9 +10,16 @@ For each accepted connection, the service also captures the OS-reported client p
 
 The unrelated-account test proves the tested second local standard-user SID is denied by this pipe DACL on the hosted Windows runner. It does not prove denial for every possible account/token configuration, and it does not distinguish the intended application from another process running under the same permitted SID. Both same-SID processes still receive PONG. A user-SID ACE, process ID, and logon-session ID are not executable authentication.
 
-The LocalService account SID owns the ProgramData parent and staging root. Both directories grant full control only to the exact restricted service SID and SYSTEM; the parent additionally permits Authenticated Users read/traverse access, while the staging root has no broad-principal allow ACE. The service creates, reads, and deletes a marker using its actual restricted service token. The separate standard-user peer retains the existing positive-control and protected-filesystem denial checks.
+The LocalService account SID owns the ProgramData parent and staging root. Both directories grant full control to LocalService, the exact service SID, and SYSTEM; the parent additionally permits Authenticated Users read/traverse access, while the staging root has no broad-principal allow ACE. The Stage A identity proof uses a restricted service SID. The separate AppContainer launch differential uses an unrestricted service SID and verifies the child token's LocalService user, exact AppContainer package SID, zero capabilities, and Job Object membership before resuming it. Do not interpret the unrestricted differential as proof that AppContainer launch works with a restricted service SID.
 
 This remains a disposable CI fixture, not a production Restore service, installer, or production authorization protocol. The protocol accepts only the fixed harmless ping proof; malformed and incomplete frames are rejected, and no arbitrary command, path, file operation, shell execution, or Restore request is exposed. Same-SID hostile-process resistance, Stage D tamper/cleanup proof, signed packaging, and production integration remain open. Restore remains unavailable.
+
+
+## AppContainer launch differential and current evidence (#1267)
+
+The AppContainer profile is provisioned by a separate LocalService bootstrap phase before the main service is switched to its launch-test configuration. The main launch differential uses `SERVICE_SID_TYPE_UNRESTRICTED`; it launches a no-CRT control and the marker fixture as AppContainer children from LocalService, verifies the package SID and zero capabilities, assigns the fixture to a kill-on-close Job Object before resume, and verifies worker staging access. The final #1267 Windows run passed, including abrupt-exit marker retention and cleanup of the abandoned staging tree. All four CI jobs passed in #1267.
+
+This is not proof of AppContainer launch under `SERVICE_SID_TYPE_RESTRICTED`. It also does not authenticate a same-SID named-pipe peer: both intended and hostile same-SID processes receive PONG. The Session 0 window-station DACL is temporarily adjusted for the child launch and must be restored on every exit path; the follow-up hardening that captures/restores that DACL and rejects reparse points during crash-fixture cleanup is in Batch #1268 and awaits CI verification. Restore remains unavailable.
 
 
 The Stage D tamper slice additionally requests DELETE access directly on the existing marker file and staging directory handles. Both opens must fail with ERROR_ACCESS_DENIED for the same-user standard-user peer. This complements the existing DeleteFileW and MoveFileExW path-based denial checks; it does not claim protection from administrators, kernel-level access, or a hostile process with the service SID.
