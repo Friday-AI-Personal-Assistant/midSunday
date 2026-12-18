@@ -1,3 +1,8 @@
+## 2026-12-18 — Batch #1280: verify the exact Session 0 station DACL supported by the user-object API (pending verification)
+- Runs #1277–#1279 passed Windows compilation and Rust tests, Linux, macOS, and the repository secret scan, but the Windows service proof stopped because the prepared station DACL was not reported as protected.
+- `SetUserObjectSecurity` documents setting the DACL component but does not document preserving the protected-DACL control bit. Stop requesting or requiring that unsupported control state for the window-station object.
+- Read back and enforce the exact five-ACE allow-list, masks, zero ACE flags, unique principals, and no unexpected SIDs. Keep the required `WINSTA_CREATEDESKTOP` service-SID right and the original-descriptor restoration path. This is test-only; no Restore capability is enabled.
+
 ## 2026-12-18 — Batch #1277: verify the LocalSystem-prepared station DACL without rewriting it (pending verification)
 - Runs #1271–#1276 still failed on Windows. #1272–#1273 reached CreateDesktopW with Win32 error 5; #1275–#1276 failed at a second SetUserObjectSecurity call from the restricted LocalService process.
 - Remove that redundant second DACL mutation. The restricted process now reads back the protected station DACL and validates the exact AppContainer package-SID and service-SID ACE masks before creating its private desktop. Add WINSTA_CREATEDESKTOP (0x0008) to the service-SID station ACE; Microsoft documents this right as required to create a desktop on a window station.

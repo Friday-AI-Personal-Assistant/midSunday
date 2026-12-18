@@ -312,14 +312,6 @@ struct ScopedUserObjectDaclRestore {
             reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
             static_cast<DWORD>(original_descriptor.size()), &required),
             "GetUserObjectSecurity(original Session 0 station DACL)");
-        SECURITY_DESCRIPTOR_CONTROL control = 0;
-        DWORD revision = 0;
-        Check(GetSecurityDescriptorControl(
-            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
-            &control, &revision), "GetSecurityDescriptorControl(original station DACL)");
-        restore_information |= (control & SE_DACL_PROTECTED) != 0
-            ? PROTECTED_DACL_SECURITY_INFORMATION
-            : UNPROTECTED_DACL_SECURITY_INFORMATION;
         active = true;
     }
 
@@ -353,11 +345,6 @@ struct ScopedUserObjectDaclRestore {
         if (!IsValidSecurityDescriptor(
             reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data())))
             throw std::runtime_error("saved original station descriptor is invalid");
-        SECURITY_DESCRIPTOR_CONTROL control = 0;
-        DWORD revision = 0;
-        Check(GetSecurityDescriptorControl(
-            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
-            &control, &revision), "GetSecurityDescriptorControl(saved original station DACL)");
         BOOL present = FALSE, defaulted = FALSE;
         PACL dacl = nullptr;
         Check(GetSecurityDescriptorDacl(
@@ -365,9 +352,6 @@ struct ScopedUserObjectDaclRestore {
             &present, &dacl, &defaulted), "GetSecurityDescriptorDacl(saved original station DACL)");
         if (!present || !dacl)
             throw std::runtime_error("saved original station descriptor has no explicit DACL");
-        restore_information |= (control & SE_DACL_PROTECTED) != 0
-            ? PROTECTED_DACL_SECURITY_INFORMATION
-            : UNPROTECTED_DACL_SECURITY_INFORMATION;
         active = true;
     }
 
@@ -1021,11 +1005,11 @@ static void RunLocalServiceAppContainerStagingProbe() {
 
     // LocalService cannot create a named window station: Windows permits
     // only Administrators to supply lpwinsta to CreateWindowStationW. The
-    // LocalSystem bootstrap has already installed the temporary, protected
-    // Session 0 station DACL. Do not try to replace it again from this
+    // LocalSystem bootstrap has already installed the temporary Session 0
+    // station DACL. SetUserObjectSecurity documents setting the DACL component,
+    // but the protection control bit is not preserved on this user object; verify
+    // the exact explicit ACE allow-list instead. Do not replace it again from this
     // restricted token: that was the access-denied failure in #1275/#1276.
-    // Read back the prepared DACL, require the exact AppContainer and service
-    // SID grants, then retain the saved original descriptor for restoration.
     HWINSTA service_station = GetProcessWindowStation();
     Check(service_station != nullptr, "GetProcessWindowStation(AppContainer host)");
     ScopedUserObjectDaclRestore station_dacl_restore(
@@ -1053,8 +1037,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     DWORD station_revision = 0;
     Check(GetSecurityDescriptorControl(prepared_station_descriptor, &station_control, &station_revision),
         "GetSecurityDescriptorControl(prepared Session 0 station DACL)");
-    if ((station_control & SE_DACL_PROTECTED) == 0)
-        throw std::runtime_error("LocalSystem-prepared Session 0 station DACL is not protected");
+    if ((station_control & SE_DACL_PRESENT) == 0)
+        throw std::runtime_error("LocalSystem-prepared Session 0 station descriptor does not report a present DACL");
     BOOL station_dacl_present = FALSE, station_dacl_defaulted = FALSE;
     PACL prepared_station_dacl = nullptr;
     Check(GetSecurityDescriptorDacl(prepared_station_descriptor, &station_dacl_present,
@@ -1064,31 +1048,50 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("LocalSystem-prepared Session 0 station DACL is absent or invalid");
     bool package_station_access = false;
     bool service_station_access = false;
+    bool system_station_access = false;
+    bool restricted_code_station_access = false;
+    bool administrators_station_access = false;
     for (DWORD ace_index = 0; ace_index < prepared_station_dacl->AceCount; ++ace_index) {
         void* raw_ace = nullptr;
         Check(GetAce(prepared_station_dacl, ace_index, &raw_ace),
             "GetAce(prepared Session 0 station DACL)");
         auto* header = static_cast<ACE_HEADER*>(raw_ace);
-        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
             header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8)
-            throw std::runtime_error("prepared Session 0 station DACL contains an unexpected ACE type or size");
+            throw std::runtime_error("prepared Session 0 station DACL contains an unexpected ACE type, flags, or size");
         auto* allow = static_cast<ACCESS_ALLOWED_ACE*>(raw_ace);
         PSID ace_sid = &allow->SidStart;
-        if (!IsValidSid(ace_sid))
-            throw std::runtime_error("prepared Session 0 station DACL contains an invalid SID");
+        if (!IsValidSid(ace_sid) || header->AceSize <
+            offsetof(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(ace_sid))
+            throw std::runtime_error("prepared Session 0 station DACL contains an invalid or truncated SID");
         if (EqualSid(ace_sid, package_sid.value)) {
-            if (allow->Mask != 0x20327)
-                throw std::runtime_error("prepared AppContainer station ACE has an unexpected access mask");
+            if (package_station_access || allow->Mask != 0x20327)
+                throw std::runtime_error("prepared AppContainer station ACE is duplicated or has an unexpected access mask");
             package_station_access = true;
-        }
-        if (EqualSid(ace_sid, service_sid_raw.value)) {
-            if (allow->Mask != 0x0006032F)
-                throw std::runtime_error("prepared restricted-service station ACE has an unexpected access mask");
+        } else if (EqualSid(ace_sid, service_sid_raw.value)) {
+            if (service_station_access || allow->Mask != 0x0006032F)
+                throw std::runtime_error("prepared restricted-service station ACE is duplicated or has an unexpected access mask");
             service_station_access = true;
+        } else if (IsWellKnownSid(ace_sid, WinLocalSystemSid)) {
+            if (system_station_access || allow->Mask != 0x000F037F)
+                throw std::runtime_error("prepared LocalSystem station ACE is duplicated or has an unexpected access mask");
+            system_station_access = true;
+        } else if (IsWellKnownSid(ace_sid, WinRestrictedCodeSid)) {
+            if (restricted_code_station_access || allow->Mask != 0x000F037F)
+                throw std::runtime_error("prepared Restricted Code station ACE is duplicated or has an unexpected access mask");
+            restricted_code_station_access = true;
+        } else if (IsWellKnownSid(ace_sid, WinBuiltinAdministratorsSid)) {
+            if (administrators_station_access || allow->Mask != 0x00000100)
+                throw std::runtime_error("prepared Administrators station ACE is duplicated or has an unexpected access mask");
+            administrators_station_access = true;
+        } else {
+            throw std::runtime_error("prepared Session 0 station DACL contains an unexpected SID");
         }
     }
-    if (!package_station_access || !service_station_access)
-        throw std::runtime_error("LocalSystem-prepared station DACL is missing the exact AppContainer or service SID ACE");
+    if (prepared_station_dacl->AceCount != 5 || !package_station_access ||
+        !service_station_access || !system_station_access ||
+        !restricted_code_station_access || !administrators_station_access)
+        throw std::runtime_error("LocalSystem-prepared station DACL does not match the exact five-ACE allow-list");
     AppendServiceReport(L"station-dacl=verified-prepared-by-system");
 
 
@@ -2417,14 +2420,13 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             const std::wstring saved_descriptor = g_report_path + L".station-dacl.bin";
             original.PersistOriginalDescriptor(saved_descriptor);
             const std::wstring station_sddl =
-                L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + SidText(package_sid.value) +
+                L"O:LSG:LSD:(A;;0xF037F;;;LS)(A;;0x20327;;;" + SidText(package_sid.value) +
                 L")(A;;0x0006032F;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
             ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
             Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 station_sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
                 "ConvertStringSecurityDescriptorToSecurityDescriptorW(SYSTEM prepared station DACL)");
-            SECURITY_INFORMATION information =
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+            SECURITY_INFORMATION information = DACL_SECURITY_INFORMATION;
             Check(SetUserObjectSecurity(station, &information, descriptor.value),
                 "SetUserObjectSecurity(SYSTEM prepare restricted service station DACL)");
             descriptor.CloseChecked("LocalFree(SYSTEM prepared station descriptor)");
