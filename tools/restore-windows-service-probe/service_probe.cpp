@@ -709,6 +709,37 @@ static void RunTokenSidListContractSelfTest() {
     (void)TokenSidList(token.value, TokenRestrictedSids);
     token.CloseChecked("CloseHandle(token SID-list contract self-test)");
 }
+static std::wstring DescribeUserObjectSecurity(HANDLE object, const wchar_t* label) {
+    if (!object) return std::wstring(label) + L"=unavailable";
+    DWORD name_bytes = 0;
+    GetUserObjectInformationW(object, UOI_NAME, nullptr, 0, &name_bytes);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || name_bytes < sizeof(wchar_t))
+        return std::wstring(label) + L"=name-query-error-" + std::to_wstring(GetLastError());
+    std::vector<wchar_t> name(name_bytes / sizeof(wchar_t) + 1, L'\0');
+    if (!GetUserObjectInformationW(object, UOI_NAME, name.data(), name_bytes, &name_bytes))
+        return std::wstring(label) + L"=name-query-error-" + std::to_wstring(GetLastError());
+
+    SECURITY_INFORMATION requested = DACL_SECURITY_INFORMATION;
+    DWORD descriptor_bytes = 0;
+    GetUserObjectSecurity(object, &requested, nullptr, 0, &descriptor_bytes);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || descriptor_bytes == 0)
+        return std::wstring(label) + L"=" + name.data() + L";dacl-query-error-" + std::to_wstring(GetLastError());
+    std::vector<BYTE> descriptor(descriptor_bytes);
+    if (!GetUserObjectSecurity(object, &requested,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+            descriptor_bytes, &descriptor_bytes))
+        return std::wstring(label) + L"=" + name.data() + L";dacl-query-error-" + std::to_wstring(GetLastError());
+
+    ScopedLocalAllocation<LPWSTR> sddl;
+    if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+            SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &sddl.value, nullptr))
+        return std::wstring(label) + L"=" + name.data() + L";sddl-query-error-" + std::to_wstring(GetLastError());
+    const std::wstring result = std::wstring(label) + L"=" + name.data() + L";dacl=" + sddl.value;
+    sddl.CloseChecked("LocalFree(window-object DACL SDDL)");
+    return result;
+}
+
 static void WriteIdentityReport() {
     const std::wstring marker = g_staging_path + L"\\service-marker.txt";
     ScopedFileHandle marker_file;
@@ -807,46 +838,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
         &security, sizeof(security), nullptr, nullptr),
         "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
+    // Capture actual Session 0 window-station and desktop names/DACLs.
+    // This is diagnostic only and makes no security-descriptor changes.
+    AppendServiceReport(DescribeUserObjectSecurity(GetProcessWindowStation(), L"service-window-station"));
+    AppendServiceReport(DescribeUserObjectSecurity(GetThreadDesktop(GetCurrentThreadId()), L"service-thread-desktop"));
+
     // First launch the no-CRT minimal peer with the exact same LocalService
     // token, AppContainer security-capabilities attribute, executable staging
     // directory, and suspended-start sequence. This is a real AppContainer
     // control; the harness's separate standard-user peer is not one.
-static std::wstring DescribeUserObjectSecurity(HANDLE object, const wchar_t* label) {
-    if (!object) return std::wstring(label) + L"=unavailable";
-    DWORD name_bytes = 0;
-    GetUserObjectInformationW(object, UOI_NAME, nullptr, 0, &name_bytes);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || name_bytes < sizeof(wchar_t))
-        return std::wstring(label) + L"=name-query-error-" + std::to_wstring(GetLastError());
-    std::vector<wchar_t> name(name_bytes / sizeof(wchar_t) + 1, L'\\0');
-    if (!GetUserObjectInformationW(object, UOI_NAME, name.data(), name_bytes, &name_bytes))
-        return std::wstring(label) + L"=name-query-error-" + std::to_wstring(GetLastError());
-
-    SECURITY_INFORMATION requested = DACL_SECURITY_INFORMATION;
-    DWORD descriptor_bytes = 0;
-    GetUserObjectSecurity(object, &requested, nullptr, 0, &descriptor_bytes);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || descriptor_bytes == 0)
-        return std::wstring(label) + L"=" + name.data() + L";dacl-query-error-" + std::to_wstring(GetLastError());
-    std::vector<BYTE> descriptor(descriptor_bytes);
-    if (!GetUserObjectSecurity(object, &requested,
-            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
-            descriptor_bytes, &descriptor_bytes))
-        return std::wstring(label) + L"=" + name.data() + L";dacl-query-error-" + std::to_wstring(GetLastError());
-
-    ScopedLocalAllocation<LPWSTR> sddl;
-    if (!ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
-            SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &sddl.value, nullptr))
-        return std::wstring(label) + L"=" + name.data() + L";sddl-query-error-" + std::to_wstring(GetLastError());
-    const std::wstring result = std::wstring(label) + L"=" + name.data() + L";dacl=" + sddl.value;
-    sddl.CloseChecked("LocalFree(window-object DACL SDDL)");
-    return result;
-}
-
-    // Capture the actual Session 0 window-station and desktop names/DACLs
-    // before launching an AppContainer child. This is diagnostic only: it
-    // deliberately makes no security-descriptor changes.
-    AppendServiceReport(DescribeUserObjectSecurity(GetProcessWindowStation(), L"service-window-station"));
-    AppendServiceReport(DescribeUserObjectSecurity(GetThreadDesktop(GetCurrentThreadId()), L"service-thread-desktop"));
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     STARTUPINFOEXW minimal_startup{};
     minimal_startup.StartupInfo.cb = sizeof(minimal_startup);
