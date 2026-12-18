@@ -3674,8 +3674,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (appcontainer_write_error != ERROR_ACCESS_DENIED)
         throw std::runtime_error("interactive-user AppContainer staging write returned Win32 error " +
             std::to_string(appcontainer_write_error));
-    appcontainer_listing.CloseChecked("FindClose(interactive-user AppContainer staging enumeration)");
-    cleanup.peer_fixture.clear();
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.pipe_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.pipe_progress, cleanup.peer_user_sid);
