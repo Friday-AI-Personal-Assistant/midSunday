@@ -1,6 +1,6 @@
 # Windows Restore service and protected-staging probe (test-only)
 
-**Evidence through #1267:** the Windows AppContainer launch differential now succeeds from LocalService with an unrestricted service SID. #1267 passed Windows, Linux, macOS, and the repository secret scan. This is a test-only result; it does not establish launch with a restricted service SID, authenticated same-SID IPC, production Restore, or physical Windows 10/11 compatibility. The #1268 follow-up captures/restores the shared Session 0 station DACL and makes abandoned-tree cleanup reject reparse points; that hardening is pending CI.
+**Verified through #1268:** #1267 passed all four CI jobs and proved the LocalService AppContainer launch differential with an unrestricted service SID. #1268 passed all four jobs and added Session 0 station DACL restoration plus handle-based, reparse-point-rejecting crash cleanup. Batch #1269 now tests the launch with a restricted service SID, including the service SID's restricted-token access path on the station and desktop; this attempt is pending CI verification. None of these test-only results enables Restore or authenticates same-SID IPC.
 
 This native fixture implements the first two stages of the proposed Windows Restore broker proof. It is separate from the product runtime and does not expose Restore operations.
 

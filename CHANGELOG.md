@@ -1,6 +1,6 @@
 ## 2026-12-18 — Batch #1269: test AppContainer launch with a restricted service SID (pending verification)
 - Switch the AppContainer launch differential from `SERVICE_SID_TYPE_UNRESTRICTED` to `SERVICE_SID_TYPE_RESTRICTED` after the separate LocalService profile-provisioning phase.
-- Add narrowly scoped ACEs for the exact service SID to the Session 0 window station and private desktop so the restricted-token access check can succeed alongside the existing LocalService and AppContainer package SID checks.
+- Add narrowly scoped ACEs for the exact service SID to the Session 0 window station and private desktop so the restricted-token access check can succeed alongside the existing LocalService and AppContainer package SID checks. The station ACE includes READ_CONTROL and WRITE_DAC because the service must temporarily apply and then restore that DACL.
 - Verify the child token retains the service SID in both enabled groups and restricted SIDs, and includes the documented World and write-restricted SIDs. Keep the AppContainer package SID, zero-capability, Job Object-before-resume, marker-write, crash-retention, and cleanup assertions.
 - This batch is an experiment, not a claim of success. If Windows rejects the launch or a security assertion fails, inspect the exact failing step and correct the cause; do not fall back to an unrestricted launch.
 
@@ -8,7 +8,7 @@
 - Capture the original Session 0 service-window-station DACL before the temporary AppContainer access grant and restore it through an RAII guard on normal and exceptional exits.
 - Open crash-fixture files/directories with `FILE_FLAG_OPEN_REPARSE_POINT`, inspect the opened object, and apply cleanup ownership/DACL changes through the handle rather than following a path to a reparse target.
 - Reject reparse points and device objects during recursive cleanup; remove temporary cleanup checkpoint spam while retaining actionable API errors.
-- Reconcile the Restore audit and probe documentation through #1267. This batch is not verified until Windows, Linux, macOS, and the repository secret scan pass.
+- Reconcile the Restore audit and probe documentation through #1267. Run #1268 passed Windows, Linux, macOS, and the repository secret scan.
 
 ## 2026-12-18 — Windows Restore probe review through #1267 (verified baseline)
 - Runs #1231–#1266 repeatedly failed the Windows Restore service/private-staging job while the other matrix jobs generally passed. The failures exposed distinct ACL, profile/launch, Session 0 desktop, elevated-token test, and cleanup issues; they were not one single root cause.

@@ -939,13 +939,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // only Administrators to supply lpwinsta to CreateWindowStationW. Keep
     // the service's session-isolated Session 0 station and grant only this
     // exact AppContainer package SID the minimum station access needed to
-    // attach to a separately protected desktop.
+    // attach to a separately protected desktop. The restricted service SID
+    // also receives READ_CONTROL + WRITE_DAC so this service token can apply
+    // and restore the temporary station DACL during the launch probe.
     HWINSTA service_station = GetProcessWindowStation();
     Check(service_station != nullptr, "GetProcessWindowStation(AppContainer host)");
     ScopedUserObjectDaclRestore station_dacl_restore(service_station);
     const std::wstring station_sddl =
         L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
-        L")(A;;0x20327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
+        L")(A;;0x00060327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> station_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(station_sddl.c_str(),
         SDDL_REVISION_1, &station_descriptor.value, nullptr),
