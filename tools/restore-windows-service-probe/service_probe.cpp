@@ -815,7 +815,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
     Check(CreateProcessW(g_fixture_path.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, g_staging_path.c_str(),
         &startup.StartupInfo, &info), "CreateProcessW(LocalService AppContainer fixture)");
     ScopedFileHandle process;
     process.value = info.hProcess;
@@ -2130,6 +2130,18 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         if (!out) throw std::runtime_error("service could not record staging marker cleanup");
         ReportStatus(SERVICE_STOPPED);
     } catch (const std::exception& error) {
+        // A failed launch must not strand a protected directory that only the
+        // LocalService owner can remove. Clean it here before reporting failure.
+        if (!g_appcontainer_private_marker.empty()) {
+            SetLastError(ERROR_SUCCESS);
+            if (!DeleteFileW(g_appcontainer_private_marker.c_str()) &&
+                GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {}
+        }
+        if (!g_appcontainer_private_root.empty()) {
+            SetLastError(ERROR_SUCCESS);
+            if (!RemoveDirectoryW(g_appcontainer_private_root.c_str()) &&
+                GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {}
+        }
         // Preserve the service-side failure reason for the disposable harness.
         // The SCM status alone only reports ERROR_SERVICE_SPECIFIC_ERROR.
         try {
@@ -2282,12 +2294,17 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
     descriptor.CloseChecked("LocalFree(directory ACL descriptor)");
     return out.str();
 }
-static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
+static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid,
+    const std::wstring& harness_sid, bool allow_peer_traverse,
+    const std::wstring& appcontainer_sid = L"") {
     // The harness identity is explicitly trusted for fixture inspection and
     // cleanup. The unrelated standard-user peer remains absent from this ACL.
     std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;LS)(A;OICI;FA;;;" + service_sid +
         L")(A;OICI;FA;;;SY)(A;OICI;FA;;;" + harness_sid + L")";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
+    // The exact AppContainer SID can traverse this root to reach its executable,
+    // but cannot enumerate it or inherit access to unrelated staged files.
+    if (!appcontainer_sid.empty()) sddl += L"(A;;0x001200A0;;;" + appcontainer_sid + L")";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(staging ACL)");
@@ -2300,7 +2317,9 @@ static void CreateProtectedDirectory(const std::wstring& path, const std::wstrin
     if (!created) throw std::runtime_error("CreateDirectoryW(protected staging directory) failed with Win32 error " + std::to_string(error));
     descriptor.CloseChecked("LocalFree(staging directory descriptor)");
 }
-static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
+static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid,
+    const std::wstring& harness_sid, bool allow_peer_traverse,
+    const std::wstring& appcontainer_sid = L"") {
     PSID owner = nullptr;
     PACL dacl = nullptr;
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
@@ -2309,32 +2328,40 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     if (result != ERROR_SUCCESS) throw std::runtime_error("GetNamedSecurityInfoW(staging directory) failed with Win32 error " + std::to_string(result));
     const bool protected_dacl = HasProtectedPresentDacl(descriptor.value);
     ScopedLocalAllocation<PSID> expected_owner, expected_local_service, expected_service,
-        expected_harness, expected_system, expected_authenticated;
+        expected_harness, expected_system, expected_authenticated, expected_appcontainer;
     const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value);
     const BOOL local_service_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_local_service.value);
     const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value);
     const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
     const BOOL system_sid_ok = ConvertStringSidToSidW(L"S-1-5-18", &expected_system.value);
     const BOOL authenticated_sid_ok = ConvertStringSidToSidW(L"S-1-5-11", &expected_authenticated.value);
+    const BOOL appcontainer_sid_ok = appcontainer_sid.empty() ||
+        ConvertStringSidToSidW(appcontainer_sid.c_str(), &expected_appcontainer.value);
     const bool valid_owner = protected_dacl && owner_sid_ok && owner && EqualSid(owner, expected_owner.value);
-    bool service_ace=false, harness_ace=false, system_ace=false, authenticated_ace=false, local_service_ace=false;
+    bool service_ace=false, harness_ace=false, system_ace=false, authenticated_ace=false,
+        local_service_ace=false, appcontainer_ace=false;
     bool unexpected=!dacl || !service_sid_ok || !harness_sid_ok || !system_sid_ok ||
-        !local_service_sid_ok || (allow_peer_traverse && !authenticated_sid_ok);
-    const DWORD expected_count = allow_peer_traverse ? 5 : 4;
+        !local_service_sid_ok || !appcontainer_sid_ok || (allow_peer_traverse && !authenticated_sid_ok);
+    const DWORD expected_count = (allow_peer_traverse ? 5 : 4) + (appcontainer_sid.empty() ? 0 : 1);
     if(dacl) {
         const auto entries = ValidateAclAceSequence(dacl, "staging-directory DACL");
         if(entries.size()!=expected_count) unexpected=true;
         const uintptr_t acl_end = reinterpret_cast<uintptr_t>(dacl) + dacl->AclSize;
         for(size_t i=0;i<entries.size();++i) {
             auto* header=entries[i];
-            if(!HasExactAceFlags(header, OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) {
-                unexpected=true;continue;
-            }
             const size_t available = static_cast<size_t>(acl_end - reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
             try { sid=ValidateAllowedAceSid(header, available,"staging-directory DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+            if(!appcontainer_sid.empty() && EqualSid(sid,expected_appcontainer.value)) {
+                if(!HasExactAceFlags(header, 0) || ace->Mask!=0x001200A0 || appcontainer_ace) unexpected=true;
+                appcontainer_ace=true;
+                continue;
+            }
+            if(!HasExactAceFlags(header, OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)) {
+                unexpected=true;continue;
+            }
             if(EqualSid(sid,expected_local_service.value)) {
                 if(ace->Mask!=FILE_ALL_ACCESS || local_service_ace) unexpected=true;
                 local_service_ace=true;
@@ -2359,10 +2386,72 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     expected_harness.CloseChecked("LocalFree(expected harness SID)");
     expected_system.CloseChecked("LocalFree(expected SYSTEM SID)");
     expected_authenticated.CloseChecked("LocalFree(expected authenticated-users SID)");
+    if (expected_appcontainer.value)
+        expected_appcontainer.CloseChecked("LocalFree(expected AppContainer SID)");
     descriptor.CloseChecked("LocalFree(staging directory descriptor)");
     if (!valid_owner || !local_service_ace || !service_ace || !harness_ace || !system_ace ||
-        (allow_peer_traverse && !authenticated_ace) || !protected_dacl || !dacl || unexpected)
-        throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional parent traverse ACE");
+        (allow_peer_traverse && !authenticated_ace) || (!appcontainer_sid.empty() && !appcontainer_ace) ||
+        !protected_dacl || !dacl || unexpected)
+        throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional peer/AppContainer traversal ACEs");
+}
+static void SetAndVerifyAppContainerExecutableFileSecurity(const std::wstring& path,
+    const std::wstring& service_sid, const std::wstring& harness_sid, const std::wstring& appcontainer_sid) {
+    const std::wstring sddl = L"O:LSD:P(A;;FA;;;LS)(A;;FA;;;" + service_sid +
+        L")(A;;FA;;;SY)(A;;FA;;;" + harness_sid + L")(A;;0x001200A9;;;" + appcontainer_sid + L")";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> desired;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+        &desired.value, nullptr), "ConvertStringSecurityDescriptorToSecurityDescriptorW(AppContainer executable ACL)");
+    Check(SetFileSecurityW(path.c_str(), OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+        PROTECTED_DACL_SECURITY_INFORMATION, desired.value),
+        "SetFileSecurityW(AppContainer executable ACL)");
+    desired.CloseChecked("LocalFree(AppContainer executable descriptor)");
+
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> actual;
+    const DWORD query = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &actual.value);
+    if (query != ERROR_SUCCESS)
+        throw std::runtime_error("GetNamedSecurityInfoW(AppContainer executable) failed with Win32 error " + std::to_string(query));
+    ScopedLocalAllocation<PSID> expected_owner, expected_local_service, expected_service,
+        expected_harness, expected_system, expected_appcontainer;
+    Check(ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value), "ConvertStringSidToSidW(LocalService executable owner)");
+    Check(ConvertStringSidToSidW(L"S-1-5-19", &expected_local_service.value), "ConvertStringSidToSidW(LocalService executable ACE)");
+    Check(ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value), "ConvertStringSidToSidW(service executable SID)");
+    Check(ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value), "ConvertStringSidToSidW(harness executable SID)");
+    Check(ConvertStringSidToSidW(L"S-1-5-18", &expected_system.value), "ConvertStringSidToSidW(SYSTEM executable SID)");
+    Check(ConvertStringSidToSidW(appcontainer_sid.c_str(), &expected_appcontainer.value), "ConvertStringSidToSidW(AppContainer executable SID)");
+    bool local_service=false, service=false, harness=false, system=false, appcontainer=false, unexpected=false;
+    if (!dacl || !HasProtectedPresentDacl(actual.value)) unexpected=true;
+    if (dacl) {
+        const auto entries=ValidateAclAceSequence(dacl,"AppContainer executable DACL");
+        if (entries.size()!=5) unexpected=true;
+        const uintptr_t acl_end=reinterpret_cast<uintptr_t>(dacl)+dacl->AclSize;
+        for (const auto* header : entries) {
+            if (!HasExactAceFlags(header,0)) { unexpected=true; continue; }
+            const size_t available=static_cast<size_t>(acl_end-reinterpret_cast<uintptr_t>(header));
+            PSID sid=nullptr;
+            try { sid=ValidateAllowedAceSid(header,available,"AppContainer executable DACL ACE"); }
+            catch(const std::exception&) { unexpected=true; continue; }
+            const auto* ace=reinterpret_cast<const ACCESS_ALLOWED_ACE*>(header);
+            if(EqualSid(sid,expected_local_service.value)) { if(ace->Mask!=FILE_ALL_ACCESS||local_service) unexpected=true; local_service=true; }
+            else if(EqualSid(sid,expected_service.value)) { if(ace->Mask!=FILE_ALL_ACCESS||service) unexpected=true; service=true; }
+            else if(EqualSid(sid,expected_harness.value)) { if(ace->Mask!=FILE_ALL_ACCESS||harness) unexpected=true; harness=true; }
+            else if(EqualSid(sid,expected_system.value)) { if(ace->Mask!=FILE_ALL_ACCESS||system) unexpected=true; system=true; }
+            else if(EqualSid(sid,expected_appcontainer.value)) { if(ace->Mask!=0x001200A9||appcontainer) unexpected=true; appcontainer=true; }
+            else unexpected=true;
+        }
+    }
+    const bool valid_owner=owner && EqualSid(owner,expected_owner.value);
+    expected_owner.CloseChecked("LocalFree(expected executable owner SID)");
+    expected_local_service.CloseChecked("LocalFree(expected executable LocalService SID)");
+    expected_service.CloseChecked("LocalFree(expected executable service SID)");
+    expected_harness.CloseChecked("LocalFree(expected executable harness SID)");
+    expected_system.CloseChecked("LocalFree(expected executable SYSTEM SID)");
+    expected_appcontainer.CloseChecked("LocalFree(expected executable AppContainer SID)");
+    actual.CloseChecked("LocalFree(AppContainer executable descriptor)");
+    if (!valid_owner || !local_service || !service || !harness || !system || !appcontainer || unexpected)
+        throw std::runtime_error("AppContainer executable DACL is not the exact LocalService/service/SYSTEM/harness/AppContainer read-execute allow-list");
 }
 static void CreatePeerProgressFile(const std::wstring& path, const std::wstring& peer_sid) {
     // The peer runs as a different local account. Pre-create its diagnostic
@@ -3312,6 +3401,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         for (wchar_t ch : profile_report) details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
         throw std::runtime_error(details);
     }
+    const std::wstring package_sid_key = L"appcontainer-profile-sid=";
+    const size_t package_sid_start = profile_report.find(package_sid_key);
+    if (package_sid_start == std::wstring::npos)
+        throw std::runtime_error("LocalService profile report omitted the AppContainer package SID");
+    const size_t package_sid_value_start = package_sid_start + package_sid_key.size();
+    const size_t package_sid_end = profile_report.find_first_of(L"\\r\\n", package_sid_value_start);
+    const std::wstring package_sid_text = profile_report.substr(package_sid_value_start,
+        package_sid_end == std::wstring::npos ? std::wstring::npos : package_sid_end - package_sid_value_start);
+    ScopedLocalAllocation<PSID> validated_package_sid;
+    Check(ConvertStringSidToSidW(package_sid_text.c_str(), &validated_package_sid.value),
+        "ConvertStringSidToSidW(LocalService-provisioned AppContainer SID)");
+    if (!IsValidSid(validated_package_sid.value) || SidText(validated_package_sid.value) != package_sid_text)
+        throw std::runtime_error("LocalService profile report contained a malformed AppContainer package SID");
+    validated_package_sid.CloseChecked("LocalFree(validated LocalService AppContainer SID)");
     SERVICE_STATUS bootstrap_status{};
     for (int i = 0; i < 100; ++i) {
         Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
@@ -3371,9 +3474,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring harness_sid = TokenUserSid(harness_token.value);
     harness_token.CloseChecked("CloseHandle(harness staging identity token)");
     CreateProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
-    CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
+    CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false, package_sid_text);
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
-    VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
+    VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false, package_sid_text);
 
     // The workflow initially places the fixture in the interactive runner's
     // temporary directory. LocalService (and its restricted service SID) must
@@ -3383,6 +3486,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring service_fixture = cleanup.staging_root + L"\\appcontainer-fixture.exe";
     Check(CopyFileW(fixture.c_str(), service_fixture.c_str(), TRUE),
         "CopyFileW(AppContainer fixture into protected service staging)");
+    SetAndVerifyAppContainerExecutableFileSecurity(service_fixture, service_sid, harness_sid, package_sid_text);
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
         Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(service_fixture);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
