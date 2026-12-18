@@ -3374,8 +3374,17 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
     VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
+
+    // The workflow initially places the fixture in the interactive runner's
+    // temporary directory. LocalService (and its restricted service SID) must
+    // not depend on that user's TEMP ACL to open an executable. Copy it into
+    // the already-verified service staging root, whose protected DACL grants
+    // only LocalService, this service SID, SYSTEM, and the harness.
+    const std::wstring service_fixture = cleanup.staging_root + L"\\appcontainer-fixture.exe";
+    Check(CopyFileW(fixture.c_str(), service_fixture.c_str(), TRUE),
+        "CopyFileW(AppContainer fixture into protected service staging)");
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
-        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(fixture);
+        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(service_fixture);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
         service_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
         "ChangeServiceConfigW(staging path)");
