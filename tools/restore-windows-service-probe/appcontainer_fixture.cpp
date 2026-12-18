@@ -1,24 +1,65 @@
-// Minimal native AppContainer fixture for the LocalService launch probe.
-// Build with /MT so the service test does not depend on Rust's Windows runtime
-// or a dynamically loaded C/C++ runtime during AppContainer process startup.
+// Minimal AppContainer fixture with no C/C++ runtime or CRT entry point.
+// The custom entry point uses only Kernel32 APIs so startup does not depend on
+// CRT initialization or a dynamically loaded language runtime.
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
-#include <cwchar>
 
-int wmain(int argc, wchar_t** argv) {
-    if (argc != 3 || std::wcscmp(argv[1], L"--write-staging-marker") != 0)
-        return 2;
+static bool EqualText(const wchar_t* left, const wchar_t* right) {
+    while (*left && *right) {
+        if (*left != *right) return false;
+        ++left;
+        ++right;
+    }
+    return *left == L'\\0' && *right == L'\\0';
+}
 
-    HANDLE marker = CreateFileW(argv[2], GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+static const wchar_t* SkipSpaces(const wchar_t* value) {
+    while (*value == L' ' || *value == L'\\t') ++value;
+    return value;
+}
+
+extern "C" void WINAPI FixtureEntry() {
+    const wchar_t* command = GetCommandLineW();
+    if (!command) ExitProcess(2);
+
+    // Skip argv[0], which CreateProcessW supplies as the quoted executable path.
+    if (*command == L'"') {
+        ++command;
+        while (*command && *command != L'"') ++command;
+        if (*command != L'"') ExitProcess(2);
+        ++command;
+    } else {
+        while (*command && *command != L' ' && *command != L'\\t') ++command;
+    }
+    command = SkipSpaces(command);
+
+    const wchar_t* operation = L"--write-staging-marker";
+    const wchar_t* probe = command;
+    while (*operation && *probe == *operation) { ++operation; ++probe; }
+    if (*operation != L'\\0' || (*probe != L' ' && *probe != L'\\t')) ExitProcess(2);
+    command = SkipSpaces(probe);
+
+    if (*command != L'"') ExitProcess(2);
+    ++command;
+    const wchar_t* path = command;
+    while (*command && *command != L'"') ++command;
+    if (*command != L'"' || command == path) ExitProcess(2);
+
+    const DWORD path_length = static_cast<DWORD>(command - path);
+    wchar_t marker_path[32768];
+    if (path_length >= (sizeof(marker_path) / sizeof(marker_path[0]))) ExitProcess(2);
+    for (DWORD i = 0; i < path_length; ++i) marker_path[i] = path[i];
+    marker_path[path_length] = L'\\0';
+
+    HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (marker == INVALID_HANDLE_VALUE)
-        return 3;
+    if (marker == INVALID_HANDLE_VALUE) ExitProcess(3);
 
-    constexpr char contents[] = "private AppContainer staging";
+    const char contents[] = "private AppContainer staging";
     DWORD written = 0;
     const BOOL write_ok = WriteFile(marker, contents,
         static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr);
     const BOOL close_ok = CloseHandle(marker);
-    return write_ok && close_ok && written == sizeof(contents) - 1 ? 0 : 4;
+    ExitProcess(write_ok && close_ok && written == sizeof(contents) - 1 ? 0 : 4);
 }
