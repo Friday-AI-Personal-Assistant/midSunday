@@ -47,19 +47,28 @@ extern "C" void WINAPI FixtureEntry() {
     if (*command != L'"' || command == path) ExitProcess(2);
 
     const DWORD path_length = static_cast<DWORD>(command - path);
-    wchar_t marker_path[32768];
-    if (path_length >= (sizeof(marker_path) / sizeof(marker_path[0]))) ExitProcess(2);
+    // Keep the fixture CRT-free without a 32K-wide-character stack buffer:
+    // that allocation triggers the MSVC __chkstk helper, which is intentionally
+    // unavailable when linking with /NODEFAULTLIB. Kernel32 heap APIs are enough.
+    const SIZE_T marker_capacity = static_cast<SIZE_T>(path_length) + 1;
+    auto* marker_path = static_cast<wchar_t*>(
+        HeapAlloc(GetProcessHeap(), 0, marker_capacity * sizeof(wchar_t)));
+    if (!marker_path) ExitProcess(5);
     for (DWORD i = 0; i < path_length; ++i) marker_path[i] = path[i];
     marker_path[path_length] = L'\\0';
 
     HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (marker == INVALID_HANDLE_VALUE) ExitProcess(3);
+    if (marker == INVALID_HANDLE_VALUE) {
+        HeapFree(GetProcessHeap(), 0, marker_path);
+        ExitProcess(3);
+    }
 
     const char contents[] = "private AppContainer staging";
     DWORD written = 0;
     const BOOL write_ok = WriteFile(marker, contents,
         static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr);
     const BOOL close_ok = CloseHandle(marker);
+    HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(write_ok && close_ok && written == sizeof(contents) - 1 ? 0 : 4);
 }
