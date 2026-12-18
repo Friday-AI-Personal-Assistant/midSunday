@@ -818,7 +818,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     PROCESS_INFORMATION minimal_info{};
     const std::wstring minimal_command = Quote(minimal_path);
     std::vector<wchar_t> mutable_minimal_command(minimal_command.begin(), minimal_command.end());
-    mutable_minimal_command.push_back(L'\\0');
+    mutable_minimal_command.push_back(L'\0');
     Check(CreateProcessW(minimal_path.c_str(), mutable_minimal_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, g_staging_path.c_str(),
         &minimal_startup.StartupInfo, &minimal_info),

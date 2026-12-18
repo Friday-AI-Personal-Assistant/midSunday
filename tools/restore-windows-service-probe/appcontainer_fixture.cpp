@@ -11,11 +11,11 @@ static bool EqualText(const wchar_t* left, const wchar_t* right) {
         ++left;
         ++right;
     }
-    return *left == L'\\0' && *right == L'\\0';
+    return *left == L'\0' && *right == L'\0';
 }
 
 static const wchar_t* SkipSpaces(const wchar_t* value) {
-    while (*value == L' ' || *value == L'\\t') ++value;
+    while (*value == L' ' || *value == L'\t') ++value;
     return value;
 }
 
@@ -30,14 +30,14 @@ extern "C" void WINAPI FixtureEntry() {
         if (*command != L'"') ExitProcess(2);
         ++command;
     } else {
-        while (*command && *command != L' ' && *command != L'\\t') ++command;
+        while (*command && *command != L' ' && *command != L'\t') ++command;
     }
     command = SkipSpaces(command);
 
     const wchar_t* operation = L"--write-staging-marker";
     const wchar_t* probe = command;
     while (*operation && *probe == *operation) { ++operation; ++probe; }
-    if (*operation != L'\\0' || (*probe != L' ' && *probe != L'\\t')) ExitProcess(2);
+    if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
     command = SkipSpaces(probe);
 
     if (*command != L'"') ExitProcess(2);
@@ -55,7 +55,7 @@ extern "C" void WINAPI FixtureEntry() {
         HeapAlloc(GetProcessHeap(), 0, marker_capacity * sizeof(wchar_t)));
     if (!marker_path) ExitProcess(5);
     for (DWORD i = 0; i < path_length; ++i) marker_path[i] = path[i];
-    marker_path[path_length] = L'\\0';
+    marker_path[path_length] = L'\0';
 
     HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
