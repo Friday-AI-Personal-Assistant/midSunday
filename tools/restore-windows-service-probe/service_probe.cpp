@@ -864,32 +864,29 @@ static void RunLocalServiceAppContainerStagingProbe() {
         &security, sizeof(security), nullptr, nullptr),
         "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
-    // Capture actual Session 0 window-station and desktop names/DACLs.
-    // This is diagnostic only and makes no security-descriptor changes.
-    AppendServiceReport(DescribeUserObjectSecurity(GetProcessWindowStation(), L"service-window-station"));
-    AppendServiceReport(DescribeUserObjectSecurity(GetThreadDesktop(GetCurrentThreadId()), L"service-thread-desktop"));
-    // Give this AppContainer a dedicated, low-integrity window station and
-    // desktop. Do not broaden the service's shared Session 0 objects: the
-    // DACL grants the exact package SID and the restricted-code SID only.
-    const std::wstring private_station_name =
-        L"midSunday-AppContainer-" + std::to_wstring(GetCurrentProcessId());
+    // LocalService cannot create a named window station: Windows permits
+    // only Administrators to supply lpwinsta to CreateWindowStationW. Keep
+    // the service's session-isolated Session 0 station and grant only this
+    // exact AppContainer package SID the minimum station access needed to
+    // attach to a separately protected desktop.
+    HWINSTA service_station = GetProcessWindowStation();
+    Check(service_station != nullptr, "GetProcessWindowStation(AppContainer host)");
     const std::wstring station_sddl =
         L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
-        L")(A;;0xF037F;;;RC)S:(ML;;NW;;;LW)";
+        L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> station_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(station_sddl.c_str(),
         SDDL_REVISION_1, &station_descriptor.value, nullptr),
-        "ConvertStringSecurityDescriptorToSecurityDescriptorW(private AppContainer window station)");
-    SECURITY_ATTRIBUTES station_attributes{};
-    station_attributes.nLength = sizeof(station_attributes);
-    station_attributes.lpSecurityDescriptor = station_descriptor.value;
-    station_attributes.bInheritHandle = FALSE;
-    ScopedWindowStationHandle private_station;
-    private_station.value = CreateWindowStationW(private_station_name.c_str(), 0,
-        WINSTA_ALL_ACCESS, &station_attributes);
-    Check(private_station.value != nullptr, "CreateWindowStationW(private AppContainer station)");
-    station_descriptor.CloseChecked("LocalFree(private AppContainer window-station descriptor)");
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(AppContainer host station)");
+    SECURITY_INFORMATION station_security_information =
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    Check(SetUserObjectSecurity(service_station, &station_security_information,
+        station_descriptor.value),
+        "SetUserObjectSecurity(exact AppContainer access on Session 0 service station)");
+    station_descriptor.CloseChecked("LocalFree(AppContainer host station descriptor)");
 
+    const std::wstring private_desktop_name =
+        L"midSunday-AppContainer-" + std::to_wstring(GetCurrentProcessId());
     const std::wstring desktop_sddl =
         L"O:LSG:LSD:P(A;;0xF01FF;;;LS)(A;;0xF01FF;;;" + package_sid_text +
         L")(A;;0xF01FF;;;RC)S:(ML;;NW;;;LW)";
@@ -901,24 +898,13 @@ static void RunLocalServiceAppContainerStagingProbe() {
     desktop_attributes.nLength = sizeof(desktop_attributes);
     desktop_attributes.lpSecurityDescriptor = desktop_descriptor.value;
     desktop_attributes.bInheritHandle = FALSE;
-    const HWINSTA original_station = GetProcessWindowStation();
-    Check(original_station != nullptr, "GetProcessWindowStation(before private desktop creation)");
-    Check(SetProcessWindowStation(private_station.value),
-        "SetProcessWindowStation(private AppContainer station)");
-    struct ProcessWindowStationRestore {
-        HWINSTA original;
-        ~ProcessWindowStationRestore() { if (original) SetProcessWindowStation(original); }
-    } restore_station{original_station};
     ScopedDesktopHandle private_desktop;
-    private_desktop.value = CreateDesktopW(L"Default", nullptr, nullptr, 0,
-        0x000F01FF, &desktop_attributes); // STANDARD_RIGHTS_REQUIRED | SYNCHRONIZE | 0x01FF
+    private_desktop.value = CreateDesktopW(private_desktop_name.c_str(), nullptr, nullptr, 0,
+        0x000F01FF, &desktop_attributes);
     Check(private_desktop.value != nullptr, "CreateDesktopW(private AppContainer desktop)");
-    Check(SetProcessWindowStation(original_station),
-        "SetProcessWindowStation(restore service station)");
-    restore_station.original = nullptr;
     desktop_descriptor.CloseChecked("LocalFree(private AppContainer desktop descriptor)");
-    const std::wstring appcontainer_desktop_path = private_station_name + L"\\Default";
-    AppendServiceReport(DescribeUserObjectSecurity(private_station.value, L"private-appcontainer-window-station"));
+    const std::wstring appcontainer_desktop_path = private_desktop_name;
+    AppendServiceReport(DescribeUserObjectSecurity(service_station, L"AppContainer-host-service-window-station"));
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
 
