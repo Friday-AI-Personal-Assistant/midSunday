@@ -2946,8 +2946,11 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     EXPLICIT_ACCESSW access{};
     access.grfAccessPermissions = FILE_ALL_ACCESS;
     access.grfAccessMode = SET_ACCESS;
+    // The ACE must apply to this directory as well as its descendants:
+    // INHERIT_ONLY would grant child cleanup rights but still deny enumeration
+    // of this directory itself.
     access.grfInheritance = is_directory
-        ? (SUB_CONTAINERS_AND_OBJECTS_INHERIT | INHERIT_ONLY)
+        ? (SUB_CONTAINERS_AND_OBJECTS_INHERIT)
         : NO_INHERITANCE;
     BuildTrusteeWithSidW(&access.Trustee, owner_sid.value);
     ScopedLocalAllocation<PACL> cleanup_acl;
