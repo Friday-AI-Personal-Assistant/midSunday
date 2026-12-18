@@ -2945,10 +2945,13 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(cleanup access)");
     PSID owner = nullptr;
     PACL dacl = nullptr;
+    BOOL dacl_present = FALSE;
     Check(GetSecurityDescriptorOwner(descriptor.value, &owner, nullptr),
         "GetSecurityDescriptorOwner(cleanup access)");
-    Check(GetSecurityDescriptorDacl(descriptor.value, &dacl, nullptr, nullptr),
+    Check(GetSecurityDescriptorDacl(descriptor.value, &dacl_present, &dacl, nullptr),
         "GetSecurityDescriptorDacl(cleanup access)");
+    if (!dacl_present || dacl == nullptr)
+        throw std::runtime_error("cleanup security descriptor has no DACL");
 
     const DWORD owner_result = SetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
@@ -3895,9 +3898,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     cleanup.peer_fixture = std::wstring(temp) + unique + L"-peer-readable.txt";
     {
-        std::ofstream fixture(std::filesystem::path(cleanup.peer_fixture), std::ios::binary | std::ios::trunc);
-        if (!fixture) throw std::runtime_error("cannot create same-user peer positive-control file");
-        fixture << "ordinary same-user access control";
+        std::ofstream peer_fixture_stream(
+            std::filesystem::path(cleanup.peer_fixture), std::ios::binary | std::ios::trunc);
+        if (!peer_fixture_stream)
+            throw std::runtime_error("cannot create same-user peer positive-control file");
+        peer_fixture_stream << "ordinary same-user access control";
     }
     const std::wstring expected_user = cleanup.peer_user_sid;
     // Grant read access to Authenticated Users and the separate peer account.
@@ -3982,8 +3987,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The service-created AppContainer-private child intentionally has no
     // harness ACE. After proving crash retention, reclaim only this disposable
     // fixture subtree with the already-enabled SeRestorePrivilege.
-    const std::wstring appcontainer_private_root =
-        cleanup.staging_root + L"\\appcontainer-private";
     if (GetFileAttributesW(appcontainer_private_root.c_str()) != INVALID_FILE_ATTRIBUTES)
         GrantHarnessCleanupAccessToTree(appcontainer_private_root, harness_sid);
     RemoveTreeAndVerify(cleanup.staging_root, "abandoned staging root");
