@@ -100,3 +100,8 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 ### Batch #1282 — match the prepared station DACL's actual LocalService principal
 
 Run #1281 passed Linux, macOS, and the repository secret scan. Windows reached the prepared Session 0 station DACL validator, which rejected the LocalService SID (S-1-5-19) even though the LocalSystem preparation SDDL explicitly grants that principal an ACE. The validator incorrectly expected LocalSystem in that slot. It now validates the LocalService ACE and the mapped access mask observed in the Windows run (0x000F006E), while preserving the exact five-ACE contract and rejecting unknown principals. Pending CI verification; this remains test-only and does not enable Restore.
+
+
+### Batch #1283 — repair stale station-DACL assertion identifier
+
+Run #1282 failed Windows at native C++ compilation: the final five-ACE assertion still referenced `system_station_access` after Batch #1282 renamed the expected principal flag to `local_service_station_access`. Update the assertion to use the declared LocalService flag. This is a compile-only consistency correction; no ACL policy change. Pending all four CI checks.

@@ -1096,7 +1096,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         }
     }
     if (prepared_station_dacl->AceCount != 5 || !package_station_access ||
-        !service_station_access || !system_station_access ||
+        !service_station_access || !local_service_station_access ||
         !restricted_code_station_access || !administrators_station_access)
         throw std::runtime_error("LocalSystem-prepared station DACL does not match the exact five-ACE allow-list");
     AppendServiceReport(L"station-dacl=verified-prepared-by-system");

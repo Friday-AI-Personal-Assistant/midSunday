@@ -175,3 +175,5 @@
 - CI verifies builds and automated tests on Windows, Linux, and macOS. Physical-device, microphone, GPU, installer, and operating-system permission behaviour still require real-device validation.
 
 - #1281 isolated the remaining disposable Windows service-proof failure to a mismatch between the prepared station DACL and its validator: the SDDL grants LocalService (S-1-5-19), while the validator expected LocalSystem. Batch #1282 aligns the expected principal and observed mapped mask; CI verification is pending.
+
+- #1282's Windows failure was a C++ compile error: the final station-DACL assertion retained the removed `system_station_access` identifier. Batch #1283 changes it to `local_service_station_access`; pending CI.

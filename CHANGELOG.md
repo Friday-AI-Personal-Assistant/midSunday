@@ -22,3 +22,7 @@
 ## 2026-12-18 — Batch #1282: validate the actual LocalService station ACE (pending verification)
 - #1281 passed Linux, macOS, and the repository secret scan. Windows failed because the station-DACL validator expected a LocalSystem ACE, but the prepared SDDL explicitly grants the LocalService SID (S-1-5-19). The runtime reported its mapped mask as 0x000F006E.
 - Correct the validator to require that LocalService ACE, retain the exact five-ACE count and all other SID/mask checks, and continue rejecting unexpected principals. Test-only; Restore remains disabled pending all four CI checks.
+
+
+## 2026-12-18 — Batch #1283: fix stale station-DACL assertion identifier (pending verification)
+- #1282 passed Linux, macOS, and the repository secret scan. Windows failed compiling the native service probe because the final five-ACE assertion still referenced the removed `system_station_access` flag. Replace it with `local_service_station_access`; no ACL policy change. Restore remains disabled pending all four checks.

@@ -407,3 +407,8 @@ This is synthetic structural-parser regression coverage for the disposable Windo
 ## Session 0 station DACL principal correction (Batch #1282)
 
 Run #1281 reached the prepared station DACL validator and reported the explicit LocalService SID (S-1-5-19) at ACE 0. The descriptor SDDL already grants that principal access, but the validator incorrectly expected LocalSystem instead. Update the validator to require the actual LocalService ACE and the mapped mask observed from GetUserObjectSecurity (0x000F006E), while retaining the exact five-ACE count and rejecting every other unexpected principal. This is a test-only validation correction; pending all four CI checks.
+
+
+## Station DACL validator compile correction (Batch #1283)
+
+Run #1282 passed Linux, macOS, and the repository secret scan. Windows compiled the Rust tests but the native C++ service proof failed to compile because the final five-ACE assertion still referenced the removed `system_station_access` flag after the LocalService principal correction. Replace that stale reference with `local_service_station_access`. No runtime ACL policy changes; pending CI verification.
