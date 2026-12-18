@@ -975,6 +975,12 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
     const std::wstring package_sid_text = SidText(package_sid.value);
     const std::wstring service_sid = LookupServiceSid(g_service_name);
+    ScopedLocalAllocation<PSID> service_sid_raw;
+    Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_raw.value),
+        "ConvertStringSidToSidW(restricted service SID for prepared station verification)");
+    if (!service_sid_raw.value || !IsValidSid(service_sid_raw.value) ||
+        SidText(service_sid_raw.value) != service_sid)
+        throw std::runtime_error("SCM service SID could not be validated for prepared station verification");
 
     g_appcontainer_private_root = g_staging_path + L"\\\\appcontainer-private";
     g_appcontainer_private_marker = g_appcontainer_private_root + L"\\\\worker-marker.bin";
@@ -1064,7 +1070,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
             "GetAce(prepared Session 0 station DACL)");
         auto* header = static_cast<ACE_HEADER*>(raw_ace);
         if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
-            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + sizeof(DWORD))
+            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8)
             throw std::runtime_error("prepared Session 0 station DACL contains an unexpected ACE type or size");
         auto* allow = static_cast<ACCESS_ALLOWED_ACE*>(raw_ace);
         PSID ace_sid = &allow->SidStart;
