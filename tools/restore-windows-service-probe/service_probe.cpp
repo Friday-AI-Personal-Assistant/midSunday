@@ -1024,33 +1024,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
     process.CloseChecked("CloseHandle(LocalService AppContainer process)");
     private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop)");
 
-    SetLastError(ERROR_SUCCESS);
-    ScopedFileHandle read;
-    read.value = CreateFileW(g_appcontainer_private_marker.c_str(), GENERIC_READ,
-        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (read.value != INVALID_HANDLE_VALUE)
-        throw std::runtime_error("ordinary same-user process unexpectedly read private AppContainer staging");
-    const DWORD read_error = GetLastError();
-    if (read_error != ERROR_ACCESS_DENIED)
-        throw std::runtime_error("same-user staging read returned Win32 error " + std::to_string(read_error));
-    SetLastError(ERROR_SUCCESS);
-    WIN32_FIND_DATAW find_data{};
-    ScopedFindHandle listing;
-    listing.value = FindFirstFileW((g_appcontainer_private_root + L"\\\\*").c_str(), &find_data);
-    if (listing.value != INVALID_HANDLE_VALUE)
-        throw std::runtime_error("ordinary same-user process unexpectedly enumerated private AppContainer staging");
-    const DWORD list_error = GetLastError();
-    if (list_error != ERROR_ACCESS_DENIED)
-        throw std::runtime_error("same-user staging enumeration returned Win32 error " + std::to_string(list_error));
-    SetLastError(ERROR_SUCCESS);
-    ScopedFileHandle write;
-    write.value = CreateFileW((g_appcontainer_private_root + L"\\\\peer-write.bin").c_str(),
-        GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (write.value != INVALID_HANDLE_VALUE)
-        throw std::runtime_error("ordinary same-user process unexpectedly wrote private AppContainer staging");
-    const DWORD write_error = GetLastError();
-    if (write_error != ERROR_ACCESS_DENIED)
-        throw std::runtime_error("same-user staging write returned Win32 error " + std::to_string(write_error));
     AppendServiceReport(L"appcontainer=LocalService-user+exact-package-SID+zero-capabilities+job-contained");
     AppendServiceReport(L"appcontainer=worker-write-verified");
 }
@@ -3662,6 +3635,47 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos || report.find(L"pipe=ready") == std::wstring::npos)
         throw std::runtime_error("timed out waiting for service identity, staging marker, and pipe readiness");
+
+    // This assertion must run in the original interactive harness account,
+    // not inside the LocalService process that owns the explicit staging ACE.
+    // The service-side self-check was invalid because LocalService is expected
+    // to retain access to its own private staging directory.
+    const std::wstring appcontainer_private_root = cleanup.staging_root + L"\\appcontainer-private";
+    const std::wstring appcontainer_private_marker = appcontainer_private_root + L"\\worker-marker.bin";
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle appcontainer_marker_read;
+    appcontainer_marker_read.value = CreateFileW(appcontainer_private_marker.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (appcontainer_marker_read.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("original interactive user unexpectedly read private AppContainer staging");
+    const DWORD appcontainer_read_error = GetLastError();
+    if (appcontainer_read_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("interactive-user AppContainer staging read returned Win32 error " +
+            std::to_string(appcontainer_read_error));
+    SetLastError(ERROR_SUCCESS);
+    WIN32_FIND_DATAW appcontainer_find_data{};
+    ScopedFindHandle appcontainer_listing;
+    appcontainer_listing.value = FindFirstFileW((appcontainer_private_root + L"\\*").c_str(),
+        &appcontainer_find_data);
+    if (appcontainer_listing.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("original interactive user unexpectedly enumerated private AppContainer staging");
+    const DWORD appcontainer_list_error = GetLastError();
+    if (appcontainer_list_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("interactive-user AppContainer staging enumeration returned Win32 error " +
+            std::to_string(appcontainer_list_error));
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle appcontainer_marker_write;
+    appcontainer_marker_write.value = CreateFileW(
+        (appcontainer_private_root + L"\\interactive-user-write.bin").c_str(),
+        GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (appcontainer_marker_write.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("original interactive user unexpectedly wrote private AppContainer staging");
+    const DWORD appcontainer_write_error = GetLastError();
+    if (appcontainer_write_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("interactive-user AppContainer staging write returned Win32 error " +
+            std::to_string(appcontainer_write_error));
+    appcontainer_listing.CloseChecked("FindClose(interactive-user AppContainer staging enumeration)");
+    cleanup.peer_fixture.clear();
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.pipe_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.pipe_progress, cleanup.peer_user_sid);
