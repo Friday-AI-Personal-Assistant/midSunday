@@ -2935,49 +2935,52 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     const bool is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     std::wcerr << L"cleanup-tree: attributes read; directory=" << is_directory << L"\\n"; std::wcerr.flush();
 
-    // This is used only after the crash-recovery assertions have completed.
-    // The AppContainer-private child deliberately excludes the interactive
-    // harness SID, so the elevated test harness must use SeRestorePrivilege
-    // to take ownership before it can remove the disposable crash fixture.
-    const std::wstring sddl = L"O:" + harness_sid + L"D:P(A;" +
-        (is_directory ? L"OICI" : L"") + L";FA;;;" + harness_sid + L")";
-    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
-    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
-        "ConvertStringSecurityDescriptorToSecurityDescriptorW(cleanup access)");
-    std::wcerr << L"cleanup-tree: security descriptor built\\n"; std::wcerr.flush();
-    PSID owner = nullptr;
-    PACL dacl = nullptr;
-    BOOL dacl_present = FALSE;
-    std::wcerr << L"cleanup-tree: before owner extraction\\n"; std::wcerr.flush();
-    Check(GetSecurityDescriptorOwner(descriptor.value, &owner, nullptr),
-        "GetSecurityDescriptorOwner(cleanup access)");
-    std::wcerr << L"cleanup-tree: owner extracted\\n"; std::wcerr.flush();
-    Check(GetSecurityDescriptorDacl(descriptor.value, &dacl_present, &dacl, nullptr),
-        "GetSecurityDescriptorDacl(cleanup access)");
-    std::wcerr << L"cleanup-tree: DACL extracted\\n"; std::wcerr.flush();
-    if (!dacl_present || dacl == nullptr)
-        throw std::runtime_error("cleanup security descriptor has no DACL");
-    std::wcerr << L"cleanup-tree: owner and DACL pointers validated\\n"; std::wcerr.flush();
+    // Build the owner SID and DACL independently. Avoid parsing a security
+    // descriptor back into component pointers: the hosted Windows runner
+    // crashes in GetSecurityDescriptorOwner despite successful SDDL conversion.
+    ScopedLocalAllocation<PSID> owner_sid;
+    Check(ConvertStringSidToSidW(harness_sid.c_str(), &owner_sid.value),
+        "ConvertStringSidToSidW(cleanup owner)");
+    std::wcerr << L"cleanup-tree: owner SID converted\\n"; std::wcerr.flush();
 
+    EXPLICIT_ACCESSW access{};
+    access.grfAccessPermissions = FILE_ALL_ACCESS;
+    access.grfAccessMode = SET_ACCESS;
+    access.grfInheritance = is_directory
+        ? (SUB_CONTAINERS_AND_OBJECTS_INHERIT | INHERIT_ONLY)
+        : NO_INHERITANCE;
+    BuildTrusteeWithSidW(&access.Trustee, owner_sid.value);
+    ScopedLocalAllocation<PACL> cleanup_acl;
+    const DWORD acl_result = SetEntriesInAclW(1, &access, nullptr, &cleanup_acl.value);
+    if (acl_result != ERROR_SUCCESS)
+        throw std::runtime_error("SetEntriesInAclW(cleanup access) failed with Win32 error " +
+            std::to_string(acl_result));
+    std::wcerr << L"cleanup-tree: cleanup ACL built\\n"; std::wcerr.flush();
+
+    // This runs only after the crash-retention assertions, for disposable
+    // fixture cleanup. The private directory's isolation ACL remains intact
+    // until this final cleanup phase.
     const DWORD owner_result = SetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
-        owner, nullptr, nullptr, nullptr);
+        owner_sid.value, nullptr, nullptr, nullptr);
     if (owner_result != ERROR_SUCCESS)
         throw std::runtime_error("SetNamedSecurityInfoW(cleanup owner) failed with Win32 error " +
             std::to_string(owner_result));
     std::wcerr << L"cleanup-tree: owner set\\n"; std::wcerr.flush();
+
     const DWORD dacl_result = SetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
         DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, dacl, nullptr);
+        nullptr, nullptr, cleanup_acl.value, nullptr);
     if (dacl_result != ERROR_SUCCESS)
         throw std::runtime_error("SetNamedSecurityInfoW(cleanup DACL) failed with Win32 error " +
             std::to_string(dacl_result));
     std::wcerr << L"cleanup-tree: DACL set\\n"; std::wcerr.flush();
-    descriptor.CloseChecked("LocalFree(cleanup access descriptor)");
 
+    cleanup_acl.CloseChecked("LocalFree(cleanup ACL)");
+    owner_sid.CloseChecked("LocalFree(cleanup owner SID)");
     if (!is_directory) return;
+
     std::wcerr << L"cleanup-tree: begin enumeration\\n"; std::wcerr.flush();
     std::error_code iteration_error;
     std::filesystem::directory_iterator iterator(
@@ -2996,6 +2999,7 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
                 iteration_error.message());
     }
 }
+
 template <typename Action>
 static void AttemptCleanupStep(std::vector<std::string>& failures, const char* label, Action&& action) {
     try { action(); }
