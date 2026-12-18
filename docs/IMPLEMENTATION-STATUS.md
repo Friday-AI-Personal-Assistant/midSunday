@@ -4,7 +4,7 @@
 - #1267 passed all four CI jobs and verified a LocalService AppContainer child launched with an **unrestricted** service SID, exact package SID, zero capabilities, Job Object containment before resume, staging-marker write, abrupt-exit marker retention, and abandoned-tree cleanup. This remains the last verified launch baseline.
 - #1268 passed all four CI jobs. It added capture/restore of the shared Session 0 service-window-station DACL, handle-based no-follow cleanup, fail-closed reparse-point/device rejection, and removed temporary cleanup checkpoints.
 - #1269 and #1270 both failed on Windows at `SetUserObjectSecurity` while applying the Session 0 station DACL (Win32 error 5). The #1270 addition of `READ_CONTROL` and `WRITE_DAC` to the replacement DACL did not help because the restricted service could not use a permission that had not yet been installed.
-- #1271 moves station-DACL preparation into a separate LocalSystem service phase after LocalService AppContainer profile provisioning and before the restricted LocalService service starts. It persists the exact original descriptor, verifies the bootstrap readiness marker, restores the original DACL through the restricted service's RAII guard, and adds a LocalSystem recovery phase to the harness finalizer for failures before that guard can run. This correction is pending CI verification; do not claim restricted launch success until all four jobs pass.
+- #1271 moved station-DACL preparation into a separate LocalSystem service phase after LocalService AppContainer profile provisioning. Runs #1271–#1276 still failed on Windows: #1272–#1273 reached CreateDesktopW with Win32 error 5, and #1275–#1276 failed because the restricted LocalService phase redundantly attempted to set the station DACL again. The current correction removes that second mutation, verifies the protected DACL and exact AppContainer/service-SID ACEs installed by LocalSystem, and retains the saved-descriptor RAII restoration plus LocalSystem fallback. Pending CI verification; do not claim restricted launch success until all four jobs pass.
 - Neither #1267 nor #1268 authenticates same-SID IPC: both intended and hostile same-SID clients receive PONG. PID/session correlation is not executable authentication.
 - The worker staging design remains a test-only proof. Parent-path races, pre-opened handles, local-administrator resistance, signed-package validation, brokered handle authority, authenticated IPC, transaction safety, crash/restart recovery, physical Windows 10/11 validation, and production integration remain stop gates. Restore remains unavailable.
 
@@ -45,7 +45,7 @@
 
 **Audit date:** 2026-12-18  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1268 — Windows, Linux, macOS, and the repository secret scan passed. #1267 verified the unrestricted-service-SID AppContainer launch baseline; #1268 verified Session 0 DACL restoration and reparse-safe crash-fixture cleanup. Batch #1269 restricted-service-SID AppContainer launch is pending verification.
+**Latest fully verified workflow:** Run #1268 — Windows, Linux, macOS, and the repository secret scan passed. #1267 verified the unrestricted-service-SID AppContainer launch baseline; #1268 verified Session 0 DACL restoration and reparse-safe crash-fixture cleanup. Runs #1269–#1276 have not verified restricted-service-SID launch; the latest correction is pending CI.
 
 ## Restore Worker process transport
 
