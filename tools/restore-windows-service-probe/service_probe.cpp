@@ -4,7 +4,7 @@
 #define UNICODE
 #define _UNICODE
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0601
+#define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
 #include <aclapi.h>
@@ -38,6 +38,11 @@ static std::wstring g_fixture_path;
 static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
+
+// These helpers are defined later in the translation unit but are used by the
+// LocalService AppContainer probe above their definitions.
+static bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted);
+static void AppendServiceReport(const std::wstring& line);
 
 struct ServiceStopEvent {
     SRWLOCK lock = SRWLOCK_INIT;
