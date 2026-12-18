@@ -95,3 +95,8 @@ This is a test-harness lifecycle correction only; it does not change production 
 ### Batch #664 — synchronize the crash probe on confirmed SCM readiness
 
 The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.
+
+
+### Batch #1282 — match the prepared station DACL's actual LocalService principal
+
+Run #1281 passed Linux, macOS, and the repository secret scan. Windows reached the prepared Session 0 station DACL validator, which rejected the LocalService SID (S-1-5-19) even though the LocalSystem preparation SDDL explicitly grants that principal an ACE. The validator incorrectly expected LocalSystem in that slot. It now validates the LocalService ACE and the mapped access mask observed in the Windows run (0x000F006E), while preserving the exact five-ACE contract and rejecting unknown principals. Pending CI verification; this remains test-only and does not enable Restore.

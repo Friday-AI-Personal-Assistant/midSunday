@@ -402,3 +402,8 @@ These are synthetic structural-parser regression tests for the disposable Window
 The ACL sequence self-test now exercises every possible WORD value for AceCount against a bounded fixture containing exactly eight complete, minimum-sized ACE headers. Counts from zero through eight are accepted; every larger count is rejected before the parser attempts to walk entries beyond the declared storage.
 
 This is synthetic structural-parser regression coverage for the disposable Windows probe. It does not change authorization policy, implement production Restore, or resolve the documented same-SID executable-authentication limitation.
+
+
+## Session 0 station DACL principal correction (Batch #1282)
+
+Run #1281 reached the prepared station DACL validator and reported the explicit LocalService SID (S-1-5-19) at ACE 0. The descriptor SDDL already grants that principal access, but the validator incorrectly expected LocalSystem instead. Update the validator to require the actual LocalService ACE and the mapped mask observed from GetUserObjectSecurity (0x000F006E), while retaining the exact five-ACE count and rejecting every other unexpected principal. This is a test-only validation correction; pending all four CI checks.

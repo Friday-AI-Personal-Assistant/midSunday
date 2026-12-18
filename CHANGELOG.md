@@ -18,3 +18,7 @@
 - Keep AppContainer profile provisioning under LocalService, then use a separate short-lived LocalSystem service phase to capture the original station descriptor and install the exact temporary service-SID/package-SID ACEs before the restricted LocalService process is created.
 - The restricted service loads the persisted original descriptor and restores it through its normal guard. The harness finalizer also starts a LocalSystem recovery phase if the restricted service failed before its guard could restore the DACL.
 - This remains a test-only experiment. Restricted launch is not verified until Windows, Linux, macOS, and the repository secret scan all pass.
+
+## 2026-12-18 — Batch #1282: validate the actual LocalService station ACE (pending verification)
+- #1281 passed Linux, macOS, and the repository secret scan. Windows failed because the station-DACL validator expected a LocalSystem ACE, but the prepared SDDL explicitly grants the LocalService SID (S-1-5-19). The runtime reported its mapped mask as 0x000F006E.
+- Correct the validator to require that LocalService ACE, retain the exact five-ACE count and all other SID/mask checks, and continue rejecting unexpected principals. Test-only; Restore remains disabled pending all four CI checks.

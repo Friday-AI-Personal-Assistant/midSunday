@@ -173,3 +173,5 @@
 - Native log path checks do not eliminate every parent-path time-of-check/time-of-use race.
 - Startup model readiness checks use file metadata and the GGUF header only; full registered-model SHA-256 verification remains in the user-triggered Diagnostics workflow.
 - CI verifies builds and automated tests on Windows, Linux, and macOS. Physical-device, microphone, GPU, installer, and operating-system permission behaviour still require real-device validation.
+
+- #1281 isolated the remaining disposable Windows service-proof failure to a mismatch between the prepared station DACL and its validator: the SDDL grants LocalService (S-1-5-19), while the validator expected LocalSystem. Batch #1282 aligns the expected principal and observed mapped mask; CI verification is pending.
