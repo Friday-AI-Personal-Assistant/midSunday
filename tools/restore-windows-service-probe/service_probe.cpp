@@ -2350,7 +2350,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             restore.RestoreChecked();
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
             if (!report) throw std::runtime_error("cannot append station-DACL recovery report");
-            report << L"station-dacl=restored-by-cleanup\\n";
+            report << L"station-dacl=restored-by-cleanup\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush station-DACL recovery report");
             if (!ReportStatus(SERVICE_STOPPED))
@@ -2363,7 +2363,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     report << L"station-dacl-restore-error=";
                     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
                         report << static_cast<wchar_t>(*p);
-                    report << L"\\n";
+                    report << L"\n";
                     report.flush();
                 }
             } catch (...) {}
