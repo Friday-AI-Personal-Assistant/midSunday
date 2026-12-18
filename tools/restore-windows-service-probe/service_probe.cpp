@@ -807,6 +807,42 @@ static void RunLocalServiceAppContainerStagingProbe() {
         &security, sizeof(security), nullptr, nullptr),
         "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
+    // First launch the no-CRT minimal peer with the exact same LocalService
+    // token, AppContainer security-capabilities attribute, executable staging
+    // directory, and suspended-start sequence. This is a real AppContainer
+    // control; the harness's separate standard-user peer is not one.
+    const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
+    STARTUPINFOEXW minimal_startup{};
+    minimal_startup.StartupInfo.cb = sizeof(minimal_startup);
+    minimal_startup.lpAttributeList = attribute_list;
+    PROCESS_INFORMATION minimal_info{};
+    const std::wstring minimal_command = Quote(minimal_path);
+    std::vector<wchar_t> mutable_minimal_command(minimal_command.begin(), minimal_command.end());
+    mutable_minimal_command.push_back(L'\\0');
+    Check(CreateProcessW(minimal_path.c_str(), mutable_minimal_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, g_staging_path.c_str(),
+        &minimal_startup.StartupInfo, &minimal_info),
+        "CreateProcessW(LocalService minimal AppContainer control)");
+    ScopedFileHandle minimal_process;
+    minimal_process.value = minimal_info.hProcess;
+    ScopedFileHandle minimal_thread;
+    minimal_thread.value = minimal_info.hThread;
+    if (ResumeThread(minimal_thread.value) == static_cast<DWORD>(-1))
+        throw std::runtime_error("ResumeThread(LocalService minimal AppContainer control) failed with Win32 error " +
+            std::to_string(GetLastError()));
+    minimal_thread.CloseChecked("CloseHandle(LocalService minimal AppContainer control thread)");
+    const DWORD minimal_wait = WaitForSingleObject(minimal_process.value, 10000);
+    if (minimal_wait != WAIT_OBJECT_0)
+        throw std::runtime_error("LocalService minimal AppContainer control did not exit within 10 seconds");
+    DWORD minimal_exit = MAXDWORD;
+    Check(GetExitCodeProcess(minimal_process.value, &minimal_exit),
+        "GetExitCodeProcess(LocalService minimal AppContainer control)");
+    if (minimal_exit != 0)
+        throw std::runtime_error("LocalService minimal AppContainer control exited with code " +
+            std::to_string(minimal_exit));
+    minimal_process.CloseChecked("CloseHandle(LocalService minimal AppContainer control process)");
+    AppendServiceReport(L"appcontainer-minimal-control=passed");
+
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.lpAttributeList = attribute_list;
@@ -3491,6 +3527,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // to open an executable. Copy it into
     // the already-verified service staging root, whose protected DACL grants
     // only LocalService, this service SID, SYSTEM, and the harness.
+    const std::wstring service_minimal_peer = cleanup.staging_root + L"\\appcontainer-minimal-peer.exe";
+    Check(CopyFileW(minimal_peer.c_str(), service_minimal_peer.c_str(), TRUE),
+        "CopyFileW(minimal AppContainer control into protected service staging)");
+    SetAndVerifyAppContainerExecutableFileSecurity(service_minimal_peer, service_sid, harness_sid, package_sid_text);
     const std::wstring service_fixture = cleanup.staging_root + L"\\appcontainer-fixture.exe";
     Check(CopyFileW(fixture.c_str(), service_fixture.c_str(), TRUE),
         "CopyFileW(AppContainer fixture into protected service staging)");
