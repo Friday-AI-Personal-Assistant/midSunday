@@ -1058,13 +1058,24 @@ static void RunLocalServiceAppContainerStagingProbe() {
         auto* header = static_cast<ACE_HEADER*>(raw_ace);
         if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
             header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8) {
-            throw std::runtime_error(
+            std::string ace_details =
                 "prepared Session 0 station DACL ACE " + std::to_string(ace_index) +
                 " has unexpected metadata: type=" + std::to_string(header->AceType) +
                 ", flags=" + std::to_string(header->AceFlags) +
-                ", size=" + std::to_string(header->AceSize) +
-                ", minimum_allowed_ace_size=" +
-                std::to_string(offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8));
+                ", size=" + std::to_string(header->AceSize);
+            if (header->AceType == ACCESS_ALLOWED_ACE_TYPE &&
+                header->AceSize >= offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8) {
+                auto* diagnostic_allow = static_cast<ACCESS_ALLOWED_ACE*>(raw_ace);
+                ace_details += ", mask=" + std::to_string(diagnostic_allow->Mask);
+                PSID diagnostic_sid = &diagnostic_allow->SidStart;
+                if (IsValidSid(diagnostic_sid) && header->AceSize >=
+                    offsetof(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(diagnostic_sid)) {
+                    const std::wstring diagnostic_sid_text = SidText(diagnostic_sid);
+                    ace_details += ", sid=" +
+                        std::string(diagnostic_sid_text.begin(), diagnostic_sid_text.end());
+                }
+            }
+            throw std::runtime_error(ace_details);
         }
         auto* allow = static_cast<ACCESS_ALLOWED_ACE*>(raw_ace);
         PSID ace_sid = &allow->SidStart;
