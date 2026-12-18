@@ -1,3 +1,8 @@
+## 2026-12-18 — Batch #1281: identify the unexpected Session 0 station ACE (pending verification)
+- #1280 passed compilation, Rust tests, Linux, and the repository secret scan, but Windows rejected an ACE in the prepared station DACL as an unexpected SID.
+- Add the actual SID, ACE index, and access mask to that failure report. Use the next run's observed ACE to correct the allow-list; do not broaden permissions or add an unknown principal speculatively.
+- Test-only diagnostic change. Restore remains disabled.
+
 ## 2026-12-18 — Batch #1280: verify the exact Session 0 station DACL supported by the user-object API (pending verification)
 - Runs #1277–#1279 passed Windows compilation and Rust tests, Linux, macOS, and the repository secret scan, but the Windows service proof stopped because the prepared station DACL was not reported as protected.
 - `SetUserObjectSecurity` documents setting the DACL component but does not document preserving the protected-DACL control bit. Stop requesting or requiring that unsupported control state for the window-station object.

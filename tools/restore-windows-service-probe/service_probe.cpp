@@ -1085,7 +1085,12 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 throw std::runtime_error("prepared Administrators station ACE is duplicated or has an unexpected access mask");
             administrators_station_access = true;
         } else {
-            throw std::runtime_error("prepared Session 0 station DACL contains an unexpected SID");
+            const std::wstring unexpected_sid = SidText(ace_sid);
+            throw std::runtime_error(
+                "prepared Session 0 station DACL contains unexpected SID " +
+                std::string(unexpected_sid.begin(), unexpected_sid.end()) +
+                " at ACE " + std::to_string(ace_index) +
+                " with mask " + std::to_string(allow->Mask));
         }
     }
     if (prepared_station_dacl->AceCount != 5 || !package_station_access ||
