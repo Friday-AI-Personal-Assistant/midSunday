@@ -35,6 +35,7 @@ static std::wstring g_report_path;
 static std::wstring g_staging_path;
 static std::wstring g_peer_sid;
 static std::wstring g_fixture_path;
+static bool g_provision_appcontainer_profile_only = false;
 static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
@@ -751,17 +752,15 @@ static void WriteIdentityReport() {
 static void RunLocalServiceAppContainerStagingProbe() {
     if (g_fixture_path.empty())
         throw std::runtime_error("AppContainer fixture executable path is missing");
-    // Derive the deterministic package SID without creating a per-user
-    // AppContainer profile. The service runs as LocalService, whose profile
-    // store is not writable on standard Windows installations. This worker
-    // uses no profile storage or capabilities; its private staging ACL is
-    // bound directly to the derived package SID.
+    // The harness provisioned this per-user profile in a separate LocalService
+    // bootstrap phase before enabling the restricted service SID. Resolve the
+    // registered profile SID here; do not rely on a profileless derived SID.
     const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
     PSID package_sid_raw = nullptr;
     const HRESULT sid_result =
         DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
     if (FAILED(sid_result))
-        throw std::runtime_error("LocalService AppContainer package SID derivation failed with HRESULT " +
+        throw std::runtime_error("LocalService registered AppContainer package SID resolution failed with HRESULT " +
             std::to_string(static_cast<unsigned long>(sid_result)));
     ScopedSidAllocation package_sid;
     package_sid.value = package_sid_raw;
@@ -2068,6 +2067,45 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
+    if (g_provision_appcontainer_profile_only) {
+        try {
+            const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
+            const wchar_t profile_display[] = L"midSunday Restore Worker Probe";
+            const wchar_t profile_description[] = L"Disposable LocalService AppContainer provisioning probe";
+            PSID package_sid_raw = nullptr;
+            HRESULT result = CreateAppContainerProfile(profile_name, profile_display,
+                profile_description, nullptr, 0, &package_sid_raw);
+            if (result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+                result = DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
+            if (FAILED(result))
+                throw std::runtime_error("LocalService AppContainer profile provisioning failed with HRESULT " +
+                    std::to_string(static_cast<unsigned long>(result)));
+            ScopedSidAllocation package_sid;
+            package_sid.value = package_sid_raw;
+            if (!package_sid.value || !IsValidSid(package_sid.value))
+                throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
+            std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
+            if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
+            report << L"appcontainer-profile=ready\n"
+                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n";
+            report.flush();
+            if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
+            ReportStatus(SERVICE_STOPPED);
+        } catch (const std::exception& error) {
+            try {
+                std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
+                if (report) {
+                    report << L"appcontainer-profile-error=";
+                    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                        report << static_cast<wchar_t>(*p);
+                    report << L"\n";
+                    report.flush();
+                }
+            } catch (...) {}
+            ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+        }
+        return;
+    }
     if (!g_stop_event.Create()) {
         const DWORD error = GetLastError();
         ReportStatus(SERVICE_STOPPED, error);
@@ -3229,9 +3267,63 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if(denied_service_exit!=0)
         throw std::runtime_error("unrelated standard user was not denied service-control and security rights");
 
+    // AppContainer profiles are per-user. Provision the profile while this
+    // service runs as LocalService without a restricted service SID, then stop
+    // it and enable the restricted service SID before launching the worker.
+    // This keeps profile creation in the LocalService account rather than
+    // accidentally creating a profile for the interactive test harness.
     SERVICE_SID_INFO sid_info{};
+    sid_info.dwServiceSidType = SERVICE_SID_TYPE_NONE;
+    Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
+        "ChangeServiceConfig2W(disable service SID for profile provisioning)");
+    const std::wstring service_sid = LookupServiceSid(unique);
+    const std::wstring bootstrap_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
+        Quote(cleanup.report) + L" " + Quote(L"") + L" " + Quote(L"") + L" " + Quote(L"") +
+        L" --provision-appcontainer-profile";
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        bootstrap_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
+        "ChangeServiceConfigW(LocalService profile bootstrap)");
+    const std::wstring report_sddl = L"D:P(A;OICI;FA;;;LS)(A;OICI;FA;;;" + service_sid +
+        L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> report_descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(report_sddl.c_str(), SDDL_REVISION_1,
+        &report_descriptor.value, nullptr), "ConvertStringSecurityDescriptorToSecurityDescriptorW(profile report)");
+    Check(SetFileSecurityW(cleanup.report_directory.c_str(),
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, report_descriptor.value),
+        "SetFileSecurityW(profile report directory)");
+    report_descriptor.CloseChecked("LocalFree(profile report descriptor)");
+    Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW(LocalService profile bootstrap)");
+    std::wstring profile_report;
+    bool profile_ready = false;
+    for (int i = 0; i < 150; ++i) {
+        profile_report = ReadFile(cleanup.report);
+        if (profile_report.find(L"appcontainer-profile=ready") != std::wstring::npos) {
+            profile_ready = true;
+            break;
+        }
+        SERVICE_STATUS bootstrap_status{};
+        if (!QueryServiceStatus(cleanup.service, &bootstrap_status))
+            throw std::runtime_error("QueryServiceStatus failed during LocalService profile provisioning");
+        if (bootstrap_status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(100);
+    }
+    if (!profile_ready) {
+        std::string details = "LocalService AppContainer profile bootstrap did not complete; report=";
+        for (wchar_t ch : profile_report) details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+        throw std::runtime_error(details);
+    }
+    SERVICE_STATUS bootstrap_status{};
+    for (int i = 0; i < 100; ++i) {
+        Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
+            "QueryServiceStatus(after LocalService profile bootstrap)");
+        if (bootstrap_status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(50);
+    }
+    if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
+        throw std::runtime_error("LocalService profile bootstrap service did not stop before restriction");
     sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
-    Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info), "ChangeServiceConfig2W(restricted service SID)");
+    Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
+        "ChangeServiceConfig2W(restricted service SID)");
 
     DWORD needed = 0;
     const BOOL sizing_ok = QueryServiceConfig2W(cleanup.service,
@@ -3247,9 +3339,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (config.size() < sizeof(SERVICE_SID_INFO))
         throw std::runtime_error("QueryServiceConfig2W returned a buffer too small for SERVICE_SID_INFO");
     auto actual_config = reinterpret_cast<SERVICE_SID_INFO*>(config.data());
-    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED) throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED");
-
-    const std::wstring service_sid = LookupServiceSid(unique);
+    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
+        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED");
     DWORD program_data_required=GetEnvironmentVariableW(L"ProgramData",nullptr,0);
     if(!program_data_required) {
         const DWORD error=GetLastError();
@@ -3288,13 +3379,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
         service_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
         "ChangeServiceConfigW(staging path)");
-    const std::wstring sddl = L"D:P(A;OICI;FA;;;" + service_sid + L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
-    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
-    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr), "ConvertStringSecurityDescriptorToSecurityDescriptorW");
-    const BOOL acl_applied = SetFileSecurityW(cleanup.report_directory.c_str(),
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor.value);
-    Check(acl_applied, "SetFileSecurityW(report directory)");
-    descriptor.CloseChecked("LocalFree(report directory descriptor)");
     Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW");
     std::wstring report;
     for (int i = 0; i < 150; ++i) {
@@ -3543,7 +3627,10 @@ int wmain(int argc, wchar_t** argv) {
             }
         }
         if (argc >= 7 && std::wstring(argv[1]) == L"--service") {
-            g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];g_fixture_path=argv[6];return RunService();
+            g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];g_fixture_path=argv[6];
+            g_provision_appcontainer_profile_only = argc >= 8 &&
+                std::wstring(argv[7]) == L"--provision-appcontainer-profile";
+            return RunService();
         }
         if (argc == 4 && std::wstring(argv[1]) == L"--service-access-denied-client") return RunServiceAccessDeniedClient(argv[2],argv[3]);
         if (argc == 4 && std::wstring(argv[1]) == L"--pipe-disconnect-client") return RunPipeDisconnectClient(argv[2],argv[3]);
