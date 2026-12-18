@@ -751,17 +751,18 @@ static void WriteIdentityReport() {
 static void RunLocalServiceAppContainerStagingProbe() {
     if (g_fixture_path.empty())
         throw std::runtime_error("AppContainer fixture executable path is missing");
+    // Derive the deterministic package SID without creating a per-user
+    // AppContainer profile. The service runs as LocalService, whose profile
+    // store is not writable on standard Windows installations. This worker
+    // uses no profile storage or capabilities; its private staging ACL is
+    // bound directly to the derived package SID.
     const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
-    const wchar_t profile_display[] = L"midSunday Restore Worker Probe";
-    const wchar_t profile_description[] = L"Test-only LocalService AppContainer staging proof";
     PSID package_sid_raw = nullptr;
-    HRESULT profile_result = CreateAppContainerProfile(profile_name, profile_display,
-        profile_description, nullptr, 0, &package_sid_raw);
-    if (profile_result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
-        profile_result = DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
-    if (FAILED(profile_result))
-        throw std::runtime_error("LocalService AppContainer profile create/resolve failed with HRESULT " +
-            std::to_string(static_cast<unsigned long>(profile_result)));
+    const HRESULT sid_result =
+        DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
+    if (FAILED(sid_result))
+        throw std::runtime_error("LocalService AppContainer package SID derivation failed with HRESULT " +
+            std::to_string(static_cast<unsigned long>(sid_result)));
     ScopedSidAllocation package_sid;
     package_sid.value = package_sid_raw;
     if (!package_sid.value || !IsValidSid(package_sid.value) || GetLengthSid(package_sid.value) == 0)
@@ -840,7 +841,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     ValidateTokenBufferSid(app_sid_buffer, app_info->TokenAppContainer,
         "LocalService AppContainer package SID", sizeof(TOKEN_APPCONTAINER_INFORMATION));
     if (!EqualSid(app_info->TokenAppContainer, package_sid.value))
-        throw std::runtime_error("LocalService child AppContainer SID differs from the created profile");
+        throw std::runtime_error("LocalService child AppContainer SID differs from the derived package SID");
     if (!TokenSidList(token.value, TokenCapabilities).empty())
         throw std::runtime_error("LocalService AppContainer child unexpectedly has capabilities");
     if (!Contains(TokenSidList(token.value, TokenRestrictedSids), service_sid))
