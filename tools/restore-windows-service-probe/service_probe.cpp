@@ -1082,7 +1082,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
             package_station_access = true;
         }
         if (EqualSid(ace_sid, service_sid_raw.value)) {
-            if (allow->Mask != 0x00060327)
+            if (allow->Mask != 0x0006032F)
                 throw std::runtime_error("prepared restricted-service station ACE has an unexpected access mask");
             service_station_access = true;
         }
@@ -2418,7 +2418,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             original.PersistOriginalDescriptor(saved_descriptor);
             const std::wstring station_sddl =
                 L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + SidText(package_sid.value) +
-                L")(A;;0x00060327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
+                L")(A;;0x0006032F;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
             ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
             Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 station_sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),

@@ -1,6 +1,6 @@
 ## 2026-12-18 — Batch #1277: verify the LocalSystem-prepared station DACL without rewriting it (pending verification)
 - Runs #1271–#1276 still failed on Windows. #1272–#1273 reached CreateDesktopW with Win32 error 5; #1275–#1276 failed at a second SetUserObjectSecurity call from the restricted LocalService process.
-- Remove that redundant second DACL mutation. The restricted process now reads back the protected station DACL and validates the exact AppContainer package-SID and service-SID ACE masks before creating its private desktop.
+- Remove that redundant second DACL mutation. The restricted process now reads back the protected station DACL and validates the exact AppContainer package-SID and service-SID ACE masks before creating its private desktop. Add WINSTA_CREATEDESKTOP (0x0008) to the service-SID station ACE; Microsoft documents this right as required to create a desktop on a window station.
 - Keep the saved original descriptor, normal RAII restoration, and LocalSystem fallback recovery. This remains a test-only experiment; no restricted-launch success is claimed until Windows, Linux, macOS, and the repository secret scan all pass.
 
 ## 2026-12-18 — Batch #1271: prepare Session 0 station access before restricted launch (pending verification)
