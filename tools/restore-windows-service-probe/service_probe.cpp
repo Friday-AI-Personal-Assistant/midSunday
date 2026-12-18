@@ -36,6 +36,7 @@ static std::wstring g_staging_path;
 static std::wstring g_peer_sid;
 static std::wstring g_fixture_path;
 static bool g_provision_appcontainer_profile_only = false;
+static bool g_prepare_station_dacl_only = false;
 static bool g_restore_station_dacl_only = false;
 static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
@@ -2342,6 +2343,61 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
+    if (g_prepare_station_dacl_only) {
+        try {
+            HWINSTA station = GetProcessWindowStation();
+            Check(station != nullptr, "GetProcessWindowStation(SYSTEM station-DACL preparation)");
+            ScopedUserObjectDaclRestore original(station);
+            const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
+            PSID package_sid_raw = nullptr;
+            const HRESULT sid_result =
+                DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
+            if (FAILED(sid_result))
+                throw std::runtime_error("SYSTEM station-DACL preparation could not resolve the LocalService AppContainer SID; HRESULT " +
+                    std::to_string(static_cast<unsigned long>(sid_result)));
+            ScopedSidAllocation package_sid;
+            package_sid.value = package_sid_raw;
+            if (!package_sid.value || !IsValidSid(package_sid.value))
+                throw std::runtime_error("SYSTEM station-DACL preparation received an invalid AppContainer SID");
+            const std::wstring service_sid = LookupServiceSid(g_service_name);
+            const std::wstring saved_descriptor = g_report_path + L".station-dacl.bin";
+            original.PersistOriginalDescriptor(saved_descriptor);
+            const std::wstring station_sddl =
+                L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + SidText(package_sid.value) +
+                L")(A;;0x00060327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
+            ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+            Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                station_sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW(SYSTEM prepared station DACL)");
+            SECURITY_INFORMATION information =
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+            Check(SetUserObjectSecurity(station, &information, descriptor.value),
+                "SetUserObjectSecurity(SYSTEM prepare restricted service station DACL)");
+            descriptor.CloseChecked("LocalFree(SYSTEM prepared station descriptor)");
+            std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
+            if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL preparation report");
+            report << L"station-dacl=prepared-for-restricted-service\n";
+            report.flush();
+            if (!report) throw std::runtime_error("cannot flush SYSTEM station-DACL preparation report");
+            if (!ReportStatus(SERVICE_STOPPED))
+                throw std::runtime_error("SetServiceStatus(SYSTEM station-DACL preparation) failed with Win32 error " +
+                    std::to_string(GetLastError()));
+            original.DisarmAfterHandoff();
+        } catch (const std::exception& error) {
+            try {
+                std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
+                if (report) {
+                    report << L"station-dacl-prepare-error=";
+                    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                        report << static_cast<wchar_t>(*p);
+                    report << L"\n";
+                    report.flush();
+                }
+            } catch (...) {}
+            ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+        }
+        return;
+    }
     if (g_restore_station_dacl_only) {
         try {
             HWINSTA station = GetProcessWindowStation();
@@ -2389,43 +2445,15 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!package_sid.value || !IsValidSid(package_sid.value))
                 throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
 
-            // Prepare the Session 0 station DACL while the service SID is disabled.
-            // LocalService's existing station ACE authorizes this bootstrap update.
-            // Persist the exact original descriptor so the later restricted-token
-            // process can restore it even though that process has a different token.
-            HWINSTA bootstrap_station = GetProcessWindowStation();
-            Check(bootstrap_station != nullptr,
-                "GetProcessWindowStation(LocalService station-DACL bootstrap)");
-            ScopedUserObjectDaclRestore station_restore(bootstrap_station);
-            const std::wstring service_sid = LookupServiceSid(g_service_name);
-            const std::wstring package_sid_text = SidText(package_sid.value);
-            const std::wstring saved_station_descriptor = g_report_path + L".station-dacl.bin";
-            station_restore.PersistOriginalDescriptor(saved_station_descriptor);
-            const std::wstring station_sddl =
-                L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
-                L")(A;;0x00060327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
-            ScopedLocalAllocation<PSECURITY_DESCRIPTOR> station_descriptor;
-            Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                station_sddl.c_str(), SDDL_REVISION_1, &station_descriptor.value, nullptr),
-                "ConvertStringSecurityDescriptorToSecurityDescriptorW(bootstrap station DACL)");
-            SECURITY_INFORMATION station_information =
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
-            Check(SetUserObjectSecurity(bootstrap_station, &station_information,
-                station_descriptor.value),
-                "SetUserObjectSecurity(prepare restricted service station DACL)");
-            station_descriptor.CloseChecked("LocalFree(bootstrap station descriptor)");
-
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
             report << L"appcontainer-profile=ready\n"
-                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
-                   << L"station-dacl=prepared-for-restricted-service\n";
+                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
                 throw std::runtime_error("SetServiceStatus(LocalService profile bootstrap) failed with Win32 error " +
                     std::to_string(GetLastError()));
-            station_restore.DisarmAfterHandoff();
         } catch (const std::exception& error) {
             try {
                 std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
@@ -3621,6 +3649,10 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             no_service_sid.dwServiceSidType = SERVICE_SID_TYPE_NONE;
             Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &no_service_sid),
                 "ChangeServiceConfig2W(disable service SID for station recovery)");
+            Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+                SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+                L"LocalSystem", nullptr, nullptr),
+                "ChangeServiceConfigW(LocalSystem station recovery account)");
             const std::wstring recovery_binary = Quote(cleanup.executable) + L" --service " +
                 Quote(cleanup.service_name) + L" " + Quote(cleanup.report) + L" " +
                 Quote(L"") + L" " + Quote(L"") + L" " + Quote(L"") + L" --restore-station-dacl";
@@ -3921,8 +3953,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     bool profile_ready = false;
     for (int i = 0; i < 150; ++i) {
         profile_report = ReadFile(cleanup.report);
-        if (profile_report.find(L"appcontainer-profile=ready") != std::wstring::npos &&
-            profile_report.find(L"station-dacl=prepared-for-restricted-service") != std::wstring::npos) {
+        if (profile_report.find(L"appcontainer-profile=ready") != std::wstring::npos) {
             profile_ready = true;
             break;
         }
@@ -3960,6 +3991,50 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
         throw std::runtime_error("LocalService profile bootstrap service did not stop before restricted-SID launch");
+
+    // The LocalService token is intentionally not trusted to rewrite the
+    // pre-existing Session 0 station DACL. Use a short-lived LocalSystem
+    // bootstrap phase to save the original descriptor and install the exact
+    // temporary ACEs before the restricted LocalService process is created.
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+        L"LocalSystem", nullptr, nullptr),
+        "ChangeServiceConfigW(SYSTEM station-DACL bootstrap account)");
+    const std::wstring station_prepare_binary = Quote(executable) + L" --service " +
+        Quote(unique) + L" " + Quote(cleanup.report) + L" " + Quote(L"") + L" " +
+        Quote(L"") + L" " + Quote(L"") + L" --prepare-station-dacl";
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        SERVICE_NO_CHANGE, station_prepare_binary.c_str(), nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr),
+        "ChangeServiceConfigW(SYSTEM station-DACL bootstrap command)");
+    Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW(SYSTEM station-DACL bootstrap)");
+    bool station_prepared = false;
+    for (int attempt = 0; attempt < 150; ++attempt) {
+        const std::wstring report = ReadFile(cleanup.report);
+        if (report.find(L"station-dacl=prepared-for-restricted-service") != std::wstring::npos) {
+            station_prepared = true;
+            break;
+        }
+        SERVICE_STATUS status{};
+        Check(QueryServiceStatus(cleanup.service, &status),
+            "QueryServiceStatus(SYSTEM station-DACL bootstrap)");
+        if (status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(100);
+    }
+    if (!station_prepared)
+        throw std::runtime_error("LocalSystem station-DACL bootstrap did not confirm preparation");
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
+            "QueryServiceStatus(after SYSTEM station-DACL bootstrap)");
+        if (bootstrap_status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(50);
+    }
+    if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
+        throw std::runtime_error("LocalSystem station-DACL bootstrap did not stop");
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+        L"NT AUTHORITY\\LocalService", nullptr, nullptr),
+        "ChangeServiceConfigW(restore LocalService service account)");
     sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
         "ChangeServiceConfig2W(restricted service SID AppContainer differential)");
@@ -4302,6 +4377,8 @@ int wmain(int argc, wchar_t** argv) {
             g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];g_fixture_path=argv[6];
             g_provision_appcontainer_profile_only = argc >= 8 &&
                 std::wstring(argv[7]) == L"--provision-appcontainer-profile";
+            g_prepare_station_dacl_only = argc >= 8 &&
+                std::wstring(argv[7]) == L"--prepare-station-dacl";
             g_restore_station_dacl_only = argc >= 8 &&
                 std::wstring(argv[7]) == L"--restore-station-dacl";
             return RunService();
