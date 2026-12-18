@@ -911,7 +911,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     } restore_station{original_station};
     ScopedDesktopHandle private_desktop;
     private_desktop.value = CreateDesktopW(L"Default", nullptr, nullptr, 0,
-        DESKTOP_ALL_ACCESS, &desktop_attributes);
+        0x000F01FF, &desktop_attributes); // STANDARD_RIGHTS_REQUIRED | SYNCHRONIZE | 0x01FF
     Check(private_desktop.value != nullptr, "CreateDesktopW(private AppContainer desktop)");
     Check(SetProcessWindowStation(original_station),
         "SetProcessWindowStation(restore service station)");
