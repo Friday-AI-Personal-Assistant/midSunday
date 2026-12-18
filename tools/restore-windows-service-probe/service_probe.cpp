@@ -1057,8 +1057,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
             "GetAce(prepared Session 0 station DACL)");
         auto* header = static_cast<ACE_HEADER*>(raw_ace);
         if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
-            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8)
-            throw std::runtime_error("prepared Session 0 station DACL contains an unexpected ACE type, flags, or size");
+            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8) {
+            throw std::runtime_error(
+                "prepared Session 0 station DACL ACE " + std::to_string(ace_index) +
+                " has unexpected metadata: type=" + std::to_string(header->AceType) +
+                ", flags=" + std::to_string(header->AceFlags) +
+                ", size=" + std::to_string(header->AceSize) +
+                ", minimum_allowed_ace_size=" +
+                std::to_string(offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8));
+        }
         auto* allow = static_cast<ACCESS_ALLOWED_ACE*>(raw_ace);
         PSID ace_sid = &allow->SidStart;
         if (!IsValidSid(ace_sid) || header->AceSize <
