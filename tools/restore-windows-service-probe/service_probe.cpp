@@ -36,6 +36,7 @@ static std::wstring g_staging_path;
 static std::wstring g_peer_sid;
 static std::wstring g_fixture_path;
 static bool g_provision_appcontainer_profile_only = false;
+static bool g_restore_station_dacl_only = false;
 static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
@@ -2341,6 +2342,35 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
+    if (g_restore_station_dacl_only) {
+        try {
+            HWINSTA station = GetProcessWindowStation();
+            Check(station != nullptr, "GetProcessWindowStation(station-DACL recovery)");
+            ScopedUserObjectDaclRestore restore(station, g_report_path + L".station-dacl.bin");
+            restore.RestoreChecked();
+            std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
+            if (!report) throw std::runtime_error("cannot append station-DACL recovery report");
+            report << L"station-dacl=restored-by-cleanup\\n";
+            report.flush();
+            if (!report) throw std::runtime_error("cannot flush station-DACL recovery report");
+            if (!ReportStatus(SERVICE_STOPPED))
+                throw std::runtime_error("SetServiceStatus(station-DACL recovery) failed with Win32 error " +
+                    std::to_string(GetLastError()));
+        } catch (const std::exception& error) {
+            try {
+                std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
+                if (report) {
+                    report << L"station-dacl-restore-error=";
+                    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                        report << static_cast<wchar_t>(*p);
+                    report << L"\\n";
+                    report.flush();
+                }
+            } catch (...) {}
+            ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+        }
+        return;
+    }
     if (g_provision_appcontainer_profile_only) {
         try {
             const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
@@ -2384,7 +2414,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 station_descriptor.value),
                 "SetUserObjectSecurity(prepare restricted service station DACL)");
             station_descriptor.CloseChecked("LocalFree(bootstrap station descriptor)");
-            station_restore.DisarmAfterHandoff();
 
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
@@ -2393,7 +2422,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                    << L"station-dacl=prepared-for-restricted-service\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
-            ReportStatus(SERVICE_STOPPED);
+            if (!ReportStatus(SERVICE_STOPPED))
+                throw std::runtime_error("SetServiceStatus(LocalService profile bootstrap) failed with Win32 error " +
+                    std::to_string(GetLastError()));
+            station_restore.DisarmAfterHandoff();
         } catch (const std::exception& error) {
             try {
                 std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
@@ -2492,6 +2524,7 @@ struct ServiceCleanup {
     HANDLE crash_process = nullptr;
     std::wstring service_name;
     SC_HANDLE service = nullptr;
+    std::wstring executable;
     std::wstring report;
     std::wstring report_directory;
     std::wstring staging_parent;
@@ -3574,6 +3607,57 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             }
             if (!stopped) throw std::runtime_error("service did not stop within ten seconds");
         });
+
+        // Recover the shared station DACL even if the restricted service
+        // failed before constructing its normal RAII restore guard.
+        AttemptCleanupStep(failures, "restore original Session 0 station DACL", [&]() {
+            const std::wstring saved_descriptor = cleanup.report + L".station-dacl.bin";
+            std::error_code exists_error;
+            const bool descriptor_exists = std::filesystem::exists(saved_descriptor, exists_error);
+            if (exists_error)
+                throw std::runtime_error("cannot inspect saved station descriptor: " + exists_error.message());
+            if (!descriptor_exists) return;
+            SERVICE_SID_INFO no_service_sid{};
+            no_service_sid.dwServiceSidType = SERVICE_SID_TYPE_NONE;
+            Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &no_service_sid),
+                "ChangeServiceConfig2W(disable service SID for station recovery)");
+            const std::wstring recovery_binary = Quote(cleanup.executable) + L" --service " +
+                Quote(cleanup.service_name) + L" " + Quote(cleanup.report) + L" " +
+                Quote(L"") + L" " + Quote(L"") + L" " + Quote(L"") + L" --restore-station-dacl";
+            Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+                SERVICE_NO_CHANGE, recovery_binary.c_str(), nullptr, nullptr, nullptr,
+                nullptr, nullptr, nullptr), "ChangeServiceConfigW(station-DACL recovery)");
+            Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW(station-DACL recovery)");
+            bool restored = false;
+            for (int attempt = 0; attempt < 150; ++attempt) {
+                const std::wstring report = ReadFile(cleanup.report);
+                if (report.find(L"station-dacl=restored-by-cleanup") != std::wstring::npos) {
+                    restored = true;
+                    break;
+                }
+                SERVICE_STATUS status{};
+                Check(QueryServiceStatus(cleanup.service, &status),
+                    "QueryServiceStatus(station-DACL recovery)");
+                if (status.dwCurrentState == SERVICE_STOPPED) break;
+                Sleep(100);
+            }
+            if (!restored) {
+                const std::wstring report = ReadFile(cleanup.report);
+                std::string details = "station-DACL recovery service did not confirm restoration; report=";
+                for (wchar_t ch : report)
+                    details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+                throw std::runtime_error(details);
+            }
+            SERVICE_STATUS status{};
+            for (int attempt = 0; attempt < 100; ++attempt) {
+                Check(QueryServiceStatus(cleanup.service, &status),
+                    "QueryServiceStatus(wait for station-DACL recovery stop)");
+                if (status.dwCurrentState == SERVICE_STOPPED) break;
+                Sleep(50);
+            }
+            if (status.dwCurrentState != SERVICE_STOPPED)
+                throw std::runtime_error("station-DACL recovery service did not stop");
+        });
         AttemptCleanupStep(failures, "delete disposable service", [&]() {
             if (!DeleteService(cleanup.service)) {
                 const DWORD error = GetLastError();
@@ -3736,6 +3820,7 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring
 }
 
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
+    cleanup.executable = executable;
     g_fixture_path = fixture;
     VerifyPathBufferGrowthContract();
     // Inject standard and unknown exceptions into the shared cleanup wrapper
@@ -4217,6 +4302,8 @@ int wmain(int argc, wchar_t** argv) {
             g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];g_fixture_path=argv[6];
             g_provision_appcontainer_profile_only = argc >= 8 &&
                 std::wstring(argv[7]) == L"--provision-appcontainer-profile";
+            g_restore_station_dacl_only = argc >= 8 &&
+                std::wstring(argv[7]) == L"--restore-station-dacl";
             return RunService();
         }
         if (argc == 4 && std::wstring(argv[1]) == L"--service-access-denied-client") return RunServiceAccessDeniedClient(argv[2],argv[3]);
