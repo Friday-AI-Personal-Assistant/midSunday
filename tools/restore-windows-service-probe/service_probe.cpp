@@ -321,6 +321,82 @@ struct ScopedUserObjectDaclRestore {
         active = true;
     }
 
+    explicit ScopedUserObjectDaclRestore(HWINSTA target, const std::wstring& saved_descriptor_path)
+        : station(target) {
+        if (!station) throw std::runtime_error("window-station DACL restore guard received a null handle");
+        ScopedFileHandle saved;
+        saved.value = CreateFileW(saved_descriptor_path.c_str(), GENERIC_READ,
+            FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        Check(saved.value != INVALID_HANDLE_VALUE,
+            "CreateFileW(saved original Session 0 station descriptor)");
+        BY_HANDLE_FILE_INFORMATION information{};
+        Check(GetFileInformationByHandle(saved.value, &information),
+            "GetFileInformationByHandle(saved station descriptor)");
+        if ((information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) != 0)
+            throw std::runtime_error("saved original station descriptor is a reparse point or device");
+        LARGE_INTEGER size{};
+        Check(GetFileSizeEx(saved.value, &size), "GetFileSizeEx(saved station descriptor)");
+        if (size.QuadPart < static_cast<LONGLONG>(sizeof(SECURITY_DESCRIPTOR)) ||
+            size.QuadPart > 65536)
+            throw std::runtime_error("saved original station descriptor has an invalid size");
+        original_descriptor.resize(static_cast<size_t>(size.QuadPart));
+        DWORD read = 0;
+        Check(ReadFile(saved.value, original_descriptor.data(),
+            static_cast<DWORD>(original_descriptor.size()), &read, nullptr),
+            "ReadFile(saved original station descriptor)");
+        if (read != original_descriptor.size())
+            throw std::runtime_error("saved original station descriptor was truncated");
+        saved.CloseChecked("CloseHandle(saved original station descriptor)");
+        if (!IsValidSecurityDescriptor(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data())))
+            throw std::runtime_error("saved original station descriptor is invalid");
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        Check(GetSecurityDescriptorControl(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
+            &control, &revision), "GetSecurityDescriptorControl(saved original station DACL)");
+        BOOL present = FALSE, defaulted = FALSE;
+        PACL dacl = nullptr;
+        Check(GetSecurityDescriptorDacl(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()),
+            &present, &dacl, &defaulted), "GetSecurityDescriptorDacl(saved original station DACL)");
+        if (!present || !dacl)
+            throw std::runtime_error("saved original station descriptor has no explicit DACL");
+        restore_information |= (control & SE_DACL_PROTECTED) != 0
+            ? PROTECTED_DACL_SECURITY_INFORMATION
+            : UNPROTECTED_DACL_SECURITY_INFORMATION;
+        active = true;
+    }
+
+    void PersistOriginalDescriptor(const std::wstring& path) const {
+        if (!active || original_descriptor.empty())
+            throw std::runtime_error("cannot persist an inactive original station descriptor");
+        ScopedFileHandle output;
+        output.value = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_WRITE_THROUGH, nullptr);
+        Check(output.value != INVALID_HANDLE_VALUE,
+            "CreateFileW(persist original Session 0 station descriptor)");
+        size_t offset = 0;
+        while (offset < original_descriptor.size()) {
+            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(
+                original_descriptor.size() - offset, 1u << 20));
+            DWORD written = 0;
+            Check(WriteFile(output.value, original_descriptor.data() + offset,
+                chunk, &written, nullptr), "WriteFile(original station descriptor)");
+            if (written == 0)
+                throw std::runtime_error("WriteFile(original station descriptor) made no progress");
+            offset += written;
+        }
+        Check(FlushFileBuffers(output.value), "FlushFileBuffers(original station descriptor)");
+        output.CloseChecked("CloseHandle(persisted original station descriptor)");
+    }
+
+    void DisarmAfterHandoff() {
+        if (!active) throw std::runtime_error("cannot hand off an inactive station DACL restore guard");
+        active = false;
+    }
+
     ScopedUserObjectDaclRestore(const ScopedUserObjectDaclRestore&) = delete;
     ScopedUserObjectDaclRestore& operator=(const ScopedUserObjectDaclRestore&) = delete;
 
@@ -944,7 +1020,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // and restore the temporary station DACL during the launch probe.
     HWINSTA service_station = GetProcessWindowStation();
     Check(service_station != nullptr, "GetProcessWindowStation(AppContainer host)");
-    ScopedUserObjectDaclRestore station_dacl_restore(service_station);
+    ScopedUserObjectDaclRestore station_dacl_restore(
+        service_station, g_report_path + L".station-dacl.bin");
     const std::wstring station_sddl =
         L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
         L")(A;;0x00060327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
@@ -2281,10 +2358,39 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             package_sid.value = package_sid_raw;
             if (!package_sid.value || !IsValidSid(package_sid.value))
                 throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
+
+            // Prepare the Session 0 station DACL while the service SID is disabled.
+            // LocalService's existing station ACE authorizes this bootstrap update.
+            // Persist the exact original descriptor so the later restricted-token
+            // process can restore it even though that process has a different token.
+            HWINSTA bootstrap_station = GetProcessWindowStation();
+            Check(bootstrap_station != nullptr,
+                "GetProcessWindowStation(LocalService station-DACL bootstrap)");
+            ScopedUserObjectDaclRestore station_restore(bootstrap_station);
+            const std::wstring service_sid = LookupServiceSid(g_service_name);
+            const std::wstring package_sid_text = SidText(package_sid.value);
+            const std::wstring saved_station_descriptor = g_report_path + L".station-dacl.bin";
+            station_restore.PersistOriginalDescriptor(saved_station_descriptor);
+            const std::wstring station_sddl =
+                L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
+                L")(A;;0x00060327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
+            ScopedLocalAllocation<PSECURITY_DESCRIPTOR> station_descriptor;
+            Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                station_sddl.c_str(), SDDL_REVISION_1, &station_descriptor.value, nullptr),
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW(bootstrap station DACL)");
+            SECURITY_INFORMATION station_information =
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+            Check(SetUserObjectSecurity(bootstrap_station, &station_information,
+                station_descriptor.value),
+                "SetUserObjectSecurity(prepare restricted service station DACL)");
+            station_descriptor.CloseChecked("LocalFree(bootstrap station descriptor)");
+            station_restore.DisarmAfterHandoff();
+
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
             report << L"appcontainer-profile=ready\n"
-                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n";
+                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
+                   << L"station-dacl=prepared-for-restricted-service\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             ReportStatus(SERVICE_STOPPED);
@@ -3730,7 +3836,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     bool profile_ready = false;
     for (int i = 0; i < 150; ++i) {
         profile_report = ReadFile(cleanup.report);
-        if (profile_report.find(L"appcontainer-profile=ready") != std::wstring::npos) {
+        if (profile_report.find(L"appcontainer-profile=ready") != std::wstring::npos &&
+            profile_report.find(L"station-dacl=prepared-for-restricted-service") != std::wstring::npos) {
             profile_ready = true;
             break;
         }
