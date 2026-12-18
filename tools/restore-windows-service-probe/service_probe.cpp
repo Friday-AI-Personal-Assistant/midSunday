@@ -881,9 +881,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
     if (g_fixture_path.empty())
         throw std::runtime_error("AppContainer fixture executable path is missing");
     // The harness provisioned this per-user profile in a separate LocalService
-    // bootstrap phase. This diagnostic run deliberately uses an unrestricted
-    // service SID so its CreateProcess result can be compared with the prior
-    // restricted-service runs (#1238-#1244).
+    // bootstrap phase. This run tests the previously unresolved configuration:
+    // the service SID is restricted, and the exact service SID must therefore
+    // authorize the second access check for the child and its private desktop.
     const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
     PSID package_sid_raw = nullptr;
     const HRESULT sid_result =
@@ -945,7 +945,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     ScopedUserObjectDaclRestore station_dacl_restore(service_station);
     const std::wstring station_sddl =
         L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
-        L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
+        L")(A;;0x20327;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> station_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(station_sddl.c_str(),
         SDDL_REVISION_1, &station_descriptor.value, nullptr),
@@ -961,7 +961,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         L"midSunday-AppContainer-" + std::to_wstring(GetCurrentProcessId());
     const std::wstring desktop_sddl =
         L"O:LSG:LSD:P(A;;0xF01FF;;;LS)(A;;0xF01FF;;;" + package_sid_text +
-        L")(A;;0xF01FF;;;RC)S:(ML;;NW;;;LW)";
+        L")(A;;0xF01FF;;;" + service_sid + L")(A;;0xF01FF;;;RC)S:(ML;;NW;;;LW)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> desktop_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(desktop_sddl.c_str(),
         SDDL_REVISION_1, &desktop_descriptor.value, nullptr),
@@ -1058,9 +1058,12 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const auto child_groups = TokenSidList(token.value, TokenGroups);
     const auto child_restricted = TokenSidList(token.value, TokenRestrictedSids);
     if (!Contains(child_groups, service_sid))
-        throw std::runtime_error("LocalService AppContainer child is missing the unrestricted service SID group");
-    if (Contains(child_restricted, service_sid))
-        throw std::runtime_error("unrestricted service SID unexpectedly appears in the child restricted SID list");
+        throw std::runtime_error("LocalService AppContainer child is missing the service SID group");
+    if (!Contains(child_restricted, service_sid))
+        throw std::runtime_error("restricted service SID is missing from the AppContainer child's restricted SID list");
+    if (!Contains(child_restricted, L"S-1-1-0") ||
+        !Contains(child_restricted, L"S-1-5-33"))
+        throw std::runtime_error("restricted AppContainer child is missing the documented World or write-restricted SID");
     token.CloseChecked("CloseHandle(LocalService AppContainer child token)");
 
     ScopedFileHandle job;
@@ -1096,7 +1099,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     process.CloseChecked("CloseHandle(LocalService AppContainer process)");
     private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop)");
 
-    AppendServiceReport(L"appcontainer=LocalService-user+exact-package-SID+zero-capabilities+job-contained");
+    AppendServiceReport(L"appcontainer=LocalService-user+exact-package-SID+restricted-service-SID+zero-capabilities+job-contained");
     AppendServiceReport(L"appcontainer=worker-write-verified");
     station_dacl_restore.RestoreChecked();
     AppendServiceReport(L"appcontainer-host-station-dacl=restored");
@@ -3697,9 +3700,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("unrelated standard user was not denied service-control and security rights");
 
     // AppContainer profiles are per-user. Provision the profile while this
-    // service runs as LocalService with no service SID, then launch the worker
-    // with an UNRESTRICTED service SID. This isolates the effect of the
-    // restricted-SID token configuration that preceded this diagnostic run.
+    // service runs as LocalService with no service SID, then restart it with a
+    // RESTRICTED service SID for the AppContainer launch differential. The
+    // restricted SID must pass both ordinary and restricting-SID access checks.
     SERVICE_SID_INFO sid_info{};
     sid_info.dwServiceSidType = SERVICE_SID_TYPE_NONE;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
@@ -3762,10 +3765,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         Sleep(50);
     }
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
-        throw std::runtime_error("LocalService profile bootstrap service did not stop before unrestricted-SID launch");
-    sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
+        throw std::runtime_error("LocalService profile bootstrap service did not stop before restricted-SID launch");
+    sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
-        "ChangeServiceConfig2W(unrestricted service SID diagnostic)");
+        "ChangeServiceConfig2W(restricted service SID AppContainer differential)");
 
     DWORD needed = 0;
     const BOOL sizing_ok = QueryServiceConfig2W(cleanup.service,
@@ -3781,8 +3784,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (config.size() < sizeof(SERVICE_SID_INFO))
         throw std::runtime_error("QueryServiceConfig2W returned a buffer too small for SERVICE_SID_INFO");
     auto actual_config = reinterpret_cast<SERVICE_SID_INFO*>(config.data());
-    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_UNRESTRICTED)
-        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_UNRESTRICTED for the differential launch probe");
+    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
+        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED for the AppContainer differential launch probe");
     DWORD program_data_required=GetEnvironmentVariableW(L"ProgramData",nullptr,0);
     if(!program_data_required) {
         const DWORD error=GetLastError();
@@ -3970,7 +3973,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (_wcsicmp(user.c_str(), L"S-1-5-19") != 0) throw std::runtime_error("runtime token user is not LocalService (S-1-5-19)");
     if (!Contains(groups, expected_service_sid)) throw std::runtime_error("runtime token does not contain the expected service SID");
-    if (Contains(restricted, expected_service_sid)) throw std::runtime_error("unrestricted service SID unexpectedly appears in the runtime restricted SID list");
+    if (!Contains(restricted, expected_service_sid)) throw std::runtime_error("restricted service SID is missing from the runtime restricted SID list");
 
     cleanup.peer_fixture = std::wstring(temp) + unique + L"-peer-readable.txt";
     {
@@ -4069,7 +4072,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
     FinalizeDisposableResources(cleanup);
-    std::wcout << L"PASS: LocalService unrestricted service SID differential launch probe; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
+    std::wcout << L"PASS: LocalService restricted service SID AppContainer differential launch probe; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture) {

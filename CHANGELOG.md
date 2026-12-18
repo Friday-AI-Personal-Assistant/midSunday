@@ -1,4 +1,10 @@
-## 2026-12-18 — Batch #1268: restore shared station security and harden crash-fixture cleanup (pending verification)
+## 2026-12-18 — Batch #1269: test AppContainer launch with a restricted service SID (pending verification)
+- Switch the AppContainer launch differential from `SERVICE_SID_TYPE_UNRESTRICTED` to `SERVICE_SID_TYPE_RESTRICTED` after the separate LocalService profile-provisioning phase.
+- Add narrowly scoped ACEs for the exact service SID to the Session 0 window station and private desktop so the restricted-token access check can succeed alongside the existing LocalService and AppContainer package SID checks.
+- Verify the child token retains the service SID in both enabled groups and restricted SIDs, and includes the documented World and write-restricted SIDs. Keep the AppContainer package SID, zero-capability, Job Object-before-resume, marker-write, crash-retention, and cleanup assertions.
+- This batch is an experiment, not a claim of success. If Windows rejects the launch or a security assertion fails, inspect the exact failing step and correct the cause; do not fall back to an unrestricted launch.
+
+## 2026-12-18 — Batch #1268: restore shared station security and harden crash-fixture cleanup (verified; all four CI jobs passed)
 - Capture the original Session 0 service-window-station DACL before the temporary AppContainer access grant and restore it through an RAII guard on normal and exceptional exits.
 - Open crash-fixture files/directories with `FILE_FLAG_OPEN_REPARSE_POINT`, inspect the opened object, and apply cleanup ownership/DACL changes through the handle rather than following a path to a reparse target.
 - Reject reparse points and device objects during recursive cleanup; remove temporary cleanup checkpoint spam while retaining actionable API errors.

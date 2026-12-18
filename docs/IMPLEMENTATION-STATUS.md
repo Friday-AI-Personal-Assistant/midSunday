@@ -1,10 +1,11 @@
 ## Windows Restore service, AppContainer launch, and private staging
 
 - #1231–#1266 repeatedly failed the Windows Restore service/private-staging job while the other CI jobs generally passed. The failures exposed several distinct issues: AppContainer staging access, service-profile provisioning and process startup, Session 0 window-station access, elevated-runner same-user test assumptions, and abandoned-tree cleanup. The sequence was not evidence that the restricted-service-SID launch had been solved.
-- #1267 is the first complete passing result for this differential launch path. All four CI jobs passed. The Windows log confirms a LocalService AppContainer child launched with an **unrestricted** service SID, exact package SID, zero capabilities, Job Object containment before resume, successful staging-marker write, abrupt-exit marker retention, and successful abandoned-tree cleanup.
-- #1267 does **not** prove AppContainer launch with `SERVICE_SID_TYPE_RESTRICTED`; that remains an open experiment. It also does not prove authenticated IPC: #1230 and the later same-SID probe show that both intended and hostile same-SID clients receive PONG. PID/session correlation is not executable authentication.
-- The #1267 implementation temporarily changes the shared Session 0 service-window-station DACL. Batch #1268 adds capture/restore on normal and exceptional exits, handle-based no-follow cleanup, and fail-closed rejection of reparse points. These changes are pending CI verification.
-- The worker staging design remains a test-only proof. Reparse-point resistance, parent-path races, pre-opened handles, local-administrator resistance, signed-package validation, brokered handle authority, authenticated IPC, transaction safety, crash/restart recovery, and production integration remain stop gates. Restore remains unavailable.
+- #1267 passed all four CI jobs and verified a LocalService AppContainer child launched with an **unrestricted** service SID, exact package SID, zero capabilities, Job Object containment before resume, staging-marker write, abrupt-exit marker retention, and abandoned-tree cleanup. This remains the last verified launch baseline.
+- #1268 passed all four CI jobs. It added capture/restore of the shared Session 0 service-window-station DACL, handle-based no-follow cleanup, fail-closed reparse-point/device rejection, and removed temporary cleanup checkpoints.
+- Batch #1269 changes the AppContainer differential to `SERVICE_SID_TYPE_RESTRICTED`, adds the exact service SID to the restricted access-control path for the station and private desktop, and verifies the child token's service SID in both TokenGroups and TokenRestrictedSids plus World and write-restricted SIDs. This is pending CI verification; do not claim restricted launch success until all four jobs pass.
+- Neither #1267 nor #1268 authenticates same-SID IPC: both intended and hostile same-SID clients receive PONG. PID/session correlation is not executable authentication.
+- The worker staging design remains a test-only proof. Parent-path races, pre-opened handles, local-administrator resistance, signed-package validation, brokered handle authority, authenticated IPC, transaction safety, crash/restart recovery, physical Windows 10/11 validation, and production integration remain stop gates. Restore remains unavailable.
 
 ## Windows named-pipe client identity probe
 
@@ -43,7 +44,7 @@
 
 **Audit date:** 2026-12-18  
 **Audited branch:** `main`  
-**Latest verified workflow:** Run #1267 — Windows, Linux, macOS, and the repository secret scan passed. #1231–#1266 had repeated Windows Restore-probe failures; #1267 resolved the immediate cleanup failure and verified the unrestricted-service-SID AppContainer differential. Batch #1268 security hardening is pending verification.
+**Latest verified workflow:** Run #1268 — Windows, Linux, macOS, and the repository secret scan passed. #1267 verified the unrestricted-service-SID AppContainer launch baseline; #1268 verified Session 0 DACL restoration and reparse-safe crash-fixture cleanup. Batch #1269 restricted-service-SID AppContainer launch is pending verification.
 
 ## Restore Worker process transport
 
