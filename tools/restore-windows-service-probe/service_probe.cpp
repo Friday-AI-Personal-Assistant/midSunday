@@ -2269,9 +2269,10 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor.value);
     if (result != ERROR_SUCCESS) throw std::runtime_error("GetNamedSecurityInfoW(staging directory) failed with Win32 error " + std::to_string(result));
     const bool protected_dacl = HasProtectedPresentDacl(descriptor.value);
-    ScopedLocalAllocation<PSID> expected_owner, expected_service, expected_harness, expected_system, expected_authenticated;
+    ScopedLocalAllocation<PSID> expected_owner, expected_local_service, expected_service,
+        expected_harness, expected_system, expected_authenticated;
     const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value);
-    const BOOL local_service_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_authenticated.value);
+    const BOOL local_service_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_local_service.value);
     const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value);
     const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
     const BOOL system_sid_ok = ConvertStringSidToSidW(L"S-1-5-18", &expected_system.value);
@@ -2295,7 +2296,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
             try { sid=ValidateAllowedAceSid(header, available,"staging-directory DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
-            if(EqualSid(sid,expected_authenticated.value) && !allow_peer_traverse) {
+            if(EqualSid(sid,expected_local_service.value) && !allow_peer_traverse) {
                 if(ace->Mask!=FILE_ALL_ACCESS || local_service_ace) unexpected=true;
                 local_service_ace=true;
             } else if(EqualSid(sid,expected_service.value)) {
@@ -2314,6 +2315,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
         }
     }
     expected_owner.CloseChecked("LocalFree(expected owner SID)");
+    expected_local_service.CloseChecked("LocalFree(expected LocalService SID)");
     expected_service.CloseChecked("LocalFree(expected service SID)");
     expected_harness.CloseChecked("LocalFree(expected harness SID)");
     expected_system.CloseChecked("LocalFree(expected SYSTEM SID)");
