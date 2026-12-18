@@ -2296,7 +2296,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
             try { sid=ValidateAllowedAceSid(header, available,"staging-directory DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
-            if(EqualSid(sid,expected_local_service.value) && !allow_peer_traverse) {
+            if(EqualSid(sid,expected_local_service.value)) {
                 if(ace->Mask!=FILE_ALL_ACCESS || local_service_ace) unexpected=true;
                 local_service_ace=true;
             } else if(EqualSid(sid,expected_service.value)) {
