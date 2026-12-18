@@ -2949,10 +2949,13 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     PSID owner = nullptr;
     PACL dacl = nullptr;
     BOOL dacl_present = FALSE;
+    std::wcerr << L"cleanup-tree: before owner extraction\\n"; std::wcerr.flush();
     Check(GetSecurityDescriptorOwner(descriptor.value, &owner, nullptr),
         "GetSecurityDescriptorOwner(cleanup access)");
+    std::wcerr << L"cleanup-tree: owner extracted\\n"; std::wcerr.flush();
     Check(GetSecurityDescriptorDacl(descriptor.value, &dacl_present, &dacl, nullptr),
         "GetSecurityDescriptorDacl(cleanup access)");
+    std::wcerr << L"cleanup-tree: DACL extracted\\n"; std::wcerr.flush();
     if (!dacl_present || dacl == nullptr)
         throw std::runtime_error("cleanup security descriptor has no DACL");
     std::wcerr << L"cleanup-tree: owner and DACL pointers validated\\n"; std::wcerr.flush();
