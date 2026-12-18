@@ -2428,10 +2428,10 @@ static void SetAndVerifyAppContainerExecutableFileSecurity(const std::wstring& p
         if (entries.size()!=5) unexpected=true;
         const uintptr_t acl_end=reinterpret_cast<uintptr_t>(dacl)+dacl->AclSize;
         for (const auto* header : entries) {
-            if (!HasExactAceFlags(header,0)) { unexpected=true; continue; }
+            if (!HasExactAceFlags(const_cast<PACE_HEADER>(header),0)) { unexpected=true; continue; }
             const size_t available=static_cast<size_t>(acl_end-reinterpret_cast<uintptr_t>(header));
             PSID sid=nullptr;
-            try { sid=ValidateAllowedAceSid(header,available,"AppContainer executable DACL ACE"); }
+            try { sid=ValidateAllowedAceSid(const_cast<PACE_HEADER>(header),available,"AppContainer executable DACL ACE"); }
             catch(const std::exception&) { unexpected=true; continue; }
             const auto* ace=reinterpret_cast<const ACCESS_ALLOWED_ACE*>(header);
             if(EqualSid(sid,expected_local_service.value)) { if(ace->Mask!=FILE_ALL_ACCESS||local_service) unexpected=true; local_service=true; }
