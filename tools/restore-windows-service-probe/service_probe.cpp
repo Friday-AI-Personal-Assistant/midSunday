@@ -3473,9 +3473,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &harness_token.value), "OpenProcessToken(harness staging identity)");
     const std::wstring harness_sid = TokenUserSid(harness_token.value);
     harness_token.CloseChecked("CloseHandle(harness staging identity token)");
-    CreateProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
+    // The AppContainer must traverse every protected ancestor on the way to
+    // its executable and private staging root. Grant its exact package SID
+    // traverse-only access on both levels; do not grant enumeration or inherit
+    // access to sibling content.
+    CreateProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true, package_sid_text);
     CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false, package_sid_text);
-    VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
+    VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true, package_sid_text);
     VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false, package_sid_text);
 
     // The workflow initially places the fixture in the interactive runner's
