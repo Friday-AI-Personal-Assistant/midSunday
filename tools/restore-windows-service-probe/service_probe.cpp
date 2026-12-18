@@ -2927,11 +2927,13 @@ static void RemoveTreeAndVerify(const std::wstring& path, const char* label) {
 
 static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     const std::wstring& harness_sid) {
+    std::wcerr << L"cleanup-tree: enter " << path << L"\\n"; std::wcerr.flush();
     const DWORD attributes = GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES)
         throw std::runtime_error("GetFileAttributesW(cleanup ownership) failed with Win32 error " +
             std::to_string(GetLastError()));
     const bool is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    std::wcerr << L"cleanup-tree: attributes read; directory=" << is_directory << L"\\n"; std::wcerr.flush();
 
     // This is used only after the crash-recovery assertions have completed.
     // The AppContainer-private child deliberately excludes the interactive
@@ -2943,6 +2945,7 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(cleanup access)");
+    std::wcerr << L"cleanup-tree: security descriptor built\\n"; std::wcerr.flush();
     PSID owner = nullptr;
     PACL dacl = nullptr;
     BOOL dacl_present = FALSE;
@@ -2952,6 +2955,7 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
         "GetSecurityDescriptorDacl(cleanup access)");
     if (!dacl_present || dacl == nullptr)
         throw std::runtime_error("cleanup security descriptor has no DACL");
+    std::wcerr << L"cleanup-tree: owner and DACL pointers validated\\n"; std::wcerr.flush();
 
     const DWORD owner_result = SetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
@@ -2959,6 +2963,7 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     if (owner_result != ERROR_SUCCESS)
         throw std::runtime_error("SetNamedSecurityInfoW(cleanup owner) failed with Win32 error " +
             std::to_string(owner_result));
+    std::wcerr << L"cleanup-tree: owner set\\n"; std::wcerr.flush();
     const DWORD dacl_result = SetNamedSecurityInfoW(
         const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
         DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
@@ -2966,9 +2971,11 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     if (dacl_result != ERROR_SUCCESS)
         throw std::runtime_error("SetNamedSecurityInfoW(cleanup DACL) failed with Win32 error " +
             std::to_string(dacl_result));
+    std::wcerr << L"cleanup-tree: DACL set\\n"; std::wcerr.flush();
     descriptor.CloseChecked("LocalFree(cleanup access descriptor)");
 
     if (!is_directory) return;
+    std::wcerr << L"cleanup-tree: begin enumeration\\n"; std::wcerr.flush();
     std::error_code iteration_error;
     std::filesystem::directory_iterator iterator(
         std::filesystem::path(path), iteration_error);
@@ -2978,6 +2985,7 @@ static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
     const std::filesystem::directory_iterator end;
     while (iterator != end) {
         const std::wstring child = iterator->path().wstring();
+        std::wcerr << L"cleanup-tree: recurse child\\n"; std::wcerr.flush();
         GrantHarnessCleanupAccessToTree(child, harness_sid);
         iterator.increment(iteration_error);
         if (iteration_error)
@@ -3987,9 +3995,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The service-created AppContainer-private child intentionally has no
     // harness ACE. After proving crash retention, reclaim only this disposable
     // fixture subtree with the already-enabled SeRestorePrivilege.
+    std::wcerr << L"cleanup-stage: inspect private root\\n"; std::wcerr.flush();
     if (GetFileAttributesW(appcontainer_private_root.c_str()) != INVALID_FILE_ATTRIBUTES)
         GrantHarnessCleanupAccessToTree(appcontainer_private_root, harness_sid);
+    std::wcerr << L"cleanup-stage: reclaim complete; remove staging root\\n"; std::wcerr.flush();
     RemoveTreeAndVerify(cleanup.staging_root, "abandoned staging root");
+    std::wcerr << L"cleanup-stage: staging root removed\\n"; std::wcerr.flush();
     RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
