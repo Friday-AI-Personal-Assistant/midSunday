@@ -488,6 +488,24 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
         throw std::invalid_argument("TokenSidList supports only token groups, restricted SIDs, and capabilities");
     return ParseTokenSidListBuffer(TokenBuffer(token, kind));
 }
+static DWORD TokenGroupAttributesForSid(HANDLE token, const std::wstring& expected_sid) {
+    const auto buffer = TokenBuffer(token, TokenGroups);
+    const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
+    if (buffer.size() < groups_offset)
+        throw std::runtime_error("GetTokenInformation(TokenGroups) returned a truncated header");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    const size_t available_entries = (buffer.size() - groups_offset) / sizeof(SID_AND_ATTRIBUTES);
+    if (groups->GroupCount > available_entries)
+        throw std::runtime_error("GetTokenInformation(TokenGroups) returned a truncated group array");
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        PSID sid = ValidateTokenBufferSid(buffer, groups->Groups[i].Sid,
+            "GetTokenInformation(TokenGroups)", groups_offset +
+                static_cast<size_t>(groups->GroupCount) * sizeof(SID_AND_ATTRIBUTES));
+        if (_wcsicmp(SidText(sid).c_str(), expected_sid.c_str()) == 0)
+            return groups->Groups[i].Attributes;
+    }
+    return 0;
+}
 static void RunTokenSidListContractSelfTest() {
     constexpr size_t sid_header_size = offsetof(SID, SubAuthority);
     std::vector<BYTE> synthetic_sid(sid_header_size + sizeof(DWORD));
@@ -3426,9 +3444,11 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring
         "DuplicateTokenEx(same-user standard access check)");
     if (_wcsicmp(TokenUserSid(restricted_impersonation.value).c_str(), expected_user.c_str()) != 0)
         throw std::runtime_error("restricted access-check token changed the interactive user SID");
-    const auto groups = TokenSidList(restricted_impersonation.value, TokenGroups);
-    if (Contains(groups, L"S-1-5-32-544"))
-        throw std::runtime_error("restricted same-user access-check token still enables Administrators");
+    const DWORD administrators_attributes =
+        TokenGroupAttributesForSid(restricted_impersonation.value, L"S-1-5-32-544");
+    if ((administrators_attributes & SE_GROUP_ENABLED) != 0 ||
+        (administrators_attributes & SE_GROUP_USE_FOR_DENY_ONLY) == 0)
+        throw std::runtime_error("restricted same-user access-check token did not mark Administrators deny-only");
     Check(SetThreadToken(nullptr, restricted_impersonation.value),
         "SetThreadToken(same-user standard access check)");
     struct RevertImpersonation { ~RevertImpersonation() { RevertToSelf(); } } revert;
