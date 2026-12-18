@@ -3650,7 +3650,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &no_service_sid),
                 "ChangeServiceConfig2W(disable service SID for station recovery)");
             Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
-                SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+                SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
                 L"LocalSystem", nullptr, nullptr),
                 "ChangeServiceConfigW(LocalSystem station recovery account)");
             const std::wstring recovery_binary = Quote(cleanup.executable) + L" --service " +
@@ -3997,7 +3997,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // bootstrap phase to save the original descriptor and install the exact
     // temporary ACEs before the restricted LocalService process is created.
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
-        SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+        SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
         L"LocalSystem", nullptr, nullptr),
         "ChangeServiceConfigW(SYSTEM station-DACL bootstrap account)");
     const std::wstring station_prepare_binary = Quote(executable) + L" --service " +
@@ -4032,7 +4032,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
         throw std::runtime_error("LocalSystem station-DACL bootstrap did not stop");
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
-        SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr,
+        SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
         L"NT AUTHORITY\\LocalService", nullptr, nullptr),
         "ChangeServiceConfigW(restore LocalService service account)");
     sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
