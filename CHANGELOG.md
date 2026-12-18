@@ -1,8 +1,12 @@
-## 2026-12-18 — Batch #1269: test AppContainer launch with a restricted service SID (pending verification)
-- Switch the AppContainer launch differential from `SERVICE_SID_TYPE_UNRESTRICTED` to `SERVICE_SID_TYPE_RESTRICTED` after the separate LocalService profile-provisioning phase.
-- Add narrowly scoped ACEs for the exact service SID to the Session 0 window station and private desktop so the restricted-token access check can succeed alongside the existing LocalService and AppContainer package SID checks. The station ACE includes READ_CONTROL and WRITE_DAC because the service must temporarily apply and then restore that DACL.
-- Verify the child token retains the service SID in both enabled groups and restricted SIDs, and includes the documented World and write-restricted SIDs. Keep the AppContainer package SID, zero-capability, Job Object-before-resume, marker-write, crash-retention, and cleanup assertions.
-- This batch is an experiment, not a claim of success. If Windows rejects the launch or a security assertion fails, inspect the exact failing step and correct the cause; do not fall back to an unrestricted launch.
+## 2026-12-18 — Batch #1271: prepare Session 0 station access before restricted launch (pending verification)
+- #1269 and #1270 both failed on Windows at the Session 0 station DACL update with Win32 error 5. Adding READ_CONTROL and WRITE_DAC to the replacement DACL did not help because the restricted service needed those rights before it could install that DACL.
+- Keep AppContainer profile provisioning under LocalService, then use a separate short-lived LocalSystem service phase to capture the original station descriptor and install the exact temporary service-SID/package-SID ACEs before the restricted LocalService process is created.
+- The restricted service loads the persisted original descriptor and restores it through its normal guard. The harness finalizer also starts a LocalSystem recovery phase if the restricted service failed before its guard could restore the DACL.
+- This remains a test-only experiment. Restricted launch is not verified until Windows, Linux, macOS, and the repository secret scan all pass.
+
+## 2026-12-18 — Batch #1269–#1270: restricted service SID launch attempts (Windows failed)
+- Both attempts failed at `SetUserObjectSecurity(exact AppContainer access on Session 0 service station)` with Win32 error 5. #1270 added READ_CONTROL and WRITE_DAC to the replacement station DACL, but that could not authorize the operation that installs the replacement DACL.
+- No restricted-launch success is claimed. #1271 replaces the ordering with a separate LocalSystem station-DACL bootstrap and explicit fallback restoration.
 
 ## 2026-12-18 — Batch #1268: restore shared station security and harden crash-fixture cleanup (verified; all four CI jobs passed)
 - Capture the original Session 0 service-window-station DACL before the temporary AppContainer access grant and restore it through an RAII guard on normal and exceptional exits.
