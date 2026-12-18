@@ -34,6 +34,9 @@ static std::wstring g_service_name;
 static std::wstring g_report_path;
 static std::wstring g_staging_path;
 static std::wstring g_peer_sid;
+static std::wstring g_fixture_path;
+static std::wstring g_appcontainer_private_root;
+static std::wstring g_appcontainer_private_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 
 struct ServiceStopEvent {
@@ -449,8 +452,8 @@ static std::vector<std::wstring> ParseTokenSidListBuffer(const std::vector<BYTE>
     return result;
 }
 static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS kind) {
-    if (kind != TokenGroups && kind != TokenRestrictedSids)
-        throw std::invalid_argument("TokenSidList supports only TokenGroups and TokenRestrictedSids");
+    if (kind != TokenGroups && kind != TokenRestrictedSids && kind != TokenCapabilities)
+        throw std::invalid_argument("TokenSidList supports only token groups, restricted SIDs, and capabilities");
     return ParseTokenSidListBuffer(TokenBuffer(token, kind));
 }
 static void RunTokenSidListContractSelfTest() {
@@ -739,6 +742,169 @@ static void WriteIdentityReport() {
     out.flush();
     if (!out) throw std::runtime_error("cannot flush service identity report");
 }
+
+static void RunLocalServiceAppContainerStagingProbe() {
+    if (g_fixture_path.empty())
+        throw std::runtime_error("AppContainer fixture executable path is missing");
+    const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
+    const wchar_t profile_display[] = L"midSunday Restore Worker Probe";
+    const wchar_t profile_description[] = L"Test-only LocalService AppContainer staging proof";
+    PSID package_sid_raw = nullptr;
+    HRESULT profile_result = CreateAppContainerProfile(profile_name, profile_display,
+        profile_description, nullptr, 0, &package_sid_raw);
+    if (profile_result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+        profile_result = DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
+    if (FAILED(profile_result))
+        throw std::runtime_error("LocalService AppContainer profile create/resolve failed with HRESULT " +
+            std::to_string(static_cast<unsigned long>(profile_result)));
+    ScopedSidAllocation package_sid;
+    package_sid.value = package_sid_raw;
+    if (!package_sid.value || !IsValidSid(package_sid.value) || GetLengthSid(package_sid.value) == 0)
+        throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
+    const std::wstring package_sid_text = SidText(package_sid.value);
+    const std::wstring service_sid = LookupServiceSid(g_service_name);
+
+    g_appcontainer_private_root = g_staging_path + L"\\\\appcontainer-private";
+    g_appcontainer_private_marker = g_appcontainer_private_root + L"\\\\worker-marker.bin";
+    const std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;LS)(A;OICI;FA;;;" + service_sid +
+        L")(A;OICI;FA;;;" + package_sid_text + L")(A;OICI;FA;;;SY)S:(ML;OICI;NW;;;LW)";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),
+        SDDL_REVISION_1, &descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(LocalService AppContainer staging)");
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = descriptor.value;
+    attributes.bInheritHandle = FALSE;
+    Check(CreateDirectoryW(g_appcontainer_private_root.c_str(), &attributes),
+        "CreateDirectoryW(LocalService AppContainer private staging)");
+    descriptor.CloseChecked("LocalFree(LocalService AppContainer staging descriptor)");
+
+    SECURITY_CAPABILITIES security{};
+    security.AppContainerSid = package_sid.value;
+    security.Capabilities = nullptr;
+    security.CapabilityCount = 0;
+    SIZE_T attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
+        throw std::runtime_error("InitializeProcThreadAttributeList sizing failed");
+    std::vector<BYTE> attribute_storage(attribute_bytes);
+    auto* attribute_list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_storage.data());
+    Check(InitializeProcThreadAttributeList(attribute_list, 1, 0, &attribute_bytes),
+        "InitializeProcThreadAttributeList(LocalService AppContainer)");
+    struct AttributeListCleanup {
+        LPPROC_THREAD_ATTRIBUTE_LIST value;
+        ~AttributeListCleanup() { if (value) DeleteProcThreadAttributeList(value); }
+    } attribute_cleanup{attribute_list};
+    Check(UpdateProcThreadAttribute(attribute_list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        &security, sizeof(security), nullptr, nullptr),
+        "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attribute_list;
+    PROCESS_INFORMATION info{};
+    const std::wstring command = Quote(g_fixture_path) +
+        L" --write-staging-marker " + Quote(g_appcontainer_private_marker);
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+    Check(CreateProcessW(g_fixture_path.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+        &startup.StartupInfo, &info), "CreateProcessW(LocalService AppContainer fixture)");
+    ScopedFileHandle process;
+    process.value = info.hProcess;
+    ScopedFileHandle thread;
+    thread.value = info.hThread;
+
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(process.value, TOKEN_QUERY, &token.value),
+        "OpenProcessToken(LocalService AppContainer child)");
+    if (_wcsicmp(TokenUserSid(token.value).c_str(), L"S-1-5-19") != 0)
+        throw std::runtime_error("AppContainer child traditional user identity is not LocalService");
+    DWORD is_appcontainer = 0, returned = 0;
+    Check(GetTokenInformation(token.value, TokenIsAppContainer, &is_appcontainer,
+        sizeof(is_appcontainer), &returned), "GetTokenInformation(TokenIsAppContainer)");
+    if (returned != sizeof(is_appcontainer) || is_appcontainer != 1)
+        throw std::runtime_error("LocalService child was not created as an AppContainer");
+    const auto app_sid_buffer = TokenBuffer(token.value, TokenAppContainerSid);
+    if (app_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
+        throw std::runtime_error("TokenAppContainerSid returned a truncated structure");
+    auto* app_info = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(
+        const_cast<BYTE*>(app_sid_buffer.data()));
+    ValidateTokenBufferSid(app_sid_buffer, app_info->TokenAppContainer,
+        "LocalService AppContainer package SID", sizeof(TOKEN_APPCONTAINER_INFORMATION));
+    if (!EqualSid(app_info->TokenAppContainer, package_sid.value))
+        throw std::runtime_error("LocalService child AppContainer SID differs from the created profile");
+    if (!TokenSidList(token.value, TokenCapabilities).empty())
+        throw std::runtime_error("LocalService AppContainer child unexpectedly has capabilities");
+    if (!Contains(TokenSidList(token.value, TokenRestrictedSids), service_sid))
+        throw std::runtime_error("LocalService AppContainer child is missing the restricted service SID");
+    token.CloseChecked("CloseHandle(LocalService AppContainer child token)");
+
+    ScopedFileHandle job;
+    job.value = CreateJobObjectW(nullptr, nullptr);
+    Check(job.value != nullptr, "CreateJobObjectW(LocalService AppContainer)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation,
+        &limits, sizeof(limits)), "SetInformationJobObject(KILL_ON_JOB_CLOSE)");
+    Check(AssignProcessToJobObject(job.value, process.value),
+        "AssignProcessToJobObject(LocalService AppContainer)");
+    BOOL in_job = FALSE;
+    Check(IsProcessInJob(process.value, job.value, &in_job), "IsProcessInJob(LocalService AppContainer)");
+    if (!in_job)
+        throw std::runtime_error("LocalService AppContainer child is not in its kill-on-close Job Object");
+
+    if (ResumeThread(thread.value) == static_cast<DWORD>(-1))
+        throw std::runtime_error("ResumeThread(LocalService AppContainer) failed with Win32 error " +
+            std::to_string(GetLastError()));
+    thread.CloseChecked("CloseHandle(LocalService AppContainer primary thread)");
+    const DWORD wait = WaitForSingleObject(process.value, 10000);
+    if (wait == WAIT_TIMEOUT) {
+        TerminateJobObject(job.value, ERROR_TIMEOUT);
+        WaitForSingleObject(process.value, 5000);
+        throw std::runtime_error("LocalService AppContainer fixture exceeded its 10-second deadline");
+    }
+    Check(wait == WAIT_OBJECT_0, "WaitForSingleObject(LocalService AppContainer)");
+    DWORD exit_code = MAXDWORD;
+    Check(GetExitCodeProcess(process.value, &exit_code), "GetExitCodeProcess(LocalService AppContainer)");
+    if (exit_code != 0)
+        throw std::runtime_error("LocalService AppContainer fixture exited with code " + std::to_string(exit_code));
+    job.CloseChecked("CloseHandle(LocalService AppContainer Job Object)");
+    process.CloseChecked("CloseHandle(LocalService AppContainer process)");
+
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle read;
+    read.value = CreateFileW(g_appcontainer_private_marker.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (read.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("ordinary same-user process unexpectedly read private AppContainer staging");
+    const DWORD read_error = GetLastError();
+    if (read_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("same-user staging read returned Win32 error " + std::to_string(read_error));
+    SetLastError(ERROR_SUCCESS);
+    WIN32_FIND_DATAW find_data{};
+    ScopedFindHandle listing;
+    listing.value = FindFirstFileW((g_appcontainer_private_root + L"\\\\*").c_str(), &find_data);
+    if (listing.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("ordinary same-user process unexpectedly enumerated private AppContainer staging");
+    const DWORD list_error = GetLastError();
+    if (list_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("same-user staging enumeration returned Win32 error " + std::to_string(list_error));
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle write;
+    write.value = CreateFileW((g_appcontainer_private_root + L"\\\\peer-write.bin").c_str(),
+        GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (write.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("ordinary same-user process unexpectedly wrote private AppContainer staging");
+    const DWORD write_error = GetLastError();
+    if (write_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("same-user staging write returned Win32 error " + std::to_string(write_error));
+    AppendServiceReport(L"appcontainer=LocalService-user+exact-package-SID+zero-capabilities+job-contained");
+    AppendServiceReport(L"appcontainer=worker-write-verified");
+}
+
 static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
     if (!g_status_handle) {
         SetLastError(ERROR_INVALID_HANDLE);
@@ -1905,8 +2071,13 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     }
     try {
         WriteIdentityReport();
+        RunLocalServiceAppContainerStagingProbe();
         RunPipeServer();
         g_stop_event.Wait(60000);
+        if (!g_appcontainer_private_marker.empty() && !DeleteFileW(g_appcontainer_private_marker.c_str()))
+            throw std::runtime_error("service could not delete AppContainer worker marker");
+        if (!g_appcontainer_private_root.empty() && !RemoveDirectoryW(g_appcontainer_private_root.c_str()))
+            throw std::runtime_error("service could not remove AppContainer private staging directory");
         const std::wstring marker = g_staging_path + L"\\service-marker.txt";
         if (!DeleteFileW(marker.c_str())) throw std::runtime_error("service could not delete its staging marker");
         std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
@@ -2070,7 +2241,7 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
 static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid, const std::wstring& harness_sid, bool allow_peer_traverse) {
     // The harness identity is explicitly trusted for fixture inspection and
     // cleanup. The unrelated standard-user peer remains absent from this ACL.
-    std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;" + service_sid +
+    std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;LS)(A;OICI;FA;;;" + service_sid +
         L")(A;OICI;FA;;;SY)(A;OICI;FA;;;" + harness_sid + L")";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
@@ -2095,15 +2266,16 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     const bool protected_dacl = HasProtectedPresentDacl(descriptor.value);
     ScopedLocalAllocation<PSID> expected_owner, expected_service, expected_harness, expected_system, expected_authenticated;
     const BOOL owner_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_owner.value);
+    const BOOL local_service_sid_ok = ConvertStringSidToSidW(L"S-1-5-19", &expected_authenticated.value);
     const BOOL service_sid_ok = ConvertStringSidToSidW(service_sid.c_str(), &expected_service.value);
     const BOOL harness_sid_ok = ConvertStringSidToSidW(harness_sid.c_str(), &expected_harness.value);
     const BOOL system_sid_ok = ConvertStringSidToSidW(L"S-1-5-18", &expected_system.value);
     const BOOL authenticated_sid_ok = ConvertStringSidToSidW(L"S-1-5-11", &expected_authenticated.value);
     const bool valid_owner = protected_dacl && owner_sid_ok && owner && EqualSid(owner, expected_owner.value);
-    bool service_ace=false, harness_ace=false, system_ace=false, authenticated_ace=false;
+    bool service_ace=false, harness_ace=false, system_ace=false, authenticated_ace=false, local_service_ace=false;
     bool unexpected=!dacl || !service_sid_ok || !harness_sid_ok || !system_sid_ok ||
-        (allow_peer_traverse && !authenticated_sid_ok);
-    const DWORD expected_count = allow_peer_traverse ? 4 : 3;
+        !local_service_sid_ok || (allow_peer_traverse && !authenticated_sid_ok);
+    const DWORD expected_count = allow_peer_traverse ? 5 : 4;
     if(dacl) {
         const auto entries = ValidateAclAceSequence(dacl, "staging-directory DACL");
         if(entries.size()!=expected_count) unexpected=true;
@@ -2118,7 +2290,10 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
             try { sid=ValidateAllowedAceSid(header, available,"staging-directory DACL ACE"); }
             catch(const std::exception&) { unexpected=true;continue; }
             auto* ace=reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
-            if(EqualSid(sid,expected_service.value)) {
+            if(EqualSid(sid,expected_authenticated.value) && !allow_peer_traverse) {
+                if(ace->Mask!=FILE_ALL_ACCESS || local_service_ace) unexpected=true;
+                local_service_ace=true;
+            } else if(EqualSid(sid,expected_service.value)) {
                 if(ace->Mask!=FILE_ALL_ACCESS || service_ace) unexpected=true;
                 service_ace=true;
             } else if(EqualSid(sid,expected_harness.value)) {
@@ -2139,7 +2314,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     expected_system.CloseChecked("LocalFree(expected SYSTEM SID)");
     expected_authenticated.CloseChecked("LocalFree(expected authenticated-users SID)");
     descriptor.CloseChecked("LocalFree(staging directory descriptor)");
-    if (!valid_owner || !service_ace || !harness_ace || !system_ace ||
+    if (!valid_owner || !local_service_ace || !service_ace || !harness_ace || !system_ace ||
         (allow_peer_traverse && !authenticated_ace) || !protected_dacl || !dacl || unexpected)
         throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional parent traverse ACE");
 }
@@ -2974,7 +3149,8 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     }
 }
 
-static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, ServiceCleanup& cleanup) {
+static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
+    g_fixture_path = fixture;
     VerifyPathBufferGrowthContract();
     // Inject standard and unknown exceptions into the shared cleanup wrapper
     // and prove later steps still execute and errors accumulate.
@@ -3100,7 +3276,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true);
     VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false);
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
-        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid);
+        Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(fixture);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
         service_binary.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
         "ChangeServiceConfigW(staging path)");
@@ -3329,12 +3505,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"PASS: LocalService restricted service SID; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
     return 0;
 }
-static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer) {
+static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture) {
     RunNetApiBufferOwnershipSelfTest();
     RunServiceStopEventLifecycleSelfTest();
     ServiceCleanup cleanup;
     try {
-        return RunTestBody(executable, minimal_peer, cleanup);
+        return RunTestBody(executable, minimal_peer, fixture, cleanup);
     } catch (const std::exception& original) {
         const std::string original_message = original.what();
         try {
@@ -3358,8 +3534,8 @@ int wmain(int argc, wchar_t** argv) {
                 diagnostic.flush();
             }
         }
-        if (argc >= 6 && std::wstring(argv[1]) == L"--service") {
-            g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];return RunService();
+        if (argc >= 7 && std::wstring(argv[1]) == L"--service") {
+            g_service_name=argv[2];g_report_path=argv[3];g_staging_path=argv[4];g_peer_sid=argv[5];g_fixture_path=argv[6];return RunService();
         }
         if (argc == 4 && std::wstring(argv[1]) == L"--service-access-denied-client") return RunServiceAccessDeniedClient(argv[2],argv[3]);
         if (argc == 4 && std::wstring(argv[1]) == L"--pipe-disconnect-client") return RunPipeDisconnectClient(argv[2],argv[3]);
@@ -3369,8 +3545,8 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 5 && std::wstring(argv[1]) == L"--same-sid-hostile-client") return RunSameSidHostilePipeClient(argv[2],argv[3],argv[4]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
-        if (argc != 2)
-            throw std::runtime_error("unexpected native probe command or argument count");
+        if (argc != 3)
+            throw std::runtime_error("native probe requires the minimal peer and AppContainer fixture executable paths");
         DWORD module_capacity = MAX_PATH;
         std::vector<wchar_t> module_buffer(module_capacity);
         DWORD module_length = 0;
@@ -3390,7 +3566,7 @@ int wmain(int argc, wchar_t** argv) {
             module_buffer.resize(module_capacity);
         }
         const std::wstring module_path(module_buffer.data(), module_length);
-        return RunTest(module_path, argv[1]);
+        return RunTest(module_path, argv[1], argv[2]);
     } catch (const std::exception& error) {
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") {
             try {
