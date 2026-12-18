@@ -1023,7 +1023,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
     job.CloseChecked("CloseHandle(LocalService AppContainer Job Object)");
     process.CloseChecked("CloseHandle(LocalService AppContainer process)");
     private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop)");
-    private_station.CloseChecked("CloseWindowStation(private AppContainer station)");
 
     SetLastError(ERROR_SUCCESS);
     ScopedFileHandle read;
