@@ -259,6 +259,32 @@ struct ScopedServiceHandle {
         value = nullptr;
     }
 };
+struct ScopedWindowStationHandle {
+    HWINSTA value = nullptr;
+    ScopedWindowStationHandle() = default;
+    ScopedWindowStationHandle(const ScopedWindowStationHandle&) = delete;
+    ScopedWindowStationHandle& operator=(const ScopedWindowStationHandle&) = delete;
+    ~ScopedWindowStationHandle() { if (value) CloseWindowStation(value); }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (!CloseWindowStation(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = nullptr;
+    }
+};
+struct ScopedDesktopHandle {
+    HDESK value = nullptr;
+    ScopedDesktopHandle() = default;
+    ScopedDesktopHandle(const ScopedDesktopHandle&) = delete;
+    ScopedDesktopHandle& operator=(const ScopedDesktopHandle&) = delete;
+    ~ScopedDesktopHandle() { if (value) CloseDesktop(value); }
+    void CloseChecked(const char* label) {
+        if (!value) return;
+        if (!CloseDesktop(value))
+            throw std::runtime_error(std::string(label) + " failed with Win32 error " + std::to_string(GetLastError()));
+        value = nullptr;
+    }
+};
 static void EnablePrivilege(const wchar_t* name) {
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
@@ -842,6 +868,59 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // This is diagnostic only and makes no security-descriptor changes.
     AppendServiceReport(DescribeUserObjectSecurity(GetProcessWindowStation(), L"service-window-station"));
     AppendServiceReport(DescribeUserObjectSecurity(GetThreadDesktop(GetCurrentThreadId()), L"service-thread-desktop"));
+    // Give this AppContainer a dedicated, low-integrity window station and
+    // desktop. Do not broaden the service's shared Session 0 objects: the
+    // DACL grants the exact package SID and the restricted-code SID only.
+    const std::wstring private_station_name =
+        L"midSunday-AppContainer-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring station_sddl =
+        L"O:LSG:LSD:P(A;;0xF037F;;;LS)(A;;0x20327;;;" + package_sid_text +
+        L")(A;;0xF037F;;;RC)S:(ML;;NW;;;LW)";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> station_descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(station_sddl.c_str(),
+        SDDL_REVISION_1, &station_descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(private AppContainer window station)");
+    SECURITY_ATTRIBUTES station_attributes{};
+    station_attributes.nLength = sizeof(station_attributes);
+    station_attributes.lpSecurityDescriptor = station_descriptor.value;
+    station_attributes.bInheritHandle = FALSE;
+    ScopedWindowStationHandle private_station;
+    private_station.value = CreateWindowStationW(private_station_name.c_str(), 0,
+        WINSTA_ALL_ACCESS, &station_attributes);
+    Check(private_station.value != nullptr, "CreateWindowStationW(private AppContainer station)");
+    station_descriptor.CloseChecked("LocalFree(private AppContainer window-station descriptor)");
+
+    const std::wstring desktop_sddl =
+        L"O:LSG:LSD:P(A;;0xF01FF;;;LS)(A;;0xF01FF;;;" + package_sid_text +
+        L")(A;;0xF01FF;;;RC)S:(ML;;NW;;;LW)";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> desktop_descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(desktop_sddl.c_str(),
+        SDDL_REVISION_1, &desktop_descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(private AppContainer desktop)");
+    SECURITY_ATTRIBUTES desktop_attributes{};
+    desktop_attributes.nLength = sizeof(desktop_attributes);
+    desktop_attributes.lpSecurityDescriptor = desktop_descriptor.value;
+    desktop_attributes.bInheritHandle = FALSE;
+    const HWINSTA original_station = GetProcessWindowStation();
+    Check(original_station != nullptr, "GetProcessWindowStation(before private desktop creation)");
+    Check(SetProcessWindowStation(private_station.value),
+        "SetProcessWindowStation(private AppContainer station)");
+    struct ProcessWindowStationRestore {
+        HWINSTA original;
+        ~ProcessWindowStationRestore() { if (original) SetProcessWindowStation(original); }
+    } restore_station{original_station};
+    ScopedDesktopHandle private_desktop;
+    private_desktop.value = CreateDesktopW(L"Default", nullptr, nullptr, 0,
+        DESKTOP_ALL_ACCESS, &desktop_attributes);
+    Check(private_desktop.value != nullptr, "CreateDesktopW(private AppContainer desktop)");
+    Check(SetProcessWindowStation(original_station),
+        "SetProcessWindowStation(restore service station)");
+    restore_station.original = nullptr;
+    desktop_descriptor.CloseChecked("LocalFree(private AppContainer desktop descriptor)");
+    const std::wstring appcontainer_desktop_path = private_station_name + L"\\Default";
+    AppendServiceReport(DescribeUserObjectSecurity(private_station.value, L"private-appcontainer-window-station"));
+    AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
+
 
     // First launch the no-CRT minimal peer with the exact same LocalService
     // token, AppContainer security-capabilities attribute, executable staging
@@ -850,6 +929,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     STARTUPINFOEXW minimal_startup{};
     minimal_startup.StartupInfo.cb = sizeof(minimal_startup);
+    minimal_startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
     minimal_startup.lpAttributeList = attribute_list;
     PROCESS_INFORMATION minimal_info{};
     const std::wstring minimal_command = Quote(minimal_path);
@@ -881,6 +961,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
 
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
     startup.lpAttributeList = attribute_list;
     PROCESS_INFORMATION info{};
     const std::wstring command = Quote(g_fixture_path) +
@@ -955,6 +1036,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("LocalService AppContainer fixture exited with code " + std::to_string(exit_code));
     job.CloseChecked("CloseHandle(LocalService AppContainer Job Object)");
     process.CloseChecked("CloseHandle(LocalService AppContainer process)");
+    private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop)");
+    private_station.CloseChecked("CloseWindowStation(private AppContainer station)");
 
     SetLastError(ERROR_SUCCESS);
     ScopedFileHandle read;
