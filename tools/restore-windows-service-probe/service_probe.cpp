@@ -3402,6 +3402,71 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     }
 }
 
+static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring& root,
+    const std::wstring& marker) {
+    ScopedTokenHandle process_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token.value),
+        "OpenProcessToken(same-user private-staging check)");
+    const std::wstring expected_user = TokenUserSid(process_token.value);
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    ScopedSidAllocation administrators_sid;
+    Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID,
+        DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &administrators_sid.value),
+        "AllocateAndInitializeSid(same-user Administrators)");
+    SID_AND_ATTRIBUTES disabled_group{};
+    disabled_group.Sid = administrators_sid.value;
+    disabled_group.Attributes = 0;
+    ScopedTokenHandle restricted_primary;
+    Check(CreateRestrictedToken(process_token.value, DISABLE_MAX_PRIVILEGE,
+        1, &disabled_group, 0, nullptr, 0, nullptr, &restricted_primary.value),
+        "CreateRestrictedToken(same-user standard access check)");
+    ScopedTokenHandle restricted_impersonation;
+    Check(DuplicateTokenEx(restricted_primary.value, TOKEN_QUERY | TOKEN_IMPERSONATE,
+        nullptr, SecurityImpersonation, TokenImpersonation, &restricted_impersonation.value),
+        "DuplicateTokenEx(same-user standard access check)");
+    if (_wcsicmp(TokenUserSid(restricted_impersonation.value).c_str(), expected_user.c_str()) != 0)
+        throw std::runtime_error("restricted access-check token changed the interactive user SID");
+    const auto groups = TokenSidList(restricted_impersonation.value, TokenGroups);
+    if (Contains(groups, L"S-1-5-32-544"))
+        throw std::runtime_error("restricted same-user access-check token still enables Administrators");
+    Check(SetThreadToken(nullptr, restricted_impersonation.value),
+        "SetThreadToken(same-user standard access check)");
+    struct RevertImpersonation { ~RevertImpersonation() { RevertToSelf(); } } revert;
+
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle marker_read;
+    marker_read.value = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (marker_read.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("same-user standard token unexpectedly read private AppContainer marker; " + DescribeDirectoryAcl(root));
+    const DWORD read_error = GetLastError();
+    if (read_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("same-user private AppContainer marker read returned Win32 error " +
+            std::to_string(read_error) + "; " + DescribeDirectoryAcl(root));
+
+    SetLastError(ERROR_SUCCESS);
+    WIN32_FIND_DATAW find_data{};
+    ScopedFindHandle listing;
+    listing.value = FindFirstFileW((root + L"\\*").c_str(), &find_data);
+    if (listing.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("same-user standard token unexpectedly enumerated private AppContainer staging; " + DescribeDirectoryAcl(root));
+    const DWORD list_error = GetLastError();
+    if (list_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("same-user private AppContainer enumeration returned Win32 error " +
+            std::to_string(list_error) + "; " + DescribeDirectoryAcl(root));
+
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle marker_write;
+    marker_write.value = CreateFileW((root + L"\\same-user-write.bin").c_str(), GENERIC_WRITE,
+        0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (marker_write.value != INVALID_HANDLE_VALUE)
+        throw std::runtime_error("same-user standard token unexpectedly wrote private AppContainer staging; " + DescribeDirectoryAcl(root));
+    const DWORD write_error = GetLastError();
+    if (write_error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("same-user private AppContainer write returned Win32 error " +
+            std::to_string(write_error) + "; " + DescribeDirectoryAcl(root));
+}
+
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
     g_fixture_path = fixture;
     VerifyPathBufferGrowthContract();
@@ -3636,44 +3701,14 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (report.find(L"user=") == std::wstring::npos || report.find(L"staging=created-read") == std::wstring::npos || report.find(L"pipe=ready") == std::wstring::npos)
         throw std::runtime_error("timed out waiting for service identity, staging marker, and pipe readiness");
 
-    // This assertion must run in the original interactive harness account,
-    // not inside the LocalService process that owns the explicit staging ACE.
-    // The service-side self-check was invalid because LocalService is expected
-    // to retain access to its own private staging directory.
+    // Hosted Windows runners execute the harness elevated. A privileged token
+    // can bypass ordinary DACL checks, so test the same user SID with a
+    // restricted impersonation token that disables Administrators membership
+    // and all privileges. This models an ordinary same-user process.
     const std::wstring appcontainer_private_root = cleanup.staging_root + L"\\appcontainer-private";
     const std::wstring appcontainer_private_marker = appcontainer_private_root + L"\\worker-marker.bin";
-    SetLastError(ERROR_SUCCESS);
-    ScopedFileHandle appcontainer_marker_read;
-    appcontainer_marker_read.value = CreateFileW(appcontainer_private_marker.c_str(), GENERIC_READ,
-        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (appcontainer_marker_read.value != INVALID_HANDLE_VALUE)
-        throw std::runtime_error("original interactive user unexpectedly read private AppContainer staging");
-    const DWORD appcontainer_read_error = GetLastError();
-    if (appcontainer_read_error != ERROR_ACCESS_DENIED)
-        throw std::runtime_error("interactive-user AppContainer staging read returned Win32 error " +
-            std::to_string(appcontainer_read_error));
-    SetLastError(ERROR_SUCCESS);
-    WIN32_FIND_DATAW appcontainer_find_data{};
-    ScopedFindHandle appcontainer_listing;
-    appcontainer_listing.value = FindFirstFileW((appcontainer_private_root + L"\\*").c_str(),
-        &appcontainer_find_data);
-    if (appcontainer_listing.value != INVALID_HANDLE_VALUE)
-        throw std::runtime_error("original interactive user unexpectedly enumerated private AppContainer staging");
-    const DWORD appcontainer_list_error = GetLastError();
-    if (appcontainer_list_error != ERROR_ACCESS_DENIED)
-        throw std::runtime_error("interactive-user AppContainer staging enumeration returned Win32 error " +
-            std::to_string(appcontainer_list_error));
-    SetLastError(ERROR_SUCCESS);
-    ScopedFileHandle appcontainer_marker_write;
-    appcontainer_marker_write.value = CreateFileW(
-        (appcontainer_private_root + L"\\interactive-user-write.bin").c_str(),
-        GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (appcontainer_marker_write.value != INVALID_HANDLE_VALUE)
-        throw std::runtime_error("original interactive user unexpectedly wrote private AppContainer staging");
-    const DWORD appcontainer_write_error = GetLastError();
-    if (appcontainer_write_error != ERROR_ACCESS_DENIED)
-        throw std::runtime_error("interactive-user AppContainer staging write returned Win32 error " +
-            std::to_string(appcontainer_write_error));
+    VerifyPrivateAppContainerStagingDeniedForSameUser(
+        appcontainer_private_root, appcontainer_private_marker);
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.pipe_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.pipe_progress, cleanup.peer_user_sid);
