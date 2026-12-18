@@ -2924,6 +2924,64 @@ static void RemoveTreeAndVerify(const std::wstring& path, const char* label) {
         throw std::runtime_error(std::string("cleanup verification failed for ") + label +
             (error ? ": " + error.message() : ": path still exists"));
 }
+
+static void GrantHarnessCleanupAccessToTree(const std::wstring& path,
+    const std::wstring& harness_sid) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("GetFileAttributesW(cleanup ownership) failed with Win32 error " +
+            std::to_string(GetLastError()));
+    const bool is_directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+
+    // This is used only after the crash-recovery assertions have completed.
+    // The AppContainer-private child deliberately excludes the interactive
+    // harness SID, so the elevated test harness must use SeRestorePrivilege
+    // to take ownership before it can remove the disposable crash fixture.
+    const std::wstring sddl = L"O:" + harness_sid + L"D:P(A;" +
+        (is_directory ? L"OICI" : L"") + L";FA;;;" + harness_sid + L")";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(cleanup access)");
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    Check(GetSecurityDescriptorOwner(descriptor.value, &owner, nullptr),
+        "GetSecurityDescriptorOwner(cleanup access)");
+    Check(GetSecurityDescriptorDacl(descriptor.value, &dacl, nullptr, nullptr),
+        "GetSecurityDescriptorDacl(cleanup access)");
+
+    const DWORD owner_result = SetNamedSecurityInfoW(
+        const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+        owner, nullptr, nullptr, nullptr);
+    if (owner_result != ERROR_SUCCESS)
+        throw std::runtime_error("SetNamedSecurityInfoW(cleanup owner) failed with Win32 error " +
+            std::to_string(owner_result));
+    const DWORD dacl_result = SetNamedSecurityInfoW(
+        const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, dacl, nullptr);
+    if (dacl_result != ERROR_SUCCESS)
+        throw std::runtime_error("SetNamedSecurityInfoW(cleanup DACL) failed with Win32 error " +
+            std::to_string(dacl_result));
+    descriptor.CloseChecked("LocalFree(cleanup access descriptor)");
+
+    if (!is_directory) return;
+    std::error_code iteration_error;
+    std::filesystem::directory_iterator iterator(
+        std::filesystem::path(path), iteration_error);
+    if (iteration_error)
+        throw std::runtime_error("cannot enumerate crash-fixture directory after taking ownership: " +
+            iteration_error.message());
+    const std::filesystem::directory_iterator end;
+    while (iterator != end) {
+        const std::wstring child = iterator->path().wstring();
+        GrantHarnessCleanupAccessToTree(child, harness_sid);
+        iterator.increment(iteration_error);
+        if (iteration_error)
+            throw std::runtime_error("cannot continue crash-fixture cleanup enumeration: " +
+                iteration_error.message());
+    }
+}
 template <typename Action>
 static void AttemptCleanupStep(std::vector<std::string>& failures, const char* label, Action&& action) {
     try { action(); }
@@ -3921,6 +3979,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     marker_after_crash.close();
     if (marker_after_crash.is_open())
         throw std::runtime_error("staging marker handle remained open before abandoned-tree cleanup");
+    // The service-created AppContainer-private child intentionally has no
+    // harness ACE. After proving crash retention, reclaim only this disposable
+    // fixture subtree with the already-enabled SeRestorePrivilege.
+    const std::wstring appcontainer_private_root =
+        cleanup.staging_root + L"\\appcontainer-private";
+    if (GetFileAttributesW(appcontainer_private_root.c_str()) != INVALID_FILE_ATTRIBUTES)
+        GrantHarnessCleanupAccessToTree(appcontainer_private_root, harness_sid);
     RemoveTreeAndVerify(cleanup.staging_root, "abandoned staging root");
     RemoveTreeAndVerify(cleanup.staging_parent, "abandoned staging parent");
     cleanup.staging_root.clear();
