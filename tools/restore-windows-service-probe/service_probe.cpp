@@ -2455,7 +2455,63 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             Check(SetUserObjectSecurity(station, &information, descriptor.value),
                 "SetUserObjectSecurity(SYSTEM prepare restricted service station DACL)");
             descriptor.CloseChecked("LocalFree(SYSTEM prepared station descriptor)");
+
+            // Read the station DACL back immediately in the LocalSystem phase.
+            // This distinguishes ACEs introduced by the API/object from changes
+            // observed later by the LocalService process.
+            SECURITY_INFORMATION readback_information = DACL_SECURITY_INFORMATION;
+            DWORD readback_bytes = 0;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL readback_sized = GetUserObjectSecurity(
+                station, &readback_information, nullptr, 0, &readback_bytes);
+            const DWORD readback_sizing_error = GetLastError();
+            if (readback_sized || readback_sizing_error != ERROR_INSUFFICIENT_BUFFER ||
+                readback_bytes == 0 || readback_bytes > 65536)
+                throw std::runtime_error("GetUserObjectSecurity(SYSTEM station-DACL readback sizing) failed with Win32 error " +
+                    std::to_string(readback_sizing_error));
+            std::vector<BYTE> readback_storage(readback_bytes);
+            Check(GetUserObjectSecurity(station, &readback_information,
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(readback_storage.data()),
+                static_cast<DWORD>(readback_storage.size()), &readback_bytes),
+                "GetUserObjectSecurity(SYSTEM station-DACL readback)");
+            auto* readback_descriptor =
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(readback_storage.data());
+            if (!IsValidSecurityDescriptor(readback_descriptor))
+                throw std::runtime_error("SYSTEM station-DACL readback descriptor is invalid");
+            BOOL readback_dacl_present = FALSE, readback_dacl_defaulted = FALSE;
+            PACL readback_dacl = nullptr;
+            Check(GetSecurityDescriptorDacl(readback_descriptor, &readback_dacl_present,
+                &readback_dacl, &readback_dacl_defaulted),
+                "GetSecurityDescriptorDacl(SYSTEM station-DACL readback)");
+            if (!readback_dacl_present || !readback_dacl || !IsValidAcl(readback_dacl))
+                throw std::runtime_error("SYSTEM station-DACL readback is absent or invalid");
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
+            if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL readback report");
+            report << L"station-dacl-readback-count=" << readback_dacl->AceCount << L"\\n";
+            for (DWORD index = 0; index < readback_dacl->AceCount; ++index) {
+                void* raw_ace = nullptr;
+                Check(GetAce(readback_dacl, index, &raw_ace),
+                    "GetAce(SYSTEM station-DACL readback)");
+                auto* ace_header = static_cast<ACE_HEADER*>(raw_ace);
+                report << L"station-dacl-readback-ace=" << index
+                    << L",type=" << static_cast<unsigned>(ace_header->AceType)
+                    << L",flags=" << static_cast<unsigned>(ace_header->AceFlags)
+                    << L",size=" << ace_header->AceSize;
+                if (ace_header->AceType == ACCESS_ALLOWED_ACE_TYPE &&
+                    ace_header->AceSize >= offsetof(ACCESS_ALLOWED_ACE, SidStart) + 8) {
+                    auto* allow = static_cast<ACCESS_ALLOWED_ACE*>(raw_ace);
+                    PSID sid = &allow->SidStart;
+                    report << L",mask=" << allow->Mask;
+                    if (IsValidSid(sid) && ace_header->AceSize >=
+                        offsetof(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(sid))
+                        report << L",sid=" << SidText(sid);
+                }
+                report << L"\\n";
+            }
+            report.flush();
+            if (!report) throw std::runtime_error("cannot flush SYSTEM station-DACL readback report");
+            report.close();
+
             if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL preparation report");
             report << L"station-dacl=prepared-for-restricted-service\n";
             report.flush();
