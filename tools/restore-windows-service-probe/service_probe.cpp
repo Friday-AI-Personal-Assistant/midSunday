@@ -3332,7 +3332,7 @@ static int RunPeerDeleteProbe(int argc, wchar_t** argv) {
     token.CloseChecked("CloseHandle(peer delete token)");
     return 0;
 }
-static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& tracked_process) {
+static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& tracked_process, const std::wstring& report_path) {
     SERVICE_STATUS_PROCESS status{};
     DWORD needed = 0;
     // The service writes its readiness checkpoint only after SetServiceStatus
@@ -3351,7 +3351,7 @@ static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& trac
             std::string details = "crash probe service stopped before SCM confirmed RUNNING; SCM reported win32 exit=" +
                 std::to_string(status.dwWin32ExitCode) + ", service-specific exit=" +
                 std::to_string(status.dwServiceSpecificExitCode) + "; service report=";
-            const std::wstring service_report = ReadFile(g_report_path);
+            const std::wstring service_report = ReadFile(report_path);
             for (wchar_t ch : service_report)
                 details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
             throw std::runtime_error(details);
@@ -4578,7 +4578,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring crash_marker = cleanup.staging_root + L"\\service-marker.txt";
     if (!std::filesystem::exists(crash_marker))
         throw std::runtime_error("restarted service did not recreate its staging marker");
-    TerminateServiceProcessForCrashProbe(cleanup.service, cleanup.crash_process);
+    TerminateServiceProcessForCrashProbe(cleanup.service, cleanup.crash_process, cleanup.report);
     if (!std::filesystem::exists(crash_marker))
         throw std::runtime_error("abrupt service termination unexpectedly removed the staging marker");
     std::ifstream marker_after_crash(std::filesystem::path(crash_marker), std::ios::binary);
