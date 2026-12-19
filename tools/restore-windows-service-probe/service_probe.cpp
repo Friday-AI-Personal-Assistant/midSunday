@@ -868,7 +868,7 @@ static void RunTokenSidListContractSelfTest() {
     (void)TokenSidList(token.value, TokenRestrictedSids);
     token.CloseChecked("CloseHandle(token SID-list contract self-test)");
 }
-static std::wstring UserObjectName(HANDLE object, const wchar_t* label) {
+static std::wstring UserObjectName(HANDLE object, const char* label) {
     if (!object) throw std::runtime_error(std::string(label) + " received a null user-object handle");
     DWORD name_bytes = 0;
     SetLastError(ERROR_SUCCESS);
@@ -876,9 +876,9 @@ static std::wstring UserObjectName(HANDLE object, const wchar_t* label) {
     const DWORD sizing_error = GetLastError();
     if (sized || sizing_error != ERROR_INSUFFICIENT_BUFFER || name_bytes < sizeof(wchar_t))
         throw std::runtime_error(std::string(label) + " sizing failed with Win32 error " + std::to_string(sizing_error));
-    std::vector<wchar_t> name(name_bytes / sizeof(wchar_t) + 1, L'\\0');
+    std::vector<wchar_t> name(name_bytes / sizeof(wchar_t) + 1, L'\0');
     Check(GetUserObjectInformationW(object, UOI_NAME, name.data(), name_bytes, &name_bytes), label);
-    if (name.front() == L'\\0') throw std::runtime_error(std::string(label) + " returned an empty name");
+    if (name.front() == L'\0') throw std::runtime_error(std::string(label) + " returned an empty name");
     return name.data();
 }
 
