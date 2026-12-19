@@ -1266,10 +1266,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
             g_staging_path.c_str(), true);
     const bool appcontainer_default_desktop_passed =
         run_minimal_launch(L"diagnostic-appcontainer-default-desktop", true, false,
-            g_staging_path.c_str());
+            g_staging_path.c_str(), true);
     const bool appcontainer_private_desktop_passed =
         run_minimal_launch(L"diagnostic-appcontainer-private-desktop", true, true,
-            g_staging_path.c_str());
+            g_staging_path.c_str(), true);
     const bool appcontainer_system32_cwd_passed =
         run_minimal_launch(L"diagnostic-appcontainer-private-desktop-system32-cwd", true, true,
             system_directory, true);
@@ -1288,7 +1288,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         L";appcontainer-unsuspended=" +
         (appcontainer_unsuspended_passed ? L"pass" : L"fail"));
     if (!appcontainer_private_desktop_passed)
-        throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the three diagnostic launch results in the service report");
+        throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the diagnostic launch results in the service report");
     AppendServiceReport(L"appcontainer-minimal-control=passed");
 
     STARTUPINFOEXW startup{};
