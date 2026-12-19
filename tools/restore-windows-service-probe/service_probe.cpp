@@ -1219,8 +1219,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(std::wstring(label) + L"=create-failed;win32=" + std::to_wstring(error));
             return false;
         }
-        if (appcontainer)
-            caller_primary_token.CloseChecked("CloseHandle(AppContainer caller primary token)");
         ScopedFileHandle process;
         process.value = info.hProcess;
         ScopedFileHandle thread;
