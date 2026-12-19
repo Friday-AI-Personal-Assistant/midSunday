@@ -46,8 +46,6 @@ static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 // LocalService AppContainer probe above their definitions.
 static bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted);
 static void AppendServiceReport(const std::wstring& line);
-static bool ReportAppContainerRestrictedAccessCheck(const std::wstring& path, PSID appcontainer_sid,
-    DWORD desired_access, const wchar_t* label);
 
 struct ServiceStopEvent {
     SRWLOCK lock = SRWLOCK_INIT;
@@ -1196,18 +1194,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // combination. The first two are diagnostic controls and never relax ACLs.
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     const std::wstring minimal_command = Quote(minimal_path);
-    // Diagnostic-only normal/restricted SID access checks. These calls do not
-    // change ACLs or grant additional rights.
-    const bool staging_root_access_check = ReportAppContainerRestrictedAccessCheck(
-        g_staging_path, package_sid.value, 0x001200A0, L"access-check-staging-root");
-    const bool executable_access_check = ReportAppContainerRestrictedAccessCheck(
-        minimal_path, package_sid.value, 0x001200A9, L"access-check-appcontainer-executable");
-    const bool private_root_access_check = ReportAppContainerRestrictedAccessCheck(
-        g_appcontainer_private_root, package_sid.value, 0x001F01FF, L"access-check-appcontainer-private-root");
-    AppendServiceReport(std::wstring(L"access-check-summary;staging-root=") +
-        (staging_root_access_check ? L"pass" : L"fail") + L";executable=" +
-        (executable_access_check ? L"pass" : L"fail") + L";private-root=" +
-        (private_root_access_check ? L"pass" : L"fail"));
     auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer,
         bool use_private_desktop, const wchar_t* working_directory, bool create_suspended) {
         STARTUPINFOEXW startup{};
@@ -3053,66 +3039,6 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
         !protected_dacl || !dacl || unexpected)
         throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional peer/AppContainer traversal ACEs");
 }
-static bool ReportAppContainerRestrictedAccessCheck(const std::wstring& path, PSID appcontainer_sid,
-    DWORD desired_access, const wchar_t* label) {
-    ScopedTokenHandle process_token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &process_token.value)) {
-        const DWORD error = GetLastError();
-        AppendServiceReport(std::wstring(label) + L"=token-open-failed;win32=" + std::to_wstring(error));
-        return false;
-    }
-    SID_AND_ATTRIBUTES restricting_sid{};
-    restricting_sid.Sid = appcontainer_sid;
-    // CreateRestrictedToken requires Attributes == 0 for restricting SIDs.
-    restricting_sid.Attributes = 0;
-    ScopedTokenHandle restricted_token;
-    if (!CreateRestrictedToken(process_token.value, 0, 0, nullptr, 0, nullptr, 1,
-        &restricting_sid, &restricted_token.value)) {
-        const DWORD error = GetLastError();
-        AppendServiceReport(std::wstring(label) + L"=restricted-token-failed;win32=" + std::to_wstring(error));
-        return false;
-    }
-    ScopedTokenHandle impersonation_token;
-    if (!DuplicateToken(restricted_token.value, SecurityImpersonation, &impersonation_token.value)) {
-        const DWORD error = GetLastError();
-        AppendServiceReport(std::wstring(label) + L"=impersonation-token-failed;win32=" + std::to_wstring(error));
-        return false;
-    }
-    PSID owner = nullptr;
-    PACL dacl = nullptr;
-    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
-    const DWORD query = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        &owner, nullptr, &dacl, nullptr, &descriptor.value);
-    if (query != ERROR_SUCCESS) {
-        AppendServiceReport(std::wstring(label) + L"=security-descriptor-query-failed;win32=" + std::to_wstring(query));
-        return false;
-    }
-    GENERIC_MAPPING mapping{};
-    mapping.GenericRead = FILE_GENERIC_READ;
-    mapping.GenericWrite = FILE_GENERIC_WRITE;
-    mapping.GenericExecute = FILE_GENERIC_EXECUTE;
-    mapping.GenericAll = FILE_ALL_ACCESS;
-    DWORD mapped_access = desired_access;
-    MapGenericMask(&mapped_access, &mapping);
-    alignas(PRIVILEGE_SET) BYTE privilege_storage[4096]{};
-    auto* privileges = reinterpret_cast<PPRIVILEGE_SET>(privilege_storage);
-    DWORD privilege_bytes = sizeof(privilege_storage);
-    DWORD granted_access = 0;
-    BOOL access_status = FALSE;
-    const BOOL checked = AccessCheck(descriptor.value, impersonation_token.value,
-        mapped_access, &mapping, privileges, &privilege_bytes, &granted_access, &access_status);
-    if (!checked) {
-        const DWORD error = GetLastError();
-        AppendServiceReport(std::wstring(label) + L"=access-check-api-failed;win32=" + std::to_wstring(error));
-        return false;
-    }
-    const bool allowed = access_status != FALSE && (granted_access & mapped_access) == mapped_access;
-    AppendServiceReport(std::wstring(label) + (allowed ? L"=allowed;granted=" : L"=denied;granted=") +
-        std::to_wstring(granted_access));
-    return allowed;
-}
-
 static void SetAndVerifyAppContainerExecutableFileSecurity(const std::wstring& path,
     const std::wstring& service_sid, const std::wstring& harness_sid, const std::wstring& appcontainer_sid) {
     const std::wstring sddl = L"O:LSD:P(A;;FA;;;LS)(A;;FA;;;" + service_sid +
