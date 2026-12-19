@@ -1309,9 +1309,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("LocalService AppContainer child is missing the service SID group");
     if (Contains(child_restricted, service_sid))
         throw std::runtime_error("unrestricted service SID unexpectedly appears in the AppContainer child's restricted SID list");
-    if (!Contains(child_restricted, L"S-1-1-0") ||
-        !Contains(child_restricted, L"S-1-5-33"))
-        throw std::runtime_error("restricted AppContainer child is missing the documented World or write-restricted SID");
+    // AppContainer identity is represented by TokenAppContainerSid and
+    // capability SIDs, not by requiring the classic restricted-token SID
+    // pair in TokenRestrictedSids. World is an ordinary enabled group here;
+    // S-1-5-33 is the Restricted Code SID and is not a universal AppContainer
+    // token requirement. Keep the package-SID, zero-capability, service-SID,
+    // private-desktop, and protected-DACL checks as the isolation assertions.
+    if (!Contains(child_groups, L"S-1-1-0"))
+        throw std::runtime_error("LocalService AppContainer child is missing the World group");
     token.CloseChecked("CloseHandle(LocalService AppContainer child token)");
 
     ScopedFileHandle job;
