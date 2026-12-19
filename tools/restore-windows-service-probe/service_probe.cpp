@@ -1187,6 +1187,30 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring appcontainer_desktop_path = private_desktop_name;
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
+    // Bounded rendezvous: let the elevated harness test token creation from
+    // the restricted service token without changing the service token itself.
+    const std::wstring broker_complete_path = g_staging_path + L"\\appcontainer-broker-complete.txt";
+    const std::wstring broker_result_path = g_staging_path + L"\\appcontainer-broker-result.txt";
+    if (GetFileAttributesW(broker_complete_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        AppendServiceReport(L"broker-ready=1");
+        bool broker_result_received = false;
+        for (int attempt = 0; attempt < 300; ++attempt) {
+            const DWORD attributes = GetFileAttributesW(broker_result_path.c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                broker_result_received = true;
+                break;
+            }
+            Sleep(100);
+        }
+        if (!broker_result_received)
+            throw std::runtime_error("timed out waiting for the harness-side restricted-token broker probe");
+        if (!DeleteFileW(broker_result_path.c_str()))
+            throw std::runtime_error("could not remove the consumed harness broker result marker");
+        AppendServiceReport(L"broker-result=received");
+    } else {
+        AppendServiceReport(L"broker-probe=already-completed");
+    }
+
 
     // Run three controlled launches before the fixture: a normal LocalService
     // child on the same private desktop, an AppContainer child without an
@@ -4266,6 +4290,108 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring
             std::to_string(write_error) + "; " + DescribeDirectoryAcl(root));
 }
 
+static void WriteBrokerMarker(const std::wstring& path) {
+    ScopedFileHandle marker;
+    marker.value = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(marker.value != INVALID_HANDLE_VALUE, "CreateFileW(harness broker marker)");
+    const char contents[] = "complete";
+    DWORD written = 0;
+    Check(WriteFile(marker.value, contents, static_cast<DWORD>(sizeof(contents) - 1),
+        &written, nullptr), "WriteFile(harness broker marker)");
+    if (written != sizeof(contents) - 1)
+        throw std::runtime_error("harness broker marker was partially written");
+    marker.CloseChecked("CloseHandle(harness broker marker)");
+}
+
+static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
+        const std::wstring& package_sid_text, const std::wstring& service_sid,
+        const std::wstring& staging_root, const std::wstring& report_path) {
+    std::wstring outcome;
+    try {
+        ScopedFileHandle process;
+        process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, service_process_id);
+        Check(process.value != nullptr, "OpenProcess(restricted LocalService broker source)");
+        ScopedTokenHandle source_token;
+        Check(OpenProcessToken(process.value, TOKEN_ALL_ACCESS, &source_token.value),
+            "OpenProcessToken(restricted LocalService broker source with TOKEN_ALL_ACCESS)");
+        if (_wcsicmp(TokenUserSid(source_token.value).c_str(), L"S-1-5-19") != 0)
+            throw std::runtime_error("opened source process token is not LocalService");
+        const auto source_restricted = TokenSidList(source_token.value, TokenRestrictedSids);
+        for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
+                std::wstring(L"S-1-5-33")}) {
+            if (!Contains(source_restricted, required_sid))
+                throw std::runtime_error("source token is missing a required restricting SID");
+        }
+        const auto source_logon = std::find_if(source_restricted.begin(), source_restricted.end(),
+            [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; });
+        if (source_logon == source_restricted.end())
+            throw std::runtime_error("source token is missing its service logon restricting SID");
+
+        ScopedLocalAllocation<PSID> package_sid;
+        Check(ConvertStringSidToSidW(package_sid_text.c_str(), &package_sid.value),
+            "ConvertStringSidToStringSidW(harness broker AppContainer SID)");
+        SECURITY_CAPABILITIES security{};
+        security.AppContainerSid = package_sid.value;
+        using CreateAppContainerTokenFunction = BOOL (WINAPI*)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+        HMODULE kernelbase_module = GetModuleHandleW(L"kernelbase.dll");
+        auto create_appcontainer_token = kernelbase_module
+            ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                GetProcAddress(kernelbase_module, "CreateAppContainerToken")) : nullptr;
+        if (!create_appcontainer_token)
+            throw std::runtime_error("KernelBase CreateAppContainerToken export is unavailable");
+
+        ScopedTokenHandle appcontainer_token;
+        if (!create_appcontainer_token(source_token.value, &security, &appcontainer_token.value)) {
+            const DWORD error = GetLastError();
+            appcontainer_token.value = nullptr;
+            throw std::runtime_error("harness CreateAppContainerToken failed with Win32 error " +
+                std::to_string(error));
+        }
+        if (_wcsicmp(TokenUserSid(appcontainer_token.value).c_str(), L"S-1-5-19") != 0)
+            throw std::runtime_error("broker-created token changed the LocalService user SID");
+        DWORD is_appcontainer = 0, returned = 0;
+        Check(GetTokenInformation(appcontainer_token.value, TokenIsAppContainer,
+            &is_appcontainer, sizeof(is_appcontainer), &returned),
+            "GetTokenInformation(harness broker TokenIsAppContainer)");
+        if (returned != sizeof(is_appcontainer) || is_appcontainer != 1)
+            throw std::runtime_error("broker-created token is not an AppContainer token");
+        const auto app_sid_buffer = TokenBuffer(appcontainer_token.value, TokenAppContainerSid);
+        if (app_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
+            throw std::runtime_error("broker-created AppContainer SID information is truncated");
+        const auto* app_sid_info =
+            reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(app_sid_buffer.data());
+        const PSID actual_app_sid = ValidateTokenBufferSid(app_sid_buffer,
+            app_sid_info->TokenAppContainer, "harness broker AppContainer SID",
+            sizeof(TOKEN_APPCONTAINER_INFORMATION));
+        if (_wcsicmp(SidText(actual_app_sid).c_str(), package_sid_text.c_str()) != 0)
+            throw std::runtime_error("broker-created token contains an unexpected AppContainer SID");
+        const auto groups = TokenSidList(appcontainer_token.value, TokenGroups);
+        const auto restricted = TokenSidList(appcontainer_token.value, TokenRestrictedSids);
+        if (!Contains(groups, service_sid))
+            throw std::runtime_error("broker-created token lost the service SID group");
+        for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
+                std::wstring(L"S-1-5-33"), *source_logon}) {
+            if (!Contains(restricted, required_sid))
+                throw std::runtime_error("broker-created token lost a required restricting SID");
+        }
+        outcome = L"created-and-identity-verified";
+    } catch (const std::exception& error) {
+        outcome = L"failed;";
+        for (unsigned char ch : std::string(error.what()))
+            outcome.push_back(static_cast<wchar_t>(ch));
+    }
+    {
+        std::wofstream report(std::filesystem::path(report_path), std::ios::app);
+        if (!report) throw std::runtime_error("cannot append harness broker probe result");
+        report << L"harness-broker-token=" << outcome << L"\n";
+        report.flush();
+        if (!report) throw std::runtime_error("cannot flush harness broker probe result");
+    }
+    WriteBrokerMarker(staging_root + L"\\appcontainer-broker-complete.txt");
+    WriteBrokerMarker(staging_root + L"\\appcontainer-broker-result.txt");
+}
+
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
     cleanup.executable = executable;
     g_fixture_path = fixture;
@@ -4528,6 +4654,35 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         "ChangeServiceConfigW(staging path)");
     Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW");
     std::wstring report;
+    bool broker_ready = false;
+    for (int i = 0; i < 300; ++i) {
+        report = ReadFile(cleanup.report);
+        if (report.find(L"broker-ready=1") != std::wstring::npos) {
+            broker_ready = true;
+            break;
+        }
+        SERVICE_STATUS status{};
+        if (!QueryServiceStatus(cleanup.service, &status))
+            throw std::runtime_error("QueryServiceStatus failed while waiting for broker rendezvous");
+        if (status.dwCurrentState == SERVICE_STOPPED) {
+            std::string details = "service stopped before harness broker rendezvous; report=";
+            for (wchar_t ch : report) details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+            throw std::runtime_error(details);
+        }
+        Sleep(100);
+    }
+    if (!broker_ready)
+        throw std::runtime_error("timed out waiting for restricted LocalService broker rendezvous");
+    SERVICE_STATUS_PROCESS broker_service_status{};
+    DWORD broker_status_bytes = 0;
+    Check(QueryServiceStatusEx(cleanup.service, SC_STATUS_PROCESS_INFO,
+        reinterpret_cast<BYTE*>(&broker_service_status), sizeof(broker_service_status),
+        &broker_status_bytes), "QueryServiceStatusEx(harness broker service PID)");
+    if (broker_status_bytes < sizeof(broker_service_status) || broker_service_status.dwProcessId == 0)
+        throw std::runtime_error("SCM did not provide the LocalService process ID for broker probe");
+    RunHarnessSideAppContainerTokenProbe(broker_service_status.dwProcessId, package_sid_text,
+        service_sid, cleanup.staging_root, cleanup.report);
+
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
         if (report.find(L"user=") != std::wstring::npos && report.find(L"pipe=ready") != std::wstring::npos) break;
