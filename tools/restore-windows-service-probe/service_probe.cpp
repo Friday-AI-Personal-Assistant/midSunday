@@ -1301,6 +1301,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("LocalService AppContainer child unexpectedly has capabilities");
     const auto child_groups = TokenSidList(token.value, TokenGroups);
     const auto child_restricted = TokenSidList(token.value, TokenRestrictedSids);
+    for (const auto& sid : child_groups)
+        AppendServiceReport(L"appcontainer-child-group=" + sid);
+    for (const auto& sid : child_restricted)
+        AppendServiceReport(L"appcontainer-child-restricted=" + sid);
     if (!Contains(child_groups, service_sid))
         throw std::runtime_error("LocalService AppContainer child is missing the service SID group");
     if (Contains(child_restricted, service_sid))
