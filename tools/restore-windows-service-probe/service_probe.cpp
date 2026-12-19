@@ -1324,6 +1324,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("GetSystemDirectoryW(AppContainer working-directory diagnostic) failed with Win32 error " +
             std::to_string(GetLastError()));
     const std::wstring system_whoami = std::wstring(system_directory) + L"\\whoami.exe";
+    const std::wstring system_whoami_command = Quote(system_whoami);
     const bool ordinary_child_passed =
         run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", minimal_path, false, true,
             g_staging_path.c_str(), true);
@@ -1346,7 +1347,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // launch entirely while retaining the same AppContainer attribute list.
     const bool appcontainer_system32_image_passed =
         run_minimal_launch(L"diagnostic-appcontainer-system32-whoami", system_whoami, true, false,
-            system_directory, true, Quote(system_whoami));
+            system_directory, true, system_whoami_command.c_str());
     AppendServiceReport(std::wstring(L"diagnostic-summary;ordinary=") +
         (ordinary_child_passed ? L"pass" : L"fail") + L";appcontainer-default-desktop=" +
         (appcontainer_default_desktop_passed ? L"pass" : L"fail") +
