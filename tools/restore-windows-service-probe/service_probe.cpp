@@ -4548,6 +4548,60 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
     const DWORD delete_peer_exit = LaunchStandardUserPeer(executable, delete_peer_command, cleanup.peer_username, cleanup.peer_password);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
+    // The first service run restores the LocalService window-station DACL
+    // before exiting. Re-prepare that same station before the crash-recovery
+    // restart; otherwise the second service instance would validate the
+    // original multi-ACE LocalService DACL as though it were still prepared.
+    const std::wstring saved_station_descriptor = cleanup.report + L".station-dacl.bin";
+    if (!DeleteFileW(saved_station_descriptor.c_str()))
+        throw std::runtime_error("DeleteFileW(previous saved station descriptor before crash-recovery preparation) failed with Win32 error " +
+            std::to_string(GetLastError()));
+    const std::wstring prepared_station_marker = L"station-dacl=prepared-for-restricted-service";
+    auto count_report_marker = [&](const std::wstring& contents) {
+        size_t count = 0;
+        size_t offset = 0;
+        while ((offset = contents.find(prepared_station_marker, offset)) != std::wstring::npos) {
+            ++count;
+            offset += prepared_station_marker.size();
+        }
+        return count;
+    };
+    report = ReadFile(cleanup.report);
+    const size_t prior_preparation_count = count_report_marker(report);
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        SERVICE_NO_CHANGE, station_prepare_binary.c_str(), nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr),
+        "ChangeServiceConfigW(crash-recovery station-DACL preparation command)");
+    Check(StartServiceW(cleanup.service, 0, nullptr),
+        "StartServiceW(crash-recovery station-DACL preparation)");
+    bool crash_station_prepared = false;
+    for (int attempt = 0; attempt < 150; ++attempt) {
+        report = ReadFile(cleanup.report);
+        if (count_report_marker(report) > prior_preparation_count) {
+            crash_station_prepared = true;
+            break;
+        }
+        SERVICE_STATUS prepare_status{};
+        Check(QueryServiceStatus(cleanup.service, &prepare_status),
+            "QueryServiceStatus(crash-recovery station-DACL preparation)");
+        if (prepare_status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(100);
+    }
+    if (!crash_station_prepared)
+        throw std::runtime_error("crash-recovery station-DACL preparation did not complete");
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        Check(QueryServiceStatus(cleanup.service, &status),
+            "QueryServiceStatus(after crash-recovery station-DACL preparation)");
+        if (status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(50);
+    }
+    if (status.dwCurrentState != SERVICE_STOPPED)
+        throw std::runtime_error("crash-recovery station-DACL preparation service did not stop");
+    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+        SERVICE_NO_CHANGE, service_binary.c_str(), nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr),
+        "ChangeServiceConfigW(crash-recovery service command)");
+
     // Restart the disposable service, then terminate its process without sending
     // SERVICE_CONTROL_STOP. The service must leave its marker behind; the harness
     // then performs and verifies bounded cleanup of the abandoned staging tree.
