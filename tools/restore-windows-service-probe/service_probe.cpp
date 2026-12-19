@@ -1192,15 +1192,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // child on the same private desktop, an AppContainer child without an
     // explicitly selected desktop, and the original AppContainer/private-desktop
     // combination. The first two are diagnostic controls and never relax ACLs.
-    // The SCM-created restricted LocalService token contains both process-creation
-    // privileges, but reports them disabled. CreateProcessAsUserW requires
-    // SeIncreaseQuotaPrivilege and may require SeAssignPrimaryTokenPrivilege.
-    // Enable the privileges already present on this disposable service token;
-    // do not broaden any object ACL or alter the token's restricting SIDs.
-    EnablePrivilege(SE_ASSIGNPRIMARYTOKEN_NAME);
-    EnablePrivilege(SE_INCREASE_QUOTA_NAME);
-    AppendServiceReport(L"process-creation-privileges=enabled");
-
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     const std::wstring minimal_command = Quote(minimal_path);
     auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer,
@@ -1215,29 +1206,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
         PROCESS_INFORMATION info{};
         DWORD flags = CREATE_SUSPENDED;
         if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
-        ScopedTokenHandle caller_primary_token;
-        if (appcontainer) {
-            // Pass the caller's restricted primary token explicitly. The
-            // NULL-token CreateProcessAsUser path must reopen the caller token
-            // internally with TOKEN_DUPLICATE and TOKEN_IMPERSONATE; make the
-            // token-handle access check observable instead of collapsing it
-            // into the API's generic ERROR_ACCESS_DENIED result.
-            if (!OpenProcessToken(GetCurrentProcess(),
-                    TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
-                    &caller_primary_token.value)) {
-                const DWORD error = GetLastError();
-                AppendServiceReport(std::wstring(label) +
-                    L"=caller-primary-token-open-failed;win32=" + std::to_wstring(error));
-                return false;
-            }
-            AppendServiceReport(std::wstring(label) + L"=caller-primary-token-opened");
-        }
-        const BOOL created = appcontainer
-            ? CreateProcessAsUserW(caller_primary_token.value, minimal_path.c_str(),
-                mutable_command.data(), nullptr, nullptr, FALSE, flags, nullptr,
-                working_directory, &startup.StartupInfo, &info)
-            : CreateProcessW(minimal_path.c_str(), mutable_command.data(), nullptr, nullptr,
-                FALSE, flags, nullptr, working_directory, &startup.StartupInfo, &info);
+        // The service already runs under the restricted LocalService primary
+        // token. Microsoft documents CreateProcessW plus
+        // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES for creating an
+        // AppContainer child in the caller's security context. Avoid routing
+        // this same-token launch through CreateProcessAsUserW.
+        const BOOL created = CreateProcessW(minimal_path.c_str(), mutable_command.data(),
+            nullptr, nullptr, FALSE, flags, nullptr, working_directory,
+            &startup.StartupInfo, &info);
         if (!created) {
             const DWORD error = GetLastError();
             AppendServiceReport(std::wstring(label) + L"=create-failed;win32=" + std::to_wstring(error));
@@ -1312,22 +1288,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
     startup.lpAttributeList = attribute_list;
-    ScopedTokenHandle caller_primary_token;
-    Check(OpenProcessToken(GetCurrentProcess(),
-        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
-        &caller_primary_token.value),
-        "OpenProcessToken(restricted LocalService primary token for AppContainer launch)");
     PROCESS_INFORMATION info{};
     const std::wstring command = Quote(g_fixture_path) +
         L" --write-staging-marker " + Quote(g_appcontainer_private_marker);
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
-    Check(CreateProcessAsUserW(caller_primary_token.value, g_fixture_path.c_str(),
-        mutable_command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
-        g_staging_path.c_str(), &startup.StartupInfo, &info),
-        "CreateProcessAsUserW(explicit restricted LocalService primary token AppContainer fixture)");
-    caller_primary_token.CloseChecked("CloseHandle(restricted LocalService primary token after AppContainer launch)");
+    Check(CreateProcessW(g_fixture_path.c_str(), mutable_command.data(),
+        nullptr, nullptr, FALSE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+        nullptr, g_staging_path.c_str(), &startup.StartupInfo, &info),
+        "CreateProcessW(restricted LocalService AppContainer fixture)");
     ScopedFileHandle process;
     process.value = info.hProcess;
     ScopedFileHandle thread;
