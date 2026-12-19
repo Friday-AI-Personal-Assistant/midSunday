@@ -3823,10 +3823,13 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             no_service_sid.dwServiceSidType = SERVICE_SID_TYPE_NONE;
             Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &no_service_sid),
                 "ChangeServiceConfig2W(disable service SID for station recovery)");
+            // The LocalService account owns the station being recovered;
+            // keep recovery in that same logon context rather than switching
+            // back to LocalSystem, which is denied WRITE_DAC on this object.
             Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
                 SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
-                L"LocalSystem", nullptr, nullptr),
-                "ChangeServiceConfigW(LocalSystem station recovery account)");
+                L"NT AUTHORITY\\LocalService", nullptr, nullptr),
+                "ChangeServiceConfigW(LocalService station recovery account)");
             const std::wstring recovery_binary = Quote(cleanup.executable) + L" --service " +
                 Quote(cleanup.service_name) + L" " + Quote(cleanup.report) + L" " +
                 Quote(L"") + L" " + Quote(L"") + L" " + Quote(L"") + L" --restore-station-dacl";
