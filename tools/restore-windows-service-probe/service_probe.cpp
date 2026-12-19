@@ -4323,6 +4323,43 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
             FALSE, service_process_id);
         Check(process.value != nullptr, "OpenProcess(restricted LocalService broker with PROCESS_DUP_HANDLE)");
+        using CreateAppContainerTokenFunction = BOOL (WINAPI*)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+        HMODULE kernelbase_module = GetModuleHandleW(L"kernelbase.dll");
+        auto create_appcontainer_token = kernelbase_module
+            ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                GetProcAddress(kernelbase_module, "CreateAppContainerToken")) : nullptr;
+        if (!create_appcontainer_token)
+            throw std::runtime_error("KernelBase CreateAppContainerToken export is unavailable");
+
+        ScopedLocalAllocation<PSID> package_sid;
+        Check(ConvertStringSidToSidW(package_sid_text.c_str(), &package_sid.value),
+            "ConvertStringSidToSidW(harness broker AppContainer SID)");
+        SECURITY_CAPABILITIES security{};
+        security.AppContainerSid = package_sid.value;
+
+        // Control: prove the API works from this harness context with its own
+        // process token before attributing failure to the restricted service token.
+        ScopedTokenHandle harness_source_token;
+        Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &harness_source_token.value),
+            "OpenProcessToken(harness control source with TOKEN_ALL_ACCESS)");
+        ScopedTokenHandle harness_control_token;
+        if (!create_appcontainer_token(harness_source_token.value, &security,
+                &harness_control_token.value)) {
+            const DWORD error = GetLastError();
+            harness_control_token.value = nullptr;
+            outcome = L"harness-control-create-failed;win32=" + std::to_wstring(error);
+            throw std::runtime_error(std::string(outcome.begin(), outcome.end()));
+        }
+        DWORD harness_control_is_appcontainer = 0, harness_control_returned = 0;
+        Check(GetTokenInformation(harness_control_token.value, TokenIsAppContainer,
+            &harness_control_is_appcontainer, sizeof(harness_control_is_appcontainer),
+            &harness_control_returned),
+            "GetTokenInformation(harness control TokenIsAppContainer)");
+        if (harness_control_returned != sizeof(harness_control_is_appcontainer) ||
+            harness_control_is_appcontainer != 1)
+            throw std::runtime_error("harness control API returned a non-AppContainer token");
+        outcome = L"harness-control-created";
+
         ScopedTokenHandle source_token;
         Check(DuplicateHandle(process.value, reinterpret_cast<HANDLE>(remote_token_handle),
             GetCurrentProcess(), &source_token.value, TOKEN_ALL_ACCESS, FALSE, 0),
@@ -4339,19 +4376,6 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
             [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; });
         if (source_logon == source_restricted.end())
             throw std::runtime_error("source token is missing its service logon restricting SID");
-
-        ScopedLocalAllocation<PSID> package_sid;
-        Check(ConvertStringSidToSidW(package_sid_text.c_str(), &package_sid.value),
-            "ConvertStringSidToSidW(harness broker AppContainer SID)");
-        SECURITY_CAPABILITIES security{};
-        security.AppContainerSid = package_sid.value;
-        using CreateAppContainerTokenFunction = BOOL (WINAPI*)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
-        HMODULE kernelbase_module = GetModuleHandleW(L"kernelbase.dll");
-        auto create_appcontainer_token = kernelbase_module
-            ? reinterpret_cast<CreateAppContainerTokenFunction>(
-                GetProcAddress(kernelbase_module, "CreateAppContainerToken")) : nullptr;
-        if (!create_appcontainer_token)
-            throw std::runtime_error("KernelBase CreateAppContainerToken export is unavailable");
 
         ScopedTokenHandle appcontainer_token;
         if (!create_appcontainer_token(source_token.value, &security, &appcontainer_token.value)) {
