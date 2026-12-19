@@ -180,6 +180,8 @@ jobs:
 
       - name: Build and run disposable Windows Restore service identity and protected-staging proof
         if: runner.os == 'Windows'
+        # Keep this disabled-Restore research probe visible without blocking the real Windows package build.
+        continue-on-error: true
         shell: pwsh
         run: |
           $fixtureForService = Join-Path $env:RUNNER_TEMP "midsunday-appcontainer-fixture.exe"
