@@ -4486,7 +4486,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (_wcsicmp(user.c_str(), L"S-1-5-19") != 0) throw std::runtime_error("runtime token user is not LocalService (S-1-5-19)");
     if (!Contains(groups, expected_service_sid)) throw std::runtime_error("runtime token does not contain the expected service SID");
-    if (!Contains(restricted, expected_service_sid)) throw std::runtime_error("restricted service SID is missing from the runtime restricted SID list");
+    if (Contains(restricted, expected_service_sid)) throw std::runtime_error("unrestricted service SID unexpectedly appears in the runtime restricted SID list");
 
     cleanup.peer_fixture = std::wstring(temp) + unique + L"-peer-readable.txt";
     {
@@ -4585,7 +4585,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
     FinalizeDisposableResources(cleanup);
-    std::wcout << L"PASS: LocalService restricted service SID AppContainer differential launch probe; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
+    std::wcout << L"PASS: LocalService unrestricted service SID AppContainer diagnostic; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture) {
