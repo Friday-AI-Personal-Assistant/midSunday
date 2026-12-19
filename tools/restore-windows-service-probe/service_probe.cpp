@@ -949,7 +949,8 @@ static void WriteIdentityReport() {
     for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
         wchar_t name[128]{};
         DWORD name_length = 128;
-        if (!LookupPrivilegeNameW(nullptr, &privileges->Privileges[i].Luid, name, &name_length))
+        LUID privilege_luid = privileges->Privileges[i].Luid;
+        if (!LookupPrivilegeNameW(nullptr, &privilege_luid, name, &name_length))
             throw std::runtime_error("LookupPrivilegeNameW(service identity report) failed with Win32 error " +
                 std::to_string(GetLastError()));
         privilege_report.emplace_back(name,
