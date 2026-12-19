@@ -1180,7 +1180,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // combination. The first two are diagnostic controls and never relax ACLs.
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     const std::wstring minimal_command = Quote(minimal_path);
-    auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer, bool use_private_desktop) {
+    auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer,
+        bool use_private_desktop, const wchar_t* working_directory) {
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = appcontainer ? sizeof(STARTUPINFOEXW) : sizeof(STARTUPINFOW);
         startup.StartupInfo.lpDesktop = use_private_desktop
@@ -1192,7 +1193,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         DWORD flags = CREATE_SUSPENDED;
         if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
         if (!CreateProcessW(minimal_path.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
-                flags, nullptr, g_staging_path.c_str(), &startup.StartupInfo, &info)) {
+                flags, nullptr, working_directory, &startup.StartupInfo, &info)) {
             const DWORD error = GetLastError();
             AppendServiceReport(std::wstring(label) + L"=create-failed;win32=" + std::to_wstring(error));
             return false;
@@ -1232,17 +1233,30 @@ static void RunLocalServiceAppContainerStagingProbe() {
         return exit_code == 0;
     };
 
+    wchar_t system_directory[MAX_PATH]{};
+    const UINT system_directory_length = GetSystemDirectoryW(system_directory, MAX_PATH);
+    if (system_directory_length == 0 || system_directory_length >= MAX_PATH)
+        throw std::runtime_error("GetSystemDirectoryW(AppContainer working-directory diagnostic) failed with Win32 error " +
+            std::to_string(GetLastError()));
     const bool ordinary_child_passed =
-        run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", false, true);
+        run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", false, true,
+            g_staging_path.c_str());
     const bool appcontainer_default_desktop_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-default-desktop", true, false);
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop", true, false,
+            g_staging_path.c_str());
     const bool appcontainer_private_desktop_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-private-desktop", true, true);
+        run_minimal_launch(L"diagnostic-appcontainer-private-desktop", true, true,
+            g_staging_path.c_str());
+    const bool appcontainer_system32_cwd_passed =
+        run_minimal_launch(L"diagnostic-appcontainer-private-desktop-system32-cwd", true, true,
+            system_directory);
     AppendServiceReport(std::wstring(L"diagnostic-summary;ordinary=") +
         (ordinary_child_passed ? L"pass" : L"fail") + L";appcontainer-default-desktop=" +
         (appcontainer_default_desktop_passed ? L"pass" : L"fail") +
         L";appcontainer-private-desktop=" +
-        (appcontainer_private_desktop_passed ? L"pass" : L"fail"));
+        (appcontainer_private_desktop_passed ? L"pass" : L"fail") +
+        L";appcontainer-system32-cwd=" +
+        (appcontainer_system32_cwd_passed ? L"pass" : L"fail"));
     if (!appcontainer_private_desktop_passed)
         throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the three diagnostic launch results in the service report");
     AppendServiceReport(L"appcontainer-minimal-control=passed");
