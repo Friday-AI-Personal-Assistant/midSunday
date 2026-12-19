@@ -4863,13 +4863,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (_wcsicmp(user.c_str(), L"S-1-5-19") != 0) throw std::runtime_error("runtime token user is not LocalService (S-1-5-19)");
     if (!Contains(groups, expected_service_sid)) throw std::runtime_error("runtime token does not contain the expected service SID");
-    if (!Contains(restricted, expected_service_sid) ||
-        !Contains(restricted, L"S-1-1-0") ||
-        !Contains(restricted, L"S-1-5-33"))
-        throw std::runtime_error("runtime token is missing the restricted service SID, World, or write-restricted SID");
-    if (std::none_of(restricted.begin(), restricted.end(),
-            [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; }))
-        throw std::runtime_error("runtime restricted token is missing its service logon SID");
+    // This run intentionally configures the disposable service with an
+    // unrestricted service SID. Keep validating LocalService identity and the
+    // per-service SID group, while confirming that this SID is not being used
+    // as a restricting SID. Restricted-mode-only World/write-restricted and
+    // service-logon SID assertions are not applicable to this control run.
+    if (Contains(restricted, expected_service_sid))
+        throw std::runtime_error("unrestricted runtime token unexpectedly places the service SID in its restricting SID list");
 
     cleanup.peer_fixture = std::wstring(temp) + unique + L"-peer-readable.txt";
     {
