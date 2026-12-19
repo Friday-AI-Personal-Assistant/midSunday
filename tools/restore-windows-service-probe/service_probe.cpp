@@ -941,6 +941,20 @@ static void WriteIdentityReport() {
     const auto user = TokenUserSid(token.value);
     const auto groups = TokenSidList(token.value, TokenGroups);
     const auto restricted = TokenSidList(token.value, TokenRestrictedSids);
+    const auto privilege_buffer = TokenBuffer(token.value, TokenPrivileges);
+    if (privilege_buffer.size() < sizeof(TOKEN_PRIVILEGES))
+        throw std::runtime_error("service TokenPrivileges report is truncated");
+    const auto* privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(privilege_buffer.data());
+    std::vector<std::pair<std::wstring, bool>> privilege_report;
+    for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
+        wchar_t name[128]{};
+        DWORD name_length = 128;
+        if (!LookupPrivilegeNameW(nullptr, &privileges->Privileges[i].Luid, name, &name_length))
+            throw std::runtime_error("LookupPrivilegeNameW(service identity report) failed with Win32 error " +
+                std::to_string(GetLastError()));
+        privilege_report.emplace_back(name,
+            (privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) != 0);
+    }
     token.CloseChecked("CloseHandle(service identity token)");
 
     std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
@@ -949,6 +963,8 @@ static void WriteIdentityReport() {
     out << L"staging=created-read\n";
     for (const auto& sid : groups) out << L"group=" << sid << L"\n";
     for (const auto& sid : restricted) out << L"restricted=" << sid << L"\n";
+    for (const auto& privilege : privilege_report)
+        out << L"privilege=" << privilege.first << L";enabled=" << (privilege.second ? 1 : 0) << L"\n";
     out.flush();
     if (!out) throw std::runtime_error("cannot flush service identity report");
 }
@@ -1157,41 +1173,77 @@ static void RunLocalServiceAppContainerStagingProbe() {
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
 
-    // First launch the no-CRT minimal peer with the exact same LocalService
-    // token, AppContainer security-capabilities attribute, executable staging
-    // directory, and suspended-start sequence. This is a real AppContainer
-    // control; the harness's separate standard-user peer is not one.
+    // Run three controlled launches before the fixture: a normal LocalService
+    // child on the same private desktop, an AppContainer child without an
+    // explicitly selected desktop, and the original AppContainer/private-desktop
+    // combination. The first two are diagnostic controls and never relax ACLs.
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
-    STARTUPINFOEXW minimal_startup{};
-    minimal_startup.StartupInfo.cb = sizeof(minimal_startup);
-    minimal_startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
-    minimal_startup.lpAttributeList = attribute_list;
-    PROCESS_INFORMATION minimal_info{};
     const std::wstring minimal_command = Quote(minimal_path);
-    std::vector<wchar_t> mutable_minimal_command(minimal_command.begin(), minimal_command.end());
-    mutable_minimal_command.push_back(L'\0');
-    Check(CreateProcessW(minimal_path.c_str(), mutable_minimal_command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, g_staging_path.c_str(),
-        &minimal_startup.StartupInfo, &minimal_info),
-        "CreateProcessW(LocalService minimal AppContainer control)");
-    ScopedFileHandle minimal_process;
-    minimal_process.value = minimal_info.hProcess;
-    ScopedFileHandle minimal_thread;
-    minimal_thread.value = minimal_info.hThread;
-    if (ResumeThread(minimal_thread.value) == static_cast<DWORD>(-1))
-        throw std::runtime_error("ResumeThread(LocalService minimal AppContainer control) failed with Win32 error " +
-            std::to_string(GetLastError()));
-    minimal_thread.CloseChecked("CloseHandle(LocalService minimal AppContainer control thread)");
-    const DWORD minimal_wait = WaitForSingleObject(minimal_process.value, 10000);
-    if (minimal_wait != WAIT_OBJECT_0)
-        throw std::runtime_error("LocalService minimal AppContainer control did not exit within 10 seconds");
-    DWORD minimal_exit = MAXDWORD;
-    Check(GetExitCodeProcess(minimal_process.value, &minimal_exit),
-        "GetExitCodeProcess(LocalService minimal AppContainer control)");
-    if (minimal_exit != 0)
-        throw std::runtime_error("LocalService minimal AppContainer control exited with code " +
-            std::to_string(minimal_exit));
-    minimal_process.CloseChecked("CloseHandle(LocalService minimal AppContainer control process)");
+    auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer, bool use_private_desktop) {
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = appcontainer ? sizeof(STARTUPINFOEXW) : sizeof(STARTUPINFOW);
+        startup.StartupInfo.lpDesktop = use_private_desktop
+            ? const_cast<LPWSTR>(appcontainer_desktop_path.c_str()) : nullptr;
+        startup.lpAttributeList = appcontainer ? attribute_list : nullptr;
+        std::vector<wchar_t> mutable_command(minimal_command.begin(), minimal_command.end());
+        mutable_command.push_back(L'\\0');
+        PROCESS_INFORMATION info{};
+        DWORD flags = CREATE_SUSPENDED;
+        if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
+        if (!CreateProcessW(minimal_path.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+                flags, nullptr, g_staging_path.c_str(), &startup.StartupInfo, &info)) {
+            const DWORD error = GetLastError();
+            AppendServiceReport(std::wstring(label) + L"=create-failed;win32=" + std::to_wstring(error));
+            return false;
+        }
+        ScopedFileHandle process;
+        process.value = info.hProcess;
+        ScopedFileHandle thread;
+        thread.value = info.hThread;
+        const DWORD resumed = ResumeThread(thread.value);
+        if (resumed == static_cast<DWORD>(-1)) {
+            const DWORD error = GetLastError();
+            (void)TerminateProcess(process.value, error);
+            AppendServiceReport(std::wstring(label) + L"=resume-failed;win32=" + std::to_wstring(error));
+            thread.CloseChecked("CloseHandle(diagnostic child thread)");
+            process.CloseChecked("CloseHandle(diagnostic child process)");
+            return false;
+        }
+        thread.CloseChecked("CloseHandle(diagnostic child thread)");
+        const DWORD wait = WaitForSingleObject(process.value, 10000);
+        if (wait != WAIT_OBJECT_0) {
+            const DWORD error = wait == WAIT_FAILED ? GetLastError() : WAIT_TIMEOUT;
+            (void)TerminateProcess(process.value, error);
+            AppendServiceReport(std::wstring(label) + L"=wait-failed;win32=" + std::to_wstring(error));
+            process.CloseChecked("CloseHandle(diagnostic child process)");
+            return false;
+        }
+        DWORD exit_code = MAXDWORD;
+        if (!GetExitCodeProcess(process.value, &exit_code)) {
+            const DWORD error = GetLastError();
+            AppendServiceReport(std::wstring(label) + L"=exit-query-failed;win32=" + std::to_wstring(error));
+            process.CloseChecked("CloseHandle(diagnostic child process)");
+            return false;
+        }
+        process.CloseChecked("CloseHandle(diagnostic child process)");
+        AppendServiceReport(std::wstring(label) + L"=" +
+            (exit_code == 0 ? L"passed" : L"exit-failed;code=" + std::to_wstring(exit_code)));
+        return exit_code == 0;
+    };
+
+    const bool ordinary_child_passed =
+        run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", false, true);
+    const bool appcontainer_default_desktop_passed =
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop", true, false);
+    const bool appcontainer_private_desktop_passed =
+        run_minimal_launch(L"diagnostic-appcontainer-private-desktop", true, true);
+    AppendServiceReport(std::wstring(L"diagnostic-summary;ordinary=") +
+        (ordinary_child_passed ? L"pass" : L"fail") + L";appcontainer-default-desktop=" +
+        (appcontainer_default_desktop_passed ? L"pass" : L"fail") +
+        L";appcontainer-private-desktop=" +
+        (appcontainer_private_desktop_passed ? L"pass" : L"fail"));
+    if (!appcontainer_private_desktop_passed)
+        throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the three diagnostic launch results in the service report");
     AppendServiceReport(L"appcontainer-minimal-control=passed");
 
     STARTUPINFOEXW startup{};
