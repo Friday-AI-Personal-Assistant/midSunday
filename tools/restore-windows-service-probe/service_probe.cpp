@@ -1106,9 +1106,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 throw std::runtime_error("prepared restricted-service station ACE is duplicated or has an unexpected access mask");
             service_station_access = true;
         } else if (IsWellKnownSid(ace_sid, WinLocalServiceSid)) {
-            // SetUserObjectSecurity returns the mapped window-station mask observed
-            // by the service (0x000F006E), not the raw SDDL spelling used above.
-            if (local_service_station_access || allow->Mask != 0x000F006E)
+            // The LocalService ACE is read back with the exact mask specified
+            // in the prepared station SDDL (0x000F037F).
+            if (local_service_station_access || allow->Mask != 0x000F037F)
                 throw std::runtime_error("prepared LocalService station ACE is duplicated or has an unexpected access mask");
             local_service_station_access = true;
         } else if (IsWellKnownSid(ace_sid, WinRestrictedCodeSid)) {
