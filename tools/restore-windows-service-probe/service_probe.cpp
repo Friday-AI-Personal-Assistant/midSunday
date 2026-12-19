@@ -4451,6 +4451,13 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
             (restricted_sid_report.empty() ? L"(empty)" : restricted_sid_report));
         AppendServiceReport(L"harness-broker-service-sid-restriction=" +
             service_restriction_outcome);
+        // Surface the exact token-composition result in CI output. The report
+        // file is retained for service-side diagnostics, but a green workflow
+        // must not conceal an inconclusive or failed security experiment.
+        std::wcout << L"DIAGNOSTIC: AppContainer existing restricting SIDs="
+            << (restricted_sid_report.empty() ? L"(empty)" : restricted_sid_report) << L"\n";
+        std::wcout << L"DIAGNOSTIC: adding Restore service SID to AppContainer restrictions="
+            << service_restriction_outcome << L"\n";
 
         if (expect_restricted_service_sid) {
             for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
