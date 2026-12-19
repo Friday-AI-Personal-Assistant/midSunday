@@ -1,10 +1,11 @@
 ## 2026-12-19 — Batch #1309: verify the Windows Restore service crash-recovery correction
 
 - #1308 passed all four required CI checks: Windows, Linux, macOS, and the repository history secret scan.
-- The #1269–#1307 Windows failures were reviewed as a sequence of changing failure stages, not one identical error. #1267–#1268 had passed, but #1267 used an unrestricted service-SID diagnostic and was not proof of the intended restricted configuration.
-- #1307 exposed the specific remaining crash-recovery defect: graceful shutdown restored the original Session 0 station DACL, but the harness restarted the service without preparing that DACL again. The service correctly rejected the unexpected original ACE layout.
-- Commit `83b159ec01dc2f4d82ce1910fe09c7ca31cc9eb3` now re-prepares the station DACL before the crash-recovery restart. #1308 passed the complete Windows AppContainer identity/private-storage and disposable Restore-service protected-staging proof.
-- No ACL permissions were broadened, no unrestricted service-SID setting was adopted as the fix, and no security assertions were removed. The #1307 defect is provisionally resolved; several consecutive complete passes are still needed before calling it stable.
+- The #1269–#1307 Windows failures were a sequence of changing failure stages, not one identical error. #1267–#1268 passed, but #1267 used an unrestricted service-SID configuration and did not verify the intended restricted configuration.
+- The probe was switched to `SERVICE_SID_TYPE_UNRESTRICTED` in #1301 as a diagnostic comparison, and that setting remained active through #1308. It is not an accepted production configuration.
+- #1307 exposed a crash-recovery DACL lifecycle defect under that diagnostic configuration: graceful shutdown restored the original Session 0 station DACL, but the harness restarted the service without preparing it again. The service correctly rejected the unexpected original ACE layout.
+- Commit `83b159ec01dc2f4d82ce1910fe09c7ca31cc9eb3` re-prepares the station DACL before the crash-recovery restart. #1308 verifies this lifecycle correction under the unrestricted diagnostic configuration.
+- No ACL permissions were broadened and no security assertions were removed. The #1307 lifecycle defect is corrected for the tested diagnostic path, but the intended restricted-service AppContainer launch remains unresolved and must be restored and verified in a subsequent batch.
 - Test-only verification remains separate from production Restore readiness. Physical Windows 10/11 validation and the other documented Restore security stop gates remain outstanding.
 
 ## 2026-12-18 — Batch #1281: identify the unexpected Session 0 station ACE (pending verification)
