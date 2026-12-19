@@ -1352,28 +1352,27 @@ static void RunLocalServiceAppContainerStagingProbe() {
         *GetSidSubAuthority(lowbox_integrity_label->Label.Sid, lowbox_integrity_count - 1);
     AppendServiceReport(L"diagnostic-explicit-lowbox-source-integrity-rid=" +
         std::to_wstring(lowbox_integrity_rid));
-    HMODULE ntdll_module = GetModuleHandleW(L"ntdll.dll");
-    using NtCreateLowBoxTokenFunction = LONG (NTAPI*)(PHANDLE, HANDLE, ACCESS_MASK,
-        PVOID, PSID, ULONG, PSID_AND_ATTRIBUTES, ULONG, HANDLE*);
-    auto nt_create_lowbox_token = ntdll_module
-        ? reinterpret_cast<NtCreateLowBoxTokenFunction>(
-            GetProcAddress(ntdll_module, "NtCreateLowBoxToken")) : nullptr;
-    if (!nt_create_lowbox_token) {
+    // Use the KernelBase helper rather than calling NtCreateLowBoxToken
+    // directly. The helper provisions and retains the AppContainer named-object
+    // directories that a normally initialized AppContainer process expects.
+    using CreateAppContainerTokenFunction =
+        BOOL (WINAPI*)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+    HMODULE kernelbase_module = GetModuleHandleW(L"kernelbase.dll");
+    auto create_appcontainer_token = kernelbase_module
+        ? reinterpret_cast<CreateAppContainerTokenFunction>(
+            GetProcAddress(kernelbase_module, "CreateAppContainerToken")) : nullptr;
+    if (!create_appcontainer_token) {
         AppendServiceReport(L"diagnostic-explicit-lowbox-token=api-unavailable");
+    } else if (!create_appcontainer_token(
+            lowbox_source_token.value, &security, &explicit_lowbox_token.value)) {
+        const DWORD error = GetLastError();
+        explicit_lowbox_token.value = nullptr;
+        AppendServiceReport(L"diagnostic-explicit-lowbox-token=create-failed;win32=" +
+            std::to_wstring(error));
     } else {
-        const LONG nt_status = nt_create_lowbox_token(&explicit_lowbox_token.value,
-            lowbox_source_token.value,
-            TOKEN_ALL_ACCESS,
-            nullptr, package_sid.value, 0, nullptr, 0, nullptr);
-        if (nt_status < 0) {
-            explicit_lowbox_token.value = nullptr;
-            AppendServiceReport(L"diagnostic-explicit-lowbox-token=create-failed;ntstatus=" +
-                std::to_wstring(static_cast<unsigned long>(nt_status)));
-        } else {
-            AppendServiceReport(L"diagnostic-explicit-lowbox-token=created");
-        }
+        AppendServiceReport(L"diagnostic-explicit-lowbox-token=created");
     }
-    lowbox_source_token.CloseChecked("CloseHandle(explicit LowBox source token)");
+    lowbox_source_token.CloseChecked("CloseHandle(explicit AppContainer source token)");
     const bool ordinary_child_passed =
         run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", minimal_path, false, true,
             g_staging_path.c_str(), true);
