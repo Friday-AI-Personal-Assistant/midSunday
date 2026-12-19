@@ -929,7 +929,7 @@ static void WriteIdentityReport() {
     const auto restricted = TokenSidList(token.value, TokenRestrictedSids);
     token.CloseChecked("CloseHandle(service identity token)");
 
-    std::wofstream out(std::filesystem::path(g_report_path), std::ios::trunc);
+    std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
     if (!out) throw std::runtime_error("cannot create service identity report");
     out << L"user=" << user << L"\n";
     out << L"staging=created-read\n";
