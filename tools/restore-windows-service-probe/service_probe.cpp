@@ -1187,6 +1187,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring appcontainer_desktop_path = private_desktop_name;
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
+    // Keep an all-access handle to this restricted service token alive while
+    // the elevated harness duplicates that exact handle for a broker-context
+    // AppContainer-token creation probe. No token groups or privileges change.
+    ScopedTokenHandle broker_source_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &broker_source_token.value),
+        "OpenProcessToken(harness broker source handle)");
+    AppendServiceReport(L"broker-source-token-handle=" +
+        std::to_wstring(reinterpret_cast<ULONG_PTR>(broker_source_token.value)));
+
     // Bounded rendezvous: let the elevated harness test token creation from
     // the restricted service token without changing the service token itself.
     const std::wstring broker_complete_path = g_staging_path + L"\\appcontainer-broker-complete.txt";
@@ -1210,7 +1219,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     } else {
         AppendServiceReport(L"broker-probe=already-completed");
     }
-
+    broker_source_token.CloseChecked("CloseHandle(harness broker source token)");
 
     // Run three controlled launches before the fixture: a normal LocalService
     // child on the same private desktop, an AppContainer child without an
@@ -4305,16 +4314,19 @@ static void WriteBrokerMarker(const std::wstring& path) {
 }
 
 static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
-        const std::wstring& package_sid_text, const std::wstring& service_sid,
-        const std::wstring& staging_root, const std::wstring& report_path) {
+        ULONG_PTR remote_token_handle, const std::wstring& package_sid_text,
+        const std::wstring& service_sid, const std::wstring& staging_root,
+        const std::wstring& report_path) {
     std::wstring outcome;
     try {
         ScopedFileHandle process;
-        process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, service_process_id);
-        Check(process.value != nullptr, "OpenProcess(restricted LocalService broker source)");
+        process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
+            FALSE, service_process_id);
+        Check(process.value != nullptr, "OpenProcess(restricted LocalService broker with PROCESS_DUP_HANDLE)");
         ScopedTokenHandle source_token;
-        Check(OpenProcessToken(process.value, TOKEN_ALL_ACCESS, &source_token.value),
-            "OpenProcessToken(restricted LocalService broker source with TOKEN_ALL_ACCESS)");
+        Check(DuplicateHandle(process.value, reinterpret_cast<HANDLE>(remote_token_handle),
+            GetCurrentProcess(), &source_token.value, TOKEN_ALL_ACCESS, FALSE, 0),
+            "DuplicateHandle(restricted LocalService source token into harness)");
         if (_wcsicmp(TokenUserSid(source_token.value).c_str(), L"S-1-5-19") != 0)
             throw std::runtime_error("opened source process token is not LocalService");
         const auto source_restricted = TokenSidList(source_token.value, TokenRestrictedSids);
@@ -4680,8 +4692,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         &broker_status_bytes), "QueryServiceStatusEx(harness broker service PID)");
     if (broker_status_bytes < sizeof(broker_service_status) || broker_service_status.dwProcessId == 0)
         throw std::runtime_error("SCM did not provide the LocalService process ID for broker probe");
-    RunHarnessSideAppContainerTokenProbe(broker_service_status.dwProcessId, package_sid_text,
-        service_sid, cleanup.staging_root, cleanup.report);
+    const std::wstring broker_handle_prefix = L"broker-source-token-handle=";
+    const size_t broker_handle_position = report.find(broker_handle_prefix);
+    if (broker_handle_position == std::wstring::npos)
+        throw std::runtime_error("service did not publish its temporary broker source-token handle");
+    const size_t broker_handle_start = broker_handle_position + broker_handle_prefix.size();
+    const size_t broker_handle_end = report.find_first_of(L"\\r\\n", broker_handle_start);
+    const std::wstring broker_handle_text = report.substr(broker_handle_start,
+        broker_handle_end == std::wstring::npos ? std::wstring::npos :
+        broker_handle_end - broker_handle_start);
+    const ULONG_PTR broker_handle_value = static_cast<ULONG_PTR>(std::stoull(broker_handle_text));
+    RunHarnessSideAppContainerTokenProbe(broker_service_status.dwProcessId, broker_handle_value,
+        package_sid_text, service_sid, cleanup.staging_root, cleanup.report);
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
