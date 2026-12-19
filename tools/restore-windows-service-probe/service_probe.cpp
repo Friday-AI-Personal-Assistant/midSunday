@@ -1206,10 +1206,27 @@ static void RunLocalServiceAppContainerStagingProbe() {
         PROCESS_INFORMATION info{};
         DWORD flags = CREATE_SUSPENDED;
         if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
+        ScopedTokenHandle caller_primary_token;
+        if (appcontainer) {
+            // Pass the caller's restricted primary token explicitly. The
+            // NULL-token CreateProcessAsUser path must reopen the caller token
+            // internally with TOKEN_DUPLICATE and TOKEN_IMPERSONATE; make the
+            // token-handle access check observable instead of collapsing it
+            // into the API's generic ERROR_ACCESS_DENIED result.
+            if (!OpenProcessToken(GetCurrentProcess(),
+                    TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                    &caller_primary_token.value)) {
+                const DWORD error = GetLastError();
+                AppendServiceReport(std::wstring(label) +
+                    L"=caller-primary-token-open-failed;win32=" + std::to_wstring(error));
+                return false;
+            }
+            AppendServiceReport(std::wstring(label) + L"=caller-primary-token-opened");
+        }
         const BOOL created = appcontainer
-            ? CreateProcessAsUserW(nullptr, minimal_path.c_str(), mutable_command.data(),
-                nullptr, nullptr, FALSE, flags, nullptr, working_directory,
-                &startup.StartupInfo, &info)
+            ? CreateProcessAsUserW(caller_primary_token.value, minimal_path.c_str(),
+                mutable_command.data(), nullptr, nullptr, FALSE, flags, nullptr,
+                working_directory, &startup.StartupInfo, &info)
             : CreateProcessW(minimal_path.c_str(), mutable_command.data(), nullptr, nullptr,
                 FALSE, flags, nullptr, working_directory, &startup.StartupInfo, &info);
         if (!created) {
@@ -1217,6 +1234,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(std::wstring(label) + L"=create-failed;win32=" + std::to_wstring(error));
             return false;
         }
+        if (appcontainer)
+            caller_primary_token.CloseChecked("CloseHandle(AppContainer caller primary token)");
         ScopedFileHandle process;
         process.value = info.hProcess;
         ScopedFileHandle thread;
@@ -1284,15 +1303,22 @@ static void RunLocalServiceAppContainerStagingProbe() {
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
     startup.lpAttributeList = attribute_list;
+    ScopedTokenHandle caller_primary_token;
+    Check(OpenProcessToken(GetCurrentProcess(),
+        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+        &caller_primary_token.value),
+        "OpenProcessToken(restricted LocalService primary token for AppContainer launch)");
     PROCESS_INFORMATION info{};
     const std::wstring command = Quote(g_fixture_path) +
         L" --write-staging-marker " + Quote(g_appcontainer_private_marker);
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
-    Check(CreateProcessAsUserW(nullptr, g_fixture_path.c_str(), mutable_command.data(),
-        nullptr, nullptr, FALSE, CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-        nullptr, g_staging_path.c_str(), &startup.StartupInfo, &info),
-        "CreateProcessAsUserW(restricted LocalService AppContainer fixture)");
+    Check(CreateProcessAsUserW(caller_primary_token.value, g_fixture_path.c_str(),
+        mutable_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+        g_staging_path.c_str(), &startup.StartupInfo, &info),
+        "CreateProcessAsUserW(explicit restricted LocalService primary token AppContainer fixture)");
+    caller_primary_token.CloseChecked("CloseHandle(restricted LocalService primary token after AppContainer launch)");
     ScopedFileHandle process;
     process.value = info.hProcess;
     ScopedFileHandle thread;
