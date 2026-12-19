@@ -4308,6 +4308,52 @@ static void WriteBrokerMarker(const std::wstring& path) {
     marker.CloseChecked("CloseHandle(harness broker marker)");
 }
 
+static std::wstring DescribeBrokerToken(HANDLE token) {
+    TOKEN_TYPE token_type = TokenPrimary;
+    DWORD returned = 0;
+    Check(GetTokenInformation(token, TokenType, &token_type, sizeof(token_type), &returned),
+        "GetTokenInformation(broker diagnostic TokenType)");
+    if (returned != sizeof(token_type))
+        throw std::runtime_error("broker diagnostic TokenType returned an unexpected byte count");
+    const auto statistics_buffer = TokenBuffer(token, TokenStatistics);
+    if (statistics_buffer.size() < sizeof(TOKEN_STATISTICS))
+        throw std::runtime_error("broker diagnostic TokenStatistics is truncated");
+    const auto* statistics = reinterpret_cast<const TOKEN_STATISTICS*>(statistics_buffer.data());
+    const auto groups = TokenSidList(token, TokenGroups);
+    const auto restricting = TokenSidList(token, TokenRestrictedSids);
+    const auto capabilities = TokenSidList(token, TokenCapabilities);
+    const auto privileges_buffer = TokenBuffer(token, TokenPrivileges);
+    if (privileges_buffer.size() < offsetof(TOKEN_PRIVILEGES, Privileges))
+        throw std::runtime_error("broker diagnostic TokenPrivileges is truncated");
+    const auto* privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(privileges_buffer.data());
+    const auto integrity_buffer = TokenBuffer(token, TokenIntegrityLevel);
+    if (integrity_buffer.size() < sizeof(TOKEN_MANDATORY_LABEL))
+        throw std::runtime_error("broker diagnostic TokenIntegrityLevel is truncated");
+    const auto* integrity_label =
+        reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity_buffer.data());
+    PSID integrity_sid = ValidateTokenBufferSid(integrity_buffer, integrity_label->Label.Sid,
+        "broker diagnostic TokenIntegrityLevel", sizeof(TOKEN_MANDATORY_LABEL));
+    const DWORD integrity_count = *GetSidSubAuthorityCount(integrity_sid);
+    if (integrity_count == 0)
+        throw std::runtime_error("broker diagnostic integrity SID has no subauthorities");
+    const DWORD integrity_rid = *GetSidSubAuthority(integrity_sid, integrity_count - 1);
+    DWORD is_appcontainer = 0;
+    Check(GetTokenInformation(token, TokenIsAppContainer, &is_appcontainer,
+        sizeof(is_appcontainer), &returned), "GetTokenInformation(broker diagnostic TokenIsAppContainer)");
+    if (returned != sizeof(is_appcontainer))
+        throw std::runtime_error("broker diagnostic TokenIsAppContainer returned an unexpected byte count");
+    return L"user=" + TokenUserSid(token) +
+        L";type=" + std::to_wstring(static_cast<unsigned long>(token_type)) +
+        L";integrity-rid=" + std::to_wstring(integrity_rid) +
+        L";session=" + std::to_wstring(TokenSessionIdValue(token)) +
+        L";appcontainer=" + std::to_wstring(is_appcontainer) +
+        L";groups=" + std::to_wstring(groups.size()) +
+        L";restricting-sids=" + std::to_wstring(restricting.size()) +
+        L";capabilities=" + std::to_wstring(capabilities.size()) +
+        L";privileges=" + std::to_wstring(privileges->PrivilegeCount) +
+        L";auth-luid=" + std::to_wstring(statistics->AuthenticationId.HighPart) +
+        L":" + std::to_wstring(statistics->AuthenticationId.LowPart);
+}
 static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         ULONG_PTR remote_token_handle, const std::wstring& package_sid_text,
         const std::wstring& service_sid, const std::wstring& staging_root,
@@ -4316,6 +4362,9 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     std::wstring control_outcome = L"not-run";
     std::wstring restricted_sid_report = L"not-reached";
     std::wstring service_restriction_outcome = L"not-reached";
+    std::wstring harness_token_summary = L"not-reached";
+    std::wstring service_token_summary = L"not-reached";
+    std::wstring duplicate_primary_outcome = L"not-reached";
     try {
         ScopedFileHandle process;
         process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
@@ -4340,6 +4389,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         ScopedTokenHandle harness_source_token;
         Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &harness_source_token.value),
             "OpenProcessToken(harness control source with TOKEN_ALL_ACCESS)");
+        harness_token_summary = DescribeBrokerToken(harness_source_token.value);
         ScopedTokenHandle harness_control_token;
         if (!create_appcontainer_token(harness_source_token.value, &security,
                 &harness_control_token.value)) {
@@ -4364,6 +4414,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
             "DuplicateHandle(restricted LocalService source token into harness)");
         if (_wcsicmp(TokenUserSid(source_token.value).c_str(), L"S-1-5-19") != 0)
             throw std::runtime_error("opened source process token is not LocalService");
+        service_token_summary = DescribeBrokerToken(source_token.value);
         const auto source_groups = TokenSidList(source_token.value, TokenGroups);
         const auto source_restricted = TokenSidList(source_token.value, TokenRestrictedSids);
         if (!Contains(source_groups, service_sid))
@@ -4380,6 +4431,33 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
                 throw std::runtime_error("restricted source token is missing its service logon restricting SID");
         } else if (Contains(source_restricted, service_sid)) {
             throw std::runtime_error("unrestricted source token unexpectedly restricts access with its service SID");
+        }
+
+        // Compare the original duplicated process token with a fresh primary-token
+        // duplicate. This tests whether the helper rejects the token handle/type
+        // provenance rather than merely its LocalService identity.
+        ScopedTokenHandle primary_duplicate;
+        if (!DuplicateTokenEx(source_token.value, TOKEN_ALL_ACCESS, nullptr,
+                SecurityImpersonation, TokenPrimary, &primary_duplicate.value)) {
+            duplicate_primary_outcome = L"duplicate-failed;win32=" + std::to_wstring(GetLastError());
+        } else {
+            duplicate_primary_outcome = L"duplicate-created";
+            try {
+                duplicate_primary_outcome += L";" + DescribeBrokerToken(primary_duplicate.value);
+                ScopedTokenHandle duplicate_appcontainer_token;
+                if (create_appcontainer_token(primary_duplicate.value, &security,
+                        &duplicate_appcontainer_token.value)) {
+                    duplicate_primary_outcome += L";create-appcontainer=success";
+                } else {
+                    duplicate_appcontainer_token.value = nullptr;
+                    duplicate_primary_outcome += L";create-appcontainer=failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+            } catch (const std::exception& error) {
+                duplicate_primary_outcome += L";diagnostic-failed";
+                for (unsigned char ch : std::string(error.what()))
+                    duplicate_primary_outcome.push_back(static_cast<wchar_t>(ch));
+            }
         }
 
         ScopedTokenHandle appcontainer_token;
@@ -4469,6 +4547,9 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     // Emit diagnostics after the catch as well as on successful token creation.
     // Earlier output inside the try block was skipped whenever an earlier API
     // call failed, hiding the actual broker-token failure from CI logs.
+    std::wcout << L"DIAGNOSTIC: harness token comparison=" << harness_token_summary << std::endl;
+    std::wcout << L"DIAGNOSTIC: LocalService token comparison=" << service_token_summary << std::endl;
+    std::wcout << L"DIAGNOSTIC: duplicated primary token test=" << duplicate_primary_outcome << std::endl;
     std::wcout << L"DIAGNOSTIC: harness broker control=" << control_outcome << std::endl;
     std::wcout << L"DIAGNOSTIC: harness broker token=" << outcome << std::endl;
     std::wcout << L"DIAGNOSTIC: AppContainer existing restricting SIDs="
@@ -4478,6 +4559,9 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     {
         std::wofstream report(std::filesystem::path(report_path), std::ios::app);
         if (!report) throw std::runtime_error("cannot append harness broker probe result");
+        report << L"harness-token-comparison=" << harness_token_summary << L"\n";
+        report << L"localservice-token-comparison=" << service_token_summary << L"\n";
+        report << L"duplicated-primary-token-test=" << duplicate_primary_outcome << L"\n";
         report << L"harness-broker-control=" << control_outcome << L"\n";
         report << L"harness-broker-token=" << outcome << L"\n";
         report.flush();
