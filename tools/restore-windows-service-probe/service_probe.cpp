@@ -2427,8 +2427,16 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
     if (g_prepare_station_dacl_only) {
         try {
-            HWINSTA station = GetProcessWindowStation();
-            Check(station != nullptr, "GetProcessWindowStation(SYSTEM station-DACL preparation)");
+            // LocalService runs in its own service logon session (LUID 0x3e5),
+            // so its window station is not the SYSTEM bootstrap process's station.
+            // Open the LocalService station explicitly and prepare that shared object.
+            ScopedWindowStationHandle station_handle;
+            station_handle.value = OpenWindowStationW(
+                L"Service-0x0-3e5$", FALSE,
+                READ_CONTROL | WRITE_DAC | WINSTA_READATTRIBUTES);
+            Check(station_handle.value != nullptr,
+                "OpenWindowStationW(LocalService station-DACL preparation)");
+            HWINSTA station = station_handle.value;
             ScopedUserObjectDaclRestore original(station);
             const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
             PSID package_sid_raw = nullptr;
@@ -2537,8 +2545,15 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     }
     if (g_restore_station_dacl_only) {
         try {
-            HWINSTA station = GetProcessWindowStation();
-            Check(station != nullptr, "GetProcessWindowStation(station-DACL recovery)");
+            // Recovery runs as LocalSystem, but must restore the LocalService
+            // station that the preparation phase modified, not SYSTEM's own station.
+            ScopedWindowStationHandle station_handle;
+            station_handle.value = OpenWindowStationW(
+                L"Service-0x0-3e5$", FALSE,
+                READ_CONTROL | WRITE_DAC | WINSTA_READATTRIBUTES);
+            Check(station_handle.value != nullptr,
+                "OpenWindowStationW(LocalService station-DACL recovery)");
+            HWINSTA station = station_handle.value;
             ScopedUserObjectDaclRestore restore(station, g_report_path + L".station-dacl.bin");
             restore.RestoreChecked();
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
