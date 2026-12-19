@@ -2487,7 +2487,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 throw std::runtime_error("SYSTEM station-DACL readback is absent or invalid");
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
             if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL readback report");
-            report << L"station-dacl-readback-count=" << readback_dacl->AceCount << L"\\n";
+            report << L"station-dacl-readback-count=" << readback_dacl->AceCount << L"\n";
             for (DWORD index = 0; index < readback_dacl->AceCount; ++index) {
                 void* raw_ace = nullptr;
                 Check(GetAce(readback_dacl, index, &raw_ace),
@@ -2506,11 +2506,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         offsetof(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(sid))
                         report << L",sid=" << SidText(sid);
                 }
-                report << L"\\n";
+                report << L"\n";
             }
             report.flush();
             if (!report) throw std::runtime_error("cannot flush SYSTEM station-DACL readback report");
-            report.close();
 
             if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL preparation report");
             report << L"station-dacl=prepared-for-restricted-service\n";
