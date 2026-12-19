@@ -1335,8 +1335,23 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // SECURITY_CAPABILITIES process-creation attribute path.
     ScopedTokenHandle explicit_lowbox_token;
     ScopedTokenHandle lowbox_source_token;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &lowbox_source_token.value),
-        "OpenProcessToken(explicit LowBox source)");
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &lowbox_source_token.value),
+        "OpenProcessToken(explicit LowBox source with full token access)");
+    const auto lowbox_source_integrity = TokenBuffer(lowbox_source_token.value, TokenIntegrityLevel);
+    if (lowbox_source_integrity.size() < sizeof(TOKEN_MANDATORY_LABEL))
+        throw std::runtime_error("explicit LowBox source token integrity label is truncated");
+    auto* lowbox_integrity_label =
+        reinterpret_cast<TOKEN_MANDATORY_LABEL*>(const_cast<BYTE*>(lowbox_source_integrity.data()));
+    ValidateTokenBufferSid(lowbox_source_integrity, lowbox_integrity_label->Label.Sid,
+        "explicit LowBox source integrity SID", sizeof(TOKEN_MANDATORY_LABEL));
+    const DWORD lowbox_integrity_count =
+        *GetSidSubAuthorityCount(lowbox_integrity_label->Label.Sid);
+    if (lowbox_integrity_count == 0)
+        throw std::runtime_error("explicit LowBox source integrity SID has no integrity RID");
+    const DWORD lowbox_integrity_rid =
+        *GetSidSubAuthority(lowbox_integrity_label->Label.Sid, lowbox_integrity_count - 1);
+    AppendServiceReport(L"diagnostic-explicit-lowbox-source-integrity-rid=" +
+        std::to_wstring(lowbox_integrity_rid));
     HMODULE ntdll_module = GetModuleHandleW(L"ntdll.dll");
     using NtCreateLowBoxTokenFunction = LONG (NTAPI*)(PHANDLE, HANDLE, ACCESS_MASK,
         PVOID, PSID, ULONG, PSID_AND_ATTRIBUTES, ULONG, HANDLE*);
@@ -1348,7 +1363,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     } else {
         const LONG nt_status = nt_create_lowbox_token(&explicit_lowbox_token.value,
             lowbox_source_token.value,
-            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+            TOKEN_ALL_ACCESS,
             nullptr, package_sid.value, 0, nullptr, 0, nullptr);
         if (nt_status < 0) {
             explicit_lowbox_token.value = nullptr;
