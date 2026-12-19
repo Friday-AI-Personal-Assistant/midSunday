@@ -1195,26 +1195,29 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     auto run_minimal_launch = [&](const wchar_t* label, const std::wstring& application_path,
         bool appcontainer, bool use_private_desktop, const wchar_t* working_directory,
-        bool create_suspended, const wchar_t* command_line = nullptr) {
+        bool create_suspended, const wchar_t* command_line = nullptr, HANDLE explicit_appcontainer_token = nullptr) {
         STARTUPINFOEXW startup{};
-        startup.StartupInfo.cb = appcontainer ? sizeof(STARTUPINFOEXW) : sizeof(STARTUPINFOW);
+        startup.StartupInfo.cb = appcontainer && !explicit_appcontainer_token
+            ? sizeof(STARTUPINFOEXW) : sizeof(STARTUPINFOW);
         startup.StartupInfo.lpDesktop = use_private_desktop
             ? const_cast<LPWSTR>(appcontainer_desktop_path.c_str()) : nullptr;
-        startup.lpAttributeList = appcontainer ? attribute_list : nullptr;
+        startup.lpAttributeList = appcontainer && !explicit_appcontainer_token ? attribute_list : nullptr;
         const std::wstring launch_command = command_line ? command_line : Quote(application_path);
         std::vector<wchar_t> mutable_command(launch_command.begin(), launch_command.end());
         mutable_command.push_back(L'\0');
         PROCESS_INFORMATION info{};
         DWORD flags = create_suspended ? CREATE_SUSPENDED : 0;
-        if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
-        // The service already runs under the restricted LocalService primary
-        // token. Microsoft documents CreateProcessW plus
-        // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES for creating an
-        // AppContainer child in the caller's security context. Avoid routing
-        // this same-token launch through CreateProcessAsUserW.
-        const BOOL created = CreateProcessW(application_path.c_str(), mutable_command.data(),
-            nullptr, nullptr, FALSE, flags, nullptr, working_directory,
-            &startup.StartupInfo, &info);
+        if (appcontainer && !explicit_appcontainer_token) flags |= EXTENDED_STARTUPINFO_PRESENT;
+        // The normal path asks CreateProcessW to construct the AppContainer
+        // token. The explicit-token diagnostic instead supplies a LowBox token
+        // created from the same restricted service token.
+        const BOOL created = explicit_appcontainer_token
+            ? CreateProcessAsUserW(explicit_appcontainer_token, application_path.c_str(),
+                mutable_command.data(), nullptr, nullptr, FALSE, flags, nullptr,
+                working_directory, &startup.StartupInfo, &info)
+            : CreateProcessW(application_path.c_str(), mutable_command.data(),
+                nullptr, nullptr, FALSE, flags, nullptr, working_directory,
+                &startup.StartupInfo, &info);
         if (!created) {
             const DWORD error = GetLastError();
             AppendServiceReport(std::wstring(label) + L"=create-failed;win32=" + std::to_wstring(error));
@@ -1325,6 +1328,37 @@ static void RunLocalServiceAppContainerStagingProbe() {
             std::to_string(GetLastError()));
     const std::wstring system_whoami = std::wstring(system_directory) + L"\\whoami.exe";
     const std::wstring system_whoami_command = Quote(system_whoami);
+
+    // Diagnostic alternative: create the LowBox token explicitly from the
+    // already-restricted service token, then pass that token to
+    // CreateProcessAsUserW. This separates token construction from the
+    // SECURITY_CAPABILITIES process-creation attribute path.
+    ScopedTokenHandle explicit_lowbox_token;
+    ScopedTokenHandle lowbox_source_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &lowbox_source_token.value),
+        "OpenProcessToken(explicit LowBox source)");
+    HMODULE ntdll_module = GetModuleHandleW(L"ntdll.dll");
+    using NtCreateLowBoxTokenFunction = LONG (NTAPI*)(PHANDLE, HANDLE, ACCESS_MASK,
+        PVOID, PSID, ULONG, PSID_AND_ATTRIBUTES, ULONG, HANDLE*);
+    auto nt_create_lowbox_token = ntdll_module
+        ? reinterpret_cast<NtCreateLowBoxTokenFunction>(
+            GetProcAddress(ntdll_module, "NtCreateLowBoxToken")) : nullptr;
+    if (!nt_create_lowbox_token) {
+        AppendServiceReport(L"diagnostic-explicit-lowbox-token=api-unavailable");
+    } else {
+        const LONG nt_status = nt_create_lowbox_token(&explicit_lowbox_token.value,
+            lowbox_source_token.value,
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+            nullptr, package_sid.value, 0, nullptr, 0, nullptr);
+        if (nt_status < 0) {
+            explicit_lowbox_token.value = nullptr;
+            AppendServiceReport(L"diagnostic-explicit-lowbox-token=create-failed;ntstatus=" +
+                std::to_wstring(static_cast<unsigned long>(nt_status)));
+        } else {
+            AppendServiceReport(L"diagnostic-explicit-lowbox-token=created");
+        }
+    }
+    lowbox_source_token.CloseChecked("CloseHandle(explicit LowBox source token)");
     const bool ordinary_child_passed =
         run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", minimal_path, false, true,
             g_staging_path.c_str(), true);
@@ -1348,6 +1382,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const bool appcontainer_system32_image_passed =
         run_minimal_launch(L"diagnostic-appcontainer-system32-whoami", system_whoami, true, false,
             system_directory, true, system_whoami_command.c_str());
+    const bool appcontainer_explicit_lowbox_passed = explicit_lowbox_token.value &&
+        run_minimal_launch(L"diagnostic-appcontainer-explicit-lowbox-token", minimal_path, true, false,
+            g_staging_path.c_str(), true, nullptr, explicit_lowbox_token.value);
     AppendServiceReport(std::wstring(L"diagnostic-summary;ordinary=") +
         (ordinary_child_passed ? L"pass" : L"fail") + L";appcontainer-default-desktop=" +
         (appcontainer_default_desktop_passed ? L"pass" : L"fail") +
@@ -1360,7 +1397,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
         L";appcontainer-unsuspended=" +
         (appcontainer_unsuspended_passed ? L"pass" : L"fail") +
         L";appcontainer-system32-image=" +
-        (appcontainer_system32_image_passed ? L"pass" : L"fail"));
+        (appcontainer_system32_image_passed ? L"pass" : L"fail") +
+        L";appcontainer-explicit-lowbox-token=" +
+        (appcontainer_explicit_lowbox_passed ? L"pass" : L"fail"));
     if (!appcontainer_private_desktop_passed)
         throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the diagnostic launch results in the service report");
     AppendServiceReport(L"appcontainer-minimal-control=passed");
