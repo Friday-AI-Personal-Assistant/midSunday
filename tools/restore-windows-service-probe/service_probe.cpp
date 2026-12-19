@@ -1186,7 +1186,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
             ? const_cast<LPWSTR>(appcontainer_desktop_path.c_str()) : nullptr;
         startup.lpAttributeList = appcontainer ? attribute_list : nullptr;
         std::vector<wchar_t> mutable_command(minimal_command.begin(), minimal_command.end());
-        mutable_command.push_back(L'\\0');
+        mutable_command.push_back(L'\0');
         PROCESS_INFORMATION info{};
         DWORD flags = CREATE_SUSPENDED;
         if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
