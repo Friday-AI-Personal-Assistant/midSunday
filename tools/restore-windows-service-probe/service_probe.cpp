@@ -1012,6 +1012,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // restricted token: that was the access-denied failure in #1275/#1276.
     HWINSTA service_station = GetProcessWindowStation();
     Check(service_station != nullptr, "GetProcessWindowStation(AppContainer host)");
+    AppendServiceReport(DescribeUserObjectSecurity(service_station, L"LocalService-host-window-station-before-validation"));
     ScopedUserObjectDaclRestore station_dacl_restore(
         service_station, g_report_path + L".station-dacl.bin");
     SECURITY_INFORMATION station_security_information = DACL_SECURITY_INFORMATION;
@@ -1139,7 +1140,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
     Check(private_desktop.value != nullptr, "CreateDesktopW(private AppContainer desktop)");
     desktop_descriptor.CloseChecked("LocalFree(private AppContainer desktop descriptor)");
     const std::wstring appcontainer_desktop_path = private_desktop_name;
-    AppendServiceReport(DescribeUserObjectSecurity(service_station, L"AppContainer-host-service-window-station"));
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
 
@@ -2508,6 +2508,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 }
                 report << L"\n";
             }
+            report << DescribeUserObjectSecurity(station, L"SYSTEM-bootstrap-window-station") << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush SYSTEM station-DACL readback report");
 
