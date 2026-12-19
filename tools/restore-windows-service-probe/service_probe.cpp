@@ -4409,6 +4409,49 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         const auto restricted = TokenSidList(appcontainer_token.value, TokenRestrictedSids);
         if (!Contains(groups, service_sid))
             throw std::runtime_error("broker-created token lost the service SID group");
+
+        // Determine whether the AppContainer token's existing restricting-SID
+        // list can be extended with the Restore service SID. Windows documents
+        // that CreateRestrictedToken intersects a requested list with an
+        // existing restricted token's list; this probe records the actual
+        // result rather than assuming the service SID can be appended.
+        std::wstring restricted_sid_report;
+        for (const auto& sid : restricted) {
+            if (!restricted_sid_report.empty()) restricted_sid_report += L",";
+            restricted_sid_report += sid;
+        }
+        ScopedLocalAllocation<PSID> service_sid_value;
+        Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_value.value),
+            "ConvertStringSidToSidW(service SID for AppContainer restriction probe)");
+        SID_AND_ATTRIBUTES requested_service_restriction{};
+        requested_service_restriction.Sid = service_sid_value.value;
+        requested_service_restriction.Attributes = 0;
+        ScopedTokenHandle service_restricted_appcontainer;
+        std::wstring service_restriction_outcome;
+        if (!CreateRestrictedToken(appcontainer_token.value, 0, 0, nullptr, 0, nullptr,
+                1, &requested_service_restriction, &service_restricted_appcontainer.value)) {
+            service_restriction_outcome = L"create-failed;win32=" +
+                std::to_wstring(GetLastError());
+        } else {
+            const auto resulting_restricted = TokenSidList(
+                service_restricted_appcontainer.value, TokenRestrictedSids);
+            const bool service_sid_is_restricting =
+                Contains(resulting_restricted, service_sid);
+            service_restriction_outcome = service_sid_is_restricting
+                ? L"created;service-sid-present=yes" : L"created;service-sid-present=no";
+            if (!resulting_restricted.empty()) {
+                service_restriction_outcome += L";result=";
+                for (size_t index = 0; index < resulting_restricted.size(); ++index) {
+                    if (index) service_restriction_outcome += L",";
+                    service_restriction_outcome += resulting_restricted[index];
+                }
+            }
+        }
+        AppendServiceReport(L"harness-broker-appcontainer-restricting-sids=" +
+            (restricted_sid_report.empty() ? L"(empty)" : restricted_sid_report));
+        AppendServiceReport(L"harness-broker-service-sid-restriction=" +
+            service_restriction_outcome);
+
         if (expect_restricted_service_sid) {
             for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
                     std::wstring(L"S-1-5-33")}) {
