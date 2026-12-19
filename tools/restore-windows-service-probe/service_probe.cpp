@@ -4173,8 +4173,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         if (status.dwCurrentState == SERVICE_STOPPED) break;
         Sleep(100);
     }
-    if (!station_prepared)
-        throw std::runtime_error("LocalSystem station-DACL bootstrap did not confirm preparation");
+    if (!station_prepared) {
+        const std::wstring report = ReadFile(cleanup.report);
+        std::string details = "LocalSystem station-DACL bootstrap did not confirm preparation; report=";
+        for (wchar_t ch : report)
+            details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+        throw std::runtime_error(details);
+    }
     for (int attempt = 0; attempt < 100; ++attempt) {
         Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
             "QueryServiceStatus(after SYSTEM station-DACL bootstrap)");
