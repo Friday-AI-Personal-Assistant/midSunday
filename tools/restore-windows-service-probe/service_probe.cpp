@@ -3348,9 +3348,13 @@ static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& trac
             break;
         }
         if (status.dwCurrentState == SERVICE_STOPPED) {
-            throw std::runtime_error("crash probe service stopped before SCM confirmed RUNNING; SCM reported win32 exit=" +
+            std::string details = "crash probe service stopped before SCM confirmed RUNNING; SCM reported win32 exit=" +
                 std::to_string(status.dwWin32ExitCode) + ", service-specific exit=" +
-                std::to_string(status.dwServiceSpecificExitCode));
+                std::to_string(status.dwServiceSpecificExitCode) + "; service report=";
+            const std::wstring service_report = ReadFile(g_report_path);
+            for (wchar_t ch : service_report)
+                details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+            throw std::runtime_error(details);
         }
         Sleep(100);
     }
