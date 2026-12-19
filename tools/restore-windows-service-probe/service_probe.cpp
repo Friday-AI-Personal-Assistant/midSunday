@@ -1303,8 +1303,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const auto child_restricted = TokenSidList(token.value, TokenRestrictedSids);
     if (!Contains(child_groups, service_sid))
         throw std::runtime_error("LocalService AppContainer child is missing the service SID group");
-    if (!Contains(child_restricted, service_sid))
-        throw std::runtime_error("restricted service SID is missing from the AppContainer child's restricted SID list");
+    if (Contains(child_restricted, service_sid))
+        throw std::runtime_error("unrestricted service SID unexpectedly appears in the AppContainer child's restricted SID list");
     if (!Contains(child_restricted, L"S-1-1-0") ||
         !Contains(child_restricted, L"S-1-5-33"))
         throw std::runtime_error("restricted AppContainer child is missing the documented World or write-restricted SID");
@@ -4275,9 +4275,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
         throw std::runtime_error("LocalService station-DACL bootstrap did not stop");
-    sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
+    // Controlled diagnostic comparison: the previous known-good baseline
+    // used an unrestricted service SID. Keep all AppContainer, desktop,
+    // staging, and child-token checks intact so this changes only the service
+    // SID restriction mode.
+    sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
-        "ChangeServiceConfig2W(restricted service SID AppContainer differential)");
+        "ChangeServiceConfig2W(unrestricted service SID AppContainer differential)");
 
     DWORD needed = 0;
     const BOOL sizing_ok = QueryServiceConfig2W(cleanup.service,
@@ -4293,8 +4297,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (config.size() < sizeof(SERVICE_SID_INFO))
         throw std::runtime_error("QueryServiceConfig2W returned a buffer too small for SERVICE_SID_INFO");
     auto actual_config = reinterpret_cast<SERVICE_SID_INFO*>(config.data());
-    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
-        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED for the AppContainer differential launch probe");
+    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_UNRESTRICTED)
+        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_UNRESTRICTED for the AppContainer differential launch probe");
     DWORD program_data_required=GetEnvironmentVariableW(L"ProgramData",nullptr,0);
     if(!program_data_required) {
         const DWORD error=GetLastError();
