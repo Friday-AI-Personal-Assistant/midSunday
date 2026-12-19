@@ -4314,6 +4314,8 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         const std::wstring& report_path, bool expect_restricted_service_sid) {
     std::wstring outcome;
     std::wstring control_outcome = L"not-run";
+    std::wstring restricted_sid_report = L"not-reached";
+    std::wstring service_restriction_outcome = L"not-reached";
     try {
         ScopedFileHandle process;
         process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
@@ -4415,7 +4417,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         // that CreateRestrictedToken intersects a requested list with an
         // existing restricted token's list; this probe records the actual
         // result rather than assuming the service SID can be appended.
-        std::wstring restricted_sid_report;
+        restricted_sid_report.clear();
         for (const auto& sid : restricted) {
             if (!restricted_sid_report.empty()) restricted_sid_report += L",";
             restricted_sid_report += sid;
@@ -4427,7 +4429,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         requested_service_restriction.Sid = service_sid_value.value;
         requested_service_restriction.Attributes = 0;
         ScopedTokenHandle service_restricted_appcontainer;
-        std::wstring service_restriction_outcome;
+        service_restriction_outcome = L"not-completed";
         if (!CreateRestrictedToken(appcontainer_token.value, 0, 0, nullptr, 0, nullptr,
                 1, &requested_service_restriction, &service_restricted_appcontainer.value)) {
             service_restriction_outcome = L"create-failed;win32=" +
@@ -4451,14 +4453,6 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
             (restricted_sid_report.empty() ? L"(empty)" : restricted_sid_report));
         AppendServiceReport(L"harness-broker-service-sid-restriction=" +
             service_restriction_outcome);
-        // Surface the exact token-composition result in CI output. The report
-        // file is retained for service-side diagnostics, but a green workflow
-        // must not conceal an inconclusive or failed security experiment.
-        std::wcout << L"DIAGNOSTIC: AppContainer existing restricting SIDs="
-            << (restricted_sid_report.empty() ? L"(empty)" : restricted_sid_report) << L"\n";
-        std::wcout << L"DIAGNOSTIC: adding Restore service SID to AppContainer restrictions="
-            << service_restriction_outcome << L"\n";
-
         if (expect_restricted_service_sid) {
             for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
                     std::wstring(L"S-1-5-33")}) {
@@ -4472,6 +4466,15 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         for (unsigned char ch : std::string(error.what()))
             outcome.push_back(static_cast<wchar_t>(ch));
     }
+    // Emit diagnostics after the catch as well as on successful token creation.
+    // Earlier output inside the try block was skipped whenever an earlier API
+    // call failed, hiding the actual broker-token failure from CI logs.
+    std::wcout << L"DIAGNOSTIC: harness broker control=" << control_outcome << std::endl;
+    std::wcout << L"DIAGNOSTIC: harness broker token=" << outcome << std::endl;
+    std::wcout << L"DIAGNOSTIC: AppContainer existing restricting SIDs="
+        << restricted_sid_report << std::endl;
+    std::wcout << L"DIAGNOSTIC: adding Restore service SID to AppContainer restrictions="
+        << service_restriction_outcome << std::endl;
     {
         std::wofstream report(std::filesystem::path(report_path), std::ios::app);
         if (!report) throw std::runtime_error("cannot append harness broker probe result");
