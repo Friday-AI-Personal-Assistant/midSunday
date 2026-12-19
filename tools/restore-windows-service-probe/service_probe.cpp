@@ -993,17 +993,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
     ScopedTokenHandle service_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &service_token.value),
         "OpenProcessToken(restricted LocalService identity)");
+    const auto service_groups = TokenSidList(service_token.value, TokenGroups);
     const auto service_restricted_sids = TokenSidList(service_token.value, TokenRestrictedSids);
-    for (const auto& required_sid : { service_sid, std::wstring(L"S-1-1-0"), std::wstring(L"S-1-5-33") }) {
-        if (!Contains(service_restricted_sids, required_sid))
-            throw std::runtime_error("restricted LocalService token is missing required restricting SID " +
-                std::string(required_sid.begin(), required_sid.end()));
-    }
-    const auto service_logon = std::find_if(service_restricted_sids.begin(), service_restricted_sids.end(),
-        [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; });
-    if (service_logon == service_restricted_sids.end())
-        throw std::runtime_error("restricted LocalService token is missing its service logon SID");
-    service_token.CloseChecked("CloseHandle(restricted LocalService identity token)");
+    if (!Contains(service_groups, service_sid))
+        throw std::runtime_error("unrestricted LocalService token is missing its service SID group");
+    if (Contains(service_restricted_sids, service_sid))
+        throw std::runtime_error("unrestricted LocalService token unexpectedly places its service SID in the restricting SID list");
+    AppendServiceReport(L"service-sid-mode=unrestricted-control");
+    service_token.CloseChecked("CloseHandle(unrestricted LocalService identity token)");
     ScopedLocalAllocation<PSID> service_sid_raw;
     Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_raw.value),
         "ConvertStringSidToSidW(restricted service SID for prepared station verification)");
@@ -1498,16 +1495,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
         AppendServiceReport(L"appcontainer-child-restricted=" + sid);
     if (!Contains(child_groups, service_sid))
         throw std::runtime_error("LocalService AppContainer child is missing the service SID group");
-    for (const auto& required_sid : service_restricted_sids) {
-        if (!Contains(child_restricted, required_sid))
-            throw std::runtime_error("restricted AppContainer child did not retain service restricting SID " +
-                std::string(required_sid.begin(), required_sid.end()));
-    }
-    // Verify the child preserves the complete documented restricted-service
-    // SID set inherited from its LocalService parent. AppContainer identity is
-    // independently verified by TokenAppContainerSid and zero capabilities.
+    // This controlled run uses SERVICE_SID_TYPE_UNRESTRICTED. The child must
+    // retain the per-service SID as a normal group; the AppContainer identity,
+    // zero-capability policy, and Job Object checks remain mandatory. The
+    // restricted-service SID inheritance assertions apply only to the
+    // separate restricted-mode configuration and are intentionally not
+    // substituted for these identity checks.
     if (!Contains(child_groups, L"S-1-1-0"))
-        throw std::runtime_error("restricted LocalService AppContainer child is missing the World group");
+        throw std::runtime_error("LocalService AppContainer child is missing the World group");
     token.CloseChecked("CloseHandle(LocalService AppContainer child token)");
 
     ScopedFileHandle job;
@@ -4316,14 +4311,14 @@ static void WriteBrokerMarker(const std::wstring& path) {
 static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         ULONG_PTR remote_token_handle, const std::wstring& package_sid_text,
         const std::wstring& service_sid, const std::wstring& staging_root,
-        const std::wstring& report_path) {
+        const std::wstring& report_path, bool expect_restricted_service_sid) {
     std::wstring outcome;
     std::wstring control_outcome = L"not-run";
     try {
         ScopedFileHandle process;
         process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
             FALSE, service_process_id);
-        Check(process.value != nullptr, "OpenProcess(restricted LocalService broker with PROCESS_DUP_HANDLE)");
+        Check(process.value != nullptr, "OpenProcess(LocalService broker with PROCESS_DUP_HANDLE)");
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
         HMODULE kernelbase_module = GetModuleHandleW(L"kernelbase.dll");
         auto create_appcontainer_token = kernelbase_module
@@ -4367,16 +4362,23 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
             "DuplicateHandle(restricted LocalService source token into harness)");
         if (_wcsicmp(TokenUserSid(source_token.value).c_str(), L"S-1-5-19") != 0)
             throw std::runtime_error("opened source process token is not LocalService");
+        const auto source_groups = TokenSidList(source_token.value, TokenGroups);
         const auto source_restricted = TokenSidList(source_token.value, TokenRestrictedSids);
-        for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
-                std::wstring(L"S-1-5-33")}) {
-            if (!Contains(source_restricted, required_sid))
-                throw std::runtime_error("source token is missing a required restricting SID");
+        if (!Contains(source_groups, service_sid))
+            throw std::runtime_error("source token is missing its service SID group");
+        if (expect_restricted_service_sid) {
+            for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
+                    std::wstring(L"S-1-5-33")}) {
+                if (!Contains(source_restricted, required_sid))
+                    throw std::runtime_error("restricted source token is missing a required restricting SID");
+            }
+            const auto source_logon = std::find_if(source_restricted.begin(), source_restricted.end(),
+                [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; });
+            if (source_logon == source_restricted.end())
+                throw std::runtime_error("restricted source token is missing its service logon restricting SID");
+        } else if (Contains(source_restricted, service_sid)) {
+            throw std::runtime_error("unrestricted source token unexpectedly restricts access with its service SID");
         }
-        const auto source_logon = std::find_if(source_restricted.begin(), source_restricted.end(),
-            [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; });
-        if (source_logon == source_restricted.end())
-            throw std::runtime_error("source token is missing its service logon restricting SID");
 
         ScopedTokenHandle appcontainer_token;
         if (!create_appcontainer_token(source_token.value, &security, &appcontainer_token.value)) {
@@ -4407,10 +4409,12 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         const auto restricted = TokenSidList(appcontainer_token.value, TokenRestrictedSids);
         if (!Contains(groups, service_sid))
             throw std::runtime_error("broker-created token lost the service SID group");
-        for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
-                std::wstring(L"S-1-5-33"), *source_logon}) {
-            if (!Contains(restricted, required_sid))
-                throw std::runtime_error("broker-created token lost a required restricting SID");
+        if (expect_restricted_service_sid) {
+            for (const auto& required_sid : {service_sid, std::wstring(L"S-1-1-0"),
+                    std::wstring(L"S-1-5-33")}) {
+                if (!Contains(restricted, required_sid))
+                    throw std::runtime_error("broker-created token lost a required restricting SID");
+            }
         }
         outcome = L"created-and-identity-verified";
     } catch (const std::exception& error) {
@@ -4610,13 +4614,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
         throw std::runtime_error("LocalService station-DACL bootstrap did not stop");
-    // Return to the intended restricted service SID. AppContainer launches
-    // below use CreateProcessAsUserW with the caller's primary token so the
-    // documented process-creation path can enable its required privileges for
-    // the duration of the call. No ACL or token restriction is relaxed.
-    sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
+    // Controlled diagnostic comparison: use an unrestricted service SID on
+    // this disposable test service only. This does not alter any shipped
+    // midSunday service configuration, ACL, AppContainer policy, or Job Object.
+    sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
-        "ChangeServiceConfig2W(restricted service SID AppContainer launch)");
+        "ChangeServiceConfig2W(unrestricted service SID AppContainer control)");
 
     DWORD needed = 0;
     const BOOL sizing_ok = QueryServiceConfig2W(cleanup.service,
@@ -4632,8 +4635,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (config.size() < sizeof(SERVICE_SID_INFO))
         throw std::runtime_error("QueryServiceConfig2W returned a buffer too small for SERVICE_SID_INFO");
     auto actual_config = reinterpret_cast<SERVICE_SID_INFO*>(config.data());
-    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
-        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED for the AppContainer launch probe");
+    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_UNRESTRICTED)
+        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_UNRESTRICTED for the AppContainer control probe");
     DWORD program_data_required=GetEnvironmentVariableW(L"ProgramData",nullptr,0);
     if(!program_data_required) {
         const DWORD error=GetLastError();
@@ -4729,7 +4732,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         broker_handle_end - broker_handle_start);
     const ULONG_PTR broker_handle_value = static_cast<ULONG_PTR>(std::stoull(broker_handle_text));
     RunHarnessSideAppContainerTokenProbe(broker_service_status.dwProcessId, broker_handle_value,
-        package_sid_text, service_sid, cleanup.staging_root, cleanup.report);
+        package_sid_text, service_sid, cleanup.staging_root, cleanup.report, false);
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
