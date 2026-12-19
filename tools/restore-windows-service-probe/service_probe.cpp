@@ -3063,7 +3063,8 @@ static bool ReportAppContainerRestrictedAccessCheck(const std::wstring& path, PS
     }
     SID_AND_ATTRIBUTES restricting_sid{};
     restricting_sid.Sid = appcontainer_sid;
-    restricting_sid.Attributes = SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT;
+    // CreateRestrictedToken requires Attributes == 0 for restricting SIDs.
+    restricting_sid.Attributes = 0;
     ScopedTokenHandle restricted_token;
     if (!CreateRestrictedToken(process_token.value, 0, 0, nullptr, 0, nullptr, 1,
         &restricting_sid, &restricted_token.value)) {
