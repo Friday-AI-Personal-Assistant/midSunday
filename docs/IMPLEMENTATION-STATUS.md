@@ -1,12 +1,18 @@
 ## Windows Restore service, AppContainer launch, and private staging
 
-- #1231–#1266 repeatedly failed the Windows Restore service/private-staging job while the other CI jobs generally passed. The failures exposed several distinct issues: AppContainer staging access, service-profile provisioning and process startup, Session 0 window-station access, elevated-runner same-user test assumptions, and abandoned-tree cleanup. The sequence was not evidence that the restricted-service-SID launch had been solved.
-- #1267 passed all four CI jobs and verified a LocalService AppContainer child launched with an **unrestricted** service SID, exact package SID, zero capabilities, Job Object containment before resume, staging-marker write, abrupt-exit marker retention, and abandoned-tree cleanup. This remains the last verified launch baseline.
-- #1268 passed all four CI jobs. It added capture/restore of the shared Session 0 service-window-station DACL, handle-based no-follow cleanup, fail-closed reparse-point/device rejection, and removed temporary cleanup checkpoints.
-- #1269 and #1270 both failed on Windows at `SetUserObjectSecurity` while applying the Session 0 station DACL (Win32 error 5). The #1270 addition of `READ_CONTROL` and `WRITE_DAC` to the replacement DACL did not help because the restricted service could not use a permission that had not yet been installed.
-- #1271 moved station-DACL preparation into a separate LocalSystem service phase after LocalService AppContainer profile provisioning. Runs #1271–#1276 still failed on Windows: #1272–#1273 reached CreateDesktopW with Win32 error 5, and #1275–#1276 failed because the restricted LocalService phase redundantly attempted to set the station DACL again. Runs #1277–#1279 compiled and passed Rust tests, Linux, macOS, and the repository secret scan, but Windows reported that the prepared station DACL was not protected. #1280 removed that unsupported protection-bit requirement and validated the exact five-ACE allow-list, but Windows then rejected one ACE as an unexpected SID. The next diagnostic reports the actual SID, ACE index, and access mask so the allow-list can be corrected from observed data rather than guesses. The service-SID ACE includes WINSTA_CREATEDESKTOP (0x0008). Saved-descriptor restoration and LocalSystem fallback remain. Pending CI verification; do not claim restricted launch success until all four jobs pass.
+- #1231–#1266 produced 36 consecutive Windows failures across the AppContainer/private-staging and disposable Restore-service proof. The failures exposed multiple distinct issues, including AppContainer staging access, service-profile/process startup, Session 0 window-station access, elevated-runner same-user assumptions, and abandoned-tree cleanup. They were not one unchanged failure.
+- #1267 and #1268 passed all four CI checks. Important qualification: #1267 verified the AppContainer child under a temporary unrestricted service-SID diagnostic configuration; it did not prove the intended restricted-service-SID configuration. #1268 added Session 0 station-DACL capture/restoration and reparse-safe crash-fixture cleanup.
+- #1269–#1307 then produced 39 further Windows failures while the probe was moved back toward the intended restricted configuration and the Session 0 station access was made explicit. The failure stages changed as diagnostics improved:
+  - #1269–#1270: setting the Session 0 station DACL failed with Win32 error 5.
+  - #1271–#1280: LocalSystem preparation, desktop creation, redundant restricted-process DACL mutation, protected-DACL validation, and exact ACE validation were successively investigated. The final validator was narrowed to the observed five-ACE allow-list; no speculative principal or broad permission was added.
+  - #1281–#1283: the LocalService ACE and stale assertion identifier were corrected. Subsequent batches validated AppContainer launch on a private desktop, but exposed restricted-token identity and cleanup assertions.
+  - #1300–#1303: ordinary LocalService process creation passed while AppContainer launch diagnostics exposed desktop/working-directory and restricted-token identity problems. The unrestricted-SID experiment was diagnostic only and is not accepted as the final security configuration.
+  - #1304–#1306: the crash-probe service stopped before SCM confirmed RUNNING. Reporting was improved to retrieve the service-side report through the harness report path.
+  - #1307: the service's initial restricted AppContainer/private-desktop control path progressed, but crash-recovery restart failed because graceful shutdown had restored the original station DACL and the harness restarted the service without preparing it again. The exact error was: `prepared LocalService station ACE is duplicated or has an unexpected access mask`.
+- #1308 passes all four required CI checks, including the Windows native AppContainer identity/private-storage probes and the complete disposable Windows Restore-service identity/protected-staging proof. Commit `83b159ec01dc2f4d82ce1910fe09c7ca31cc9eb3` fixes the test lifecycle by preparing the station DACL again before the crash-recovery restart. It does not broaden ACL permissions, switch to an unrestricted service SID, or remove security assertions.
+- Assessment: the specific #1307 crash-recovery DACL lifecycle defect is fixed by a targeted change and passed its first complete verification in #1308. Treat it as provisionally resolved, not yet as long-term stable; require several consecutive complete four-check passes before declaring the regression stable.
+- The Windows service/AppContainer work remains a test-only proof. Parent-path races, pre-opened handles, local-administrator resistance, signed-package validation, brokered handle authority, authenticated IPC, transaction safety, crash/restart recovery beyond the exercised scenario, physical Windows 10/11 validation, and production integration remain stop gates. Restore remains unavailable.
 - Neither #1267 nor #1268 authenticates same-SID IPC: both intended and hostile same-SID clients receive PONG. PID/session correlation is not executable authentication.
-- The worker staging design remains a test-only proof. Parent-path races, pre-opened handles, local-administrator resistance, signed-package validation, brokered handle authority, authenticated IPC, transaction safety, crash/restart recovery, physical Windows 10/11 validation, and production integration remain stop gates. Restore remains unavailable.
 
 ## Windows named-pipe client identity probe
 
@@ -43,9 +49,9 @@
 
 # Implementation status
 
-**Audit date:** 2026-12-18  
+**Audit date:** 2026-12-19  
 **Audited branch:** `main`  
-**Latest fully verified workflow:** Run #1268 — Windows, Linux, macOS, and the repository secret scan passed. #1267 verified the unrestricted-service-SID AppContainer launch baseline; #1268 verified Session 0 DACL restoration and reparse-safe crash-fixture cleanup. Runs #1269–#1276 have not verified restricted-service-SID launch; the latest correction is pending CI.
+**Latest fully verified workflow:** Run #1308 — Windows, Linux, macOS, and the repository secret scan passed. #1308 verifies the latest restricted-service AppContainer/private-staging and crash-recovery test path after the #1307 station-DACL lifecycle correction. The #1307-specific defect is provisionally resolved; consecutive passing runs are still required for stability confidence.
 
 ## Restore Worker process transport
 
@@ -173,7 +179,3 @@
 - Native log path checks do not eliminate every parent-path time-of-check/time-of-use race.
 - Startup model readiness checks use file metadata and the GGUF header only; full registered-model SHA-256 verification remains in the user-triggered Diagnostics workflow.
 - CI verifies builds and automated tests on Windows, Linux, and macOS. Physical-device, microphone, GPU, installer, and operating-system permission behaviour still require real-device validation.
-
-- #1281 isolated the remaining disposable Windows service-proof failure to a mismatch between the prepared station DACL and its validator: the SDDL grants LocalService (S-1-5-19), while the validator expected LocalSystem. Batch #1282 aligns the expected principal and observed mapped mask; CI verification is pending.
-
-- #1282's Windows failure was a C++ compile error: the final station-DACL assertion retained the removed `system_station_access` identifier. Batch #1283 changes it to `local_service_station_access`; pending CI.
