@@ -1193,15 +1193,16 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // explicitly selected desktop, and the original AppContainer/private-desktop
     // combination. The first two are diagnostic controls and never relax ACLs.
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
-    const std::wstring minimal_command = Quote(minimal_path);
-    auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer,
-        bool use_private_desktop, const wchar_t* working_directory, bool create_suspended) {
+    auto run_minimal_launch = [&](const wchar_t* label, const std::wstring& application_path,
+        bool appcontainer, bool use_private_desktop, const wchar_t* working_directory,
+        bool create_suspended, const wchar_t* command_line = nullptr) {
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = appcontainer ? sizeof(STARTUPINFOEXW) : sizeof(STARTUPINFOW);
         startup.StartupInfo.lpDesktop = use_private_desktop
             ? const_cast<LPWSTR>(appcontainer_desktop_path.c_str()) : nullptr;
         startup.lpAttributeList = appcontainer ? attribute_list : nullptr;
-        std::vector<wchar_t> mutable_command(minimal_command.begin(), minimal_command.end());
+        const std::wstring launch_command = command_line ? command_line : Quote(application_path);
+        std::vector<wchar_t> mutable_command(launch_command.begin(), launch_command.end());
         mutable_command.push_back(L'\0');
         PROCESS_INFORMATION info{};
         DWORD flags = create_suspended ? CREATE_SUSPENDED : 0;
@@ -1211,7 +1212,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES for creating an
         // AppContainer child in the caller's security context. Avoid routing
         // this same-token launch through CreateProcessAsUserW.
-        const BOOL created = CreateProcessW(minimal_path.c_str(), mutable_command.data(),
+        const BOOL created = CreateProcessW(application_path.c_str(), mutable_command.data(),
             nullptr, nullptr, FALSE, flags, nullptr, working_directory,
             &startup.StartupInfo, &info);
         if (!created) {
@@ -1322,26 +1323,30 @@ static void RunLocalServiceAppContainerStagingProbe() {
     if (system_directory_length == 0 || system_directory_length >= MAX_PATH)
         throw std::runtime_error("GetSystemDirectoryW(AppContainer working-directory diagnostic) failed with Win32 error " +
             std::to_string(GetLastError()));
+    const std::wstring system_whoami = std::wstring(system_directory) + L"\\whoami.exe";
     const bool ordinary_child_passed =
-        run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", false, true,
+        run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", minimal_path, false, true,
             g_staging_path.c_str(), true);
     const bool appcontainer_default_desktop_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-default-desktop", true, false,
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop", minimal_path, true, false,
             g_staging_path.c_str(), true);
     const bool appcontainer_private_desktop_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-private-desktop", true, true,
+        run_minimal_launch(L"diagnostic-appcontainer-private-desktop", minimal_path, true, true,
             g_staging_path.c_str(), true);
     const bool appcontainer_system32_cwd_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-private-desktop-system32-cwd", true, true,
+        run_minimal_launch(L"diagnostic-appcontainer-private-desktop-system32-cwd", minimal_path, true, true,
             system_directory, true);
     const bool appcontainer_default_desktop_system32_cwd_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-default-desktop-system32-cwd", true, false,
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop-system32-cwd", minimal_path, true, false,
             system_directory, true);
-    // Compare the documented CreateProcessW launch shape without
-    // CREATE_SUSPENDED to isolate whether suspension itself causes denial.
     const bool appcontainer_unsuspended_passed =
-        run_minimal_launch(L"diagnostic-appcontainer-default-desktop-unsuspended", true, false,
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop-unsuspended", minimal_path, true, false,
             g_staging_path.c_str(), false);
+    // This control removes the custom staged executable and its ACL from the
+    // launch entirely while retaining the same AppContainer attribute list.
+    const bool appcontainer_system32_image_passed =
+        run_minimal_launch(L"diagnostic-appcontainer-system32-whoami", system_whoami, true, false,
+            system_directory, true, Quote(system_whoami));
     AppendServiceReport(std::wstring(L"diagnostic-summary;ordinary=") +
         (ordinary_child_passed ? L"pass" : L"fail") + L";appcontainer-default-desktop=" +
         (appcontainer_default_desktop_passed ? L"pass" : L"fail") +
@@ -1352,7 +1357,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
         L";appcontainer-default-desktop-system32-cwd=" +
         (appcontainer_default_desktop_system32_cwd_passed ? L"pass" : L"fail") +
         L";appcontainer-unsuspended=" +
-        (appcontainer_unsuspended_passed ? L"pass" : L"fail"));
+        (appcontainer_unsuspended_passed ? L"pass" : L"fail") +
+        L";appcontainer-system32-image=" +
+        (appcontainer_system32_image_passed ? L"pass" : L"fail"));
     if (!appcontainer_private_desktop_passed)
         throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the diagnostic launch results in the service report");
     AppendServiceReport(L"appcontainer-minimal-control=passed");
