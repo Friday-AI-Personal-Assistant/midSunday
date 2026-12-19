@@ -4697,7 +4697,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (broker_handle_position == std::wstring::npos)
         throw std::runtime_error("service did not publish its temporary broker source-token handle");
     const size_t broker_handle_start = broker_handle_position + broker_handle_prefix.size();
-    const size_t broker_handle_end = report.find_first_of(L"\\r\\n", broker_handle_start);
+    const size_t broker_handle_end = report.find_first_of(L"\r\n", broker_handle_start);
     const std::wstring broker_handle_text = report.substr(broker_handle_start,
         broker_handle_end == std::wstring::npos ? std::wstring::npos :
         broker_handle_end - broker_handle_start);
