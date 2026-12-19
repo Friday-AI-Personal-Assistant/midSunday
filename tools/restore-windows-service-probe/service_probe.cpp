@@ -4318,6 +4318,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         const std::wstring& service_sid, const std::wstring& staging_root,
         const std::wstring& report_path) {
     std::wstring outcome;
+    std::wstring control_outcome = L"not-run";
     try {
         ScopedFileHandle process;
         process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
@@ -4347,8 +4348,8 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
                 &harness_control_token.value)) {
             const DWORD error = GetLastError();
             harness_control_token.value = nullptr;
-            outcome = L"harness-control-create-failed;win32=" + std::to_wstring(error);
-            throw std::runtime_error(std::string(outcome.begin(), outcome.end()));
+            control_outcome = L"create-failed;win32=" + std::to_wstring(error);
+            throw std::runtime_error(std::string(control_outcome.begin(), control_outcome.end()));
         }
         DWORD harness_control_is_appcontainer = 0, harness_control_returned = 0;
         Check(GetTokenInformation(harness_control_token.value, TokenIsAppContainer,
@@ -4358,7 +4359,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         if (harness_control_returned != sizeof(harness_control_is_appcontainer) ||
             harness_control_is_appcontainer != 1)
             throw std::runtime_error("harness control API returned a non-AppContainer token");
-        outcome = L"harness-control-created";
+        control_outcome = L"created-and-verified";
 
         ScopedTokenHandle source_token;
         Check(DuplicateHandle(process.value, reinterpret_cast<HANDLE>(remote_token_handle),
@@ -4420,6 +4421,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     {
         std::wofstream report(std::filesystem::path(report_path), std::ios::app);
         if (!report) throw std::runtime_error("cannot append harness broker probe result");
+        report << L"harness-broker-control=" << control_outcome << L"\n";
         report << L"harness-broker-token=" << outcome << L"\n";
         report.flush();
         if (!report) throw std::runtime_error("cannot flush harness broker probe result");
