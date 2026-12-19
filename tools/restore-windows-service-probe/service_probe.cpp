@@ -1192,6 +1192,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // child on the same private desktop, an AppContainer child without an
     // explicitly selected desktop, and the original AppContainer/private-desktop
     // combination. The first two are diagnostic controls and never relax ACLs.
+    // The SCM-created restricted LocalService token contains both process-creation
+    // privileges, but reports them disabled. CreateProcessAsUserW requires
+    // SeIncreaseQuotaPrivilege and may require SeAssignPrimaryTokenPrivilege.
+    // Enable the privileges already present on this disposable service token;
+    // do not broaden any object ACL or alter the token's restricting SIDs.
+    EnablePrivilege(SE_ASSIGNPRIMARYTOKEN_NAME);
+    EnablePrivilege(SE_INCREASE_QUOTA_NAME);
+    AppendServiceReport(L"process-creation-privileges=enabled");
+
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     const std::wstring minimal_command = Quote(minimal_path);
     auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer,
