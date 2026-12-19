@@ -1195,7 +1195,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring minimal_path = g_staging_path + L"\\appcontainer-minimal-peer.exe";
     const std::wstring minimal_command = Quote(minimal_path);
     auto run_minimal_launch = [&](const wchar_t* label, bool appcontainer,
-        bool use_private_desktop, const wchar_t* working_directory) {
+        bool use_private_desktop, const wchar_t* working_directory, bool create_suspended) {
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = appcontainer ? sizeof(STARTUPINFOEXW) : sizeof(STARTUPINFOW);
         startup.StartupInfo.lpDesktop = use_private_desktop
@@ -1204,7 +1204,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         std::vector<wchar_t> mutable_command(minimal_command.begin(), minimal_command.end());
         mutable_command.push_back(L'\0');
         PROCESS_INFORMATION info{};
-        DWORD flags = CREATE_SUSPENDED;
+        DWORD flags = create_suspended ? CREATE_SUSPENDED : 0;
         if (appcontainer) flags |= EXTENDED_STARTUPINFO_PRESENT;
         // The service already runs under the restricted LocalService primary
         // token. Microsoft documents CreateProcessW plus
@@ -1223,14 +1223,16 @@ static void RunLocalServiceAppContainerStagingProbe() {
         process.value = info.hProcess;
         ScopedFileHandle thread;
         thread.value = info.hThread;
-        const DWORD resumed = ResumeThread(thread.value);
-        if (resumed == static_cast<DWORD>(-1)) {
-            const DWORD error = GetLastError();
-            (void)TerminateProcess(process.value, error);
-            AppendServiceReport(std::wstring(label) + L"=resume-failed;win32=" + std::to_wstring(error));
-            thread.CloseChecked("CloseHandle(diagnostic child thread)");
-            process.CloseChecked("CloseHandle(diagnostic child process)");
-            return false;
+        if (create_suspended) {
+            const DWORD resumed = ResumeThread(thread.value);
+            if (resumed == static_cast<DWORD>(-1)) {
+                const DWORD error = GetLastError();
+                (void)TerminateProcess(process.value, error);
+                AppendServiceReport(std::wstring(label) + L"=resume-failed;win32=" + std::to_wstring(error));
+                thread.CloseChecked("CloseHandle(diagnostic child thread)");
+                process.CloseChecked("CloseHandle(diagnostic child process)");
+                return false;
+            }
         }
         thread.CloseChecked("CloseHandle(diagnostic child thread)");
         const DWORD wait = WaitForSingleObject(process.value, 10000);
@@ -1261,7 +1263,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
             std::to_string(GetLastError()));
     const bool ordinary_child_passed =
         run_minimal_launch(L"diagnostic-ordinary-localservice-same-desktop", false, true,
-            g_staging_path.c_str());
+            g_staging_path.c_str(), true);
     const bool appcontainer_default_desktop_passed =
         run_minimal_launch(L"diagnostic-appcontainer-default-desktop", true, false,
             g_staging_path.c_str());
@@ -1270,14 +1272,21 @@ static void RunLocalServiceAppContainerStagingProbe() {
             g_staging_path.c_str());
     const bool appcontainer_system32_cwd_passed =
         run_minimal_launch(L"diagnostic-appcontainer-private-desktop-system32-cwd", true, true,
-            system_directory);
+            system_directory, true);
+    // Compare the documented CreateProcessW launch shape without
+    // CREATE_SUSPENDED to isolate whether suspension itself causes denial.
+    const bool appcontainer_unsuspended_passed =
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop-unsuspended", true, false,
+            g_staging_path.c_str(), false);
     AppendServiceReport(std::wstring(L"diagnostic-summary;ordinary=") +
         (ordinary_child_passed ? L"pass" : L"fail") + L";appcontainer-default-desktop=" +
         (appcontainer_default_desktop_passed ? L"pass" : L"fail") +
         L";appcontainer-private-desktop=" +
         (appcontainer_private_desktop_passed ? L"pass" : L"fail") +
         L";appcontainer-system32-cwd=" +
-        (appcontainer_system32_cwd_passed ? L"pass" : L"fail"));
+        (appcontainer_system32_cwd_passed ? L"pass" : L"fail") +
+        L";appcontainer-unsuspended=" +
+        (appcontainer_unsuspended_passed ? L"pass" : L"fail"));
     if (!appcontainer_private_desktop_passed)
         throw std::runtime_error("LocalService AppContainer/private-desktop control failed; see the three diagnostic launch results in the service report");
     AppendServiceReport(L"appcontainer-minimal-control=passed");
