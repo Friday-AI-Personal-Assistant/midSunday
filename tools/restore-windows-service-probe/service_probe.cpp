@@ -4561,8 +4561,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         SERVICE_STATUS restart_status{};
         if (!QueryServiceStatus(cleanup.service, &restart_status))
             throw std::runtime_error("QueryServiceStatus failed while waiting for crash-probe restart");
-        if (restart_status.dwCurrentState == SERVICE_STOPPED)
-            throw std::runtime_error("service stopped before crash-probe restart became ready");
+        if (restart_status.dwCurrentState == SERVICE_STOPPED) {
+            std::string details = "service stopped before crash-probe restart became ready; report=";
+            for (wchar_t ch : report)
+                details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+            throw std::runtime_error(details);
+        }
         Sleep(100);
     }
     if (!restarted)
