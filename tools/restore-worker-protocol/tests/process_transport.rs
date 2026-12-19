@@ -241,7 +241,10 @@ fn caller_cancellation_kills_and_reaps_the_direct_child() {
     )
     .expect_err("caller cancellation must stop a hung worker");
     canceller.join().expect("cancellation thread should finish");
-    assert!(matches!(error, TransportError::Cancelled));
+    assert!(
+        matches!(error, TransportError::Cancelled),
+        "expected cancellation after the caller signal; received {error:?}"
+    );
     assert!(started.elapsed() < Duration::from_secs(5), "cancellation should be prompt");
 }
 
