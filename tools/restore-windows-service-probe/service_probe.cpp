@@ -868,6 +868,20 @@ static void RunTokenSidListContractSelfTest() {
     (void)TokenSidList(token.value, TokenRestrictedSids);
     token.CloseChecked("CloseHandle(token SID-list contract self-test)");
 }
+static std::wstring UserObjectName(HANDLE object, const wchar_t* label) {
+    if (!object) throw std::runtime_error(std::string(label) + " received a null user-object handle");
+    DWORD name_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL sized = GetUserObjectInformationW(object, UOI_NAME, nullptr, 0, &name_bytes);
+    const DWORD sizing_error = GetLastError();
+    if (sized || sizing_error != ERROR_INSUFFICIENT_BUFFER || name_bytes < sizeof(wchar_t))
+        throw std::runtime_error(std::string(label) + " sizing failed with Win32 error " + std::to_string(sizing_error));
+    std::vector<wchar_t> name(name_bytes / sizeof(wchar_t) + 1, L'\\0');
+    Check(GetUserObjectInformationW(object, UOI_NAME, name.data(), name_bytes, &name_bytes), label);
+    if (name.front() == L'\\0') throw std::runtime_error(std::string(label) + " returned an empty name");
+    return name.data();
+}
+
 static std::wstring DescribeUserObjectSecurity(HANDLE object, const wchar_t* label) {
     if (!object) return std::wstring(label) + L"=unavailable";
     DWORD name_bytes = 0;
@@ -2427,15 +2441,19 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
     if (g_prepare_station_dacl_only) {
         try {
-            // LocalService runs in its own service logon session (LUID 0x3e5),
-            // so its window station is not the SYSTEM bootstrap process's station.
-            // Open the LocalService station explicitly and prepare that shared object.
+            // Prepare the station from its owning LocalService logon session.
+            // The process-station handle is query-only, so reopen the same named
+            // object with WRITE_DAC while LocalService is its owner.
+            HWINSTA process_station = GetProcessWindowStation();
+            Check(process_station != nullptr, "GetProcessWindowStation(LocalService DACL preparation)");
+            const std::wstring station_name = UserObjectName(
+                process_station, "GetUserObjectInformationW(LocalService station name)");
             ScopedWindowStationHandle station_handle;
             station_handle.value = OpenWindowStationW(
-                L"Service-0x0-3e5$", FALSE,
+                station_name.c_str(), FALSE,
                 READ_CONTROL | WRITE_DAC | WINSTA_READATTRIBUTES);
             Check(station_handle.value != nullptr,
-                "OpenWindowStationW(LocalService station-DACL preparation)");
+                "OpenWindowStationW(owned LocalService station-DACL preparation)");
             HWINSTA station = station_handle.value;
             ScopedUserObjectDaclRestore original(station);
             const wchar_t profile_name[] = L"com.midsunday.restore.worker.probe.v1";
@@ -2545,14 +2563,18 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     }
     if (g_restore_station_dacl_only) {
         try {
-            // Recovery runs as LocalSystem, but must restore the LocalService
-            // station that the preparation phase modified, not SYSTEM's own station.
+            // Recovery runs as the LocalService station owner. Reopen its
+            // current named station with WRITE_DAC before restoring the saved DACL.
+            HWINSTA process_station = GetProcessWindowStation();
+            Check(process_station != nullptr, "GetProcessWindowStation(LocalService station-DACL recovery)");
+            const std::wstring station_name = UserObjectName(
+                process_station, "GetUserObjectInformationW(LocalService recovery station name)");
             ScopedWindowStationHandle station_handle;
             station_handle.value = OpenWindowStationW(
-                L"Service-0x0-3e5$", FALSE,
+                station_name.c_str(), FALSE,
                 READ_CONTROL | WRITE_DAC | WINSTA_READATTRIBUTES);
             Check(station_handle.value != nullptr,
-                "OpenWindowStationW(LocalService station-DACL recovery)");
+                "OpenWindowStationW(owned LocalService station-DACL recovery)");
             HWINSTA station = station_handle.value;
             ScopedUserObjectDaclRestore restore(station, g_report_path + L".station-dacl.bin");
             restore.RestoreChecked();
@@ -4144,22 +4166,17 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
         throw std::runtime_error("LocalService profile bootstrap service did not stop before restricted-SID launch");
 
-    // The LocalService token is intentionally not trusted to rewrite the
-    // pre-existing Session 0 station DACL. Use a short-lived LocalSystem
-    // bootstrap phase to save the original descriptor and install the exact
-    // temporary ACEs before the restricted LocalService process is created.
-    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
-        SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
-        L"LocalSystem", nullptr, nullptr),
-        "ChangeServiceConfigW(SYSTEM station-DACL bootstrap account)");
+    // Prepare the LocalService-owned station from its owner context. The
+    // bootstrap reopens the named station with WRITE_DAC instead of reusing
+    // GetProcessWindowStation's limited-access handle.
     const std::wstring station_prepare_binary = Quote(executable) + L" --service " +
         Quote(unique) + L" " + Quote(cleanup.report) + L" " + Quote(L"") + L" " +
         Quote(L"") + L" " + Quote(L"") + L" --prepare-station-dacl";
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
         SERVICE_NO_CHANGE, station_prepare_binary.c_str(), nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr),
-        "ChangeServiceConfigW(SYSTEM station-DACL bootstrap command)");
-    Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW(SYSTEM station-DACL bootstrap)");
+        "ChangeServiceConfigW(LocalService station-DACL bootstrap command)");
+    Check(StartServiceW(cleanup.service, 0, nullptr), "StartServiceW(LocalService station-DACL bootstrap)");
     bool station_prepared = false;
     for (int attempt = 0; attempt < 150; ++attempt) {
         const std::wstring report = ReadFile(cleanup.report);
@@ -4169,29 +4186,25 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         }
         SERVICE_STATUS status{};
         Check(QueryServiceStatus(cleanup.service, &status),
-            "QueryServiceStatus(SYSTEM station-DACL bootstrap)");
+            "QueryServiceStatus(LocalService station-DACL bootstrap)");
         if (status.dwCurrentState == SERVICE_STOPPED) break;
         Sleep(100);
     }
     if (!station_prepared) {
         const std::wstring report = ReadFile(cleanup.report);
-        std::string details = "LocalSystem station-DACL bootstrap did not confirm preparation; report=";
+        std::string details = "LocalService station-DACL bootstrap did not confirm preparation; report=";
         for (wchar_t ch : report)
             details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
         throw std::runtime_error(details);
     }
     for (int attempt = 0; attempt < 100; ++attempt) {
         Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
-            "QueryServiceStatus(after SYSTEM station-DACL bootstrap)");
+            "QueryServiceStatus(after LocalService station-DACL bootstrap)");
         if (bootstrap_status.dwCurrentState == SERVICE_STOPPED) break;
         Sleep(50);
     }
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
-        throw std::runtime_error("LocalSystem station-DACL bootstrap did not stop");
-    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
-        SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
-        L"NT AUTHORITY\\LocalService", nullptr, nullptr),
-        "ChangeServiceConfigW(restore LocalService service account)");
+        throw std::runtime_error("LocalService station-DACL bootstrap did not stop");
     sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
         "ChangeServiceConfig2W(restricted service SID AppContainer differential)");
