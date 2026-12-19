@@ -1,3 +1,12 @@
+## 2026-12-19 — Batch #1309: verify the Windows Restore service crash-recovery correction
+
+- #1308 passed all four required CI checks: Windows, Linux, macOS, and the repository history secret scan.
+- The #1269–#1307 Windows failures were reviewed as a sequence of changing failure stages, not one identical error. #1267–#1268 had passed, but #1267 used an unrestricted service-SID diagnostic and was not proof of the intended restricted configuration.
+- #1307 exposed the specific remaining crash-recovery defect: graceful shutdown restored the original Session 0 station DACL, but the harness restarted the service without preparing that DACL again. The service correctly rejected the unexpected original ACE layout.
+- Commit `83b159ec01dc2f4d82ce1910fe09c7ca31cc9eb3` now re-prepares the station DACL before the crash-recovery restart. #1308 passed the complete Windows AppContainer identity/private-storage and disposable Restore-service protected-staging proof.
+- No ACL permissions were broadened, no unrestricted service-SID setting was adopted as the fix, and no security assertions were removed. The #1307 defect is provisionally resolved; several consecutive complete passes are still needed before calling it stable.
+- Test-only verification remains separate from production Restore readiness. Physical Windows 10/11 validation and the other documented Restore security stop gates remain outstanding.
+
 ## 2026-12-18 — Batch #1281: identify the unexpected Session 0 station ACE (pending verification)
 - #1280 passed compilation, Rust tests, Linux, and the repository secret scan, but Windows rejected an ACE in the prepared station DACL as an unexpected SID.
 - Add the actual SID, ACE index, and access mask to that failure report. Use the next run's observed ACE to correct the allow-list; do not broaden permissions or add an unknown principal speculatively.
