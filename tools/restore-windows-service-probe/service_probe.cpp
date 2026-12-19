@@ -1223,6 +1223,67 @@ static void RunLocalServiceAppContainerStagingProbe() {
         process.value = info.hProcess;
         ScopedFileHandle thread;
         thread.value = info.hThread;
+        if (appcontainer) {
+            ScopedTokenHandle child_token;
+            if (!OpenProcessToken(process.value, TOKEN_QUERY, &child_token.value)) {
+                const DWORD error = GetLastError();
+                (void)TerminateProcess(process.value, error);
+                AppendServiceReport(std::wstring(label) + L"=token-open-failed;win32=" + std::to_wstring(error));
+                thread.CloseChecked("CloseHandle(diagnostic child thread after token-open failure)");
+                process.CloseChecked("CloseHandle(diagnostic child process after token-open failure)");
+                return false;
+            }
+            DWORD child_is_appcontainer = 0, child_returned = 0;
+            if (!GetTokenInformation(child_token.value, TokenIsAppContainer,
+                    &child_is_appcontainer, sizeof(child_is_appcontainer), &child_returned) ||
+                child_returned != sizeof(child_is_appcontainer) || child_is_appcontainer != 1) {
+                const DWORD error = GetLastError();
+                (void)TerminateProcess(process.value, error);
+                AppendServiceReport(std::wstring(label) + L"=token-not-appcontainer;win32=" + std::to_wstring(error));
+                child_token.CloseChecked("CloseHandle(diagnostic child token after identity failure)");
+                thread.CloseChecked("CloseHandle(diagnostic child thread after identity failure)");
+                process.CloseChecked("CloseHandle(diagnostic child process after identity failure)");
+                return false;
+            }
+            const auto child_user = TokenUserSid(child_token.value);
+            const auto child_groups = TokenSidList(child_token.value, TokenGroups);
+            const auto child_restricted = TokenSidList(child_token.value, TokenRestrictedSids);
+            const auto child_app_sid_buffer = TokenBuffer(child_token.value, TokenAppContainerSid);
+            if (_wcsicmp(child_user.c_str(), L"S-1-5-19") != 0 ||
+                child_app_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION)) {
+                (void)TerminateProcess(process.value, ERROR_INVALID_TOKEN);
+                AppendServiceReport(std::wstring(label) + L"=token-identity-mismatch");
+                child_token.CloseChecked("CloseHandle(diagnostic child token after identity mismatch)");
+                thread.CloseChecked("CloseHandle(diagnostic child thread after identity mismatch)");
+                process.CloseChecked("CloseHandle(diagnostic child process after identity mismatch)");
+                return false;
+            }
+            auto* child_app_info = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(
+                const_cast<BYTE*>(child_app_sid_buffer.data()));
+            ValidateTokenBufferSid(child_app_sid_buffer, child_app_info->TokenAppContainer,
+                "diagnostic AppContainer package SID", sizeof(TOKEN_APPCONTAINER_INFORMATION));
+            if (!EqualSid(child_app_info->TokenAppContainer, package_sid.value) ||
+                !Contains(child_groups, service_sid)) {
+                (void)TerminateProcess(process.value, ERROR_INVALID_TOKEN);
+                AppendServiceReport(std::wstring(label) + L"=token-sid-mismatch");
+                child_token.CloseChecked("CloseHandle(diagnostic child token after SID mismatch)");
+                thread.CloseChecked("CloseHandle(diagnostic child thread after SID mismatch)");
+                process.CloseChecked("CloseHandle(diagnostic child process after SID mismatch)");
+                return false;
+            }
+            for (const auto& required_sid : service_restricted_sids) {
+                if (!Contains(child_restricted, required_sid)) {
+                    (void)TerminateProcess(process.value, ERROR_INVALID_TOKEN);
+                    AppendServiceReport(std::wstring(label) + L"=service-restricting-sid-missing");
+                    child_token.CloseChecked("CloseHandle(diagnostic child token after restricting-SID mismatch)");
+                    thread.CloseChecked("CloseHandle(diagnostic child thread after restricting-SID mismatch)");
+                    process.CloseChecked("CloseHandle(diagnostic child process after restricting-SID mismatch)");
+                    return false;
+                }
+            }
+            AppendServiceReport(std::wstring(label) + L"=token-verified;user=LocalService;appcontainer=1;service-restricting-sids=retained");
+            child_token.CloseChecked("CloseHandle(diagnostic AppContainer child token)");
+        }
         if (create_suspended) {
             const DWORD resumed = ResumeThread(thread.value);
             if (resumed == static_cast<DWORD>(-1)) {
@@ -1273,6 +1334,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const bool appcontainer_system32_cwd_passed =
         run_minimal_launch(L"diagnostic-appcontainer-private-desktop-system32-cwd", true, true,
             system_directory, true);
+    const bool appcontainer_default_desktop_system32_cwd_passed =
+        run_minimal_launch(L"diagnostic-appcontainer-default-desktop-system32-cwd", true, false,
+            system_directory, true);
     // Compare the documented CreateProcessW launch shape without
     // CREATE_SUSPENDED to isolate whether suspension itself causes denial.
     const bool appcontainer_unsuspended_passed =
@@ -1285,6 +1349,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
         (appcontainer_private_desktop_passed ? L"pass" : L"fail") +
         L";appcontainer-system32-cwd=" +
         (appcontainer_system32_cwd_passed ? L"pass" : L"fail") +
+        L";appcontainer-default-desktop-system32-cwd=" +
+        (appcontainer_default_desktop_system32_cwd_passed ? L"pass" : L"fail") +
         L";appcontainer-unsuspended=" +
         (appcontainer_unsuspended_passed ? L"pass" : L"fail"));
     if (!appcontainer_private_desktop_passed)
