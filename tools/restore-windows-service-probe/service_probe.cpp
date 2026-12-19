@@ -4330,7 +4330,7 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
 
         ScopedLocalAllocation<PSID> package_sid;
         Check(ConvertStringSidToSidW(package_sid_text.c_str(), &package_sid.value),
-            "ConvertStringSidToStringSidW(harness broker AppContainer SID)");
+            "ConvertStringSidToSidW(harness broker AppContainer SID)");
         SECURITY_CAPABILITIES security{};
         security.AppContainerSid = package_sid.value;
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
