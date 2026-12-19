@@ -1495,12 +1495,13 @@ static void RunLocalServiceAppContainerStagingProbe() {
         AppendServiceReport(L"appcontainer-child-restricted=" + sid);
     if (!Contains(child_groups, service_sid))
         throw std::runtime_error("LocalService AppContainer child is missing the service SID group");
-    // This controlled run uses SERVICE_SID_TYPE_UNRESTRICTED. The child must
-    // retain the per-service SID as a normal group; the AppContainer identity,
-    // zero-capability policy, and Job Object checks remain mandatory. The
-    // restricted-service SID inheritance assertions apply only to the
-    // separate restricted-mode configuration and are intentionally not
-    // substituted for these identity checks.
+    // The child must retain the service SID as a group and inherit the
+    // restricted service token's restricting SIDs. These checks ensure the
+    // AppContainer launch does not silently shed the service restrictions.
+    if (!Contains(child_restricted, service_sid) ||
+        !Contains(child_restricted, L"S-1-1-0") ||
+        !Contains(child_restricted, L"S-1-5-33"))
+        throw std::runtime_error("LocalService AppContainer child is missing the service, World, or write-restricted SID restriction");
     if (!Contains(child_groups, L"S-1-1-0"))
         throw std::runtime_error("LocalService AppContainer child is missing the World group");
     token.CloseChecked("CloseHandle(LocalService AppContainer child token)");
@@ -4751,12 +4752,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (bootstrap_status.dwCurrentState != SERVICE_STOPPED)
         throw std::runtime_error("LocalService station-DACL bootstrap did not stop");
-    // Controlled diagnostic comparison: use an unrestricted service SID on
-    // this disposable test service only. This does not alter any shipped
-    // midSunday service configuration, ACL, AppContainer policy, or Job Object.
-    sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
+    // Return the disposable service to the actual restricted-SID configuration.
+    // This is test-only and does not alter any shipped service configuration.
+    sid_info.dwServiceSidType = SERVICE_SID_TYPE_RESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
-        "ChangeServiceConfig2W(unrestricted service SID AppContainer control)");
+        "ChangeServiceConfig2W(restricted service SID AppContainer proof)");
 
     DWORD needed = 0;
     const BOOL sizing_ok = QueryServiceConfig2W(cleanup.service,
@@ -4772,8 +4772,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (config.size() < sizeof(SERVICE_SID_INFO))
         throw std::runtime_error("QueryServiceConfig2W returned a buffer too small for SERVICE_SID_INFO");
     auto actual_config = reinterpret_cast<SERVICE_SID_INFO*>(config.data());
-    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_UNRESTRICTED)
-        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_UNRESTRICTED for the AppContainer control probe");
+    if (actual_config->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
+        throw std::runtime_error("SCM did not retain SERVICE_SID_TYPE_RESTRICTED for the AppContainer proof");
     DWORD program_data_required=GetEnvironmentVariableW(L"ProgramData",nullptr,0);
     if(!program_data_required) {
         const DWORD error=GetLastError();
@@ -5000,13 +5000,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (_wcsicmp(user.c_str(), L"S-1-5-19") != 0) throw std::runtime_error("runtime token user is not LocalService (S-1-5-19)");
     if (!Contains(groups, expected_service_sid)) throw std::runtime_error("runtime token does not contain the expected service SID");
-    // This run intentionally configures the disposable service with an
-    // unrestricted service SID. Keep validating LocalService identity and the
-    // per-service SID group, while confirming that this SID is not being used
-    // as a restricting SID. Restricted-mode-only World/write-restricted and
-    // service-logon SID assertions are not applicable to this control run.
-    if (Contains(restricted, expected_service_sid))
-        throw std::runtime_error("unrestricted runtime token unexpectedly places the service SID in its restricting SID list");
+    // SERVICE_SID_TYPE_RESTRICTED must add the service SID, World, and
+    // write-restricted SID to the token's restricting SID list. Windows applies
+    // a second access check against this list, so verify the exact mode used.
+    if (!Contains(restricted, expected_service_sid) ||
+        !Contains(restricted, L"S-1-1-0") ||
+        !Contains(restricted, L"S-1-5-33"))
+        throw std::runtime_error("restricted runtime token is missing the service SID, World, or write-restricted SID");
 
     cleanup.peer_fixture = std::wstring(temp) + unique + L"-peer-readable.txt";
     {
@@ -5163,7 +5163,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
     FinalizeDisposableResources(cleanup);
-    std::wcout << L"PASS: LocalService unrestricted service SID AppContainer diagnostic; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
+    std::wcout << L"PASS: LocalService restricted service SID AppContainer proof; inherited restricting SIDs; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture) {
