@@ -359,6 +359,27 @@ void RunBroker() {
         FALSE, 0), "DuplicateHandle(exact LocalService primary token)");
     VerifySourceToken(source_token.value);
 
+    // Impersonation APIs require an impersonation token. Keep the exact
+    // LocalService primary token for CreateProcessAsUserW, but derive a
+    // separate SecurityImpersonation-level token for profile-context checks.
+    Handle local_service_impersonation_token;
+    Check(DuplicateTokenEx(source_token.value,
+        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+        TokenImpersonation, &local_service_impersonation_token.value),
+        "DuplicateTokenEx(LocalService impersonation token)");
+    if (_wcsicmp(TokenUserSid(local_service_impersonation_token.value).c_str(),
+            L"S-1-5-19") != 0)
+        throw std::runtime_error("LocalService impersonation token user mismatch");
+    TOKEN_TYPE impersonation_type = TokenPrimary;
+    DWORD impersonation_type_bytes = 0;
+    Check(GetTokenInformation(local_service_impersonation_token.value,
+        TokenType, &impersonation_type, sizeof(impersonation_type),
+        &impersonation_type_bytes),
+        "GetTokenInformation(LocalService impersonation TokenType)");
+    if (impersonation_type_bytes != sizeof(impersonation_type) ||
+        impersonation_type != TokenImpersonation)
+        throw std::runtime_error("LocalService context token is not an impersonation token");
+
     // Confirm that the broker can independently resolve and open the exact
     // window station and private desktop before attempting process creation.
     VerifyBrokerDesktopAccess();
@@ -373,7 +394,7 @@ void RunBroker() {
     // GetAppContainerFolderPath resolves the profile in the effective user
     // context. Compare LocalSystem process context with the exact LocalService
     // source-token thread context before attempting AppContainer launch.
-    ReportProfileFolderContexts(source_token.value);
+    ReportProfileFolderContexts(local_service_impersonation_token.value);
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
@@ -417,7 +438,7 @@ void RunBroker() {
             // LocalService. Retry the documented target-token launch while
             // the broker thread impersonates that same LocalService identity,
             // so profile lookup and process creation share the target context.
-            if (!ImpersonateLoggedOnUser(source_token.value)) {
+            if (!ImpersonateLoggedOnUser(local_service_impersonation_token.value)) {
                 impersonated_result = "impersonation-failed-win32-" + std::to_string(GetLastError());
             } else {
                 PROCESS_INFORMATION impersonated_information{};
