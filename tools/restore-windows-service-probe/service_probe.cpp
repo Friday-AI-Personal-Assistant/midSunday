@@ -4361,7 +4361,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (package_sid_start == std::wstring::npos)
         throw std::runtime_error("LocalService profile report omitted the AppContainer package SID");
     const size_t package_sid_value_start = package_sid_start + package_sid_key.size();
-    const size_t package_sid_end = profile_report.find_first_of(L"\\r\\n", package_sid_value_start);
+    const size_t package_sid_end = profile_report.find_first_of(L"\r\n", package_sid_value_start);
     const std::wstring package_sid_text = profile_report.substr(package_sid_value_start,
         package_sid_end == std::wstring::npos ? std::wstring::npos : package_sid_end - package_sid_value_start);
     if (package_sid_text.empty())
