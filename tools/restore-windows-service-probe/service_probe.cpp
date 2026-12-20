@@ -4871,7 +4871,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         broker_handle_end - broker_handle_start);
     const ULONG_PTR broker_handle_value = static_cast<ULONG_PTR>(std::stoull(broker_handle_text));
     RunHarnessSideAppContainerTokenProbe(broker_service_status.dwProcessId, broker_handle_value,
-        package_sid_text, service_sid, cleanup.staging_root, cleanup.report, false);
+        package_sid_text, service_sid, cleanup.staging_root, cleanup.report, true);
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
