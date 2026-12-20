@@ -241,7 +241,7 @@ void VerifyMarker() {
         throw std::runtime_error("AppContainer marker contents do not match");
 }
 void VerifyBrokerDesktopAccess() {
-    const size_t separator = g_desktop_path.find_last_of(L'\\\\');
+    const size_t separator = g_desktop_path.find_last_of(L'\\');
     if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
         throw std::runtime_error("broker desktop path must contain a window-station and desktop name;path=" +
             Utf8(g_desktop_path));
@@ -373,9 +373,33 @@ void RunBroker() {
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
             g_staging_root.c_str(), &startup.StartupInfo, &information)) {
         const DWORD error = GetLastError();
+        std::string control_result = "not-run";
+        if (error == ERROR_FILE_NOT_FOUND) {
+            // Diagnostic control only: retry with inherited station/desktop.
+            // A successful control is immediately terminated while suspended;
+            // it is never treated as proof of the private-desktop requirement.
+            STARTUPINFOEXW control_startup{};
+            control_startup.StartupInfo.cb = sizeof(control_startup);
+            control_startup.StartupInfo.lpDesktop = nullptr;
+            control_startup.lpAttributeList = attributes.value;
+            PROCESS_INFORMATION control_information{};
+            if (CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
+                    mutable_command.data(), nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                    g_staging_root.c_str(), &control_startup.StartupInfo, &control_information)) {
+                (void)TerminateProcess(control_information.hProcess, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(control_information.hProcess, 5000);
+                CloseHandle(control_information.hThread);
+                CloseHandle(control_information.hProcess);
+                control_result = "created-and-terminated-suspended";
+            } else {
+                control_result = "failed-win32-" + std::to_string(GetLastError());
+            }
+        }
         throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);fixture=" +
             Utf8(g_fixture_path) + ";working-directory=" + Utf8(g_staging_root) +
-            ";desktop=" + Utf8(g_desktop_path) + ";win32=" + std::to_string(error));
+            ";desktop=" + Utf8(g_desktop_path) + ";win32=" + std::to_string(error) +
+            ";inherited-desktop-control=" + control_result);
     }
     ChildProcess child_process;
     child_process.value = information.hProcess;
