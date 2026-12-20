@@ -373,18 +373,42 @@ void RunBroker() {
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
             g_staging_root.c_str(), &startup.StartupInfo, &information)) {
         const DWORD error = GetLastError();
+        std::string baseline_result = "not-run";
         std::string control_result = "not-run";
         if (error == ERROR_FILE_NOT_FOUND) {
-            // Diagnostic control only: retry with inherited station/desktop.
-            // A successful control is immediately terminated while suspended;
-            // it is never treated as proof of the private-desktop requirement.
+            // First isolate ordinary process creation with the exact same
+            // restricted LocalService token and fixture, but without the
+            // SECURITY_CAPABILITIES attribute. The child is never resumed.
+            STARTUPINFOW baseline_startup{};
+            baseline_startup.cb = sizeof(baseline_startup);
+            std::vector<wchar_t> baseline_command(command.begin(), command.end());
+            baseline_command.push_back(L'\\0');
+            PROCESS_INFORMATION baseline_information{};
+            if (CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
+                    baseline_command.data(), nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED, nullptr, g_staging_root.c_str(),
+                    &baseline_startup, &baseline_information)) {
+                (void)TerminateProcess(baseline_information.hProcess, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(baseline_information.hProcess, 5000);
+                CloseHandle(baseline_information.hThread);
+                CloseHandle(baseline_information.hProcess);
+                baseline_result = "created-and-terminated-suspended";
+            } else {
+                baseline_result = "failed-win32-" + std::to_string(GetLastError());
+            }
+
+            // Diagnostic control only: retry with inherited station/desktop
+            // while retaining SECURITY_CAPABILITIES. A successful control is
+            // immediately terminated while suspended; it is never proof.
             STARTUPINFOEXW control_startup{};
             control_startup.StartupInfo.cb = sizeof(control_startup);
             control_startup.StartupInfo.lpDesktop = nullptr;
             control_startup.lpAttributeList = attributes.value;
+            std::vector<wchar_t> control_command(command.begin(), command.end());
+            control_command.push_back(L'\\0');
             PROCESS_INFORMATION control_information{};
             if (CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
-                    mutable_command.data(), nullptr, nullptr, FALSE,
+                    control_command.data(), nullptr, nullptr, FALSE,
                     CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
                     g_staging_root.c_str(), &control_startup.StartupInfo, &control_information)) {
                 (void)TerminateProcess(control_information.hProcess, ERROR_PROCESS_ABORTED);
@@ -399,6 +423,7 @@ void RunBroker() {
         throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);fixture=" +
             Utf8(g_fixture_path) + ";working-directory=" + Utf8(g_staging_root) +
             ";desktop=" + Utf8(g_desktop_path) + ";win32=" + std::to_string(error) +
+            ";baseline-control=" + baseline_result +
             ";inherited-desktop-control=" + control_result);
     }
     ChildProcess child_process;
