@@ -373,6 +373,45 @@ void RunBroker() {
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
             g_staging_root.c_str(), &startup.StartupInfo, &information)) {
         const DWORD error = GetLastError();
+        bool impersonated_launch_succeeded = false;
+        std::string impersonated_result = "not-run";
+        if (error == ERROR_FILE_NOT_FOUND) {
+            // The AppContainer profile is per-user and was provisioned by
+            // LocalService. Retry the documented target-token launch while
+            // the broker thread impersonates that same LocalService identity,
+            // so profile lookup and process creation share the target context.
+            if (!ImpersonateLoggedOnUser(source_token.value)) {
+                impersonated_result = "impersonation-failed-win32-" + std::to_string(GetLastError());
+            } else {
+                PROCESS_INFORMATION impersonated_information{};
+                const BOOL created = CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
+                    mutable_command.data(), nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                    g_staging_root.c_str(), &startup.StartupInfo, &impersonated_information);
+                const DWORD launch_error = created ? ERROR_SUCCESS : GetLastError();
+                const BOOL reverted = RevertToSelf();
+                const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                if (!reverted) {
+                    if (created) {
+                        (void)TerminateProcess(impersonated_information.hProcess, ERROR_PROCESS_ABORTED);
+                        (void)WaitForSingleObject(impersonated_information.hProcess, 5000);
+                        CloseHandle(impersonated_information.hThread);
+                        CloseHandle(impersonated_information.hProcess);
+                    }
+                    throw std::runtime_error("RevertToSelf after LocalService AppContainer launch failed;win32=" +
+                        std::to_string(revert_error));
+                }
+                if (created) {
+                    information = impersonated_information;
+                    impersonated_launch_succeeded = true;
+                    impersonated_result = "created-and-reverted-suspended";
+                    AppendReport(L"system-broker-impersonated-localservice-launch=created-and-reverted");
+                } else {
+                    impersonated_result = "launch-failed-win32-" + std::to_string(launch_error);
+                }
+            }
+        }
+        if (!impersonated_launch_succeeded) {
         std::string baseline_result = "not-run";
         std::string control_result = "not-run";
         if (error == ERROR_FILE_NOT_FOUND) {
@@ -490,7 +529,9 @@ void RunBroker() {
             Utf8(g_fixture_path) + ";working-directory=" + Utf8(g_staging_root) +
             ";desktop=" + Utf8(g_desktop_path) + ";win32=" + std::to_string(error) +
             ";baseline-control=" + baseline_result +
-            ";inherited-desktop-control=" + control_result);
+            ";inherited-desktop-control=" + control_result +
+            ";impersonated-localservice-control=" + impersonated_result);
+        }
     }
     ChildProcess child_process;
     child_process.value = information.hProcess;
