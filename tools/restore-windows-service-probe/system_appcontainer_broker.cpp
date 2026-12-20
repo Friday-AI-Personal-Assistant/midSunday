@@ -239,6 +239,51 @@ void VerifyMarker() {
         !std::equal(contents, contents + read, expected))
         throw std::runtime_error("AppContainer marker contents do not match");
 }
+void VerifyBrokerDesktopAccess() {
+    const size_t separator = g_desktop_path.find_last_of(L'\\\\');
+    if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
+        throw std::runtime_error("broker desktop path must contain a window-station and desktop name;path=" +
+            Utf8(g_desktop_path));
+
+    const std::wstring station_name = g_desktop_path.substr(0, separator);
+    const std::wstring desktop_name = g_desktop_path.substr(separator + 1);
+    HWINSTA target_station = OpenWindowStationW(
+        station_name.c_str(), FALSE, WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES);
+    if (!target_station)
+        throw std::runtime_error("OpenWindowStationW(SYSTEM broker target);station=" +
+            Utf8(station_name) + ";win32=" + std::to_string(GetLastError()));
+
+    if (!SetProcessWindowStation(target_station)) {
+        const DWORD error = GetLastError();
+        CloseWindowStation(target_station);
+        throw std::runtime_error("SetProcessWindowStation(SYSTEM broker target);station=" +
+            Utf8(station_name) + ";win32=" + std::to_string(error));
+    }
+
+    HDESK target_desktop = OpenDesktopW(
+        desktop_name.c_str(), 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+    if (!target_desktop) {
+        const DWORD error = GetLastError();
+        CloseWindowStation(target_station);
+        throw std::runtime_error("OpenDesktopW(SYSTEM broker target);station=" +
+            Utf8(station_name) + ";desktop=" + Utf8(desktop_name) +
+            ";win32=" + std::to_string(error));
+    }
+
+    AppendReport(L"system-broker-window-station=opened;name=" + station_name);
+    AppendReport(L"system-broker-desktop=opened;name=" + desktop_name +
+        L";access=DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS");
+    if (!CloseDesktop(target_desktop)) {
+        const DWORD error = GetLastError();
+        CloseWindowStation(target_station);
+        throw std::runtime_error("CloseDesktop(SYSTEM broker diagnostic);win32=" +
+            std::to_string(error));
+    }
+    if (!CloseWindowStation(target_station))
+        throw std::runtime_error("CloseWindowStation(SYSTEM broker diagnostic);win32=" +
+            std::to_string(GetLastError()));
+}
+
 void RunBroker() {
     Handle own_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own_token.value),
@@ -256,6 +301,10 @@ void RunBroker() {
         &source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
         FALSE, 0), "DuplicateHandle(exact LocalService primary token)");
     VerifySourceToken(source_token.value);
+
+    // Confirm that the broker can independently resolve and open the exact
+    // window station and private desktop before attempting process creation.
+    VerifyBrokerDesktopAccess();
 
     LocalSid package_sid;
     Check(ConvertStringSidToSidW(g_package_sid.c_str(), &package_sid.value),
