@@ -4,6 +4,8 @@
 #define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
+#include <userenv.h>
+#include <objbase.h>
 #include <sddl.h>
 #include <string>
 #include <vector>
@@ -194,6 +196,36 @@ std::string Utf8(const std::wstring& value) {
             std::to_string(GetLastError()));
     return output;
 }
+void ReportAppContainerProfileFolder(const wchar_t* context) {
+    PWSTR path = nullptr;
+    const HRESULT result = GetAppContainerFolderPath(g_package_sid.c_str(), &path);
+    std::wstringstream line;
+    line << L"system-broker-profile-folder-" << context << L"=hr=0x"
+         << std::hex << static_cast<unsigned long>(result);
+    if (SUCCEEDED(result) && path) {
+        const DWORD attributes = GetFileAttributesW(path);
+        line << L";path=" << path
+             << L";exists=" << (attributes != INVALID_FILE_ATTRIBUTES ? 1 : 0)
+             << L";directory=" << (attributes != INVALID_FILE_ATTRIBUTES &&
+                 (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+    } else {
+        line << L";path-unavailable";
+    }
+    AppendReport(line.str());
+    if (path) CoTaskMemFree(path);
+}
+void ReportProfileFolderContexts(HANDLE local_service_token) {
+    ReportAppContainerProfileFolder(L"localsystem-process");
+    if (!ImpersonateLoggedOnUser(local_service_token)) {
+        AppendReport(L"system-broker-profile-folder-localservice-thread=impersonation-failed;win32=" +
+            std::to_wstring(GetLastError()));
+        return;
+    }
+    ReportAppContainerProfileFolder(L"localservice-thread");
+    if (!RevertToSelf())
+        throw std::runtime_error("RevertToSelf after AppContainer profile-folder diagnostic failed;win32=" +
+            std::to_string(GetLastError()));
+}
 void VerifyLaunchPaths() {
     const DWORD fixture_attributes = GetFileAttributesW(g_fixture_path.c_str());
     if (fixture_attributes == INVALID_FILE_ATTRIBUTES)
@@ -337,6 +369,11 @@ void RunBroker() {
     if (!package_sid.value || !IsValidSid(package_sid.value) ||
         _wcsicmp(SidText(package_sid.value).c_str(), g_package_sid.c_str()) != 0)
         throw std::runtime_error("AppContainer package SID argument is invalid");
+
+    // GetAppContainerFolderPath resolves the profile in the effective user
+    // context. Compare LocalSystem process context with the exact LocalService
+    // source-token thread context before attempting AppContainer launch.
+    ReportProfileFolderContexts(source_token.value);
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
