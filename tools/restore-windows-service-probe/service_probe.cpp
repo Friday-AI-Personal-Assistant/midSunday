@@ -401,26 +401,7 @@ struct ScopedUserObjectDaclRestore {
                 reinterpret_cast<PSECURITY_DESCRIPTOR>(original_descriptor.data()));
     }
 };
-static void EnablePrivilege(const wchar_t* name) {
-    ScopedTokenHandle token;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
-        "OpenProcessToken(privilege adjustment)");
-    LUID luid{};
-    const BOOL looked_up = LookupPrivilegeValueW(nullptr, name, &luid);
-    const DWORD lookup_error = GetLastError();
-    if (!looked_up)
-        throw std::runtime_error("LookupPrivilegeValueW failed with Win32 error " + std::to_string(lookup_error));
-    TOKEN_PRIVILEGES privileges{};
-    privileges.PrivilegeCount = 1;
-    privileges.Privileges[0].Luid = luid;
-    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    SetLastError(ERROR_SUCCESS);
-    const BOOL adjusted = AdjustTokenPrivileges(token.value, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
-    const DWORD adjust_error = GetLastError();
-    token.CloseChecked("CloseHandle(privilege adjustment token)");
-    if (!adjusted || adjust_error != ERROR_SUCCESS)
-        throw std::runtime_error("Enabling required process-creation privilege failed with Win32 error " + std::to_string(adjust_error));
-}
+
 static void EnableRestorePrivilege() {
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token.value),
@@ -1117,8 +1098,17 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 if (IsValidSid(diagnostic_sid) && header->AceSize >=
                     offsetof(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(diagnostic_sid)) {
                     const std::wstring diagnostic_sid_text = SidText(diagnostic_sid);
-                    ace_details += ", sid=" +
-                        std::string(diagnostic_sid_text.begin(), diagnostic_sid_text.end());
+                    const int utf8_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                        diagnostic_sid_text.data(), static_cast<int>(diagnostic_sid_text.size()),
+                        nullptr, 0, nullptr, nullptr);
+                    if (utf8_length <= 0)
+                        throw std::runtime_error("WideCharToMultiByte(ACE SID diagnostic sizing) failed");
+                    std::string diagnostic_sid_utf8(static_cast<size_t>(utf8_length), '\\0');
+                    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                        diagnostic_sid_text.data(), static_cast<int>(diagnostic_sid_text.size()),
+                        diagnostic_sid_utf8.data(), utf8_length, nullptr, nullptr) != utf8_length)
+                        throw std::runtime_error("WideCharToMultiByte(ACE SID diagnostic) failed");
+                    ace_details += ", sid=" + diagnostic_sid_utf8;
                 }
             }
             throw std::runtime_error(ace_details);
