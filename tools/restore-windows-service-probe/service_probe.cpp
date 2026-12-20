@@ -1153,7 +1153,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         unexpected_sid.data(), input_length, nullptr, 0, nullptr, nullptr);
                     if (output_length <= 0)
                         throw std::runtime_error("WideCharToMultiByte(unexpected SID sizing) failed");
-                    std::string utf8(static_cast<size_t>(output_length), '\\0');
+                    std::string utf8(static_cast<size_t>(output_length), '\0');
                     if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, unexpected_sid.data(),
                         input_length, utf8.data(), output_length, nullptr, nullptr) != output_length)
                         throw std::runtime_error("WideCharToMultiByte(unexpected SID) failed");
