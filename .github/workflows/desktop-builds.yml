@@ -4,11 +4,12 @@ on:
   push:
     branches:
       - main
-    # Workflow-only maintenance must not rebuild all desktop packages.
-    # A code change in the same push still runs the full matrix.
+    # Workflow maintenance and the isolated Windows Restore research probe do not
+    # rebuild desktop packages; application-code changes still run the full matrix.
     paths-ignore:
       - ".github/workflows/desktop-builds.yml"
       - ".github/workflows/windows-restore-security-probe.yml"
+      - "tools/restore-windows-service-probe/**"
   pull_request:
     branches:
       - main

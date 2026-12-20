@@ -1,0 +1,333 @@
+#define UNICODE
+#define _UNICODE
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0602
+#endif
+#include <windows.h>
+#include <sddl.h>
+#include <string>
+#include <vector>
+#include <fstream>
+#include <filesystem>
+#include <sstream>
+#include <stdexcept>
+#include <algorithm>
+
+namespace {
+std::wstring g_service_name;
+std::wstring g_report_path;
+DWORD g_target_pid = 0;
+ULONG_PTR g_remote_token_handle = 0;
+std::wstring g_package_sid;
+std::wstring g_service_sid;
+std::wstring g_fixture_path;
+std::wstring g_staging_root;
+std::wstring g_marker_path;
+std::wstring g_desktop_path;
+SERVICE_STATUS_HANDLE g_status_handle = nullptr;
+
+struct Handle {
+    HANDLE value = nullptr;
+    ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+    Handle() = default;
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+};
+struct LocalSid {
+    PSID value = nullptr;
+    ~LocalSid() { if (value) LocalFree(value); }
+    LocalSid() = default;
+    LocalSid(const LocalSid&) = delete;
+    LocalSid& operator=(const LocalSid&) = delete;
+};
+struct AttributeList {
+    LPPROC_THREAD_ATTRIBUTE_LIST value = nullptr;
+    ~AttributeList() {
+        if (value) {
+            DeleteProcThreadAttributeList(value);
+            HeapFree(GetProcessHeap(), 0, value);
+        }
+    }
+    AttributeList() = default;
+    AttributeList(const AttributeList&) = delete;
+    AttributeList& operator=(const AttributeList&) = delete;
+};
+
+void AppendReport(const std::wstring& line) {
+    std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
+    if (!out) throw std::runtime_error("cannot append SYSTEM broker report");
+    out << line << L"\n";
+    out.flush();
+    if (!out) throw std::runtime_error("cannot flush SYSTEM broker report");
+}
+std::wstring Widen(const std::string& value) {
+    return std::wstring(value.begin(), value.end());
+}
+void Check(BOOL ok, const char* operation) {
+    if (!ok) throw std::runtime_error(std::string(operation) + ";win32=" + std::to_string(GetLastError()));
+}
+std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
+    DWORD required = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (GetTokenInformation(token, information_class, nullptr, 0, &required) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || required == 0)
+        throw std::runtime_error("GetTokenInformation sizing failed;win32=" + std::to_string(GetLastError()));
+    std::vector<BYTE> buffer(required);
+    Check(GetTokenInformation(token, information_class, buffer.data(), required, &required),
+        "GetTokenInformation");
+    buffer.resize(required);
+    return buffer;
+}
+std::wstring SidText(PSID sid) {
+    if (!sid || !IsValidSid(sid)) throw std::runtime_error("token contains an invalid SID");
+    LPWSTR text = nullptr;
+    Check(ConvertSidToStringSidW(sid, &text), "ConvertSidToStringSidW");
+    std::wstring result(text);
+    LocalFree(text);
+    return result;
+}
+std::wstring TokenUserSid(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenUser);
+    if (buffer.size() < sizeof(TOKEN_USER)) throw std::runtime_error("TokenUser buffer is truncated");
+    const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
+    return SidText(user->User.Sid);
+}
+std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
+    const auto buffer = TokenBuffer(token, information_class);
+    if (buffer.size() < sizeof(TOKEN_GROUPS)) throw std::runtime_error("token SID-list buffer is truncated");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    const size_t count = groups->GroupCount;
+    if (count > (buffer.size() - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        throw std::runtime_error("token SID-list count exceeds its buffer");
+    std::vector<std::wstring> result;
+    result.reserve(count);
+    for (DWORD i = 0; i < groups->GroupCount; ++i)
+        result.push_back(SidText(groups->Groups[i].Sid));
+    return result;
+}
+bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted) {
+    return std::any_of(values.begin(), values.end(), [&](const std::wstring& value) {
+        return _wcsicmp(value.c_str(), wanted.c_str()) == 0;
+    });
+}
+void VerifySourceToken(HANDLE token) {
+    if (_wcsicmp(TokenUserSid(token).c_str(), L"S-1-5-19") != 0)
+        throw std::runtime_error("duplicated source token user is not LocalService");
+    TOKEN_TYPE type = TokenImpersonation;
+    DWORD returned = 0;
+    Check(GetTokenInformation(token, TokenType, &type, sizeof(type), &returned),
+        "GetTokenInformation(source TokenType)");
+    if (returned != sizeof(type) || type != TokenPrimary)
+        throw std::runtime_error("duplicated LocalService token is not primary");
+    const auto groups = TokenSidList(token, TokenGroups);
+    const auto restricted = TokenSidList(token, TokenRestrictedSids);
+    if (!Contains(groups, g_service_sid))
+        throw std::runtime_error("source token is missing the Restore service SID group");
+    for (const auto& required : {g_service_sid, std::wstring(L"S-1-1-0"), std::wstring(L"S-1-5-33")}) {
+        if (!Contains(restricted, required))
+            throw std::runtime_error("source token is missing a required restricting SID");
+    }
+    if (std::none_of(restricted.begin(), restricted.end(), [](const std::wstring& sid) {
+            return sid.rfind(L"S-1-5-5-", 0) == 0;
+        }))
+        throw std::runtime_error("source token is missing its service logon restricting SID");
+}
+void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package_sid) {
+    Handle child_token;
+    Check(OpenProcessToken(process, TOKEN_QUERY, &child_token.value),
+        "OpenProcessToken(SYSTEM broker AppContainer child)");
+    if (_wcsicmp(TokenUserSid(child_token.value).c_str(), L"S-1-5-19") != 0)
+        throw std::runtime_error("child token user is not LocalService");
+    DWORD is_appcontainer = 0, returned = 0;
+    Check(GetTokenInformation(child_token.value, TokenIsAppContainer,
+        &is_appcontainer, sizeof(is_appcontainer), &returned),
+        "GetTokenInformation(child TokenIsAppContainer)");
+    if (returned != sizeof(is_appcontainer) || is_appcontainer != 1)
+        throw std::runtime_error("child token is not an AppContainer");
+    const auto app_sid_buffer = TokenBuffer(child_token.value, TokenAppContainerSid);
+    if (app_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
+        throw std::runtime_error("child AppContainer SID information is truncated");
+    const auto* app_info = reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(app_sid_buffer.data());
+    if (!EqualSid(app_info->TokenAppContainer, expected_package_sid))
+        throw std::runtime_error("child AppContainer SID does not match the expected profile");
+    if (!TokenSidList(child_token.value, TokenCapabilities).empty())
+        throw std::runtime_error("child AppContainer token unexpectedly has capabilities");
+    const auto child_groups = TokenSidList(child_token.value, TokenGroups);
+    const auto child_restricted = TokenSidList(child_token.value, TokenRestrictedSids);
+    if (!Contains(child_groups, g_service_sid))
+        throw std::runtime_error("child token lost the Restore service SID group");
+    const auto source_restricted = TokenSidList(source_token, TokenRestrictedSids);
+    for (const auto& sid : source_restricted) {
+        if (!Contains(child_restricted, sid))
+            throw std::runtime_error("child token lost a source restricting SID: " +
+                std::string(sid.begin(), sid.end()));
+    }
+}
+void VerifyMarker() {
+    Handle marker;
+    marker.value = CreateFileW(g_marker_path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(marker.value != INVALID_HANDLE_VALUE, "CreateFileW(AppContainer marker verification)");
+    char contents[64]{};
+    DWORD read = 0;
+    Check(ReadFile(marker.value, contents, sizeof(contents), &read, nullptr),
+        "ReadFile(AppContainer marker verification)");
+    const char expected[] = "private AppContainer staging";
+    if (read != sizeof(expected) - 1 ||
+        !std::equal(contents, contents + read, expected))
+        throw std::runtime_error("AppContainer marker contents do not match");
+}
+void RunBroker() {
+    Handle own_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own_token.value),
+        "OpenProcessToken(SYSTEM broker identity)");
+    if (_wcsicmp(TokenUserSid(own_token.value).c_str(), L"S-1-5-18") != 0)
+        throw std::runtime_error("broker process is not running as LocalSystem");
+
+    Handle source_process;
+    source_process.value = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, g_target_pid);
+    Check(source_process.value != nullptr, "OpenProcess(LocalService source process)");
+    Handle source_token;
+    Check(DuplicateHandle(source_process.value,
+        reinterpret_cast<HANDLE>(g_remote_token_handle), GetCurrentProcess(),
+        &source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+        FALSE, 0), "DuplicateHandle(exact LocalService primary token)");
+    VerifySourceToken(source_token.value);
+
+    LocalSid package_sid;
+    Check(ConvertStringSidToSidW(g_package_sid.c_str(), &package_sid.value),
+        "ConvertStringSidToSidW(AppContainer package SID)");
+    if (!package_sid.value || !IsValidSid(package_sid.value) ||
+        _wcsicmp(SidText(package_sid.value).c_str(), g_package_sid.c_str()) != 0)
+        throw std::runtime_error("AppContainer package SID argument is invalid");
+
+    SIZE_T attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
+        throw std::runtime_error("InitializeProcThreadAttributeList sizing failed;win32=" +
+            std::to_string(GetLastError()));
+    AttributeList attributes;
+    attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        HeapAlloc(GetProcessHeap(), 0, attribute_bytes));
+    if (!attributes.value) throw std::runtime_error("HeapAlloc(process attribute list) failed");
+    Check(InitializeProcThreadAttributeList(attributes.value, 1, 0, &attribute_bytes),
+        "InitializeProcThreadAttributeList");
+    SECURITY_CAPABILITIES security{};
+    security.AppContainerSid = package_sid.value;
+    Check(UpdateProcThreadAttribute(attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security, sizeof(security), nullptr, nullptr),
+        "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
+
+    const std::wstring command = L"\"" + g_fixture_path +
+        L"\" --write-staging-marker \"" + g_marker_path + L"\"";
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    // Target the exact private desktop created in the LocalService logon
+    // session. Its DACL admits the AppContainer package and restricted service SID.
+    startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
+    startup.lpAttributeList = attributes.value;
+    PROCESS_INFORMATION information{};
+    if (!CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
+            mutable_command.data(), nullptr, nullptr, FALSE,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+            g_staging_root.c_str(), &startup.StartupInfo, &information)) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);win32=" +
+            std::to_string(error));
+    }
+    Handle child_process;
+    child_process.value = information.hProcess;
+    Handle child_thread;
+    child_thread.value = information.hThread;
+    VerifyChildToken(child_process.value, source_token.value, package_sid.value);
+
+    Handle job;
+    job.value = CreateJobObjectW(nullptr, nullptr);
+    Check(job.value != nullptr, "CreateJobObjectW(SYSTEM broker)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation,
+        &limits, sizeof(limits)), "SetInformationJobObject(SYSTEM broker)");
+    Check(AssignProcessToJobObject(job.value, child_process.value),
+        "AssignProcessToJobObject(SYSTEM broker AppContainer child)");
+    BOOL in_job = FALSE;
+    Check(IsProcessInJob(child_process.value, job.value, &in_job),
+        "IsProcessInJob(SYSTEM broker AppContainer child)");
+    if (!in_job) throw std::runtime_error("AppContainer child is not contained by the broker Job Object");
+
+    if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
+        throw std::runtime_error("ResumeThread(SYSTEM broker AppContainer child);win32=" +
+            std::to_string(GetLastError()));
+    child_thread.value = nullptr;
+    const DWORD wait = WaitForSingleObject(child_process.value, 10000);
+    if (wait != WAIT_OBJECT_0) {
+        const DWORD error = wait == WAIT_FAILED ? GetLastError() : WAIT_TIMEOUT;
+        (void)TerminateJobObject(job.value, error);
+        (void)WaitForSingleObject(child_process.value, 5000);
+        throw std::runtime_error("SYSTEM broker AppContainer child wait failed;win32=" +
+            std::to_string(error));
+    }
+    DWORD exit_code = MAXDWORD;
+    Check(GetExitCodeProcess(child_process.value, &exit_code),
+        "GetExitCodeProcess(SYSTEM broker AppContainer child)");
+    if (exit_code != 0)
+        throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
+    VerifyMarker();
+    AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;staging-marker=verified");
+}
+
+void WINAPI ServiceMain(DWORD, LPWSTR*) {
+    g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(),
+        [](DWORD, DWORD, LPVOID, LPVOID) -> DWORD { return NO_ERROR; }, nullptr);
+    if (!g_status_handle) return;
+    SERVICE_STATUS status{};
+    status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+    status.dwCurrentState = SERVICE_START_PENDING;
+    status.dwWaitHint = 5000;
+    SetServiceStatus(g_status_handle, &status);
+    status.dwCurrentState = SERVICE_RUNNING;
+    status.dwControlsAccepted = 0;
+    SetServiceStatus(g_status_handle, &status);
+    DWORD exit_code = NO_ERROR;
+    try {
+        RunBroker();
+    } catch (const std::exception& error) {
+        try { AppendReport(L"system-broker=failed;detail=" + Widen(error.what())); } catch (...) {}
+        exit_code = ERROR_SERVICE_SPECIFIC_ERROR;
+    } catch (...) {
+        try { AppendReport(L"system-broker=failed;detail=unknown-exception"); } catch (...) {}
+        exit_code = ERROR_SERVICE_SPECIFIC_ERROR;
+    }
+    status.dwCurrentState = SERVICE_STOPPED;
+    status.dwWin32ExitCode = exit_code;
+    status.dwServiceSpecificExitCode = exit_code == ERROR_SERVICE_SPECIFIC_ERROR ? 1 : 0;
+    status.dwControlsAccepted = 0;
+    SetServiceStatus(g_status_handle, &status);
+}
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc != 12 || std::wstring(argv[1]) != L"--service") return 2;
+    g_service_name = argv[2];
+    g_report_path = argv[3];
+    try {
+        g_target_pid = static_cast<DWORD>(std::stoul(argv[4]));
+        g_remote_token_handle = static_cast<ULONG_PTR>(std::stoull(argv[5]));
+    } catch (...) { return 2; }
+    g_package_sid = argv[6];
+    g_service_sid = argv[7];
+    g_fixture_path = argv[8];
+    g_staging_root = argv[9];
+    g_marker_path = argv[10];
+    g_desktop_path = argv[11];
+    SERVICE_TABLE_ENTRYW table[] = {
+        { const_cast<LPWSTR>(g_service_name.c_str()), ServiceMain },
+        { nullptr, nullptr }
+    };
+    if (!StartServiceCtrlDispatcherW(table)) return static_cast<int>(GetLastError());
+    return 0;
+}

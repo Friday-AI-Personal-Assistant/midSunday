@@ -46,6 +46,7 @@ static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 // LocalService AppContainer probe above their definitions.
 static bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted);
 static void AppendServiceReport(const std::wstring& line);
+static std::wstring ReadFile(const std::wstring& path);
 
 struct ServiceStopEvent {
     SRWLOCK lock = SRWLOCK_INIT;
@@ -1077,20 +1078,20 @@ static void RunLocalServiceAppContainerStagingProbe() {
     auto* prepared_station_descriptor =
         reinterpret_cast<PSECURITY_DESCRIPTOR>(station_security_descriptor.data());
     if (!IsValidSecurityDescriptor(prepared_station_descriptor))
-        throw std::runtime_error("LocalSystem-prepared Session 0 station security descriptor is invalid");
+        throw std::runtime_error("LocalService-prepared Session 0 station security descriptor is invalid");
     SECURITY_DESCRIPTOR_CONTROL station_control = 0;
     DWORD station_revision = 0;
     Check(GetSecurityDescriptorControl(prepared_station_descriptor, &station_control, &station_revision),
         "GetSecurityDescriptorControl(prepared Session 0 station DACL)");
     if ((station_control & SE_DACL_PRESENT) == 0)
-        throw std::runtime_error("LocalSystem-prepared Session 0 station descriptor does not report a present DACL");
+        throw std::runtime_error("LocalService-prepared Session 0 station descriptor does not report a present DACL");
     BOOL station_dacl_present = FALSE, station_dacl_defaulted = FALSE;
     PACL prepared_station_dacl = nullptr;
     Check(GetSecurityDescriptorDacl(prepared_station_descriptor, &station_dacl_present,
         &prepared_station_dacl, &station_dacl_defaulted),
         "GetSecurityDescriptorDacl(prepared Session 0 station DACL)");
     if (!station_dacl_present || !prepared_station_dacl || !IsValidAcl(prepared_station_dacl))
-        throw std::runtime_error("LocalSystem-prepared Session 0 station DACL is absent or invalid");
+        throw std::runtime_error("LocalService-prepared Session 0 station DACL is absent or invalid");
     bool package_station_access = false;
     bool service_station_access = false;
     bool local_service_station_access = false;
@@ -1161,8 +1162,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     if (prepared_station_dacl->AceCount != 5 || !package_station_access ||
         !service_station_access || !local_service_station_access ||
         !restricted_code_station_access || !administrators_station_access)
-        throw std::runtime_error("LocalSystem-prepared station DACL does not match the exact five-ACE allow-list");
-    AppendServiceReport(L"station-dacl=verified-prepared-by-system");
+        throw std::runtime_error("LocalService-prepared station DACL does not match the exact five-ACE allow-list");
+    AppendServiceReport(L"station-dacl=verified-prepared-by-LocalService");
 
 
     const std::wstring private_desktop_name =
@@ -1184,19 +1185,25 @@ static void RunLocalServiceAppContainerStagingProbe() {
     Check(private_desktop.value != nullptr, "CreateDesktopW(private AppContainer desktop)");
     desktop_descriptor.CloseChecked("LocalFree(private AppContainer desktop descriptor)");
     const std::wstring appcontainer_desktop_path = private_desktop_name;
+    HWINSTA broker_process_station = GetProcessWindowStation();
+    Check(broker_process_station != nullptr, "GetProcessWindowStation(SYSTEM broker target station)");
+    const std::wstring broker_station_name = UserObjectName(
+        broker_process_station, "GetUserObjectInformationW(SYSTEM broker target station)");
+    const std::wstring system_broker_desktop_path = broker_station_name + L"\\" + private_desktop_name;
+    AppendServiceReport(L"system-broker-desktop-path=" + system_broker_desktop_path);
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
     // Keep an all-access handle to this restricted service token alive while
-    // the elevated harness duplicates that exact handle for a broker-context
-    // AppContainer-token creation probe. No token groups or privileges change.
+    // the separate LocalSystem broker duplicates this exact primary token.
+    // No token groups or privileges are changed in the LocalService process.
     ScopedTokenHandle broker_source_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &broker_source_token.value),
         "OpenProcessToken(harness broker source handle)");
     AppendServiceReport(L"broker-source-token-handle=" +
         std::to_wstring(reinterpret_cast<ULONG_PTR>(broker_source_token.value)));
 
-    // Bounded rendezvous: let the elevated harness test token creation from
-    // the restricted service token without changing the service token itself.
+    // Bounded rendezvous: let the LocalSystem broker attempt the documented
+    // CreateProcessAsUserW + SECURITY_CAPABILITIES path with this exact token.
     const std::wstring broker_complete_path = g_staging_path + L"\\appcontainer-broker-complete.txt";
     const std::wstring broker_result_path = g_staging_path + L"\\appcontainer-broker-result.txt";
     if (GetFileAttributesW(broker_complete_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -1211,14 +1218,23 @@ static void RunLocalServiceAppContainerStagingProbe() {
             Sleep(100);
         }
         if (!broker_result_received)
-            throw std::runtime_error("timed out waiting for the harness-side restricted-token broker probe");
+            throw std::runtime_error("timed out waiting for the LocalSystem restricted-token broker probe");
         if (!DeleteFileW(broker_result_path.c_str()))
-            throw std::runtime_error("could not remove the consumed harness broker result marker");
+            throw std::runtime_error("could not remove the consumed LocalSystem broker result marker");
         AppendServiceReport(L"broker-result=received");
     } else {
         AppendServiceReport(L"broker-probe=already-completed");
     }
-    broker_source_token.CloseChecked("CloseHandle(harness broker source token)");
+    broker_source_token.CloseChecked("CloseHandle(LocalService broker source token)");
+    const bool system_broker_passed =
+        ReadFile(g_report_path).find(L"system-broker=passed") != std::wstring::npos;
+    if (system_broker_passed) {
+        AppendServiceReport(L"appcontainer=verified-by-LocalSystem-broker-with-exact-restricted-LocalService-token");
+        station_dacl_restore.RestoreChecked();
+        AppendServiceReport(L"appcontainer-host-station-dacl=restored");
+        private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop after SYSTEM broker)");
+        return;
+    }
 
     // Run three controlled launches before the fixture: a normal LocalService
     // child on the same private desktop, an AppContainer child without an
@@ -2726,12 +2742,12 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             const HRESULT sid_result =
                 DeriveAppContainerSidFromAppContainerName(profile_name, &package_sid_raw);
             if (FAILED(sid_result))
-                throw std::runtime_error("SYSTEM station-DACL preparation could not resolve the LocalService AppContainer SID; HRESULT " +
+                throw std::runtime_error("LocalService station-DACL preparation could not resolve the LocalService AppContainer SID; HRESULT " +
                     std::to_string(static_cast<unsigned long>(sid_result)));
             ScopedSidAllocation package_sid;
             package_sid.value = package_sid_raw;
             if (!package_sid.value || !IsValidSid(package_sid.value))
-                throw std::runtime_error("SYSTEM station-DACL preparation received an invalid AppContainer SID");
+                throw std::runtime_error("LocalService station-DACL preparation received an invalid AppContainer SID");
             const std::wstring service_sid = LookupServiceSid(g_service_name);
             const std::wstring saved_descriptor = g_report_path + L".station-dacl.bin";
             original.PersistOriginalDescriptor(saved_descriptor);
@@ -2741,13 +2757,13 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
             Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 station_sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
-                "ConvertStringSecurityDescriptorToSecurityDescriptorW(SYSTEM prepared station DACL)");
+                "ConvertStringSecurityDescriptorToSecurityDescriptorW(LocalService prepared station DACL)");
             SECURITY_INFORMATION information = DACL_SECURITY_INFORMATION;
             Check(SetUserObjectSecurity(station, &information, descriptor.value),
-                "SetUserObjectSecurity(SYSTEM prepare restricted service station DACL)");
-            descriptor.CloseChecked("LocalFree(SYSTEM prepared station descriptor)");
+                "SetUserObjectSecurity(LocalService prepare restricted service station DACL)");
+            descriptor.CloseChecked("LocalFree(LocalService prepared station descriptor)");
 
-            // Read the station DACL back immediately in the LocalSystem phase.
+            // Read the station DACL back immediately in the LocalService phase.
             // This distinguishes ACEs introduced by the API/object from changes
             // observed later by the LocalService process.
             SECURITY_INFORMATION readback_information = DACL_SECURITY_INFORMATION;
@@ -2758,31 +2774,31 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             const DWORD readback_sizing_error = GetLastError();
             if (readback_sized || readback_sizing_error != ERROR_INSUFFICIENT_BUFFER ||
                 readback_bytes == 0 || readback_bytes > 65536)
-                throw std::runtime_error("GetUserObjectSecurity(SYSTEM station-DACL readback sizing) failed with Win32 error " +
+                throw std::runtime_error("GetUserObjectSecurity(LocalService station-DACL readback sizing) failed with Win32 error " +
                     std::to_string(readback_sizing_error));
             std::vector<BYTE> readback_storage(readback_bytes);
             Check(GetUserObjectSecurity(station, &readback_information,
                 reinterpret_cast<PSECURITY_DESCRIPTOR>(readback_storage.data()),
                 static_cast<DWORD>(readback_storage.size()), &readback_bytes),
-                "GetUserObjectSecurity(SYSTEM station-DACL readback)");
+                "GetUserObjectSecurity(LocalService station-DACL readback)");
             auto* readback_descriptor =
                 reinterpret_cast<PSECURITY_DESCRIPTOR>(readback_storage.data());
             if (!IsValidSecurityDescriptor(readback_descriptor))
-                throw std::runtime_error("SYSTEM station-DACL readback descriptor is invalid");
+                throw std::runtime_error("LocalService station-DACL readback descriptor is invalid");
             BOOL readback_dacl_present = FALSE, readback_dacl_defaulted = FALSE;
             PACL readback_dacl = nullptr;
             Check(GetSecurityDescriptorDacl(readback_descriptor, &readback_dacl_present,
                 &readback_dacl, &readback_dacl_defaulted),
-                "GetSecurityDescriptorDacl(SYSTEM station-DACL readback)");
+                "GetSecurityDescriptorDacl(LocalService station-DACL readback)");
             if (!readback_dacl_present || !readback_dacl || !IsValidAcl(readback_dacl))
-                throw std::runtime_error("SYSTEM station-DACL readback is absent or invalid");
+                throw std::runtime_error("LocalService station-DACL readback is absent or invalid");
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::app);
-            if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL readback report");
+            if (!report) throw std::runtime_error("cannot append LocalService station-DACL readback report");
             report << L"station-dacl-readback-count=" << readback_dacl->AceCount << L"\n";
             for (DWORD index = 0; index < readback_dacl->AceCount; ++index) {
                 void* raw_ace = nullptr;
                 Check(GetAce(readback_dacl, index, &raw_ace),
-                    "GetAce(SYSTEM station-DACL readback)");
+                    "GetAce(LocalService station-DACL readback)");
                 auto* ace_header = static_cast<ACE_HEADER*>(raw_ace);
                 report << L"station-dacl-readback-ace=" << index
                     << L",type=" << static_cast<unsigned>(ace_header->AceType)
@@ -2799,16 +2815,16 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 }
                 report << L"\n";
             }
-            report << DescribeUserObjectSecurity(station, L"SYSTEM-bootstrap-window-station") << L"\n";
+            report << DescribeUserObjectSecurity(station, L"LocalService-bootstrap-window-station") << L"\n";
             report.flush();
-            if (!report) throw std::runtime_error("cannot flush SYSTEM station-DACL readback report");
+            if (!report) throw std::runtime_error("cannot flush LocalService station-DACL readback report");
 
-            if (!report) throw std::runtime_error("cannot append SYSTEM station-DACL preparation report");
+            if (!report) throw std::runtime_error("cannot append LocalService station-DACL preparation report");
             report << L"station-dacl=prepared-for-restricted-service\n";
             report.flush();
-            if (!report) throw std::runtime_error("cannot flush SYSTEM station-DACL preparation report");
+            if (!report) throw std::runtime_error("cannot flush LocalService station-DACL preparation report");
             if (!ReportStatus(SERVICE_STOPPED))
-                throw std::runtime_error("SetServiceStatus(SYSTEM station-DACL preparation) failed with Win32 error " +
+                throw std::runtime_error("SetServiceStatus(LocalService station-DACL preparation) failed with Win32 error " +
                     std::to_string(GetLastError()));
             original.DisarmAfterHandoff();
         } catch (const std::exception& error) {
@@ -2991,6 +3007,9 @@ struct ServiceCleanup {
     HANDLE crash_process = nullptr;
     std::wstring service_name;
     SC_HANDLE service = nullptr;
+    SC_HANDLE system_broker_service = nullptr;
+    std::wstring system_broker_service_name;
+    std::wstring system_broker_executable;
     std::wstring executable;
     std::wstring report;
     std::wstring report_directory;
@@ -3012,6 +3031,18 @@ struct ServiceCleanup {
     std::wstring malformed_progress;
     std::wstring same_sid_progress;
     ~ServiceCleanup() {
+        if (system_broker_service) {
+            SERVICE_STATUS broker_status{};
+            if (ControlService(system_broker_service, SERVICE_CONTROL_STOP, &broker_status)) {
+                for (int i = 0; i < 100; ++i) {
+                    if (!QueryServiceStatus(system_broker_service, &broker_status) ||
+                        broker_status.dwCurrentState == SERVICE_STOPPED) break;
+                    Sleep(100);
+                }
+            }
+            DeleteService(system_broker_service);
+            CloseServiceHandle(system_broker_service);
+        }
         if (service) {
             SERVICE_STATUS status{};
             if (ControlService(service, SERVICE_CONTROL_STOP, &status)) {
@@ -4064,6 +4095,38 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             Check(CloseHandle(handle), "CloseHandle(final crash-probe process)");
         });
 
+    if (cleanup.system_broker_service) {
+        AttemptCleanupStep(failures, "stop disposable LocalSystem AppContainer broker", [&]() {
+            SERVICE_STATUS status{};
+            Check(QueryServiceStatus(cleanup.system_broker_service, &status),
+                "QueryServiceStatus(final LocalSystem broker)");
+            if (status.dwCurrentState == SERVICE_STOPPED) return;
+            Check(ControlService(cleanup.system_broker_service, SERVICE_CONTROL_STOP, &status),
+                "ControlService(stop final LocalSystem broker)");
+            bool stopped = false;
+            for (int attempt = 0; attempt < 100; ++attempt) {
+                Check(QueryServiceStatus(cleanup.system_broker_service, &status),
+                    "QueryServiceStatus(wait final LocalSystem broker)");
+                if (status.dwCurrentState == SERVICE_STOPPED) { stopped = true; break; }
+                Sleep(100);
+            }
+            if (!stopped) throw std::runtime_error("LocalSystem AppContainer broker did not stop during cleanup");
+        });
+        AttemptCleanupStep(failures, "delete disposable LocalSystem AppContainer broker", [&]() {
+            if (!DeleteService(cleanup.system_broker_service)) {
+                const DWORD error = GetLastError();
+                if (error != ERROR_SERVICE_MARKED_FOR_DELETE)
+                    throw std::runtime_error("DeleteService(LocalSystem broker) failed with Win32 error " +
+                        std::to_string(error));
+            }
+        });
+        AttemptTrackedHandleCleanup(failures, cleanup.system_broker_service,
+            "close disposable LocalSystem AppContainer broker handle",
+            [](SC_HANDLE handle, const char*) {
+                Check(CloseServiceHandle(handle), "CloseServiceHandle(final LocalSystem broker)");
+            });
+    }
+
     if (cleanup.service) {
         AttemptCleanupStep(failures, "stop disposable service", [&]() {
             SERVICE_STATUS status{};
@@ -4611,8 +4674,83 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     WriteBrokerMarker(staging_root + L"\\appcontainer-broker-result.txt");
 }
 
+static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
+        DWORD service_process_id, ULONG_PTR remote_token_handle,
+        const std::wstring& package_sid, const std::wstring& service_sid,
+        const std::wstring& staging_root, const std::wstring& desktop_path) {
+    cleanup.system_broker_service_name = L"midSundayRestoreSystemBroker_" +
+        std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    const std::wstring marker_path = staging_root + L"\\appcontainer-private\\worker-marker.bin";
+    const std::wstring fixture_path = staging_root + L"\\appcontainer-fixture.exe";
+    const std::wstring broker_command = Quote(cleanup.system_broker_executable) + L" --service " +
+        Quote(cleanup.system_broker_service_name) + L" " + Quote(cleanup.report) + L" " +
+        std::to_wstring(service_process_id) + L" " + std::to_wstring(remote_token_handle) + L" " +
+        Quote(package_sid) + L" " + Quote(service_sid) + L" " + Quote(fixture_path) + L" " +
+        Quote(staging_root) + L" " + Quote(marker_path) + L" " + Quote(desktop_path);
+    cleanup.system_broker_service = CreateServiceW(cleanup.manager,
+        cleanup.system_broker_service_name.c_str(), cleanup.system_broker_service_name.c_str(),
+        SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
+        SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
+        broker_command.c_str(), nullptr, nullptr, nullptr, L"LocalSystem", nullptr);
+    Check(cleanup.system_broker_service != nullptr, "CreateServiceW(LocalSystem AppContainer broker)");
+    ApplyAndVerifyServiceObjectDacl(cleanup.system_broker_service);
+    Check(StartServiceW(cleanup.system_broker_service, 0, nullptr),
+        "StartServiceW(LocalSystem AppContainer broker)");
+
+    bool stopped = false;
+    SERVICE_STATUS status{};
+    for (int attempt = 0; attempt < 300; ++attempt) {
+        Check(QueryServiceStatus(cleanup.system_broker_service, &status),
+            "QueryServiceStatus(LocalSystem AppContainer broker)");
+        if (status.dwCurrentState == SERVICE_STOPPED) {
+            stopped = true;
+            break;
+        }
+        Sleep(100);
+    }
+    if (!stopped)
+        throw std::runtime_error("LocalSystem AppContainer broker did not stop within 30 seconds");
+
+    const std::wstring report = ReadFile(cleanup.report);
+    const bool passed = report.find(L"system-broker=passed") != std::wstring::npos;
+    std::wcout << L"DIAGNOSTIC: LocalSystem AppContainer broker="
+        << (passed ? L"passed" : L"failed; see system-broker report") << std::endl;
+
+    Check(DeleteService(cleanup.system_broker_service),
+        "DeleteService(LocalSystem AppContainer broker)");
+    Check(CloseServiceHandle(cleanup.system_broker_service),
+        "CloseServiceHandle(LocalSystem AppContainer broker)");
+    cleanup.system_broker_service = nullptr;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        ScopedServiceHandle remaining;
+        remaining.value = OpenServiceW(cleanup.manager,
+            cleanup.system_broker_service_name.c_str(), SERVICE_QUERY_STATUS);
+        if (!remaining.value) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_SERVICE_DOES_NOT_EXIST) break;
+            if (error != ERROR_SERVICE_MARKED_FOR_DELETE)
+                throw std::runtime_error("OpenServiceW(LocalSystem broker deletion verification) returned " +
+                    std::to_string(error));
+        } else {
+            remaining.CloseChecked("CloseServiceHandle(LocalSystem broker deletion poll)");
+        }
+        if (attempt == 99)
+            throw std::runtime_error("SCM did not confirm LocalSystem broker deletion");
+        Sleep(100);
+    }
+    cleanup.system_broker_service_name.clear();
+
+    // Release the waiting LocalService process regardless of the broker result.
+    // On failure it continues the existing LocalService-side diagnostic path.
+    WriteBrokerMarker(staging_root + L"\\appcontainer-broker-result.txt");
+    return passed;
+}
+
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
     cleanup.executable = executable;
+    cleanup.system_broker_executable = (std::filesystem::path(executable).parent_path() / L"midsunday-restore-system-appcontainer-broker.exe").wstring();
+    if (GetFileAttributesW(cleanup.system_broker_executable.c_str()) == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("the isolated LocalSystem AppContainer broker executable is missing");
     g_fixture_path = fixture;
     VerifyPathBufferGrowthContract();
     // Inject standard and unknown exceptions into the shared cleanup wrapper
@@ -4907,8 +5045,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         broker_handle_end == std::wstring::npos ? std::wstring::npos :
         broker_handle_end - broker_handle_start);
     const ULONG_PTR broker_handle_value = static_cast<ULONG_PTR>(std::stoull(broker_handle_text));
-    RunHarnessSideAppContainerTokenProbe(broker_service_status.dwProcessId, broker_handle_value,
-        package_sid_text, service_sid, cleanup.staging_root, cleanup.report, true);
+    const std::wstring desktop_prefix = L"system-broker-desktop-path=";
+    const size_t desktop_position = report.find(desktop_prefix);
+    if (desktop_position == std::wstring::npos)
+        throw std::runtime_error("LocalService report omitted the exact AppContainer desktop path for the SYSTEM broker");
+    const size_t desktop_value_start = desktop_position + desktop_prefix.size();
+    const size_t desktop_value_end = report.find_first_of(L"\r\n", desktop_value_start);
+    const std::wstring broker_desktop_path = report.substr(desktop_value_start,
+        desktop_value_end == std::wstring::npos ? std::wstring::npos :
+        desktop_value_end - desktop_value_start);
+    (void)RunSystemBrokerAppContainerProbe(cleanup, broker_service_status.dwProcessId,
+        broker_handle_value, package_sid_text, service_sid, cleanup.staging_root,
+        broker_desktop_path);
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
