@@ -464,6 +464,27 @@ void RunBroker() {
             } else {
                 control_result += ";documented-createprocess-failed-win32-" + std::to_string(GetLastError());
             }
+
+            // Match Microsoft's LaunchAppContainer reference sample's exact
+            // process-creation call shape: null token, null application name,
+            // and the executable path as the mutable command line.
+            STARTUPINFOEXW reference_startup{};
+            reference_startup.StartupInfo.cb = sizeof(reference_startup);
+            reference_startup.lpAttributeList = attributes.value;
+            std::vector<wchar_t> reference_command(g_fixture_path.begin(), g_fixture_path.end());
+            reference_command.push_back(L'\\0');
+            PROCESS_INFORMATION reference_information{};
+            if (CreateProcessAsUserW(nullptr, nullptr, reference_command.data(), nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                    g_staging_root.c_str(), &reference_startup.StartupInfo, &reference_information)) {
+                (void)TerminateProcess(reference_information.hProcess, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(reference_information.hProcess, 5000);
+                CloseHandle(reference_information.hThread);
+                CloseHandle(reference_information.hProcess);
+                control_result += ";reference-createprocessasuser-created-and-terminated-suspended";
+            } else {
+                control_result += ";reference-createprocessasuser-failed-win32-" + std::to_string(GetLastError());
+            }
         }
         throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);fixture=" +
             Utf8(g_fixture_path) + ";working-directory=" + Utf8(g_staging_root) +
