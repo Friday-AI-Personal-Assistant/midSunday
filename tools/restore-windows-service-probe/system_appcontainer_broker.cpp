@@ -451,7 +451,7 @@ void RunBroker() {
             documented_startup.lpAttributeList = attributes.value;
             const std::wstring documented_line = L"\"" + g_fixture_path + L"\"";
             std::vector<wchar_t> documented_command(documented_line.begin(), documented_line.end());
-            documented_command.push_back(L'\\0');
+            documented_command.push_back(L'\0');
             PROCESS_INFORMATION documented_information{};
             if (CreateProcessW(nullptr, documented_command.data(), nullptr, nullptr, FALSE,
                     CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
