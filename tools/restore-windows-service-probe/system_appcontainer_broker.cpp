@@ -240,7 +240,7 @@ void VerifyMarker() {
         throw std::runtime_error("AppContainer marker contents do not match");
 }
 void VerifyBrokerDesktopAccess() {
-    const size_t separator = g_desktop_path.find_last_of(L'\\\\');
+    const size_t separator = g_desktop_path.find_last_of(L'\\');
     if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
         throw std::runtime_error("broker desktop path must contain a window-station and desktop name;path=" +
             Utf8(g_desktop_path));
