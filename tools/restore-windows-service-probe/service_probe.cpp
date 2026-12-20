@@ -1079,6 +1079,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     bool local_service_station_access = false;
     bool restricted_code_station_access = false;
     bool administrators_station_access = false;
+    bool system_station_access = false;
     for (DWORD ace_index = 0; ace_index < prepared_station_dacl->AceCount; ++ace_index) {
         void* raw_ace = nullptr;
         Check(GetAce(prepared_station_dacl, ace_index, &raw_ace),
@@ -1141,6 +1142,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
             if (administrators_station_access || allow->Mask != 0x00000100)
                 throw std::runtime_error("prepared Administrators station ACE is duplicated or has an unexpected access mask");
             administrators_station_access = true;
+        } else if (IsWellKnownSid(ace_sid, WinLocalSystemSid)) {
+            if (system_station_access || allow->Mask != 0x00000023)
+                throw std::runtime_error("prepared LocalSystem station ACE is duplicated or has an unexpected access mask");
+            system_station_access = true;
         } else {
             const std::wstring unexpected_sid = SidText(ace_sid);
             throw std::runtime_error(
@@ -1163,10 +1168,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 " with mask " + std::to_string(allow->Mask));
         }
     }
-    if (prepared_station_dacl->AceCount != 5 || !package_station_access ||
+    if (prepared_station_dacl->AceCount != 6 || !package_station_access ||
         !service_station_access || !local_service_station_access ||
-        !restricted_code_station_access || !administrators_station_access)
-        throw std::runtime_error("LocalService-prepared station DACL does not match the exact five-ACE allow-list");
+        !restricted_code_station_access || !administrators_station_access || !system_station_access)
+        throw std::runtime_error("LocalService-prepared station DACL does not match the exact six-ACE allow-list");
     AppendServiceReport(L"station-dacl=verified-prepared-by-LocalService");
 
 
@@ -1174,7 +1179,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         L"midSunday-AppContainer-" + std::to_wstring(GetCurrentProcessId());
     const std::wstring desktop_sddl =
         L"O:LSG:LSD:P(A;;0xF01FF;;;LS)(A;;0xF01FF;;;" + package_sid_text +
-        L")(A;;0xF01FF;;;" + service_sid + L")(A;;0xF01FF;;;RC)S:(ML;;NW;;;LW)";
+        L")(A;;0xF01FF;;;" + service_sid + L")(A;;0xF01FF;;;RC)(A;;0x00000003;;;SY)S:(ML;;NW;;;LW)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> desktop_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(desktop_sddl.c_str(),
         SDDL_REVISION_1, &desktop_descriptor.value, nullptr),
@@ -2435,7 +2440,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             original.PersistOriginalDescriptor(saved_descriptor);
             const std::wstring station_sddl =
                 L"O:LSG:LSD:(A;;0xF037F;;;LS)(A;;0x20327;;;" + SidText(package_sid.value) +
-                L")(A;;0x0006032F;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)";
+                L")(A;;0x0006032F;;;" + service_sid + L")(A;;0xF037F;;;RC)(A;;CR;;;BA)(A;;0x00000023;;;SY)";
             ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
             Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 station_sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
