@@ -4368,6 +4368,8 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     std::wstring harness_token_summary = L"not-reached";
     std::wstring service_token_summary = L"not-reached";
     std::wstring duplicate_primary_outcome = L"not-reached";
+    std::wstring fresh_localservice_summary = L"not-reached";
+    std::wstring fresh_localservice_appcontainer = L"not-reached";
     try {
         ScopedFileHandle process;
         process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_DUP_HANDLE,
@@ -4418,8 +4420,6 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         // restricted token itself, rather than the LocalService user identity.
         ScopedTokenHandle fresh_localservice_logon;
         ScopedTokenHandle fresh_localservice_primary;
-        std::wstring fresh_localservice_summary = L"not-reached";
-        std::wstring fresh_localservice_appcontainer = L"not-reached";
         if (!LogonUserW(L"LocalService", L"NT AUTHORITY", nullptr,
                 LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT,
                 &fresh_localservice_logon.value)) {
