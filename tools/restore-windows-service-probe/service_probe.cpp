@@ -1202,6 +1202,37 @@ static void RunLocalServiceAppContainerStagingProbe() {
     AppendServiceReport(L"system-broker-desktop-path=" + system_broker_desktop_path);
     AppendServiceReport(DescribeUserObjectSecurity(private_desktop.value, L"private-appcontainer-desktop"));
 
+    // Microsoft documents CreateProcess from the caller's own security
+    // context for SECURITY_CAPABILITIES. Test that exact model directly inside
+    // the restricted LocalService process; prior CreateProcessW controls ran
+    // from the LocalSystem broker and therefore did not test this caller token.
+    STARTUPINFOEXW local_service_startup{};
+    local_service_startup.StartupInfo.cb = sizeof(local_service_startup);
+    local_service_startup.StartupInfo.lpDesktop =
+        const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
+    local_service_startup.lpAttributeList = attribute_list;
+    const std::wstring local_service_command =
+        L"\"" + g_fixture_path + L"\" --write-staging-marker \"" +
+        g_appcontainer_private_marker + L"\"";
+    std::vector<wchar_t> local_service_mutable_command(
+        local_service_command.begin(), local_service_command.end());
+    local_service_mutable_command.push_back(L'\\0');
+    PROCESS_INFORMATION local_service_child{};
+    if (CreateProcessW(nullptr, local_service_mutable_command.data(),
+            nullptr, nullptr, FALSE,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+            nullptr, g_staging_path.c_str(),
+            &local_service_startup.StartupInfo, &local_service_child)) {
+        AppendServiceReport(L"localservice-direct-appcontainer-create=created-suspended");
+        (void)TerminateProcess(local_service_child.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(local_service_child.hProcess, 5000);
+        CloseHandle(local_service_child.hThread);
+        CloseHandle(local_service_child.hProcess);
+    } else {
+        AppendServiceReport(L"localservice-direct-appcontainer-create=failed;win32=" +
+            std::to_wstring(GetLastError()));
+    }
+
     // Keep an all-access handle to this restricted service token alive while
     // the separate LocalSystem broker duplicates this exact primary token.
     // No token groups or privileges are changed in the LocalService process.
