@@ -1179,7 +1179,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         L"midSunday-AppContainer-" + std::to_wstring(GetCurrentProcessId());
     const std::wstring desktop_sddl =
         L"O:LSG:LSD:P(A;;0xF01FF;;;LS)(A;;0xF01FF;;;" + package_sid_text +
-        L")(A;;0xF01FF;;;" + service_sid + L")(A;;0xF01FF;;;RC)(A;;0x00000003;;;SY)S:(ML;;NW;;;LW)";
+        L")(A;;0xF01FF;;;" + service_sid + L")(A;;0xF01FF;;;RC)(A;;0x00000081;;;SY)S:(ML;;NW;;;LW)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> desktop_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(desktop_sddl.c_str(),
         SDDL_REVISION_1, &desktop_descriptor.value, nullptr),
@@ -2320,9 +2320,18 @@ static int RunSameSidHostilePipeClient(const std::wstring& name,const std::wstri
     // client. The service cannot distinguish the executable by SID alone.
     return RunPipeClient(name,expected_sid,progress_path);
 }
+static std::string NarrowAsciiLabel(const wchar_t* label) {
+    std::string result;
+    for (const wchar_t* current = label; *current; ++current) {
+        if (*current > 0x7F)
+            throw std::runtime_error("pipe-client diagnostic label must be ASCII");
+        result.push_back(static_cast<char>(*current));
+    }
+    return result;
+}
 static void OpenTestPipeClient(const std::wstring& name,const wchar_t* label,ScopedPipeHandle& pipe) {
     if(!WaitNamedPipeW(name.c_str(),10000))
-        throw std::runtime_error(std::string("WaitNamedPipeW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
+        throw std::runtime_error(std::string("WaitNamedPipeW(")+NarrowAsciiLabel(label)+") failed: "+std::to_string(GetLastError()));
     pipe.value=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(pipe.value==INVALID_HANDLE_VALUE)
         throw std::runtime_error(std::string("CreateFileW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
