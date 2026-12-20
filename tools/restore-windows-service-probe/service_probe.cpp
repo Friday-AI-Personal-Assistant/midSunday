@@ -1216,7 +1216,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         g_appcontainer_private_marker + L"\"";
     std::vector<wchar_t> local_service_mutable_command(
         local_service_command.begin(), local_service_command.end());
-    local_service_mutable_command.push_back(L'\\0');
+    local_service_mutable_command.push_back(L'\0');
     PROCESS_INFORMATION local_service_child{};
     if (CreateProcessW(nullptr, local_service_mutable_command.data(),
             nullptr, nullptr, FALSE,
