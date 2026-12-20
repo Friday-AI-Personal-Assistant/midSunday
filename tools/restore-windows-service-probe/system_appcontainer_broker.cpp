@@ -382,7 +382,7 @@ void RunBroker() {
             STARTUPINFOW baseline_startup{};
             baseline_startup.cb = sizeof(baseline_startup);
             std::vector<wchar_t> baseline_command(command.begin(), command.end());
-            baseline_command.push_back(L'\\0');
+            baseline_command.push_back(L'\0');
             PROCESS_INFORMATION baseline_information{};
             if (CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
                     baseline_command.data(), nullptr, nullptr, FALSE,
@@ -405,7 +405,7 @@ void RunBroker() {
             system_token_startup.StartupInfo.lpDesktop = nullptr;
             system_token_startup.lpAttributeList = attributes.value;
             std::vector<wchar_t> system_token_command(command.begin(), command.end());
-            system_token_command.push_back(L'\\0');
+            system_token_command.push_back(L'\0');
             PROCESS_INFORMATION system_token_information{};
             if (CreateProcessAsUserW(own_token.value, g_fixture_path.c_str(),
                     system_token_command.data(), nullptr, nullptr, FALSE,
@@ -428,7 +428,7 @@ void RunBroker() {
             current_token_startup.StartupInfo.lpDesktop = nullptr;
             current_token_startup.lpAttributeList = attributes.value;
             std::vector<wchar_t> current_token_command(command.begin(), command.end());
-            current_token_command.push_back(L'\\0');
+            current_token_command.push_back(L'\0');
             PROCESS_INFORMATION current_token_information{};
             if (CreateProcessW(g_fixture_path.c_str(), current_token_command.data(),
                     nullptr, nullptr, FALSE,
