@@ -1145,7 +1145,20 @@ static void RunLocalServiceAppContainerStagingProbe() {
             const std::wstring unexpected_sid = SidText(ace_sid);
             throw std::runtime_error(
                 "prepared Session 0 station DACL contains unexpected SID " +
-                std::string(unexpected_sid.begin(), unexpected_sid.end()) +
+                [&]() {
+                    if (unexpected_sid.size() > static_cast<size_t>(INT_MAX))
+                        throw std::runtime_error("unexpected SID diagnostic is too large");
+                    const int input_length = static_cast<int>(unexpected_sid.size());
+                    const int output_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+                        unexpected_sid.data(), input_length, nullptr, 0, nullptr, nullptr);
+                    if (output_length <= 0)
+                        throw std::runtime_error("WideCharToMultiByte(unexpected SID sizing) failed");
+                    std::string utf8(static_cast<size_t>(output_length), '\\0');
+                    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, unexpected_sid.data(),
+                        input_length, utf8.data(), output_length, nullptr, nullptr) != output_length)
+                        throw std::runtime_error("WideCharToMultiByte(unexpected SID) failed");
+                    return utf8;
+                }() +
                 " at ACE " + std::to_string(ace_index) +
                 " with mask " + std::to_string(allow->Mask));
         }
@@ -1201,8 +1214,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
         AppendServiceReport(L"broker-ready=1");
         bool broker_result_received = false;
         for (int attempt = 0; attempt < 300; ++attempt) {
-            const DWORD attributes = GetFileAttributesW(broker_result_path.c_str());
-            if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            const DWORD result_attributes = GetFileAttributesW(broker_result_path.c_str());
+            if (result_attributes != INVALID_FILE_ATTRIBUTES && !(result_attributes & FILE_ATTRIBUTE_DIRECTORY)) {
                 broker_result_received = true;
                 break;
             }
