@@ -2334,7 +2334,7 @@ static void OpenTestPipeClient(const std::wstring& name,const wchar_t* label,Sco
         throw std::runtime_error(std::string("WaitNamedPipeW(")+NarrowAsciiLabel(label)+") failed: "+std::to_string(GetLastError()));
     pipe.value=CreateFileW(name.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(pipe.value==INVALID_HANDLE_VALUE)
-        throw std::runtime_error(std::string("CreateFileW(")+std::string(label,label+wcslen(label))+") failed: "+std::to_string(GetLastError()));
+        throw std::runtime_error(std::string("CreateFileW(")+NarrowAsciiLabel(label)+") failed: "+std::to_string(GetLastError()));
     DWORD mode=PIPE_READMODE_MESSAGE;
     if(!SetNamedPipeHandleState(pipe.value,&mode,nullptr,nullptr)){const DWORD error=GetLastError();throw std::runtime_error("SetNamedPipeHandleState(test client) failed: "+std::to_string(error));}
 }
