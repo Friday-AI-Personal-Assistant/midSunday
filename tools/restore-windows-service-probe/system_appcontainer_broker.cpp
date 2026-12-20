@@ -226,6 +226,48 @@ void ReportProfileFolderContexts(HANDLE local_service_token) {
         throw std::runtime_error("RevertToSelf after AppContainer profile-folder diagnostic failed;win32=" +
             std::to_string(GetLastError()));
 }
+void ReportLocalServicePathAccess(HANDLE impersonation_token) {
+    if (!ImpersonateLoggedOnUser(impersonation_token)) {
+        AppendReport(L"system-broker-localservice-path-access=impersonation-failed;win32=" +
+            std::to_wstring(GetLastError()));
+        return;
+    }
+
+    const DWORD fixture_attributes = GetFileAttributesW(g_fixture_path.c_str());
+    const DWORD fixture_attributes_error = fixture_attributes == INVALID_FILE_ATTRIBUTES
+        ? GetLastError() : ERROR_SUCCESS;
+    const DWORD directory_attributes = GetFileAttributesW(g_staging_root.c_str());
+    const DWORD directory_attributes_error = directory_attributes == INVALID_FILE_ATTRIBUTES
+        ? GetLastError() : ERROR_SUCCESS;
+
+    HANDLE fixture = CreateFileW(g_fixture_path.c_str(), GENERIC_READ | GENERIC_EXECUTE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    const DWORD fixture_open_error = fixture == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (fixture != INVALID_HANDLE_VALUE) CloseHandle(fixture);
+
+    HANDLE directory = CreateFileW(g_staging_root.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    const DWORD directory_open_error = directory == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (directory != INVALID_HANDLE_VALUE) CloseHandle(directory);
+
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    AppendReport(L"system-broker-localservice-path-access=fixture-attributes-" +
+        std::to_wstring(fixture_attributes == INVALID_FILE_ATTRIBUTES ? 0 : 1) +
+        L"-win32-" + std::to_wstring(fixture_attributes_error) +
+        L";fixture-read-execute-open-win32=" + std::to_wstring(fixture_open_error) +
+        L";staging-attributes-" + std::to_wstring(directory_attributes == INVALID_FILE_ATTRIBUTES ? 0 : 1) +
+        L"-win32-" + std::to_wstring(directory_attributes_error) +
+        L";staging-list-traverse-open-win32=" + std::to_wstring(directory_open_error) +
+        L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+        L";revert-win32=" + std::to_wstring(revert_error));
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf after LocalService path access diagnostic failed;win32=" +
+            std::to_string(revert_error));
+}
+
 void VerifyLaunchPaths() {
     const DWORD fixture_attributes = GetFileAttributesW(g_fixture_path.c_str());
     if (fixture_attributes == INVALID_FILE_ATTRIBUTES)
@@ -395,6 +437,7 @@ void RunBroker() {
     // context. Compare LocalSystem process context with the exact LocalService
     // source-token thread context before attempting AppContainer launch.
     ReportProfileFolderContexts(local_service_impersonation_token.value);
+    ReportLocalServicePathAccess(local_service_impersonation_token.value);
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
