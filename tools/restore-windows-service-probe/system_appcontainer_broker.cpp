@@ -241,13 +241,23 @@ void VerifyMarker() {
         throw std::runtime_error("AppContainer marker contents do not match");
 }
 void VerifyBrokerDesktopAccess() {
-    const size_t separator = g_desktop_path.find_last_of(L'\\');
+    const size_t separator = g_desktop_path.find_last_of(L'\\\\');
     if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
         throw std::runtime_error("broker desktop path must contain a window-station and desktop name;path=" +
             Utf8(g_desktop_path));
 
     const std::wstring station_name = g_desktop_path.substr(0, separator);
     const std::wstring desktop_name = g_desktop_path.substr(separator + 1);
+
+    // GetProcessWindowStation returns the broker's existing station handle.
+    // Keep it assigned while temporarily switching to the LocalService station,
+    // then restore it before closing the target handle (closing an assigned
+    // window station fails with ERROR_BUSY / 170).
+    HWINSTA original_station = GetProcessWindowStation();
+    if (!original_station)
+        throw std::runtime_error("GetProcessWindowStation(SYSTEM broker original);win32=" +
+            std::to_string(GetLastError()));
+
     HWINSTA target_station = OpenWindowStationW(
         station_name.c_str(), FALSE, WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS);
     if (!target_station)
@@ -256,7 +266,7 @@ void VerifyBrokerDesktopAccess() {
 
     if (!SetProcessWindowStation(target_station)) {
         const DWORD error = GetLastError();
-        CloseWindowStation(target_station);
+        (void)CloseWindowStation(target_station);
         throw std::runtime_error("SetProcessWindowStation(SYSTEM broker target);station=" +
             Utf8(station_name) + ";win32=" + std::to_string(error));
     }
@@ -265,24 +275,38 @@ void VerifyBrokerDesktopAccess() {
         desktop_name.c_str(), 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
     if (!target_desktop) {
         const DWORD error = GetLastError();
-        CloseWindowStation(target_station);
+        const BOOL restored = SetProcessWindowStation(original_station);
+        const DWORD restore_error = restored ? ERROR_SUCCESS : GetLastError();
+        const BOOL closed = CloseWindowStation(target_station);
+        const DWORD close_error = closed ? ERROR_SUCCESS : GetLastError();
         throw std::runtime_error("OpenDesktopW(SYSTEM broker target);station=" +
             Utf8(station_name) + ";desktop=" + Utf8(desktop_name) +
-            ";win32=" + std::to_string(error));
+            ";win32=" + std::to_string(error) +
+            ";restore-original-station=" + std::to_string(restored ? 1 : 0) +
+            ";restore-win32=" + std::to_string(restore_error) +
+            ";close-target-station=" + std::to_string(closed ? 1 : 0) +
+            ";close-win32=" + std::to_string(close_error));
     }
 
     AppendReport(L"system-broker-window-station=opened;name=" + station_name);
     AppendReport(L"system-broker-desktop=opened;name=" + desktop_name +
         L";access=DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS");
-    if (!CloseDesktop(target_desktop)) {
-        const DWORD error = GetLastError();
-        CloseWindowStation(target_station);
-        throw std::runtime_error("CloseDesktop(SYSTEM broker diagnostic);win32=" +
-            std::to_string(error));
-    }
-    if (!CloseWindowStation(target_station))
-        throw std::runtime_error("CloseWindowStation(SYSTEM broker diagnostic);win32=" +
-            std::to_string(GetLastError()));
+
+    const BOOL desktop_closed = CloseDesktop(target_desktop);
+    const DWORD desktop_close_error = desktop_closed ? ERROR_SUCCESS : GetLastError();
+    const BOOL station_restored = SetProcessWindowStation(original_station);
+    const DWORD station_restore_error = station_restored ? ERROR_SUCCESS : GetLastError();
+    const BOOL station_closed = station_restored ? CloseWindowStation(target_station) : FALSE;
+    const DWORD station_close_error = station_closed ? ERROR_SUCCESS : GetLastError();
+
+    if (!desktop_closed || !station_restored || !station_closed)
+        throw std::runtime_error("SYSTEM broker desktop diagnostic cleanup failed;desktop-close=" +
+            std::to_string(desktop_closed ? 1 : 0) +
+            ";desktop-win32=" + std::to_string(desktop_close_error) +
+            ";station-restore=" + std::to_string(station_restored ? 1 : 0) +
+            ";restore-win32=" + std::to_string(station_restore_error) +
+            ";station-close=" + std::to_string(station_closed ? 1 : 0) +
+            ";close-win32=" + std::to_string(station_close_error));
 }
 
 void RunBroker() {
