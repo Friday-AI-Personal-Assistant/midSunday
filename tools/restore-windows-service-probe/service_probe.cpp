@@ -2687,9 +2687,9 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
 
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
-            report << L"appcontainer-profile=ready\\n"
-                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\\n"
-                   << enumeration_report << L"\\n";
+            report << L"appcontainer-profile=ready\n"
+                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
+                   << enumeration_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
