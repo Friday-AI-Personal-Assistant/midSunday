@@ -4411,6 +4411,39 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
             throw std::runtime_error("harness control API returned a non-AppContainer token");
         control_outcome = L"created-and-verified";
 
+        // Independent control: obtain a fresh built-in LocalService logon token
+        // through the documented service-logon path. Unlike the SCM service
+        // process token, this token has no per-service restricted SID policy.
+        // This isolates whether AppContainer token creation rejects the SCM
+        // restricted token itself, rather than the LocalService user identity.
+        ScopedTokenHandle fresh_localservice_logon;
+        ScopedTokenHandle fresh_localservice_primary;
+        std::wstring fresh_localservice_summary = L"not-reached";
+        std::wstring fresh_localservice_appcontainer = L"not-reached";
+        if (!LogonUserW(L"LocalService", L"NT AUTHORITY", nullptr,
+                LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT,
+                &fresh_localservice_logon.value)) {
+            fresh_localservice_appcontainer = L"logon-failed;win32=" +
+                std::to_wstring(GetLastError());
+        } else if (!DuplicateTokenEx(fresh_localservice_logon.value, TOKEN_ALL_ACCESS,
+                nullptr, SecurityImpersonation, TokenPrimary,
+                &fresh_localservice_primary.value)) {
+            fresh_localservice_appcontainer = L"primary-duplicate-failed;win32=" +
+                std::to_wstring(GetLastError());
+        } else {
+            fresh_localservice_summary = DescribeBrokerToken(fresh_localservice_primary.value);
+            ScopedTokenHandle fresh_appcontainer_token;
+            if (create_appcontainer_token(fresh_localservice_primary.value, &security,
+                    &fresh_appcontainer_token.value)) {
+                fresh_localservice_appcontainer = L"created-and-verified;" +
+                    DescribeBrokerToken(fresh_appcontainer_token.value);
+            } else {
+                fresh_appcontainer_token.value = nullptr;
+                fresh_localservice_appcontainer = L"create-failed;win32=" +
+                    std::to_wstring(GetLastError());
+            }
+        }
+
         ScopedTokenHandle source_token;
         Check(DuplicateHandle(process.value, reinterpret_cast<HANDLE>(remote_token_handle),
             GetCurrentProcess(), &source_token.value, TOKEN_ALL_ACCESS, FALSE, 0),
@@ -4554,6 +4587,8 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
     std::wcout << L"DIAGNOSTIC: LocalService token comparison=" << service_token_summary << std::endl;
     std::wcout << L"DIAGNOSTIC: duplicated primary token test=" << duplicate_primary_outcome << std::endl;
     std::wcout << L"DIAGNOSTIC: harness broker control=" << control_outcome << std::endl;
+    std::wcout << L"DIAGNOSTIC: fresh LocalService logon token=" << fresh_localservice_summary << std::endl;
+    std::wcout << L"DIAGNOSTIC: fresh LocalService AppContainer creation=" << fresh_localservice_appcontainer << std::endl;
     std::wcout << L"DIAGNOSTIC: harness broker token=" << outcome << std::endl;
     std::wcout << L"DIAGNOSTIC: AppContainer existing restricting SIDs="
         << restricted_sid_report << std::endl;
@@ -4566,6 +4601,8 @@ static void RunHarnessSideAppContainerTokenProbe(DWORD service_process_id,
         report << L"localservice-token-comparison=" << service_token_summary << L"\n";
         report << L"duplicated-primary-token-test=" << duplicate_primary_outcome << L"\n";
         report << L"harness-broker-control=" << control_outcome << L"\n";
+        report << L"fresh-localservice-logon-token=" << fresh_localservice_summary << L"\n";
+        report << L"fresh-localservice-appcontainer-creation=" << fresh_localservice_appcontainer << L"\n";
         report << L"harness-broker-token=" << outcome << L"\n";
         report.flush();
         if (!report) throw std::runtime_error("cannot flush harness broker probe result");
