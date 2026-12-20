@@ -145,6 +145,7 @@ void VerifySourceToken(HANDLE token) {
         }))
         throw std::runtime_error("source token is missing its service logon restricting SID");
 }
+std::string Utf8(const std::wstring& value);
 void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package_sid) {
     Handle child_token;
     Check(OpenProcessToken(process, TOKEN_QUERY, &child_token.value),
@@ -173,7 +174,7 @@ void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package
     for (const auto& sid : source_restricted) {
         if (!Contains(child_restricted, sid))
             throw std::runtime_error("child token lost a source restricting SID: " +
-                std::string(sid.begin(), sid.end()));
+                Utf8(sid));
     }
 }
 std::string Utf8(const std::wstring& value) {
@@ -248,7 +249,7 @@ void VerifyBrokerDesktopAccess() {
     const std::wstring station_name = g_desktop_path.substr(0, separator);
     const std::wstring desktop_name = g_desktop_path.substr(separator + 1);
     HWINSTA target_station = OpenWindowStationW(
-        station_name.c_str(), FALSE, WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES);
+        station_name.c_str(), FALSE, WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS);
     if (!target_station)
         throw std::runtime_error("OpenWindowStationW(SYSTEM broker target);station=" +
             Utf8(station_name) + ";win32=" + std::to_string(GetLastError()));
