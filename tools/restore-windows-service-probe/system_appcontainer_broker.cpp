@@ -33,6 +33,18 @@ struct Handle {
     Handle(const Handle&) = delete;
     Handle& operator=(const Handle&) = delete;
 };
+struct ChildProcess {
+    HANDLE value = nullptr;
+    bool completed = false;
+    ~ChildProcess() {
+        if (!value) return;
+        if (!completed) {
+            (void)TerminateProcess(value, ERROR_PROCESS_ABORTED);
+            (void)WaitForSingleObject(value, 5000);
+        }
+        CloseHandle(value);
+    }
+};
 struct LocalSid {
     PSID value = nullptr;
     ~LocalSid() { if (value) LocalFree(value); }
@@ -239,7 +251,7 @@ void RunBroker() {
         throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);win32=" +
             std::to_string(error));
     }
-    Handle child_process;
+    ChildProcess child_process;
     child_process.value = information.hProcess;
     Handle child_thread;
     child_thread.value = information.hThread;
@@ -262,7 +274,6 @@ void RunBroker() {
     if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
         throw std::runtime_error("ResumeThread(SYSTEM broker AppContainer child);win32=" +
             std::to_string(GetLastError()));
-    child_thread.value = nullptr;
     const DWORD wait = WaitForSingleObject(child_process.value, 10000);
     if (wait != WAIT_OBJECT_0) {
         const DWORD error = wait == WAIT_FAILED ? GetLastError() : WAIT_TIMEOUT;
@@ -271,6 +282,7 @@ void RunBroker() {
         throw std::runtime_error("SYSTEM broker AppContainer child wait failed;win32=" +
             std::to_string(error));
     }
+    child_process.completed = true;
     DWORD exit_code = MAXDWORD;
     Check(GetExitCodeProcess(child_process.value, &exit_code),
         "GetExitCodeProcess(SYSTEM broker AppContainer child)");
