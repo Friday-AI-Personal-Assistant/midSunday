@@ -996,11 +996,13 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const auto service_groups = TokenSidList(service_token.value, TokenGroups);
     const auto service_restricted_sids = TokenSidList(service_token.value, TokenRestrictedSids);
     if (!Contains(service_groups, service_sid))
-        throw std::runtime_error("unrestricted LocalService token is missing its service SID group");
-    if (Contains(service_restricted_sids, service_sid))
-        throw std::runtime_error("unrestricted LocalService token unexpectedly places its service SID in the restricting SID list");
-    AppendServiceReport(L"service-sid-mode=unrestricted-control");
-    service_token.CloseChecked("CloseHandle(unrestricted LocalService identity token)");
+        throw std::runtime_error("restricted LocalService token is missing its service SID group");
+    if (!Contains(service_restricted_sids, service_sid) ||
+        !Contains(service_restricted_sids, L"S-1-1-0") ||
+        !Contains(service_restricted_sids, L"S-1-5-33"))
+        throw std::runtime_error("restricted LocalService token is missing the service SID, World, or write-restricted SID");
+    AppendServiceReport(L"service-sid-mode=restricted-proof");
+    service_token.CloseChecked("CloseHandle(restricted LocalService identity token)");
     ScopedLocalAllocation<PSID> service_sid_raw;
     Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_raw.value),
         "ConvertStringSidToSidW(restricted service SID for prepared station verification)");
