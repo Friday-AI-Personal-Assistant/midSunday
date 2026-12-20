@@ -1,6 +1,12 @@
 name: midSunday — Windows Restore security probe
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/windows-restore-security-probe.yml"
+      - "tools/restore-windows-service-probe/**"
   workflow_dispatch:
 
 permissions:
