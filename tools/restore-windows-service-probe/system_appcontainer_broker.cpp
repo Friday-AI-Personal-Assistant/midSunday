@@ -12,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <algorithm>
+#include <climits>
 
 namespace {
 std::wstring g_service_name;
@@ -185,7 +186,7 @@ std::string Utf8(const std::wstring& value) {
     if (output_length <= 0)
         throw std::runtime_error("WideCharToMultiByte(UTF-8 diagnostic sizing) failed;win32=" +
             std::to_string(GetLastError()));
-    std::string output(static_cast<size_t>(output_length), '\\0');
+    std::string output(static_cast<size_t>(output_length), '\0');
     if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), input_length,
         output.data(), output_length, nullptr, nullptr) != output_length)
         throw std::runtime_error("WideCharToMultiByte(UTF-8 diagnostic) failed;win32=" +
