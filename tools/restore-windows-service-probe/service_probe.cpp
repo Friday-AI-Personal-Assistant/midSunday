@@ -4352,6 +4352,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         for (wchar_t ch : profile_report) details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
         throw std::runtime_error(details);
     }
+    // Preserve the package SID string for the harness-created staging ACLs.
+    // The SID itself was validated by CreateAppContainerProfile and is resolved
+    // independently again by the LocalService phase; avoid a redundant
+    // ConvertStringSidToSidW round-trip in the harness.
+    const std::wstring package_sid_key = L"appcontainer-profile-sid=";
+    const size_t package_sid_start = profile_report.find(package_sid_key);
+    if (package_sid_start == std::wstring::npos)
+        throw std::runtime_error("LocalService profile report omitted the AppContainer package SID");
+    const size_t package_sid_value_start = package_sid_start + package_sid_key.size();
+    const size_t package_sid_end = profile_report.find_first_of(L"\\r\\n", package_sid_value_start);
+    const std::wstring package_sid_text = profile_report.substr(package_sid_value_start,
+        package_sid_end == std::wstring::npos ? std::wstring::npos : package_sid_end - package_sid_value_start);
+    if (package_sid_text.empty())
+        throw std::runtime_error("LocalService profile report contained an empty AppContainer package SID");
     // The bootstrap service validated the SID returned by
     // CreateAppContainerProfile. The next LocalService service phase resolves
     // the profile independently with DeriveAppContainerSidFromAppContainerName
