@@ -19,6 +19,7 @@
 #include <type_traits>
 #include <vector>
 #include <algorithm>
+#include <climits>
 #include <utility>
 #include <fstream>
 #include <sstream>
@@ -1103,7 +1104,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         nullptr, 0, nullptr, nullptr);
                     if (utf8_length <= 0)
                         throw std::runtime_error("WideCharToMultiByte(ACE SID diagnostic sizing) failed");
-                    std::string diagnostic_sid_utf8(static_cast<size_t>(utf8_length), '\\0');
+                    std::string diagnostic_sid_utf8(static_cast<size_t>(utf8_length), '\0');
                     if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
                         diagnostic_sid_text.data(), static_cast<int>(diagnostic_sid_text.size()),
                         diagnostic_sid_utf8.data(), utf8_length, nullptr, nullptr) != utf8_length)
