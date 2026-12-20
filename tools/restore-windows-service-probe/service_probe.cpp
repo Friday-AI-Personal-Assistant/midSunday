@@ -27,6 +27,7 @@
 #include <stdexcept>
 #include <filesystem>
 #include <userenv.h>
+#include <netfw.h>
 #pragma comment(lib, "Userenv.lib")
 #pragma comment(lib, "Netapi32.lib")
 #pragma comment(lib, "Ole32.lib")
@@ -2627,10 +2628,68 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!package_sid.value || !IsValidSid(package_sid.value))
                 throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
 
+            ScopedSidAllocation local_service_sid;
+            Check(ConvertStringSidToSidW(L"S-1-5-19", &local_service_sid.value),
+                "ConvertStringSidToSidW(LocalService account SID for profile enumeration)");
+
+            // Cross-check the profile through Windows' documented AppContainer
+            // enumeration API. A matching AppContainer SID AND LocalService user
+            // SID is positive evidence that the profile is registered to this
+            // account; absence is reported as inconclusive, not as proof of absence.
+            std::wstring enumeration_report;
+            HMODULE firewall_module = LoadLibraryW(L"FirewallAPI.dll");
+            if (!firewall_module) {
+                enumeration_report = L"appcontainer-enumeration=unavailable;load-win32=" +
+                    std::to_wstring(GetLastError());
+            } else {
+                using EnumerateFn = DWORD (WINAPI *)(DWORD, DWORD*, PINET_FIREWALL_APP_CONTAINER*);
+                using FreeFn = DWORD (WINAPI *)(PINET_FIREWALL_APP_CONTAINER);
+                auto enumerate = reinterpret_cast<EnumerateFn>(
+                    GetProcAddress(firewall_module, "NetworkIsolationEnumAppContainers"));
+                auto release = reinterpret_cast<FreeFn>(
+                    GetProcAddress(firewall_module, "NetworkIsolationFreeAppContainers"));
+                if (!enumerate || !release) {
+                    enumeration_report = L"appcontainer-enumeration=unavailable;exports-missing=1";
+                } else {
+                    DWORD count = 0;
+                    PINET_FIREWALL_APP_CONTAINER containers = nullptr;
+                    const DWORD status = enumerate(0, &count, &containers);
+                    if (status != ERROR_SUCCESS) {
+                        enumeration_report = L"appcontainer-enumeration=failed;win32=" +
+                            std::to_wstring(status);
+                    } else {
+                        bool localservice_profile_match = false;
+                        std::wstring matched_name;
+                        for (DWORD i = 0; i < count; ++i) {
+                            const auto& entry = containers[i];
+                            if (entry.appContainerSid && entry.userSid &&
+                                IsValidSid(entry.appContainerSid) && IsValidSid(entry.userSid) &&
+                                EqualSid(entry.appContainerSid, package_sid.value) &&
+                                EqualSid(entry.userSid, local_service_sid.value)) {
+                                localservice_profile_match = true;
+                                matched_name = entry.appContainerName ? entry.appContainerName : L"<unnamed>";
+                                break;
+                            }
+                        }
+                        enumeration_report = L"appcontainer-enumeration=success;count=" +
+                            std::to_wstring(count) + L";localservice-profile-match=" +
+                            (localservice_profile_match ? L"1" : L"0") +
+                            (localservice_profile_match ? L";name=" + matched_name : L"");
+                    }
+                    if (containers) {
+                        const DWORD free_status = release(containers);
+                        if (free_status != ERROR_SUCCESS)
+                            enumeration_report += L";free-win32=" + std::to_wstring(free_status);
+                    }
+                }
+                FreeLibrary(firewall_module);
+            }
+
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
-            report << L"appcontainer-profile=ready\n"
-                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n";
+            report << L"appcontainer-profile=ready\\n"
+                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\\n"
+                   << enumeration_report << L"\\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
