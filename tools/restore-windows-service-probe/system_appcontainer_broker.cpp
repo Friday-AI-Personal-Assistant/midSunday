@@ -442,6 +442,28 @@ void RunBroker() {
             } else {
                 control_result += ";current-token-failed-win32-" + std::to_string(GetLastError());
             }
+
+            // Diagnostic control 3: follow Microsoft's documented AppContainer
+            // launch form exactly: CreateProcess with a null application name
+            // and the quoted executable path as the command line.
+            STARTUPINFOEXW documented_startup{};
+            documented_startup.StartupInfo.cb = sizeof(documented_startup);
+            documented_startup.lpAttributeList = attributes.value;
+            const std::wstring documented_line = L"\"" + g_fixture_path + L"\"";
+            std::vector<wchar_t> documented_command(documented_line.begin(), documented_line.end());
+            documented_command.push_back(L'\\0');
+            PROCESS_INFORMATION documented_information{};
+            if (CreateProcessW(nullptr, documented_command.data(), nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                    g_staging_root.c_str(), &documented_startup.StartupInfo, &documented_information)) {
+                (void)TerminateProcess(documented_information.hProcess, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(documented_information.hProcess, 5000);
+                CloseHandle(documented_information.hThread);
+                CloseHandle(documented_information.hProcess);
+                control_result += ";documented-createprocess-created-and-terminated-suspended";
+            } else {
+                control_result += ";documented-createprocess-failed-win32-" + std::to_string(GetLastError());
+            }
         }
         throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);fixture=" +
             Utf8(g_fixture_path) + ";working-directory=" + Utf8(g_staging_root) +
