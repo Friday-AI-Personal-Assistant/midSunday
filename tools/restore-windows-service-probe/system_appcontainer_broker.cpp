@@ -311,7 +311,7 @@ void VerifyBrokerDesktopAccess() {
 
 void RunBroker() {
     Handle own_token;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own_token.value),
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &own_token.value),
         "OpenProcessToken(SYSTEM broker identity)");
     if (_wcsicmp(TokenUserSid(own_token.value).c_str(), L"S-1-5-18") != 0)
         throw std::runtime_error("broker process is not running as LocalSystem");
@@ -397,27 +397,50 @@ void RunBroker() {
                 baseline_result = "failed-win32-" + std::to_string(GetLastError());
             }
 
-            // Diagnostic control only: retry with inherited station/desktop
-            // while retaining SECURITY_CAPABILITIES. A successful control is
-            // immediately terminated while suspended; it is never proof.
-            STARTUPINFOEXW control_startup{};
-            control_startup.StartupInfo.cb = sizeof(control_startup);
-            control_startup.StartupInfo.lpDesktop = nullptr;
-            control_startup.lpAttributeList = attributes.value;
-            std::vector<wchar_t> control_command(command.begin(), command.end());
-            control_command.push_back(L'\\0');
-            PROCESS_INFORMATION control_information{};
-            if (CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
-                    control_command.data(), nullptr, nullptr, FALSE,
+            // Diagnostic control 1: retain SECURITY_CAPABILITIES but use
+            // the broker's LocalSystem token instead of the restricted
+            // LocalService token. Inherited desktop avoids ACL confounding.
+            STARTUPINFOEXW system_token_startup{};
+            system_token_startup.StartupInfo.cb = sizeof(system_token_startup);
+            system_token_startup.StartupInfo.lpDesktop = nullptr;
+            system_token_startup.lpAttributeList = attributes.value;
+            std::vector<wchar_t> system_token_command(command.begin(), command.end());
+            system_token_command.push_back(L'\\0');
+            PROCESS_INFORMATION system_token_information{};
+            if (CreateProcessAsUserW(own_token.value, g_fixture_path.c_str(),
+                    system_token_command.data(), nullptr, nullptr, FALSE,
                     CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
-                    g_staging_root.c_str(), &control_startup.StartupInfo, &control_information)) {
-                (void)TerminateProcess(control_information.hProcess, ERROR_PROCESS_ABORTED);
-                (void)WaitForSingleObject(control_information.hProcess, 5000);
-                CloseHandle(control_information.hThread);
-                CloseHandle(control_information.hProcess);
-                control_result = "created-and-terminated-suspended";
+                    g_staging_root.c_str(), &system_token_startup.StartupInfo, &system_token_information)) {
+                (void)TerminateProcess(system_token_information.hProcess, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(system_token_information.hProcess, 5000);
+                CloseHandle(system_token_information.hThread);
+                CloseHandle(system_token_information.hProcess);
+                control_result = "system-token-created-and-terminated-suspended";
             } else {
-                control_result = "failed-win32-" + std::to_string(GetLastError());
+                control_result = "system-token-failed-win32-" + std::to_string(GetLastError());
+            }
+
+            // Diagnostic control 2: use the documented CreateProcess path
+            // from this LocalSystem broker with the same AppContainer
+            // attribute. The child is never resumed.
+            STARTUPINFOEXW current_token_startup{};
+            current_token_startup.StartupInfo.cb = sizeof(current_token_startup);
+            current_token_startup.StartupInfo.lpDesktop = nullptr;
+            current_token_startup.lpAttributeList = attributes.value;
+            std::vector<wchar_t> current_token_command(command.begin(), command.end());
+            current_token_command.push_back(L'\\0');
+            PROCESS_INFORMATION current_token_information{};
+            if (CreateProcessW(g_fixture_path.c_str(), current_token_command.data(),
+                    nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                    g_staging_root.c_str(), &current_token_startup.StartupInfo, &current_token_information)) {
+                (void)TerminateProcess(current_token_information.hProcess, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(current_token_information.hProcess, 5000);
+                CloseHandle(current_token_information.hThread);
+                CloseHandle(current_token_information.hProcess);
+                control_result += ";current-token-created-and-terminated-suspended";
+            } else {
+                control_result += ";current-token-failed-win32-" + std::to_string(GetLastError());
             }
         }
         throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);fixture=" +
