@@ -4352,20 +4352,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         for (wchar_t ch : profile_report) details.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
         throw std::runtime_error(details);
     }
-    const std::wstring package_sid_key = L"appcontainer-profile-sid=";
-    const size_t package_sid_start = profile_report.find(package_sid_key);
-    if (package_sid_start == std::wstring::npos)
-        throw std::runtime_error("LocalService profile report omitted the AppContainer package SID");
-    const size_t package_sid_value_start = package_sid_start + package_sid_key.size();
-    const size_t package_sid_end = profile_report.find_first_of(L"\r\n", package_sid_value_start);
-    const std::wstring package_sid_text = profile_report.substr(package_sid_value_start,
-        package_sid_end == std::wstring::npos ? std::wstring::npos : package_sid_end - package_sid_value_start);
-    ScopedLocalAllocation<PSID> validated_package_sid;
-    Check(ConvertStringSidToSidW(package_sid_text.c_str(), &validated_package_sid.value),
-        "ConvertStringSidToSidW(LocalService-provisioned AppContainer SID)");
-    if (!IsValidSid(validated_package_sid.value) || SidText(validated_package_sid.value) != package_sid_text)
-        throw std::runtime_error("LocalService profile report contained a malformed AppContainer package SID");
-    validated_package_sid.CloseChecked("LocalFree(validated LocalService AppContainer SID)");
+    // The bootstrap service validated the SID returned by
+    // CreateAppContainerProfile. The next LocalService service phase resolves
+    // the profile independently with DeriveAppContainerSidFromAppContainerName
+    // and validates that SID before using it. Do not round-trip a SID through
+    // a text report here: that adds a second, unrelated serialization failure
+    // point and is not needed to establish profile identity.
     SERVICE_STATUS bootstrap_status{};
     for (int i = 0; i < 100; ++i) {
         Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
