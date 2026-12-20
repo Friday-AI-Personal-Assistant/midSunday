@@ -1,38 +1,2826 @@
-## 2026-12-19 — Batch #1309: verify the Windows Restore service crash-recovery correction
+## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
+- Capture the connected client PID and named-pipe session ID for each accepted Windows service connection.
+- Compare the pipe session ID with TokenSessionId from the impersonated client token; fail closed on mismatch.
+- Record both accepted client PIDs and require the intended and same-SID clients to be distinct processes. Both still receive PONG, so PID/session correlation is not executable authentication.
+- Update the service probe's security guide with the new evidence and limitations.
 
-- #1308 passed all four required CI checks: Windows, Linux, macOS, and the repository history secret scan.
-- The #1269–#1307 Windows failures were a sequence of changing failure stages, not one identical error. #1267–#1268 passed, but #1267 used an unrestricted service-SID configuration and did not verify the intended restricted configuration.
-- The probe was switched to `SERVICE_SID_TYPE_UNRESTRICTED` in #1301 as a diagnostic comparison, and that setting remained active through #1308. It is not an accepted production configuration.
-- #1307 exposed a crash-recovery DACL lifecycle defect under that diagnostic configuration: graceful shutdown restored the original Session 0 station DACL, but the harness restarted the service without preparing it again. The service correctly rejected the unexpected original ACE layout.
-- Commit `83b159ec01dc2f4d82ce1910fe09c7ca31cc9eb3` re-prepares the station DACL before the crash-recovery restart. #1308 verifies this lifecycle correction under the unrestricted diagnostic configuration.
-- No ACL permissions were broadened and no security assertions were removed. The #1307 lifecycle defect is corrected for the tested diagnostic path, but the intended restricted-service AppContainer launch remains unresolved and must be restored and verified in a subsequent batch.
-- Test-only verification remains separate from production Restore readiness. Physical Windows 10/11 validation and the other documented Restore security stop gates remain outstanding.
+## 2026-12-17 — Batch #1229: remove unreliable inherited-handle probe (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
+- Keep the launcher's explicit `bInheritHandles = FALSE` setting.
+- Remove the child-side check that queried a parent process's numeric handle value. Windows may reuse that numeric value for an unrelated child handle; the probe caused the fixture to terminate with status `0xC0000008`.
+- Retain suspended launch, token/SID/capability verification, Job Object assignment, and the first-instruction marker. Document the exact evidence boundary.
+- #1227 failed Windows compilation because GetHandleInformation was imported from the wrong Windows API module; #1228 corrected the import but then failed at runtime in the handle probe. Linux, macOS, and the repository secret scan passed in both runs.
 
-## 2026-12-18 — Batch #1281: identify the unexpected Session 0 station ACE (pending verification)
-- #1280 passed compilation, Rust tests, Linux, and the repository secret scan, but Windows rejected an ACE in the prepared station DACL as an unexpected SID.
-- Add the actual SID, ACE index, and access mask to that failure report. Use the next run's observed ACE to correct the allow-list; do not broaden permissions or add an unknown principal speculatively.
-- Test-only diagnostic change. Restore remains disabled.
+## 2026-12-17 — Batch #1228: correct Windows handle API import (failed verification)
+- Corrected #1227's misplaced GetHandleInformation import. Windows compilation succeeded, but the child-side numeric-handle probe caused the fixture to exit with status `0xC0000008`; #1229 removes that unreliable probe.
 
-## 2026-12-18 — Batch #1280: verify the exact Session 0 station DACL supported by the user-object API (pending verification)
-- Runs #1277–#1279 passed Windows compilation and Rust tests, Linux, macOS, and the repository secret scan, but the Windows service proof stopped because the prepared station DACL was not reported as protected.
-- `SetUserObjectSecurity` documents setting the DACL component but does not document preserving the protected-DACL control bit. Stop requesting or requiring that unsupported control state for the window-station object.
-- Read back and enforce the exact five-ACE allow-list, masks, zero ACE flags, unique principals, and no unexpected SIDs. Keep the required `WINSTA_CREATEDESKTOP` service-SID right and the original-descriptor restoration path. This is test-only; no Restore capability is enabled.
+## 2026-12-17 — Batch #1227: unify and verify the AppContainer launch gate (failed verification)
+- Shared the Windows test launcher between process-lifecycle and profile-storage probes; added suspended launch, token/SID/capability verification, Job Object assignment, and a first-instruction marker.
+- The Windows build failed because GetHandleInformation was imported from the wrong API module. Linux, macOS, and the repository secret scan passed.
 
-## 2026-12-18 — Batch #1277: verify the LocalSystem-prepared station DACL without rewriting it (pending verification)
-- Runs #1271–#1276 still failed on Windows. #1272–#1273 reached CreateDesktopW with Win32 error 5; #1275–#1276 failed at a second SetUserObjectSecurity call from the restricted LocalService process.
-- Remove that redundant second DACL mutation. The restricted process now reads back the protected station DACL and validates the exact AppContainer package-SID and service-SID ACE masks before creating its private desktop. Add WINSTA_CREATEDESKTOP (0x0008) to the service-SID station ACE; Microsoft documents this right as required to create a desktop on a window station.
-- Keep the saved original descriptor, normal RAII restoration, and LocalSystem fallback recovery. This remains a test-only experiment; no restricted-launch success is claimed until Windows, Linux, macOS, and the repository secret scan all pass.
+## 2026-12-17 — Batch #1226: make active worker cancellation deterministic (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
+- Replace sleep-based cancellation timing with a test-only readiness handshake: the fixture validates the complete request and creates a unique marker before the parent cancels.
+- Keep arbitrary child arguments unavailable in default builds; the fixture-only bridge entry point is gated by `test-fixtures`.
 
-## 2026-12-18 — Batch #1271: prepare Session 0 station access before restricted launch (pending verification)
-- #1269 and #1270 both failed on Windows at the Session 0 station DACL update with Win32 error 5. Adding READ_CONTROL and WRITE_DAC to the replacement DACL did not help because the restricted service needed those rights before it could install that DACL.
-- Keep AppContainer profile provisioning under LocalService, then use a separate short-lived LocalSystem service phase to capture the original station descriptor and install the exact temporary service-SID/package-SID ACEs before the restricted LocalService process is created.
-- The restricted service loads the persisted original descriptor and restores it through its normal guard. The harness finalizer also starts a LocalSystem recovery phase if the restricted service failed before its guard could restore the DACL.
-- This remains a test-only experiment. Restricted launch is not verified until Windows, Linux, macOS, and the repository secret scan all pass.
+## 2026-12-17 — Batch #1225: harden worker stdio and active cancellation (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
+- Refactor the production worker's one-shot stdin/stdout handler into a shared reader/writer implementation used by both the executable and bridge fixture.
+- Test exact-limit requests, malformed/oversized/concatenated input rejection without protocol output, and the distinct Shutdown result.
+- Exercise cancellation during a child process with bounded process cleanup.
 
-## 2026-12-18 — Batch #1282: validate the actual LocalService station ACE (pending verification)
-- #1281 passed Linux, macOS, and the repository secret scan. Windows failed because the station-DACL validator expected a LocalSystem ACE, but the prepared SDDL explicitly grants the LocalService SID (S-1-5-19). The runtime reported its mapped mask as 0x000F006E.
-- Correct the validator to require that LocalService ACE, retain the exact five-ACE count and all other SID/mask checks, and continue rejecting unexpected principals. Test-only; Restore remains disabled pending all four CI checks.
+## 2026-12-17 — Batch #1223: separate and execute the Restore Worker bridge (pending verification)
+- Move broker-to-worker translation out of the broker protocol crate into a dedicated bridge crate, keeping broker framing independent from worker process orchestration.
+- Add bounded execution, timeout, and cancellation entry points that accept only a session-validated broker request and preserve original broker correlation after worker validation.
+- Exercise the shared production worker stdio loop through a test-only process fixture; cover successful process exchange, unsupported status rejection before launch, spawn failure, timeout, and pre-cancellation.
+- Move cross-protocol wire integration tests into the bridge crate. Restore remains unavailable; this is not broker IPC, peer authentication, or a Restore operation.
+
+## 2026-12-17 — Batch #1222: exercise broker-worker bridge across both wire formats (verified)
+- All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
+- Add cross-protocol integration tests that serialize and deserialize broker requests/responses and worker requests/responses through a complete ping bridge exchange.
+- Verify original broker correlation survives the full wire round trip; reject wrong worker nonce, worker failure result, malformed worker JSON, and cross-session broker input.
+- Reconcile #1221 as verified after all four CI jobs passed. Integration tests remain process-independent and do not enable IPC or Restore.
+
+## 2026-12-17 — Batch #1221: separate outbound response tracking from inbound request acceptance (verified)
+- All four CI jobs passed; Windows, Linux, macOS, and repository secret scan.
+- Introduce a distinct non-cloneable OutstandingRequest capability, registered by an OutgoingSession for requests this endpoint sends.
+- Bind ResponseStream to OutstandingRequest rather than AcceptedRequest; keep AcceptedRequest for inbound session validation, worker bridging, and broker response construction.
+- Share session/sequence validation across inbound and outbound paths; test wrong-session, invalid, duplicate, and out-of-order outgoing requests plus capability misuse at compile time.
+- Reconcile #1220 as verified after all four CI jobs passed.
+
+## 2026-12-17 — Batch #1220: require accepted requests for broker response streams (verified)
+- All four CI jobs passed. #1221 corrects the role distinction: inbound AcceptedRequest remains for worker bridging; ResponseStream now requires a distinct outbound OutstandingRequest.
+- Change ResponseStream construction to consume an opaque AcceptedRequest, preventing callers from binding the public response receiver to an arbitrary decoded Request.
+- Add a compile-fail doctest proving the accepted capability cannot be reused to create another response stream.
+- Reconcile #1219 as verified after all four CI jobs passed; clarify the response receiver's in-process boundary and remaining transport responsibilities.
+
+## 2026-12-17 — Batch #1219: consume accepted requests for one-shot response construction (verified)
+- Make the public broker response constructor consume the non-cloneable AcceptedRequest, preventing the same accepted capability from minting multiple responses through that API.
+- Add a compile-fail doctest proving the accepted value cannot be reused after construction; the worker bridge transfers its retained capability into response creation.
+- All four CI jobs passed. This is not transport-level exactly-once delivery: an already-created response may still be cloned or retransmitted.
+
+## 2026-12-17 — Batch #1218: carry accepted requests through broker responses (verified)
+- Restrict public broker response construction to opaque session-accepted requests; keep plain-request response construction private for internal protocol fixtures.
+- Retain the non-cloneable accepted request for the full worker bridge exchange and use it to create the broker response only after worker-response validation.
+- All four CI jobs passed.
+
+## 2026-12-17 — Batch #1217: correct accepted-request test integration (verified)
+- Update SessionStream tests to access request data through the new AcceptedRequest accessor.
+- Correct the invalid-request regression fixture to mutate a valid encoded frame, since the public encoder correctly rejects a zero request ID.
+- #1216's first workflow failed all three platform builds on four stale test field accesses; #1217 corrected the fixtures and all four CI jobs passed.
+
+## 2026-12-17 — Batch #1210: define the broker-to-worker exchange bridge (failed verification)
+- The bridge implementation compiled on none of the three platforms because `WorkerBridgeError` incorrectly derived `Copy` while carrying non-`Copy` protocol errors. The repository secret scan passed.
+
+## 2026-12-17 — Batch #1211: correct broker bridge error classification (verified)
+- The correction removes the invalid `Copy` derive and distinguishes worker-request creation failures from invalid worker responses. All four CI jobs passed.
+
+## 2026-12-17 — Batch #1212: make broker response construction fail closed (failed verification)
+- Add an explicit single-exchange adapter between the broker's fixed-frame ping and the worker's bounded JSON ping protocols, keeping their correlation values separate and retaining the mapping only for one exchange.
+- Validate the broker request before creating a worker request; validate the worker response against its worker request before translating a response to the original broker correlation.
+- Reject broker status requests until the worker protocol defines an equivalent status operation; do not silently map different semantics.
+- Add cross-protocol success, unsupported-operation, invalid-request, mismatched-response, and wrong-result regressions. This remains a protocol adapter only, not IPC, peer authentication, or Restore authority.
+- Remove the invalid `Copy` derive from the bridge error type and distinguish worker-request creation failures from invalid worker responses. All four CI jobs passed.
+- Make broker response construction fallible: validate the complete request before creating a response, share the operation mapping with response validation, and test malformed/unsupported request rejection. The first CI run failed on all three platform builds because 11 broker tests still used the old infallible constructor return type; the repository secret scan passed.
+
+## 2026-12-17 — Batch #1213: update broker tests for checked response construction (verified)
+- Update all remaining valid-response test call sites for the fallible constructor; the final workflow passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batch #1216: require session-accepted requests at the broker bridge (pending verification)
+- Add a non-cloneable opaque `AcceptedRequest` created only after session ID, nonce, and monotonic request-ID validation.
+- Make the broker bridge consume the accepted value, preventing direct use of arbitrary decoded requests and reuse of one accepted value for multiple exchanges.
+- Document the in-process type boundary and clarify that it is not peer authentication or IPC isolation.
+
+## 2026-12-17 — Batch #1215: verify Restore broker session entropy failure paths (verified)
+- Centralise the bounded eight-attempt session-value generator behind a deterministic fill boundary, then test reserved-zero retry success, retry exhaustion, and immediate entropy-source failure.
+- Verify generated session values are usable to construct and validate a request on the matching SessionStream.
+- Correct the Restore design document's section numbering and reconcile the #1214 verification record.
+
+## 2026-12-17 — Batch #1214: generate fresh Restore broker session values (verified)
+- Add OS-random, nonzero session-ID and nonce generation for Session and SessionStream, with bounded retries and explicit failure if randomness is unavailable.
+- Expose read-only session correlation values for a future authenticated transport handshake; document that these values are not peer authentication and do not provide IPC isolation.
+- Add regressions for zero-value rejection, byte decoding, and stable nonzero values across a session/stream lifetime. All four CI jobs passed.
+
+## 2026-12-17 — Batch #1209: unify Restore broker frame validation (verified)
+- Consolidate fixed-header parsing into one bounded parser shared by direct request/response decoding and incremental stream framing.
+- Remove divergent request-versus-response header parsing paths; checked frame-length calculation and common error classification now come from the same validation routine.
+- Add parity regressions proving both decoders reject truncated headers, bad magic, unsupported versions, oversized payload declarations, and trailing bytes identically. #1209 passed all four CI jobs.
+
+## 2026-12-17 — Batch #1208: enforce correlated Restore broker response streams (verified)
+- Add ResponseStream, bound to one validated outstanding request, using the shared bounded decoder and requiring exactly one correctly correlated response.
+- Reject malformed or mismatched responses permanently, report EOF without a response, preserve truncated-EOF errors, and reject duplicate/post-completion input while reporting coalesced trailing bytes as unconsumed.
+- Add response fragmentation, correlation, duplicate, coalesced-remainder, and EOF regression coverage.
+- Reconcile #1206 and #1207 as verified: #1206's production session/EOF changes were retained; #1207 corrected only the truncated-frame test fixtures. #1207 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batch #1207: correct Restore broker truncated-frame fixtures (verified)
+- Correct the EOF regression fixtures to declare a non-empty payload in the frame header before supplying a deliberately partial payload; the protocol's fixed request encoder correctly emits zero-payload 36-byte frames.
+- Assert the decoder retains then clears the partial frame and remains poisoned after truncated EOF; exercise the same validly framed truncation through SessionStream.
+- #1206 failed Windows, Linux, and macOS because both tests sliced beyond the 36-byte zero-payload frame; the repository secret scan passed. #1207 passed all four CI jobs.
+
+## 2026-12-17 — Batch #1206: bind stream framing to session lifecycle (verified)
+- Make clean EOF terminal and truncated EOF permanently poison the frame decoder; reject any bytes supplied after stream closure.
+- Add SessionStream to combine bounded incremental framing with session/nonce validation and strictly increasing request IDs; protocol violations poison the connection without resynchronisation.
+- Remove the redundant bounded accepted-ID history; the monotonic high-water mark is sufficient to reject duplicate and older IDs.
+- Test fragmented and coalesced requests, clean/truncated EOF, post-close writes, replay, cross-session requests, and fail-closed stream behaviour.
+
+## 2026-12-17 — Batch #1205: complete bounded Restore broker framing (verified)
+- Add a bounded incremental frame decoder for fragmented and coalesced byte-stream input, with exact consumption reporting and fail-closed handling after malformed headers.
+- Add the matching response frame contract with request/session/nonce correlation and operation-specific response codes.
+- Test all request fragmentation boundaries, coalesced frames, truncated EOF, invalid-header poisoning, response correlation, and payload/operation rejection.
+- Keep the broker protocol test-only: it performs no I/O, creates no IPC endpoint, and grants no Restore authority.
+- #1205 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batch #1204: enforce the Restore Worker completion boundary (verified)
+- Recheck cancellation and the execution deadline when both process exit and complete protocol output have been observed, closing a polling-loop boundary race.
+- Treat the bounded helper-thread join as cleanup after worker completion, not extra execution time.
+- Honour cancellation that arrives during helper joining before returning a successful response.
+- Add deterministic tests for before-deadline, exact-deadline, and cancellation-priority outcomes.
+- #1204 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batch #1202: fail closed when Restore Worker helper threads cannot start (verified)
+- Replace panic-on-failure helper thread creation with named, fallible thread builders.
+- If stdout-reader creation fails, close the remaining pipe and terminate/reap the child before returning a safe helper-start error.
+- If request-writer creation fails, terminate/reap the child, observe stdout EOF, and join the already-started reader under the shared cleanup bound.
+- Add child-process regressions for both cleanup paths and verify helper-start errors do not expose operating-system details.
+- #1202 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-17 — Batches #1200–#1201: validate Restore Worker launch targets (verified)
+- Require absolute worker paths, canonicalize accepted targets, and reject final-component symlinks/reparse points, non-regular files, and Unix files without execute permission.
+- Add cross-platform process-level regressions for directory targets and Unix regressions for symlink and non-executable targets.
+- Keep environment isolation and deterministic child working-directory checks from #1197; #1199 corrected the absolute missing-worker fixture after #1197 and #1198 failed on all three platform builds.
+- #1200 passed macOS, Linux, and the repository secret scan but failed Windows because the Unix-only permission import was not gated. #1201 added the platform gate and passed all four CI jobs.
 
 
-## 2026-12-18 — Batch #1283: fix stale station-DACL assertion identifier (pending verification)
-- #1282 passed Linux, macOS, and the repository secret scan. Windows failed compiling the native service probe because the final five-ACE assertion still referenced the removed `system_station_access` flag. Replace it with `local_service_station_access`; no ACL policy change. Restore remains disabled pending all four checks.
+
+## 2026-12-17 — Batch #1196: use a dedicated environment-isolation fixture (verified)
+- Replace the Rust test-harness child with a dedicated test-only executable so harness output cannot contaminate protocol stdout.
+- Verify parent-only environment variables are absent and Windows `SystemRoot` is retained.
+- #1195 exposed fixture stdout contamination on all three platform builds; #1196 corrected it and passed all four CI jobs.
+
+## 2026-12-17 — Batch #1195: isolate Restore Worker process environment (verified)
+- Clear inherited parent environment variables before launching the worker; retain only Windows `SystemRoot` for system DLL resolution.
+- Add a child-process regression proving a parent-only environment variable is not visible to the worker.
+- The #1195 fixture was corrected in #1196; the production environment-clearing change remained in place. #1196 passed all four CI jobs.
+
+## 2026-12-17 — Batch #1194: join all completed Restore Worker helpers after panic (verified)
+- Successful completion now joins both helper handles before classifying a panic, preventing an early writer-panic return from silently detaching the reader or hiding a second panic.
+- Add regression coverage proving the other helper is joined after a panic and both panic outcomes are collected.
+- #1193 passed Windows, Linux, macOS, and the repository-history secret scan.
+- #1194 passed all four CI jobs.
+
+## 2026-12-16 — Batch #1193: surface Restore Worker helper-thread panics (verified)
+- Successful completion now distinguishes writer panic, output-reader panic, and cleanup timeout instead of silently treating every finished thread as successful.
+- Bounded cleanup joins also fail closed when a helper panics; add regression coverage for both successful-path and cleanup-path panics.
+- #1192 was verified across Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1192: close Restore Worker completion and setup cleanup gaps (verified)
+- Give successful transport helper threads one shared, bounded cleanup grace after their result messages arrive; detach and report incomplete cleanup if either thread remains stalled.
+- Replace unbounded child waits in post-spawn pipe-setup failure paths with bounded process-group termination and reaping.
+- Add regression coverage for shared helper cleanup timing. #1191 passed Windows, Linux, macOS, and the repository secret scan. #1192 passed all four CI jobs.
+
+## 2026-12-16 — Batch #1191: bound successful Restore Worker completion and classify invalid requests (verified)
+- Distinguish invalid caller requests from invalid worker responses before spawning a child; bound final helper-thread joins so normal completion cannot wait indefinitely.
+- Add a process-transport regression proving malformed caller input is rejected before spawn. #1191 passed all four CI jobs.
+
+## 2026-12-16 — Batch #1189: reject invalid Restore Worker result codes (verified)
+- Added process-level cases for operation-inappropriate results and worker failure results. The parent rejects both as UnexpectedResult. #1189 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1188: reject invalid Restore Worker responses (verified)
+- Added process-level regressions for mismatched request IDs/nonces, unsupported versions, zero correlation values, and unknown response fields. The parent rejects each invalid response; #1188 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1187: reject escaped duplicate Restore Worker fields (verified)
+- Extend process-level duplicate-field regressions to JSON-escaped spellings of request and response keys, ensuring escaped names cannot bypass duplicate detection after JSON decoding. #1187 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1184: reject duplicate Restore Worker request fields (verified)
+- Added process-level regressions that duplicate each security-relevant request field (version, request ID, nonce, and operation). The real worker rejects ambiguous requests without protocol output. #1184 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1183: enforce Restore Worker request boundaries (verified)
+- Test the real worker at the exact 4 KB request limit, one byte over the limit, and with a second JSON value after the first request. The worker accepts only the exact-limit valid request and fails closed for oversized or ambiguous input. #1183 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1182: enforce Restore Worker deadlines after valid responses (verified)
+- Added a test-only child that flushes a correctly correlated, operation-appropriate response and remains running. The parent enforces the execution deadline, terminates the child, and reaps it. #1182 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1181: enforce deadlines after early worker responses (verified)
+- Added a test-only child that flushes a correctly correlated, operation-appropriate response and then remains running. The parent does not accept the early response; it enforces the deadline and terminates/reaps the child. #1181 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1180: reject valid Restore Worker output after failed exit (verified)
+- Added an end-to-end child-process regression proving a correctly correlated, operation-appropriate response is still rejected when the worker exits unsuccessfully. The parent returns WorkerFailed rather than accepting the response. #1180 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1179: restore operation-mismatch transport coverage (verified)
+- Added a dedicated test-only child executable that emits a structurally valid but operation-inappropriate result. The parent transport rejects it as UnexpectedResult; the fixture is excluded from the normal worker binary. #1179 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1177: remove noisy protocol fixture harness (verified)
+- Removed the operation-mismatch child fixture that launched the Rust test harness and polluted stdout. The direct protocol unit tests still verify that operation/result mismatches are rejected. #1177 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1175: preserve Restore Worker output read failures (verified)
+- Added regression coverage proving the bounded child-output reader retries transient Interrupted errors but propagates other I/O failures instead of treating a partial response as complete output. Documentation also reconciles the verified #1174 output-draining hardening. #1175 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1174: harden bounded Restore Worker output draining (verified)
+- The child-output reader retries interrupted reads. The process-transport regression streams 8 MiB from a child and confirms the response is rejected while retained output remains bounded. #1174 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1173: reject malformed and oversized worker responses (verified)
+- Added child-process regression fixtures proving malformed protocol output and oversized output are rejected; the transport retains only the bounded protocol prefix while draining excess output. #1173 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1172: verify Restore Worker cancellation containment (verified)
+- Added a regression test proving cancellation does not claim successful cleanup when a Unix descendant escapes the process group and retains the output pipe; Windows Job Object containment is checked separately. #1172 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batches #1170–#1171: shared native panic timestamp boundaries (verified)
+- Centralise the diagnostic-history retention and future-skew limits used by native panic notice selection.
+- Correct the boundary-test marker to use a canonical report ID without changing the validator or production selection logic. #1171 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1169: verify bounded native panic notice selection (verified)
+- Correct the numeric-index matcher in the bounded-inspection regression test; the 4,096-marker limit and one-pass selection remain unchanged. #1169 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1168: bound native panic notice selection (verified)
+- Inspect only the newest 4,096 native markers and select the latest valid marker in one pass, avoiding a full-array filter and sort.
+- Add regression coverage proving oversized marker collections are inspected within the fixed bound.
+
+## 2026-12-16 — Batch #1167: validate diagnostic incidents before persistence (verified)
+- Incident history writes validate the stable error code, canonical report ID, and occurrence timestamp before reading or changing local storage. Invalid incidents cannot be reported as successfully recorded. #1167 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1166: test diagnostic incident entropy sources (verified)
+- Regression tests prove incident IDs prefer five-byte Web Crypto entropy and use the non-security fallback only when Web Crypto is unavailable or throws. #1166 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1165: centralised diagnostic incident entropy (verified)
+- Diagnostic incident creation now generates its own correlation entropy, preferring Web Crypto and using a non-security fallback only when unavailable. UI call sites share the generator; injected entropy remains available for deterministic tests. Report IDs are not security tokens. #1165 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1162: canonical generated diagnostic IDs (verified)
+- Generated report IDs now normalize leading zeroes in the Base36 entropy suffix while retaining a valid zero-only suffix. Regression tests cover both cases. #1162 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batches #1160–#1161: canonical diagnostic incident IDs (verified)
+- Tightened the shared report-ID validator to enforce canonical Base36 u64 bounds for both timestamp and sequence components. Corrected a synthetic panic-marker fixture that exceeded the supported bound; the validator remains strict. #1160's initial test run failed on that fixture, and #1161 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1159: compatible diagnostic catalogue checks (verified)
+- Replaced unsupported TypeScript own-property checks with the compatible Object.prototype.hasOwnProperty.call form while preserving protection against inherited property names. This correction also carries forward the #1158 catalogue lookup tests; #1159 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1157: shared diagnostic recovery validation (verified)
+- Reused the canonical report-ID validator across history, native-marker import, serialization, and panic-notice paths. Clear-cutoff metadata now requires canonical nonnegative safe-integer text; malformed forms are rejected. The #1157 workflow passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1156: shared diagnostic recovery import correction (verified)
+- Corrected the TypeScript module import used by the native panic notice tests. The full #1156 workflow passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batches #1152–#1154: strict native panic clear revisions (verified)
+- Validate canonical, safe-integer clear revisions before handling native panic markers. #1152 exposed an over-escaped digit matcher; #1153 corrected it; #1154 corrected the clear-cutoff test expectation. The final #1154 workflow passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1151: reliable native panic notice acknowledgement (verified)
+- A native crash marker is acknowledged only after its history record is persisted or a valid Clear history cutoff intentionally suppresses it. Late marker responses are discarded after a concurrent history clear; #1151 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1150: guard diagnostic incident writes on recovery metadata (verified)
+- Incident recording now validates history, native-marker import ledger, clear cutoff, and clear revision before writing; unreadable recovery metadata leaves existing history unchanged. #1150 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batch #1149: validate diagnostic recovery metadata (verified)
+- Validate the native-marker clear cutoff and history-clear revision before marker imports or destructive history clearing. The Diagnostics view reports unavailable history when recovery metadata is malformed; startup panic notices do not add markers when the cutoff cannot be trusted. #1149 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-16 — Batches #1147–#1148: protect unreadable diagnostic recovery metadata (verified)
+- Refuse native-marker imports and destructive history clears when the import ledger is malformed or unsupported; preserve existing stored values rather than replacing recovery metadata that cannot be interpreted.
+- #1147 adds strict validation for the native marker import ledger. #1148 removes an unused binding without changing that validation. Both workflows passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1146: preserve unreadable diagnostic history (verified)
+- Distinguish an empty history from malformed, oversized, or unsupported stored data. Incident recording and native-marker imports refuse to overwrite unreadable history; the Diagnostics view shows a separate warning and disables Clear history. #1146 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1145: batch native diagnostic-marker imports (verified)
+- Import bounded native markers with one history write and one ledger write, restoring prior values best-effort after partial failure and notifying the UI once. #1145 passed all four CI jobs.
+
+## 2026-12-15 — Batch #1144: preserve history when storage reads fail (verified)
+- Refuse incident writes when the existing history cannot be read; treat local change-event dispatch as best-effort after persistence. #1144 passed all four CI jobs.
+
+## 2026-12-15 — Batch #1143: recover partial diagnostic-history clears (verified)
+- Snapshot the affected local-storage keys before clearing and attempt best-effort restoration if a later write or removal fails. #1143 passed all four CI jobs.
+
+## 2026-12-15 — Batches #1140–#1142: precise native panic timestamps (verified)
+- Store new native panic-marker timestamps in milliseconds while continuing to interpret legacy second-based records. #1140 exposed a stale test expectation; #1141 corrected it, and #1142 passed all four CI jobs.
+
+## 2026-12-15 — Batch #1139: canonical native panic identifiers (verified)
+- Native panic-log parsing now enforces the frontend's 13-character suffix limit and canonical Base36 representation. Malformed, oversized, and out-of-range identifiers are ignored. #1139 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1138: process-aware native panic report IDs (verified)
+- Native panic report IDs now include the process identity and per-process incident sequence, avoiding collisions between rapid restarts in the same timestamp second.
+- The frontend continues to accept legacy IDs and the new longer process-aware IDs. Regression tests cover cross-process uniqueness and legacy-log compatibility. #1138 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batches #1134–#1137: durable diagnostic-history clearing (verified)
+- #1134 persists native-marker import suppression and a clear revision so cleared incidents are not reintroduced by a later history refresh; #1135 reconciles the verified documentation.
+- #1136 adds a clear-time cutoff so native panic markers that existed before Clear history stay suppressed even if they had never been imported. #1137 reconciles the follow-up; #1136 and #1137 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1131: bound diagnostic-history append work (verified by #1133)
+- Cap the prior history copied during append and reserve a scan slot for the new incident, so oversized input cannot cause an unbounded copy or silently drop the latest incident.
+- Add regression coverage for bounded source reads and guaranteed inclusion of the new event. #1131 and its first correction attempt #1132 failed; #1133 corrected the test assertion and passed Windows, Linux, macOS, and the repository secret scan, verifying the batch.
+
+## 2026-12-15 — Batch #1129: bounded diagnostic-history input (verified by #1130)
+- Reject oversized serialized incident history before parsing and cap normalization to 500 entries; retain the existing 50-entry and 30-day limits.
+- The initial #1129 workflow failed Windows/Linux due to an escaped newline swallowing the loop; correction run #1130 passed all four CI jobs.
+
+## 2026-12-15 — Batch #1127: shared single-flight Diagnostics gate (verified)
+- Startup and manual health checks now share one native gate, preventing them from running concurrently after a frontend timeout or overlapping request.
+- The gate remains held until native work actually completes. #1127 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1126: single-flight manual Diagnostics (verified)
+- Prevent overlapping manual local health checks when a frontend timeout releases the UI but the native operation continues. The gate remains held until native work actually completes.
+- Add regression coverage for overlap rejection, release after completion, and shared cloned gate state. #1126 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1125: bounded manual Diagnostics wait (verified)
+- Manual health checks stop blocking the interface after 15 seconds and protect newer requests from stale results. The timeout does not cancel native work already running.
+- #1125 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1120: startup model-library registration check (verified)
+- Startup diagnostics report whether the configured GGUF path is registered in the local model library, without hashing model contents. Unregistered models remain usable; the notice explains the missing saved fingerprint.
+- #1120 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1119: bounded startup diagnostic wait (verified)
+- Startup health notices stop waiting after 15 seconds and offer retry when the native snapshot stalls. The timeout releases the UI but does not cancel the native operation.
+- The request gate rejects stale responses after retries, dismissal, and unmount. #1119 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1118: resilient startup health notices (verified)
+- Prevent late startup-check responses from overwriting a newer retry or reopening a dismissed notice; invalidate pending responses on unmount.
+- Add an explicit retry action after a failed startup check. #1118 passed all four CI jobs.
+
+## 2026-12-15 — Batches #1116–#1117: privacy-safe startup guidance (verified)
+- Startup notices use frontend-owned guidance rather than native free-form detail strings, preventing private paths and raw operating-system details from appearing in the UI.
+- #1116 exposed an obsolete exact-length assertion; #1117 corrected the test and passed all four CI jobs.
+
+## 2026-12-15 — Batches #1114–#1115: strict startup diagnostic status validation (verified)
+- Centralise diagnostic-code lookup and accept only statuses emitted by the corresponding native health checks; ignore unknown or malformed values.
+- #1114 exposed a missing test import; #1115 corrected it and passed all four CI jobs.
+
+## 2026-12-15 — Batches #1112–#1113: Windows native diagnostic hard-link protection (verified)
+- Validate hard-link counts from opened Windows file handles with `GetFileInformationByHandle`, including active logs and rotation entries.
+- #1112 used an unstable Rust API; #1113 replaced it with the stable Windows API and passed all four CI jobs.
+
+## 2026-12-15 — Batches #1110–#1111: diagnostic reader directory validation (verified)
+- Validate the existing diagnostics directory before reading native panic markers without creating it as a side effect.
+- #1110 exposed a malformed rotated-marker test fixture; #1111 corrected it and passed all four CI jobs.
+
+## 2026-12-15 — Batches #1108–#1109: native diagnostic hard-link protection (verified)
+- Reject hard-linked active and rotated native logs and validate opened log handles; regression coverage verifies append, rotation, and reader behaviour.
+- #1108 exposed a missing Unix metadata trait import; #1109 corrected it and passed all four CI jobs.
+
+## 2026-12-15 — Batch #1107: diagnostic log rotation validation (verified)
+- Validate all active and rotated log entries before rotation; reject symlinks/reparse points and avoid partial mutation when an entry is substituted.
+- Add regression coverage for linked rotated files. #1107 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1106: diagnostic directory substitution protection (verified)
+- Reject substituted diagnostic-directory symlinks and Windows reparse points before diagnostic log operations; add regression coverage for linked directories and regular files at the directory path.
+- #1106 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1105: native diagnostic log file hardening (verified)
+- Open native log files without following final-component symlinks/reparse points; validate the opened handle and keep the log bounded.
+- Add Unix regression coverage that a symlink cannot redirect native log reads or writes. #1105 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1104: diagnostic export symlink protection (verified)
+- Add Unix regression coverage proving diagnostic JSON export rejects existing and dangling symlink destinations, preserves the symlinks, and neither modifies nor creates their targets.
+- The implementation relies on exclusive file creation; #1104 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batch #1103: private diagnostic report files (verified)
+
+- Create user-selected diagnostic JSON reports with Unix owner-only permissions (0600) from the initial file-creation operation, avoiding a temporary exposure through directory defaults.
+- Add a Unix regression test for the report file permissions. #1103 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-15 — Batches #1100–#1102: available system-memory diagnostics (verified)
+
+- Add a read-only system-memory headroom check to startup and manual Diagnostics snapshots, with healthy, low, and critical states plus actionable guidance.
+- Include total and available RAM in the explicitly reviewed local report; do not inspect running processes or claim that a memory threshold predicts whether a particular model will fit.
+- #1100 initially missed a new Rust snapshot fixture field; #1101 corrected the fixture but retained an incorrect expected status for a clamped value. #1102 corrected the test expectation and passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1097–#1099 local diagnostic folder opener (verified)
+
+- #1097 adds an explicit Settings action to open the app-owned diagnostic log folder; it creates only that folder and changes or uploads no files.
+- #1097 and #1098 exposed the same Rust type-inference error because the optional opener argument used an untyped None. #1099 explicitly types it as None::<&str>, matching an existing working call.
+- #1099 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1091–#1094 passive speaker diagnostics and severity presentation (verified)
+
+- #1091 adds passive speaker/output-device availability checks to the local Diagnostics snapshot and reviewed report preview; it does not play audio or expose device identities. Its initial workflow failed across the platform builds because the output iterator was advanced in a Rust match guard.
+- #1092 moves the iterator check into the match arm and passed Windows, Linux, macOS, and Gitleaks, verifying the speaker diagnostic correction.
+- #1093 adds consistent catalogue-driven severity labels to coded runtime, native panic, uncaught application, interface recovery, and health-finding notices. Its first workflow failed because adjacent JSX elements were not grouped; #1094 corrected the JSX and passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1088–#1090 microphone diagnostics test correction (verified)
+
+- #1088 initially failed because the Rust diagnostics export fixture omitted the new microphone-check field. #1089 added the field but its expected JSON key order did not match the serializer's sorted output.
+- #1090 corrected the expected key order and passed Windows, Linux, macOS, and Gitleaks. Microphone diagnostics enumerate availability only and do not capture audio.
+
+## 2026-12-14 — Batch #1087 lightweight startup health diagnostics (verified)
+
+- Added a non-blocking startup snapshot for database health, managed engine state, configured server/model readiness, and app/model storage headroom.
+- Startup checks use file metadata and GGUF header readiness only; full registered-model SHA-256 verification remains a user-triggered Diagnostics action.
+- The check does not launch the engine or access the microphone. Workflow #1087 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1082–#1084 native panic marker retrieval (verified)
+
+- Added a Tauri command that reads only validated native panic marker codes, report IDs, and timestamps from the bounded current and rotated local logs.
+- #1082 and #1083 initially failed because the frontend passed an occurrence timestamp to a history function that did not yet accept it. #1084 corrected the history API and added retention/timestamp regression coverage.
+- #1084 passed Windows, Linux, macOS, and Gitleaks. Raw panic payloads, paths, and stack traces remain excluded.
+
+## 2026-12-14 — Batch #1074–#1075 per-finding diagnostic summaries (verified)
+
+- Added a separate report ID and copy action to each coded Settings → Diagnostics health finding.
+- Copied summaries use only trusted catalogue descriptions and recovery guidance; raw health messages, local paths, conversation content, and other private details are excluded.
+- #1074 initially failed because App.tsx retained an unused TypeScript import; correction #1075 removed it. #1075 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1070 runtime failure diagnostics (verified by #1072)
+
+- Connected the runtime manager's actual failed state to the stable local-engine code MS-ENGINE-001 and a user-facing recovery notice.
+- The notice displays a separate incident report ID and copies only privacy-safe explanatory details; raw native error strings and local paths are not exposed.
+- #1070's initial run failed on TypeScript callback narrowing; correction run #1072 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1069 diagnostic identification foundation
+
+- Added the initial stable diagnostic catalogue with component categories, severity, plain-language explanations, and recovery guidance.
+- Distinguished stable error codes from unique per-occurrence report IDs.
+- Connected the React recovery screen to the interface error code and added privacy-safe copyable details.
+- #1069 passed Windows, Linux, macOS, and the repository secret scan.
+
+## 2026-12-14 — Batch #1068 companion preview cancellation safety
+
+- Removed the custom-personality preview Stop action because the native cancellation command targets the active local generation globally, not the preview request. This avoids allowing a preview control to cancel unrelated local work.
+- Completed a focused companion/local-generation module review; no duplicate prompt or greeting engine was found. Request-scoped cancellation remains a prerequisite before restoring an individual Stop action.
+- #1068 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — #1066–#1067 local custom personality sample preview
+
+- Added a two-turn sample conversation for new and existing custom characters using the selected local model and the current personality instructions, including unsaved edits.
+- Sample turns are temporary and are not written to conversation history or memory. The preview respects the saved reply-language preference and never falls back to cloud inference. The no-local-model state is explained to the user.
+- #1066 and its correction run #1067 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — Batch #1065 custom personality unsaved-change safeguards
+
+- Added field-level unsaved markers and an overall save state to the custom personality editor. Users can save only when changes exist, discard edits to restore the saved profile, and confirm before switching away from an edited character.
+- Legacy profiles without structured settings remain clean until the user changes a field. #1065 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — #1063 structured custom personality editing
+
+- Custom profiles now retain their structured personality choices and can edit foundation, warmth, humour, formality, response detail, interests, boundaries, and additional notes after creation.
+- Generated instructions remain directly editable; regenerating them from structured choices is an explicit action, so existing hand-edited instructions are not silently replaced.
+- Older profiles without structured data remain readable and keep their original instructions until the user chooses to regenerate. Rust validates structured values and note limits; #1064 corrected a missing optional field in the Rust test fixture and verified the combined editor across all four CI checks.
+
+## 2026-12-14 — #1057–#1058 regional language defaults and validation correction
+
+- Add local country/region selection with automatic detection from the device locale and time zone, and region-based default reply language. Pakistan defaults to Roman Urdu; other regions use Automatic. Users can override region and language independently.
+- Apply the effective saved language preference to typed chat, Voice Conversation, and local greetings. A clear language request in a single message overrides only that response.
+- #1057 exposed a test fixture that retained an intentionally invalid language value during region validation. #1058 isolated the test cases and passed all four workflow checks, verifying the implementation.
+
+## 2026-12-14 — #1056 companion settings recovery
+
+- Restores the last confirmed local companion-settings snapshot when a native settings write fails, preventing unsaved drafts from remaining active. Workflow #1056 passed Windows, Linux, macOS, and the repository history secret scan.
+
+## 2026-12-14 — #1055 coordinated companion selection persistence
+
+- Coordinates the global personality setting and active conversation mapping. If the per-chat write fails, attempts to restore the prior global selection and reports rollback failure. Workflow #1055 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — #1054 startup conversation-personality reconciliation
+
+- Reconciles every saved conversation's personality selection at startup, removes mappings for deleted conversations, and safely repairs unknown or unavailable selections. Workflow #1054 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — #1053 companion persistence correction
+
+- Corrects a JavaScript test syntax error in the #1052 persistence regression tests. Workflow #1053 passed Windows, Linux, macOS, and Gitleaks, verifying the correction.
+
+## 2026-12-14 — #1051 companion selection recovery
+
+- Validates persisted per-conversation personality IDs against supported built-ins and existing custom profiles, falling back safely when a selection is invalid. Workflow #1051 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-14 — #1049–#1050 companion selection persistence reliability
+
+- #1049 persists custom-character removal before updating per-conversation personality mappings, avoiding a partially updated mapping when native settings persistence fails.
+- #1050 keeps in-memory conversation selections aligned with local storage, aborts a conversation restore when its required native settings save fails, and surfaces mapping-cleanup failures. Workflow #1050 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-13 — #1046–#1047 Roman Urdu greeting integration and correction
+
+- Add Roman Urdu to the local Greetings Editor and built-in first-launch/daypart greetings; apply the saved explicit reply-language preference while Automatic continues to follow the operating-system locale.
+- #1046 exposed an out-of-scope personality variable in the greeting title path. #1047 corrected the scope and added regression coverage; workflow #1047 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
+## 2026-12-13 — #1045 local reply language and script preferences
+
+- Add device-local Automatic, English, Urdu-script, and Roman Urdu reply preferences and pass the selected guidance into standard chat and Voice Conversation prompts.
+- Preserve existing installations by defaulting the new setting to Automatic and validate supported values in Rust.
+- #1045 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-13 — #1042–#1044 personality-aware everyday conversation
+
+- Make the selected companion personality shape ordinary replies as well as greetings, including natural familiar language in Roman Urdu where appropriate.
+- Keep personality styles consistent while preserving honesty, privacy, safety, and user boundaries; romantic styles remain transparent AI personas and must not encourage dependency or isolation.
+- #1042 exposed invalid regular-expression syntax in prompt tests; #1043 corrected the assertions, and #1044 corrected nickname sanitisation/newline handling. Workflow #1044 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
+## 2026-12-13 — #1040–#1041 Pakistani Roman Urdu conversation foundation
+
+- Extend the local companion prompt to understand common Pakistani Roman Urdu spelling variation and natural Urdu-English code-switching without correcting informal spelling or forcing a script.
+- Add prompt regression coverage for casual Roman Urdu and mixed-language conversation. #1040 exposed a missing array comma; #1041 corrected it and passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+- Text-language prompt guidance does not establish Urdu speech-recognition or text-to-speech quality; those require separate evaluation.
+
+## 2026-12-13 — #1039 whitespace-grouped Awareness identifier screening
+
+- Extend the existing Awareness privacy screening to reject long numeric identifiers split into whitespace-separated groups, including international phone-number formats.
+- Add regression coverage for Eastern Arabic-Indic grouped digits and confirm ordinary spaced dates remain acceptable.
+- #1039 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-13 — #1037–#1038 Urdu Awareness privacy screening and Unicode correction
+
+- Expand Rust-side Awareness screening with Urdu sensitive-data markers and Arabic-Indic/Eastern Arabic-Indic digit recognition before content is stored.
+- #1037 exposed incorrectly escaped Unicode character literals; #1038 corrected them and passed Windows, Linux, macOS, and Gitleaks.
+- Screening reduces accidental collection but cannot guarantee detection of every sensitive detail. Automatic learning remains separate and disabled.
+
+## 2026-12-13 — #1036 Awareness source review and activity regression coverage
+
+- Adds source viewing from conversation-linked Learning activity entries by reusing the existing read-only evidence viewer.
+- Adds Rust regression coverage for observed/learned/excluded activity events, source linkage, and clearing the activity log without deleting suggestions, Awareness items, or conversations.
+- Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1035 Awareness learning activity history
+
+- Adds a source-linked, metadata-only learning activity log for suggestion creation, approval, and rejection, reusing the existing SQLite table. The log stores source type/record ID, event type, optional Awareness item ID, and timestamp—not conversation or search text.
+- Adds separate list and clear controls; clearing the log does not delete suggestions, Awareness items, or conversations. The UI displays the latest 500 events.
+- Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1034 configurable global Awareness shortcut
+
+- Adds a desktop-wide Awareness start/stop shortcut with a cross-platform default, two alternatives, and a disable option. Shortcut actions reuse the existing native capture lifecycle and microphone privacy gates; Home and Settings identify an active microphone session.
+- Added regression tests for shortcut identifiers, accelerator uniqueness, disabled state, and invalid stored values. Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1032–#1033 first-launch greeting lifecycle and fallback correction
+
+- #1032 adds a dedicated one-time first-launch greeting for fresh local profiles, persists the shown marker, treats legacy settings as already greeted, and removes a deleted custom character’s greeting templates in the same settings save.
+- #1032 initially failed because the built-in first-launch fallback indexed the daypart-only greeting table. #1033 adds the English/Urdu built-in fallback and keeps first-launch delivery suppressed when conversation history cannot be read.
+- #1032 and #1033 together are verified by workflow #1033: Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1031 local Greetings Editor
+
+- Adds editable, device-local English and Urdu text templates for built-in and custom companions across first launch, morning, afternoon, evening, and night.
+- Includes live text preview, save, individual reset, preferred-name consent handling, and bounded Rust-side validation. Built-in defaults remain available for untouched templates.
+- Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1029–#1030 local companion welcome greeting and strict TypeScript correction
+
+- #1029 adds the local text-only empty-conversation greeting using the saved companion nickname, local daypart, selected personality, system Urdu locale, and existing preferred-name consent toggle. It does not start a model or microphone.
+- #1029 initially failed on implicit TypeScript parameter types; #1030 adds explicit types and passed Windows, Linux, macOS, and Gitleaks, verifying the greeting implementation.
+
+## 2026-12-13 — #1026–#1028 companion nickname in local generation prompts
+
+- #1026 connects the configured companion nickname to both local generation prompt paths. Initial attempts exposed a source typo and then an invalid regression-test assertion; #1028 corrected the test and passed all four checks.
+
+## 2026-12-13 — #1024–#1025 native fresh-install startup detection correction
+
+- #1024 replaces the unreliable browser-localStorage heuristic with a one-time native app-data marker. Existing app data preserves the user's operating-system startup choice; a genuinely empty install receives the default once. Transient instance/restore artifacts do not make a fresh install appear established. The first workflow exposed a Tauri async-command signature incompatibility.
+- #1025 makes the read-only Tauri command synchronous. Workflow #1025 passed Windows, Linux, macOS, and Gitleaks, verifying the combined startup-default implementation.
+
+## 2026-12-13 — #1010–#1020 native worker, fingerprint, and bounded file-I/O consolidation
+
+- #1010–#1014 standardize native command work on the shared Tauri blocking-worker helper, including System Monitor, audio, backup/restore, file discovery/preview, benchmarking, runtime, and Awareness paths. #1011 exposed a System Monitor return-type mismatch; #1012 corrected it. #1013 and #1014 passed all four checks.
+- #1015–#1016 consolidate streaming SHA-256 file fingerprinting for model, speech-model, and benchmark data. #1015 exposed an incomplete GGUF wrapper adaptation; #1016 completed integration and passed all four checks.
+- #1017–#1018 reuse bounded UTF-8 reads and same-directory atomic writes for benchmark history and local model catalogues while preserving each domain's limits and validation. Both passed all four checks.
+- #1019–#1020 share bounded pretty-JSON encoding. #1019 exposed a generic unsized-input compatibility issue; #1020 corrected the helper and passed all four checks.
+
+## 2026-12-13 — #1023 remove separate Sleep/Wake control
+
+- Removed the Sleep/Wake state, handlers, and interface control. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled, with microphone access governed by the master privacy gate.
+- Updated the Roadmap to defer a separate Sleep/Wake feature from the initial release. Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1022 fresh-install startup default and voice-control simplification
+
+- Added the fresh-install Launch at sign-in default while preserving the existing operating-system choice for installations with existing local app data. Startup launches the application only; it does not start a model, enable microphone capture/Awareness, or connect to the internet.
+- Removed the separate Sleep/Wake control from the initial-release design. Awareness, Voice Conversation, and Push-to-Talk remain independently controlled, with the master microphone privacy gate blocking microphone access across modes.
+- Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1021 companion nickname foundation
+
+- Added a device-local companion nickname with **Sunday** as the default, independent of the permanent midSunday product name.
+- Added a validated nickname editor in Companions and backward-compatible loading for existing settings files that do not contain a nickname.
+- Added regression tests for the default nickname, legacy settings compatibility, and invalid nickname rejection. Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1018 shared local model catalogue file I/O
+
+- Reused the established bounded UTF-8 reader and same-directory atomic writer for the local GGUF and speech-model catalogues. Their separate size limits, schema checks, validation, state updates, and user-facing error boundaries remain intact.
+- The shared reader also verifies the opened file type and size and enforces the byte limit during the actual read; catalogue writes continue to sync the temporary file before replacement.
+
+## 2026-12-13 — #1017 shared benchmark-history file I/O
+
+- Reused the existing bounded UTF-8 reader for benchmark-history imports and the existing same-directory atomic writer for exports. Imports remain capped at 1 MiB, reject non-regular/oversized files, and preserve existing validation and error boundaries; exports now publish complete files atomically.
+- Added regression coverage for replacing an existing export destination with a complete versioned document.
+
+## 2026-12-13 — #1014 native worker dispatch completion and shared file hashing
+
+- #1014 consolidated file discovery and preview, local benchmarking, runtime lifecycle and generation, and Awareness analysis/storage through the shared blocking-worker helper. Windows, Linux, macOS, and Gitleaks passed.
+- #1015 introduced a shared streaming SHA-256 reader for local model, speech-model, and benchmark fingerprints but failed on an incomplete GGUF wrapper adaptation. #1016 corrected the integration and passed all four checks, verifying the combined fingerprinting change.
+
+## 2026-12-13 — #1011–#1013 shared blocking-worker dispatch
+
+- #1011 moved native command work onto the shared blocking-worker helper. Its first workflow exposed a System Monitor return-type mismatch; #1012 adapted the sampler result and passed Windows, Linux, macOS, and Gitleaks, verifying the combined change.
+- #1013 standardized the remaining audio-device, microphone-start, transcription, file-diagnostic, backup/restore, hardware-detection, and local-setup worker paths. Windows, Linux, macOS, and Gitleaks passed.
+
+## 2026-12-13 — #1001–#1003 verified permission, responsiveness, and microphone coordination improvements
+
+- #1001 serializes PC folder-scope registration with permission changes and shares session-only folder capability state safely across worker clones. Windows, Linux, macOS, and Gitleaks passed.
+- #1002 moves Engine Settings and Companion Settings reads/saves to blocking workers and moves GGUF verification plus runtime-start settings persistence into the existing worker. Windows, Linux, macOS, and Gitleaks passed.
+- #1003 serializes microphone privacy changes, mode transitions, and capture stops with one shared coordinator; #1004 corrected the duplicate test-module integration and passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
+
+## 2026-12-12 — #978–#980 macOS bundle path identity verification
+
+- #978 reconciles the completed #976/#977 work in the Changelog and implementation audit. Workflow #978 passed Windows, Linux, macOS, and Gitleaks.
+- #979 adds a final path-to-descriptor check: the canonical bundle-root and Contents paths must still resolve to the same directory metadata snapshots used to build the fingerprint. It adds replacement regressions for both paths. Workflow #979 passed all four checks.
+- #980 refines the Contents replacement regression to refresh the unchanged open root's metadata after the child-entry rename, isolating the Contents identity check. Workflow #980 passed all four checks.
+- Across workflow runs #942–#980 inclusive: 28 passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977, #978, #979, #980) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
+## 2026-12-12 — #976/#977 final macOS descriptor-stability verification
+
+- #976 reconciles the documentation through #975, including the exact workflow tally and the separate #974 and #975 entries. Workflow #976 passed Windows, Linux, macOS, and Gitleaks.
+- #977 moves the final stability checks until after the complete macOS bundle fingerprint has been serialized. It rechecks the retained Info.plist descriptor, executable descriptors, Contents directory, and bundle-root directory immediately before accepting the fingerprint.
+- #977 adds regressions that change filesystem flags after the Info.plist read and after executable enumeration. Both tests verify that the retained descriptor snapshots become unstable while file contents remain unchanged. Workflow #977 passed all four checks.
+- Across workflow runs #942–#977 inclusive: 25 passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975, #976, #977) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
+## 2026-12-12 — #974/#975 final macOS file-flag fingerprint verification
+
+- #974 reconciles the #969–#973 macOS metadata work, records the #971/#972 macOS failures and #973 correction, and updates the implementation audit. Workflow #974 passed Windows, Linux, macOS, and Gitleaks.
+- #975 adds an end-to-end macOS application fingerprint regression for filesystem-flag-only changes to both Info.plist and a Contents/MacOS executable. The test confirms the file contents remain unchanged while each flag change produces a different application fingerprint, then restores the flags. Workflow #975 passed all four checks.
+- Across workflow runs #942–#975 inclusive: 24 passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973, #974, #975) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
+## 2026-12-12 — #969–#973 macOS application-bundle metadata fingerprint completeness
+
+- #969 retains the Info.plist descriptor's complete metadata snapshot in the combined fingerprint and adds a regression for metadata-only changes. Workflow #969 passed Windows, Linux, macOS, and Gitleaks.
+- #970 corrects the fingerprint domain separator from v2 to v3 to identify the expanded metadata format. Workflow #970 passed all four checks.
+- #971 extends metadata snapshot comparison and serialization to filesystem flags and birth time, with a file-flag mutation regression. Its macOS job failed because the required macOS metadata extension trait was not imported.
+- #972 attempted to correct the trait-method resolution using Unix metadata imports alone; macOS still failed because the flags and birth-time methods belong to the macOS metadata extension trait.
+- #973 imports the macOS metadata extension trait explicitly while retaining the Unix trait for device, inode, ownership, link-count, size, and timestamp fields. The file-flag mutation regression remains enabled. Workflow #973 passed Windows, Linux, macOS, and Gitleaks, resolving the macOS compile failure from #971 and #972.
+- Across #942–#973 inclusive: 22 workflows passed (#942, #943, #946, #949, #950, #951, #953, #955, #956, #957, #958, #960, #961, #962, #965, #966, #967, #968, #969, #970, #973) and 11 failed intermediate attempts (#944, #945, #947, #948, #952, #954, #959, #963, #964, #971, #972). Failed runs are not counted as verified. Physical-device validation remains outstanding.
+
+## 2026-12-12 — #966/#967 macOS bundle metadata audit and regression coverage\n- #966 verified the preceding documentation reconciliation; Windows, Linux, macOS, and Gitleaks all passed.\n- #967 adds a macOS regression proving that mutations to bundle-root and Contents directory metadata change the bundle fingerprint, complementing the existing Contents/MacOS directory metadata coverage. #967 passed all four CI checks.\n- Across #942–#967: 17 workflows passed and 9 failed intermediate attempts. Failed runs are recorded separately and are not counted as verified. Physical-device validation remains outstanding.\n\n## 2026-12-12 — #962/#963/#964/#965 complete macOS bundle metadata fingerprinting\n- #962 adds UID, GID, and hard-link count to macOS descriptor snapshot equality and tests hard-link mutation detection; #962 passed all four CI checks.\n- #963 and #964 attempted full metadata serialization for bundle root, Contents, and Contents/MacOS directory descriptors. Both failed macOS: the first used an unreliable permission mutation, and the follow-up revealed a stale whole-snapshot equality assertion after the retained Contents directory was renamed.\n- #965 keeps the full metadata fingerprint, uses a temporary entry create/remove to mutate directory metadata without interfering with traversal, and compares retained executable records separately from directory snapshots in the shared-Contents test. #965 passed Windows, Linux, macOS, and Gitleaks.\n- Across #942–#965: 15 workflows passed and 9 failed intermediate attempts; failed runs are not counted as verified.\n\n## 2026-12-12 — #960 retain macOS executable descriptors through final snapshot validation
+- Keep the opened Contents/MacOS directory descriptor and each opened regular executable descriptor, with their initial metadata, alive until the complete bundle fingerprint has been assembled.
+- Recheck the retained directory and executable descriptors after enumeration; reject observable mutation rather than accepting a mixed executable metadata snapshot.
+- Add a regression test that rewrites an executable with same-size content after enumeration and verifies the retained snapshot becomes unstable.
+- Workflow #960 passed Windows, Linux, macOS, and Gitleaks. Intermediate #959 failed macOS because the changed snapshot return type was not adapted at the compatibility wrapper and an existing test still compared snapshot and byte-vector types; #960 corrected both.
+
+## 2026-12-12 — #956 retain stable macOS Info.plist snapshot through bundle fingerprinting
+- Keep the opened Info.plist descriptor and initial metadata snapshot alive through executable enumeration; recheck the same descriptor and bundle/Contents directory snapshots before accepting the combined fingerprint.
+- Add regression coverage for a same-size Info.plist rewrite after the bounded read.
+- Workflow #956 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #957/#958 documentation audit chronology
+- Workflow #957 passed all four checks and reconciled documentation through #955, but did not yet record the already-passed #956 feature batch.
+- Workflow #958 passed all four checks, added the standalone #943 bundle-root identity mapping, and recorded the #942–#955 tally; it also did not yet reconcile #956 or #957.
+- This chronology is now explicitly repaired in the current documentation update. These were documentation-only commits; neither changed product behavior.
+
+## 2026-12-12 — #953 stable macOS bundle metadata snapshots
+- Keep the opened Info.plist descriptor and its initial metadata snapshot alive through executable-directory enumeration; recheck it before accepting the combined fingerprint.
+- Recheck the already-open bundle-root and Contents directory metadata snapshots after collection, failing closed on observable changes.
+- Add regression coverage for a same-size Info.plist rewrite occurring after its bounded read.
+- Workflow #955 passed Windows, Linux, macOS, and Gitleaks. Intermediate #954 failed macOS because the test was missing a metadata extension import; the corrected final commit passed.
+
+## 2026-12-12 — #943 bind macOS bundle-root identity
+- Include the opened bundle-root directory's device and inode in the executable metadata fingerprint.
+- Add regression coverage that replaces the bundle root at the same pathname while preserving its Contents subtree; the fingerprint must change.
+- Workflow #943 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #934 reject macOS bundle metadata symlink escapes
+## macOS bundle fingerprint hardening
+
+- Verified #943: executable metadata fingerprints now include the opened bundle-root device/inode, detecting root replacement even when its `Contents` subtree is moved intact.
+
+- Canonicalize and contain the bundle's Contents directory; reject symlinked Info.plist metadata instead of following it outside the application bundle.
+- Add macOS regression coverage for an external Info.plist symlink and an external Contents directory symlink.
+- Workflow #934 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #933 contain macOS application-bundle executable metadata
+- Require the canonical Contents/MacOS directory to remain inside the canonical bundle root.
+- Reject symlinked executable entries and directory escapes instead of following paths outside the bundle.
+- Workflow #933 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #932 complete macOS bundle test fixtures
+- Correct the macOS application-selection regression fixture to include a regular file under Contents/MacOS, matching the bundle structure required by executable fingerprinting.
+- Preserve the macOS executable-fingerprint checks; #931's macOS failure was caused by the incomplete test fixture, not by weakening or removing the protection.
+- Workflow #932 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #929/#930 bind application IDs to launcher metadata
+- Include the bounded launcher-metadata fingerprint in the opaque application catalog ID, so a refreshed entry with changed contents receives a different identity.
+- Add cross-platform regression coverage for stale IDs after launcher replacement; #929 exposed a Linux fixture newline mistake, corrected in #930.
+- #930 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #928 serialize the complete PC Control approval lifecycle
+- Extend the shared native action gate to explicit approval, one-use consumption, and cancellation as well as settings saves, preparation, and final execution.
+- Keep permission changes and every approval lifecycle transition in one consistent serialized order.
+- Workflow #928 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #927 serialize PC Control preparation with permission updates
+- Use a shared native action gate for settings saves, request preparation, and final approved execution so stale permissions cannot create a new approval after invalidation.
+- Add regression coverage for gate serialization and fail-closed behaviour after mutex poisoning.
+- Workflow #927 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-12 — #926 harden PC Control website-host validation
+- Accept canonical IPv4 addresses while rejecting malformed, shorthand, out-of-range, leading-zero, and browser-ambiguous numeric host forms.
+- Retain DNS, bracketed IPv6, scheme, credentials, and bounded-port validation; explicitly avoid claiming destination reputation or trust assessment.
+- Workflow #926 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #925 harden PC Control approval broker concurrency guarantees
+- Add barrier-synchronised native race coverage for global invalidation against approval and token consumption.
+- Verify a poisoned broker mutex fails closed for preparation, approval, consumption, cancellation, and global invalidation.
+- Workflow #925 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #924 test concurrent PC Control approval lifecycle races
+- Add barrier-synchronised native tests proving concurrent approval attempts, token consumption, and cancellation have atomic one-use outcomes.
+- Verify global invalidation racing approval or consumption cannot leave pending consent behind.
+- Verify a poisoned approval-broker mutex fails closed for preparation, approval, consumption, cancellation, and global invalidation.
+- Workflow #924 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #922 guard PC Control panel teardown lifecycle
+- Invalidate outstanding folder-picker, approval, file-search, file-preview, preview-sharing, and application-catalog request identities when the panel unmounts.
+- Prevent late responses from updating panel state or invoking the chat-draft callback; best-effort cancel one-use approvals that are still pending at teardown.
+- Document that already-running native filesystem work cannot be reliably aborted by the UI lifecycle guard.
+- The #922 code was verified by workflow #923 after a separate Windows-only cleanup-probe retry fix.
+
+## 2026-12-11 — #923 retry transient Windows service deletion visibility
+- Treat a temporarily queryable service during SCM delete-pending propagation as transient: close the query handle and retry within the existing ten-second bound.
+- Preserve fail-closed verification; a service that remains present after the bound still fails cleanup.
+- Workflow #923 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #920 serialize PC-control approval lifecycle operations
+- Add a synchronous operation guard so rapid repeated events cannot overlap folder registration, action preparation, approval execution, or cancellation before React busy-state updates render.
+- Release the guard on success and failure; preserve the native one-use approval, exact preview comparison, and explicit user confirmation.
+- Add regression coverage for duplicate operation attempts and guard recovery after asynchronous failure.
+- Workflow #920 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #919 remove a platform-dependent redundant restore-lock test
+- Removed a same-process file-lock test whose lock semantics differed on macOS; it did not exercise the cross-process condition named by the test.
+- Retained the independent-process regression that proves cleanup is blocked while another process holds the restore lock and can proceed after that process exits.
+- Workflow #919 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #912 prevent stale overlapping folder-picker registrations
+
+- Give each operating-system folder-picker invocation a request identity and allow only the latest picker to publish a selected folder scope.
+- Ignore stale native registration completions and prevent older requests from clearing the latest request's busy state.
+- Add regression coverage for out-of-order picker completion and cancellation of the latest picker.
+- Workflow #912 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #911 prevent stale overlapping folder-picker results
+
+- Give every operating-system folder-picker invocation a request identity and allow only the latest picker to register or publish a folder scope.
+- Recheck request identity after both the native dialog and asynchronous scope registration; stale picker completions cannot overwrite a newer selection or clear its busy state.
+- Add regression coverage for out-of-order picker completion and a cancelled latest picker.
+- Workflow #911 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #910 prevent stale folder preview sharing during scope replacement
+
+- Invalidate the active folder capability and clear its visible results as soon as a replacement folder is chosen, before native registration completes.
+- Recheck the exact active folder scope after the asynchronous permission read and immediately before adding preview content to the chat draft.
+- Disable closing the preview while its share operation is in progress and add regression coverage for replaced folder scopes.
+- Workflow #910 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #909 complete strict PC-control IPC response handling
+
+- Validate saved PC-control settings as untrusted IPC data and require save responses to exactly match the user's submitted permission set, including action ordering.
+- Require the native approval command's unit acknowledgement to be exactly `null`; validate cancellation responses as booleans and distinguish a confirmed cancellation from an already expired or consumed approval.
+- Add regression coverage for exact settings equality, permission changes, approval acknowledgements, and cancellation response types.
+- Reconcile the implementation audit for the already verified #903, #904, and #907 work; #909 itself is documented only after its successful four-job workflow.
+- Workflow #909 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #907 complete PC-control IPC response validation (verified by #908)
+
+- Add runtime guards for native folder-registration responses, application catalog entries and lists, saved PC-control settings, prepared approvals, and executed action previews.
+- Reject malformed identifiers, oversized text, duplicate catalog identities or permissions, unsupported settings versions, and action previews whose title, risk tier, or network classification conflicts with the selected action.
+- Compare the complete execution response with the exact preview shown to the user before reporting an action as completed.
+- Add regression coverage for malformed and inconsistent native response payloads.
+- Workflow #907 exposed unused imports; #908 removed them and passed Windows, Linux, macOS, and Gitleaks. The implementation is verified by #908.
+
+## 2026-12-11 — #904 align selected-folder search counter validation
+
+- Correct the frontend validator to match the native scannedEntries contract: it reports at most 500 processed entries, while the separate 4,096-entry cap is internal iterator inspection work and is not returned over IPC.
+- Add regression coverage for the actual public counter boundary and reject impossible values.
+- Workflow #904 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #903 harden selected-folder IPC response validation
+
+- Treat native selected-folder search and text-preview results as untrusted IPC payloads instead of relying on TypeScript generic annotations.
+- Validate exact response shapes, relative paths, entry metadata, UTF-8 byte counts, per-preview limits, session budgets, request counters, and binary-control restrictions before displaying results.
+- Add malformed-payload and boundary regression coverage.
+- Workflow #903 passed Windows, Linux, macOS, and Gitleaks.
+
+## 2026-12-11 — #902 bound selected-folder preview path depth
+- Enforce the same maximum of four parent directories plus one file component in the native preview path validator that filename discovery already applies during traversal.
+- Reject over-depth paths at the native IPC boundary even when a caller bypasses the search-result list and supplies a path directly.
+- Add regression coverage proving a maximum-depth discovered file can be previewed and the next depth level is rejected.
+- Workflow #902 passed Windows, Linux, macOS, and Gitleaks; physical filesystem race and permission validation remain outstanding.
+
+## 2026-12-11 — #899 discard stale selected-folder responses
+
+- Bind each asynchronous filename-search and text-preview request to the exact session folder-scope ID captured when the operation starts.
+- Discard late success and error responses if the user has since selected a different folder, preventing old-folder results or previews from appearing under the new selection.
+- Clear the previous folder's visible search and preview state when a replacement folder is registered.
+- Add regression coverage for matching, replaced, missing, and malformed scope identities.
+- Confirm #899 and documentation follow-up workflow #900 passed Windows, Linux, macOS, and Gitleaks; physical filesystem and end-to-end consent behaviour still require real-device validation.
+
+## 2026-12-11 — #898 cap process-session text-preview requests
+
+- Add a 128-request process-session limit alongside the existing 256 KiB aggregate preview-byte budget.
+- Count each permitted attempt before filesystem access, including invalid paths and failed reads, so repeated failures cannot evade the operation cap.
+- Prevent empty and tiny files from bypassing the byte-only budget through unlimited preview requests.
+- Return request usage and limit with each successful preview; validate and display both counters in the desktop UI.
+- Add regression tests for empty-file exhaustion and failed-attempt accounting. The budget still resets only when the application process exits.
+
+## 2026-12-11 — #897 cap filename-discovery iterator work
+
+- Add a global 4,096-entry directory-iterator inspection cap across the selected-folder traversal, alongside the existing 500-entry retained/processed result cap.
+- Stop traversal and report truncation when the iterator-work budget is exhausted; retain the bounded sorted subset already collected.
+- Add a regression test that inspects the internal enumeration count, verifies the 4,096 cap and 500-result cap, and confirms truncation is reported.
+- This bounds the number of iterator entries processed while the #896 permission lease is held; it does not guarantee wall-clock latency for an individual filesystem operation.
+- Physical filesystem and network-mounted-folder responsiveness still require real-device validation.
+
+## 2026-12-11 — #896 serialize file operations with permission revocation
+
+- Make the PC-control settings store cheaply cloneable through one shared in-memory settings lock, allowing bounded background operations to hold a permission lease.
+- Run filename discovery and text preview only while their respective independent opt-ins are held under that lock; saving settings waits for the active bounded operation to finish.
+- Re-check authorization inside the blocking worker instead of relying on a potentially stale pre-dispatch snapshot.
+- Add regression coverage for independent discovery/preview opt-ins, shared settings across cloned worker handles, denied operations after revocation, and concurrent revocation serialization.
+- Correct historical implementation-status notes that still described the preview primitive as internal-only or its helper tests as missing.
+- Reconcile the roadmap and audit with the confirmed #895 four-job pass; physical-device validation remains outstanding.
+
+## 2026-12-11 — #895 strengthen scoped text-preview safety regression coverage
+
+- Add native regression tests for exact and oversized per-file limits, smaller caller-supplied limits, incomplete UTF-8 at the byte boundary, invalid UTF-8 before the boundary, NUL/DEL binary controls, unapproved extensions, and final-component symlink refusal.
+- Verify that failed preview requests do not consume the process-session aggregate budget and that the budget remains shared when the selected folder changes.
+- Exercise simultaneous preview requests against one shared budget; only four 64 KiB reads may succeed under the 256 KiB process-session ceiling.
+- Correct stale module and relative-path comments to describe the currently implemented, permission-gated preview path.
+- Reconcile the implementation audit and roadmap with the confirmed #894 cross-platform pass; physical-device validation remains outstanding.
+
+## 2026-12-11 — #894 resolve generic metadata test inference
+
+- Specify the metadata type in the two error-only regression cases for the generic optional-entry helper, allowing Rust to infer the helper's result type consistently on Windows, Linux, and macOS.
+- The helper remains generic for standard and capability-backed metadata; production error handling and capability boundaries are unchanged.
+- Correct implementation-status and roadmap verification notes: #889 is the latest fully verified cross-platform baseline while the selected-folder capability change awaits a passing CI run.
+
+## 2026-12-11 — #892 capability-metadata type correction
+
+- Make the shared optional-entry metadata helper generic so it accepts both standard filesystem metadata and capability-filesystem metadata.
+- This resolves the Rust type mismatch found by the first Linux CI compile; fail-closed and vanished-entry handling are unchanged.
+
+## 2026-12-11 — #891 regression-fixture correction
+
+- Make the new query regression fixture contain an actual NUL character rather than the two printable characters backslash and zero.
+- Production NUL validation remains unchanged.
+
+## 2026-12-11 — #890 source-review correction
+
+- Correct the Rust NUL-character literal in the new capability-bound search entry point and add explicit NUL-query regression coverage.
+- No discovery policy or capability boundary changed.
+
+## 2026-12-11 — Batch #890: pin filename discovery to the selected folder capability
+
+- Run filename discovery through the already-open session folder capability instead of resolving the selected folder's original path again.
+- Enumerate entries and open child directories relative to the pinned capability, with symlink following disabled and no absolute-path re-resolution.
+- Preserve bounded deterministic enumeration, depth/entry limits, fail-closed iterator/metadata handling, and filename-only results.
+- Extend the folder-replacement regression test to prove discovery remains inside the originally selected directory.
+
+## 2026-12-11 — Batch #889: fail closed on folder-search metadata errors
+
+- Propagate per-entry metadata and canonical-path access failures as an unavailable search instead of silently returning a potentially incomplete filename list.
+- Continue to skip entries that disappear during a live scan and reject canonical paths outside the selected root.
+- Preserve no-follow symlink handling, deterministic bounded enumeration, depth and entry caps, and filename-only search behavior.
+- Add regression tests for vanished entries, permission failures, and canonical paths escaping the selected root.
+
+## 2026-12-11 — #887 test assertion follow-up
+
+- Align the directory-iterator regression assertion with the shared discovery error wording, which now also covers root and per-entry metadata access failures.
+
+## 2026-12-11 — Batch #887: fail closed on application discovery access errors
+
+- Skip only genuinely missing optional application-menu roots; report permission, I/O, and path-type failures instead of treating them as empty directories.
+- Propagate per-entry metadata and file-type lookup failures across Linux, macOS, and Windows discovery.
+- Preserve streaming enumeration, the 300-application cap, and optional-root support.
+- Add regression coverage for missing roots, non-directory roots, and injected metadata failures. Discovery remains read-only and does not establish application trust.
+
+## 2026-12-11 — #885 follow-up: correct platform discovery early returns
+
+- Update Linux and macOS maximum-application early exits to return the fallible discovery result type introduced in #885.
+- Preserve the existing application-count cap and early-stop behavior.
+
+## 2026-12-11 — Batch #885: fail closed on application discovery I/O errors
+
+- Propagate directory-entry iterator failures through Linux, macOS, and Windows application discovery rather than presenting a partial catalog as complete.
+- Keep streaming enumeration and the existing application-count cap; do not collect unbounded directory listings.
+- Preserve missing optional roots and existing per-entry validation behavior.
+- Add regression coverage for an injected iterator failure. No application launch permissions or behavior changed.
+
+## 2026-12-11 — Batch #884: bound macOS application-bundle metadata reads
+
+- Apply the 64 KiB plus one-byte detection limit to binary macOS Info.plist fingerprint reads, preventing concurrent file growth from bypassing the intended memory bound.
+- Share one bounded byte reader with the existing UTF-8 desktop-entry reader.
+- Add exact-limit and oversized binary-metadata regression coverage; no application launch behavior or trust claims are expanded.
+
+## 2026-12-11 — Batch #882: bound application-menu metadata reads
+
+- Replace unbounded Linux desktop-entry text reads with a capped UTF-8 reader that consumes at most 64 KiB plus one detection byte.
+- Apply the same bound during discovery and launch-time metadata revalidation, so a concurrent file-size change cannot bypass the read limit.
+- Add exact-limit, oversized-input, and invalid-UTF-8 regression coverage.
+
+## 2026-12-11 — Batch #881: fail closed on filename discovery I/O errors
+
+- Propagate directory-entry iterator failures as an unavailable search result instead of silently skipping entries.
+- Prevent incomplete filesystem listings from being presented as successful, potentially complete results.
+- Preserve bounded ordered retention, deterministic results, and the existing global scan/depth limits.
+
+## 2026-12-10 — #872/#873 follow-up: correct Date-boundary test fixture
+
+- Fix the valid-boundary report fixture: the shared helper sets completion to start + 1, so the prior test unintentionally made its completion timestamp exceed the Date limit.
+- Verify a report ending exactly at the inclusive Date boundary is accepted and one ending beyond it is rejected.
+- Tighten the export timestamp regression case to the first value beyond the Date boundary.
+
+## 2026-12-10 — Batch #872: enforce JavaScript Date-range benchmark timestamps
+
+- Tighten report start/end and imported export timestamp validation to the inclusive JavaScript Date range (8,640,000,000,000 Unix seconds), preventing invalid Date values after seconds-to-milliseconds conversion.
+- Apply the boundary at save, persisted-history read, and JSON import; add boundary and damaged-history regression coverage.
+- Preserve rejected persisted rows and prevent partial imports.
+
+## 2026-12-10 — #870 follow-up: correct unsafe timestamp fixture
+
+- Updated the damaged-history regression fixture to move start and completion timestamps together, preserving the database's existing chronological constraint while testing safe-integer rejection.
+
+## 2026-12-10 — Batch #870: enforce safe benchmark timestamp precision
+
+- Reject report start/end timestamps beyond JavaScript's maximum safe integer at save, history-read, and import boundaries.
+- Reject unsafe export timestamps during import, preventing silent precision loss in desktop date formatting and ordering.
+- Add regression tests for save, import metadata, and damaged stored history; invalid rows remain untouched.
+
+## 2026-12-10 — Batch #869: reconcile saved benchmark comparison selections
+
+- Add a pure helper that retains a selected baseline only while both report IDs exist and the authoritative comparison validator still accepts the pair.
+- Reconcile selection state after history refresh, import, and deletion; clear all selections when history is cleared.
+- Add regression coverage for retained valid pairs, removed baseline/current reports, and newly incompatible pairs.
+- Document that this is UI-state cleanup and does not modify report evidence or relax comparison requirements.
+- Update the implementation audit to verified workflow #868.
+
+## 2026-12-10 — Batch #867: explain benchmark baseline exclusions
+
+- Add a structured eligibility result that returns valid baseline candidates plus grouped exclusion reasons from the authoritative same-model/cross-model comparison validator.
+- Explain when the selected report lacks completion, verified identities, or all six supported case summaries.
+- Show grouped reasons and counts for reports omitted from the baseline selector, while preserving all saved history rows.
+- Add regression tests for eligibility counts, non-completed reports, runtime mismatches, configuration/environment mismatches, and incomplete selected reports.
+- Update the implementation audit to the verified #866 cross-platform run.
+
+## 2026-12-10 — Batch #863: align benchmark baseline choices with comparison eligibility
+
+- Reuse the authoritative same-model/cross-model comparison validators when building the saved-history baseline selector.
+- Hide candidate pairs that fail runtime, machine/GPU inventory, context, CPU-thread, repetition, or evidence gates, preventing selectors from offering comparisons that immediately fail.
+- Keep incompatible reports visible, searchable, exportable, and deletable in history; no report data or benchmark measurements change.
+- Add regression coverage for mismatched context, CPU threads, machine context, and valid same-model plus cross-model baseline candidates.
+
+## 2026-12-09 — Benchmark runtime executable identity gate
+
+- Hash the exact managed `llama-server` executable bytes with SHA-256 when running a benchmark; never store or expose the executable path or process ID.
+- Persist the nullable runtime fingerprint in local aggregate history and privacy-safe JSON exports; add history schema v5 with transactional migrations from v1-v4 and preserve legacy rows as unknown.
+- Require a valid, matching runtime fingerprint as well as the model fingerprint before showing direct benchmark deltas.
+- Display runtime identity in benchmark history and new report summaries, and add regression coverage for missing, invalid, mismatched, persisted, exported, and migrated runtime fingerprints.
+- Document that executable hashing does not prove build provenance or identify linked libraries, GPU backend, offload, drivers, or other execution conditions.
+
+## 2026-12-08 — Benchmark same-machine comparison gate
+
+- Require complete matching OS, CPU, processor-count, and installed-memory context before showing direct benchmark deltas.
+- Disable comparisons when reported machine context differs or required context is unavailable.
+- Replace the previous warning-only behavior with an explicit comparison exclusion reason in history.
+- Add regression coverage for OS, architecture, CPU brand, logical/physical processor counts, RAM, and missing context.
+
+## 2026-12-08 — Benchmark configuration integrity: record CPU-thread settings
+
+- Record the configured llama.cpp CPU-thread setting in each new benchmark report and private history entry (`0` means automatic/default; legacy `null` remains unknown).
+- Migrate benchmark history transactionally to schema v4; preserve legacy rows with unavailable thread metadata.
+- Display configured thread settings and refuse direct comparisons when they differ or are unavailable.
+- Add comparison and schema-migration regression coverage.
+
+## 2026-12-08 — Batch #790: record privacy-safe benchmark environment context
+
+- Attach OS, architecture, CPU, processor-count, and installed-memory context to local benchmark reports.
+- Persist the snapshot in benchmark history schema v3 with transactional v1/v2 migration; legacy reports remain readable without environment metadata.
+- Show the environment beside each saved report and warn when reported environments differ or cannot be confirmed.
+- Exclude hostnames, usernames, serial/device identifiers, paths, prompts, generated answers, raw samples, and process identifiers.
+- Treat environment data as descriptive context only; no hardware certification or automatic model recommendation is introduced.
+
+## 2026-12-08 — Batch #784: correct resource-advisory test expectation
+
+- Corrected the caution-state test to assert the wording actually returned by the known-component lower-bound advisory.
+- No production behavior changed; the #783 implementation was already returning the intended conservative warning.
+- macOS #783 also encountered an npm registry timeout during dependency installation; full CI is being rerun to distinguish transient runner connectivity from code failures.
+
+## 2026-12-08 — Batch #783: explain model resource readiness
+
+- Added a conservative model resource advisory beside existing GGUF memory evidence.
+- Distinguished KV-cache critical warnings, known-component lower-bound cautions, incomplete evidence, unavailable readings, and provisional snapshots.
+- Added boundary tests for the 75% headroom threshold and each advisory state.
+- No automatic model selection, settings changes, downloads, GPU-offload assumptions, or workload scheduling were introduced.
+
+## Unreleased
+
+- Add private SHA-256 model identity to local benchmark reports, safely migrate benchmark history, and display only strictly compatible historical comparisons.
+
+## [Unreleased] — Batch #777: persist private local benchmark history
+- Add a separate, versioned SQLite database opened lazily so damaged history cannot block application startup or conversation storage.
+- Persist only run metadata and aggregate summaries; exclude raw samples, prompts, generated answers, conversation content, local paths, and process identifiers.
+- Use durable transactions and enforce a 30-report retention cap atomically.
+- Add refresh, individual delete, and clear-all controls with safe handling for damaged and future-schema files.
+- Keep history local-only and outside conversation export/backup; matching file sizes are not treated as proof of model identity.
+
+## [Unreleased] — Batch #776: benchmark runner UI
+- Add a local benchmark screen with live progress, cancellation, per-case summary metrics, and explicit limitations.
+- Prevent chat submission and runtime start/stop actions from overlapping the active benchmark.
+- Keep generated answers discarded and benchmark reports session-only pending local history support.
+
+## [Unreleased] — Batch #775: execute the local performance benchmark
+- Add exclusive local benchmark execution with bounded fixed repetitions, streamed progress events, cancellation, and partial result reports.
+- Keep benchmark observations privacy-safe: generated responses are discarded and samples retain case IDs plus numeric timing/token/memory values only.
+- Block ordinary chat and runtime lifecycle changes while a benchmark owns the runtime.
+
+## [Unreleased] — Batch #774: author the versioned local LLM performance suite
+- Add a six-case synthetic LLM performance suite with stable versioned IDs for short/medium/long English, Pakistani Urdu script, Roman Urdu, and Urdu-English code-switching.
+- Define bounded warm-up and measured repetitions plus deterministic min/median/max aggregation for generation latency, first-content latency, tokenizer-backed end-to-end output rate, and peak sampled process memory.
+- Exclude warm-ups from summaries and retain missing tokenizer/memory observations as unavailable.
+- Keep sample records privacy-safe: case IDs and numeric measurements only; no prompt text, model output, conversations, or user memory.
+
+## [Unreleased] — Batch #773: correct token-rate unit scaling
+- Correct the fixed-point tokens-per-second conversion to scale tokens per millisecond into thousandths of tokens per second; retain bounded integer arithmetic and regression coverage.
+
+## [Unreleased] — Batch #772: preserve usage-counter success matching
+- Update the generation-success counter match to accept the new optional tokenizer-usage result type without changing completed/cancelled/failed accounting.
+
+## [Unreleased] — Batch #771: capture tokenizer usage metadata
+- Request llama.cpp streaming usage metadata and expose tokenizer-reported prompt, completion, and total token counts when supported by the local server.
+- Calculate an end-to-end completion-tokens-per-wall-clock-second rate; explicitly note that it includes prompt processing and first-content wait rather than representing pure decode throughput.
+- Preserve successful generation on older server builds that omit usage metadata, showing token values as unavailable rather than estimating them from characters.
+
+## [Unreleased] — Batch #770: add local generation performance telemetry
+- Extend successful generation reports with time to first non-whitespace streamed content, total stream duration, and Unicode scalar-value count.
+- Display the measurements beside existing process-memory observations in the local engine settings.
+- Add regression coverage for empty and whitespace-only chunks, first-content capture exactly once, and Unicode character counting.
+- Explicitly distinguish characters from model tokens and first-content latency from tokenizer-level first-token latency; no tokens/second or benchmark-backed model-fit claim is made.
+
+## [Unreleased] — Batch #769: clarify model-memory residency limitation
+- Update the memory-evidence documentation and report limitations to distinguish the known on-disk tensor payload plus estimated KV-cache lower bound from actual model-weight residency in RAM.
+- Preserve the explicit warning that the combined figure is not a measured host-RAM requirement or model-fit guarantee; this also restores the exact limitation wording expected by the existing regression test.
+- No runtime sizing or recommendation behavior changes.
+
+## [Unreleased] — Batch #754: exhaust ACL AceCount word domain
+- Exercise all 65,536 possible WORD values for ACL AceCount against a bounded fixture containing exactly eight complete minimum-sized ACE headers.
+- Accept only counts from zero through the physical capacity of eight entries; reject every larger count.
+- This is exhaustive synthetic structural-parser regression coverage for the disposable Windows probe; authorization policy and production Restore behavior are unchanged.
+
+## [Unreleased] — Batch #752: exhaust ACL and ACE size word domains
+- Exercise all 65,536 possible WORD values for ACL declared size and ACE declared size using bounded synthetic storage.
+- Accept ACL sizes only when the fixed ACL header fits and the extent is DWORD-aligned; accept ACE sizes only when the complete aligned extent fits the remaining ACL storage.
+- This is exhaustive structural-parser regression coverage for the disposable Windows probe; authorization policy and production Restore behavior are unchanged.
+
+## [Unreleased] — Batch #751: correct reserved-field test fixture reset
+- Reset the ACL revision on the dedicated empty-ACL fixture used by the exhaustive Sbz1 and Sbz2 matrices. The previous reset targeted a separate fixture, leaving the reserved-field test fixture at the final unsupported revision from the preceding matrix.
+- No ACL validator or authorization policy change; this is a regression-test setup correction. Workflow #951 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #750: exhaustively test reserved ACL metadata
+- Exercise every possible byte value of ACL.Sbz1 and every possible 16-bit value of ACL.Sbz2 against an otherwise valid empty ACL.
+- Accept only zero for both reserved fields; reject every nonzero value.
+- This is synthetic regression coverage for the disposable Windows probe; authorization policy and production Restore behavior are unchanged. CI verification pending.
+
+
+## [Unreleased] — Batch #749: exhaustively test ACL revision byte domain
+- Exercise all 256 possible ACL revision byte values against the structural ACL sequence validator.
+- Accept only ACL_REVISION and ACL_REVISION_DS; reject every other value, including zero and high/unknown revisions.
+- This is synthetic regression coverage for the disposable Windows probe; no authorization policy or production Restore behavior changes. CI verification pending.
+
+## [Unreleased] — Batch #748: correct exhaustive ACE-flag expectation comparison
+- Correct the exhaustive flag-matrix assertion to compare the inherited-policy predicate against its expected boolean using inequality, matching the non-inheriting-policy assertion.
+- No production logic or authorization policy changes; this is a regression-test assertion correction. CI verification pending.
+
+## [Unreleased] — Batch #747: exhaustively test ACE flag and type byte domains
+- Exercise all 256 possible ACE flag bytes against both permitted exact flag policies; only the exact non-inheriting and required staging-inheritance values pass.
+- Exercise all 256 possible ACE type bytes through the bounded simple allow-ACE SID parser; only ACCESS_ALLOWED_ACE_TYPE is accepted and its SID is verified.
+- Keep authorization principals, masks, and production behavior unchanged. This expands disposable Windows probe regression coverage only. CI verification pending.
+
+## [Unreleased] — Batch #745: exhaustively test required DACL descriptor control flags
+- Extract the required security-descriptor control predicate from the Windows descriptor-query wrapper so its policy can be tested directly.
+- Exercise all eight combinations of DACL-present, DACL-protected, and self-relative flags; only the combination containing all three is accepted.
+- Verify unrelated optional DACL control flags remain compatible, while unsupported and zero descriptor revisions are rejected.
+- Keep the existing Windows API-backed self-relative descriptor fixtures as integration coverage. No ACE allow-list, access mask, or production Restore behavior changes. CI verification pending.
+
+## [Unreleased] — Batch #744: correct unprotected self-relative descriptor test fixture
+- Clear SE_DACL_PROTECTED on the absolute source descriptor before MakeSelfRelativeSD creates the unprotected self-relative test case; restore protection before creating the positive case.
+- This corrects the regression fixture only. The validator and authorization policy are unchanged. CI verification pending.
+
+## [Unreleased] — Batch #743: use SDK-independent descriptor revision test access
+- Change the synthetic unsupported-revision test to write the first descriptor byte through a BYTE pointer, avoiding the unavailable PSECURITY_DESCRIPTOR_RELATIVE typedef in the Windows SDK.
+- No descriptor validation logic, authorization principals, access masks, or inheritance policy changed. CI verification pending.
+
+## [Unreleased] — Batch #742: fix self-relative descriptor test field access
+- Correct the unsupported-revision synthetic test to access the revision byte through an explicit SECURITY_DESCRIPTOR_RELATIVE pointer view; PSECURITY_DESCRIPTOR is a generic void pointer in the Windows SDK.
+- No descriptor validation logic, authorization principals, access masks, or inheritance policy changed. CI verification pending.
+
+## [Unreleased] — Batch #741: require self-relative protected DACL descriptors
+- Require the shared security-descriptor metadata validator to confirm the self-relative representation returned by the Windows security-information query APIs, in addition to a supported revision and present/protected DACL.
+- Add native contract tests rejecting absolute descriptors and unprotected self-relative DACLs, accepting a protected self-relative DACL, and rejecting an unsupported revision.
+- Authorization principals, access masks, and ACE inheritance policy are unchanged. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.
+
+## [Unreleased] — Batch #733: validate ACL header metadata and physical capacity
+- Reject nonzero reserved ACL header fields and ACL sizes that are not DWORD-aligned before walking ACE entries.
+- Add synthetic native contract coverage for both reserved fields, misaligned ACL size, the exact maximum count of minimum-sized ACE headers that physically fit, and one entry beyond that capacity.
+- Preserve existing ACE parsing and authorization allow-lists. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.
+
+## 2026-12-07 — Batch #723: make ACL diagnostics defensive
+- Remove SID conversion from the staging-directory ACL diagnostic path; report ACE metadata and read masks only when the ACE header is large enough.
+- Record failed GetAce calls instead of silently skipping them, and report null/invalid owner SIDs explicitly.
+- Keep strict authorization decisions in VerifyProtectedDirectory; diagnostics must not introduce a second unchecked ACE/SID parser. Production Restore remains unavailable; CI verification pending.
+
+## 2026-12-07 — Batch #722: enforce exact service-object DACL structure
+- Reuse the bounded simple-allow-ACE SID validator when inspecting the disposable SCM service object's effective DACL.
+- Require each ACE to be non-inheriting, contain a structurally valid SID that exactly fills its ACE payload, and carry exactly SERVICE_ALL_ACCESS.
+- Require exactly one SYSTEM ACE and one BUILTIN Administrators ACE under a protected DACL; reject duplicate, unexpected, deny, unsupported, malformed, or size-padded ACEs.
+- Preserve the service ACL access-denial probes and the separate named-pipe/staging-directory checks. This remains disposable Windows test-harness hardening; production Restore remains unavailable. CI verification pending.
+
+## 2026-12-07 — Batch #704: verify disposable account identity end-to-end
+- Require LookupAccountNameW to resolve a valid SID of type SidTypeUser with a structurally valid SID length.
+- After LogonUserW, compare TokenUserSid against the SID resolved for the exact account before accepting group membership results.
+- Require the intended and unrelated disposable accounts to resolve to distinct non-empty SIDs; add synthetic positive/mismatch/duplicate identity checks.
+- Update the probe documentation. This strengthens identity validation in the disposable Windows harness only; it does not implement production Restore. CI verification pending.
+
+## 2026-12-07 — Batch #703: restore SID-name type declaration in Windows probe
+- Fix the Windows-only C++ compile failure introduced while adding confirmed-created-account tracking in #702: retain the required `SID_NAME_USE` local used by both `LookupAccountNameW` calls.
+- Keep the #702 ownership flags and cleanup gating unchanged; this is a narrow compile correction, not a behavior change to account deletion.
+- Windows CI must verify the native service probe compiles and executes; other platform checks remain required.\n\n## 2026-12-07 — Batch #702: distinguish account candidates from created accounts
+- Keep candidate usernames recorded before NetUserAdd, but add an explicit ownership flag set only after NetUserAdd succeeds.
+- Gate both checked finalizer deletion and destructor fallback deletion on confirmed account creation, preventing cleanup from deleting a pre-existing account if a generated candidate collides and NetUserAdd fails.
+- Extend the synthetic account-cleanup self-test to cover an uncreated candidate, a created account whose deletion fails and must remain tracked, and a successfully deleted account.
+- Preserve password clearing and NetUserGetInfo absence verification. Scope remains the disposable Windows service probe, not production Restore. CI verification pending.
+
+## 2026-12-07 — Batch #701: make disposable account credentials failure-safe
+- Record each disposable account name and its generated password in the cleanup owner before calling NetUserAdd, so a successful account creation is already tracked if any later setup step fails.
+- Add optimizer-resistant SecureZeroMemory clearing for the temporary generated password on every exit path.
+- Clear retained peer-account passwords after account cleanup is attempted, with destructor fallback clearing for exceptional cleanup paths.
+- Preserve existing account deletion and NetUserGetInfo absence verification; no credential is logged or added to command-line arguments.
+- Scope remains the disposable Windows service probe, not production Restore. CI verification pending.
+
+## 2026-12-06 — Batch #700: retry transient macOS disk-image packaging contention
+- Extend the existing bounded Tauri packaging retry to recognize only macOS `hdiutil: create failed - Resource busy` failures, in addition to the already-handled verified-asset checksum mismatch.
+- Retry the packaging command up to three total attempts with a short delay; compiler, test, and all unrelated packaging failures still fail immediately.
+- Do not forcibly detach or alter runner-mounted disks; avoid broad retries that could hide real build errors.
+- CI verification pending.
+
+## 2026-12-06 — Batch #697: scope FreeSid-owned SID allocations
+- Added a non-copyable SID owner dedicated to AllocateAndInitializeSid resources, using FreeSid for checked normal closure and best-effort exception cleanup.
+- Applied it to the disposable standard-user peer's Administrators-membership check, removing manual cleanup from duplicate-token failure and membership-check paths.
+- Preserved distinct allocator contracts: LocalFree-owned SID buffers and descriptors remain with ScopedLocalAllocation; this owner is only for FreeSid allocations.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
+## 2026-12-06 — Batch #696: scope remaining LocalFree-owned security allocations
+- Extended the typed LocalFree owner to SID-string conversion, directory ACL diagnostics, protected staging-directory creation/verification, peer progress-file ACLs, report-directory ACLs, and the peer fixture ACL.
+- Made every allocated security descriptor and converted SID release automatically on exceptions; successful paths use checked LocalFree closure.
+- Kept borrowed owner/DACL/ACE pointers under the security descriptor's lifetime while inspecting ACL entries.
+- Removed remaining direct LocalFree calls outside the owner; FreeSid and NetApiBufferFree remain distinct allocator families for separate treatment.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
+## 2026-12-06 — Batch #695: scope LocalFree-owned security allocations
+- Added a non-copyable typed owner for LocalAlloc-family resources released by LocalFree, with checked normal closure and best-effort destructor fallback.
+- Applied it to named-pipe DACL verification, service-object DACL application/verification, and named-pipe server security-descriptor setup so exceptions cannot bypass descriptor or SID release.
+- Kept borrowed ACL/ACE pointers non-owning and separate from the allocated security descriptors and SID buffers.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
+## 2026-12-06 — Batch #694: scope disposable file-search handles
+- Added a non-copyable FindFirstFileW handle owner with the correct FindClose lifecycle, checked normal closure, and best-effort destructor fallback.
+- Applied it to the peer positive-control parent traversal and staging-root enumeration denial probe; an unexpected successful enumeration can no longer leak its search handle when the assertion throws.
+- Kept file-search handles separate from CloseHandle-based file, pipe, and token owners.
+- Scope remains the disposable Windows service probe, not production Restore; CI verification pending.
+
+## 2026-12-06 — Batch #693: enforce single ownership for disposable process handles
+- Made ServiceCleanup non-copyable because it owns raw SCM and crash-process handles whose duplicated ownership could cause double-close/use-after-close behavior.
+- Made ProcessInformationHandleOwner non-copyable and added an explicit adoption operation that transfers both CreateProcessWithLogonW handles and clears the API result fields.
+- Added compile-time assertions for both ownership invariants.
+- Retained checked shared cleanup callbacks and destructor fallback behavior; no process/thread handle cleanup policy was weakened.
+- Scope remains the disposable Windows service probe, not production Restore.
+
+## 2026-12-06 — Batch #690: synchronize disposable service stop-event lifetime
+- Replaced the raw global stop-event HANDLE with a non-copyable synchronized owner guarded by an SRW lock.
+- Serialize stop signaling and event closure so a control callback cannot call SetEvent on a closed handle; waits hold shared ownership until completion.
+- Remember STOP requests received between handler registration and event creation, preventing an early control request from being lost.
+- Add a deterministic lifecycle self-test proving an early STOP is delivered after event creation.
+- Keep checked normal closure and best-effort destructor fallback; this remains disposable Windows test-harness hardening, not production Restore.
+
+## 2026-12-06 — Batch #689: scope disposable SCM access-probe handles
+- Added a non-copyable scoped SC_HANDLE owner with checked normal closure and best-effort destructor fallback.
+- Applied it to the standard-user service-access denial probe's SCM manager and each attempted service open, including unexpected-access and API-error paths.
+- Applied the same owner to the post-deletion service-existence check so an unexpected remaining service handle is not leaked when the assertion throws.
+- Kept ServiceCleanup's separately tracked service/manager handles on its existing aggregated finalizer path.
+- This hardens only the disposable Windows test harness; it does not implement production Restore. CI verification pending.
+
+## 2026-12-06 — Batch #688: scope named-pipe server handle ownership
+- Replaced the raw named-pipe server HANDLE in RunPipeServer with the existing non-copyable ScopedPipeHandle owner.
+- Kept the single-instance pipe handle alive across all bounded client sessions; only the completed server lifecycle performs checked normal closure.
+- Removed duplicated catch-only close logic: on every exceptional exit, the scoped owner closes the pipe, which also tears down any active connection.
+- The server still explicitly disconnects between sessions and retains the existing malformed-frame, same-SID, and unrelated-account checks.
+- This is disposable Windows test-harness lifecycle hardening; it does not implement production Restore or authenticate a specific executable. CI verification pending.
+
+## 2026-12-06 — Batch #687: scope staging and peer file handles
+- Added a non-copyable scoped file HANDLE owner with INVALID_HANDLE_VALUE tracking, checked normal closure, and best-effort destructor fallback.
+- Applied it to service staging-marker create/read operations, peer progress-file creation, positive-control reads, and expected-denial marker/root access probes.
+- File-search handles retain their distinct FindClose lifecycle and are intentionally not wrapped in the CloseHandle owner.
+- All four CI checks passed: Windows, Linux, macOS, and Gitleaks. This remains disposable test-harness hardening; production Restore remains unavailable.
+
+## 2026-12-06 — Batch #686: correct scoped pipe-handle API calls
+- Fixed the Windows MSVC C2664 errors left by #685: all pipe API calls now receive the underlying HANDLE, and exceptional write/flush paths use the scoped owner's checked close.
+- Preserved the original I/O error before cleanup and retained destructor fallback if checked closure itself fails.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains disposable test-harness hardening; production Restore remains unavailable.
+
+## 2026-12-06 — Batch #685: exception-safe named-pipe client handles
+- Added a non-copyable scoped HANDLE owner that treats INVALID_HANDLE_VALUE as the unopened state.
+- Applied scoped ownership to normal, partial-frame, malformed-frame, and unrelated-account named-pipe clients so diagnostic, I/O, flush, and timeout exceptions cannot bypass handle cleanup.
+- Added checked closure on successful completion; destructor fallback remains best-effort.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains disposable test-harness hardening; production Restore remains unavailable.
+
+## 2026-12-06 — Batch #684: exception-safe named-pipe client impersonation
+- Replaced the final raw OpenThreadToken handle with ScopedTokenHandle and checked normal closure.
+- Added a non-copyable scoped impersonation guard so RevertToSelf is attempted automatically if token acquisition, SID inspection, or checked token closure throws.
+- Explicitly reverts impersonation before evaluating the client SID and writing the fixed response.
+- Windows, Linux, macOS, and Gitleaks CI verification pending. This remains test-harness hardening; production Restore remains unavailable.
+
+## 2026-12-06 — Batch #682 Windows compile correction
+- Fixed the remaining MSVC C2664 error by passing `token.value` (the owned HANDLE) to `TokenBuffer` rather than passing the non-convertible `ScopedTokenHandle` wrapper.
+- The preceding privilege-member typo is already corrected in the current source.
+- Windows, Linux, macOS, and Gitleaks verification pending.
+
+## 2026-12-06 — Batch #681 follow-up
+- Corrected the `TOKEN_PRIVILEGES` member access in the SeRestorePrivilege helper after source review identified a malformed array/member expression. The corrected source is committed separately so the exact validated commit remains auditable.
+- CI verification pending.
+
+## 2026-12-06 — Batch #681
+- Reused the scoped token owner for every remaining process-token acquisition in the disposable Windows Restore probe, including privilege setup, service identity reporting, both pipe-client types, peer probes, and the harness staging identity.
+- Applied scoped ownership to the duplicated impersonation token used by CheckTokenMembership and checked its normal closure.
+- Made the scoped owner non-copyable to prevent accidental duplication of HANDLE ownership.
+- Token handles now remain owned if SID/group inspection or another intervening operation throws; checked close failures retain ownership for best-effort destructor fallback.
+- Genuine Windows token CloseHandle failure injection and production Restore token handling/recovery remain unproven; CI verification pending.
+
+## Unreleased
+
+- Added a first Windows-only test-service named-pipe slice: explicit protected DACL, DACL inspection, remote-client rejection, bounded connection/frame/response waits, fixed 36-byte version-1 ping validation, impersonated client-token SID verification, and a fixed PONG response. Unrelated-account denial and same-SID hostile-process limitations remain follow-up gates. No production broker or Restore operation is enabled.
+
+- Added a test-only Restore broker protocol core with a fixed 36-byte versioned header, strict frame-length bounds, zero-payload allow-listed ping/status operations, per-session correlation checks, and monotonic request-ID replay rejection. The crate performs no I/O and exposes no Restore, filesystem, process, or shell operation. Correlation values are not authentication secrets; Windows named-pipe ACL/token authorization is still unimplemented. Restore remains unavailable.
+
+## Unreleased
+
+- Added cross-platform regression coverage for restore-workspace root symlinks/reparse points and matching-prefix workspace symlinks during cleanup. Tests assert that outside sentinel data remains unchanged. These tests characterize the existing no-follow checks; they do not close root-directory replacement races between metadata checks and later path-based operations. Restore remains unavailable.
+
+- Hardened Windows restore-workspace lock opening with `FILE_FLAG_OPEN_REPARSE_POINT` and validation of the opened handle, complementing Unix `O_NOFOLLOW`. Added a Windows regression test for a final-component file symlink. Parent-directory traversal and workspace-root races remain separate work; restore remains unavailable.
+
+## Unreleased
+
+- Added a cross-process, OS-file-lock-protected lifecycle for plaintext restore workspaces. Workspaces now live under the app-owned data directory with explicit Unix owner-only permissions; startup removes only matching abandoned directories after obtaining the exclusive lock, and skips cleanup while another process owns an active restore. Encrypted staging archives in the user-selected destination folder remain separate and are not covered by this cleanup. Restore remains private and unavailable pending further crash-boundary and physical-device validation.
+
+- Added child-process coverage for termination during a partial SQLite rollback copy. The test interrupts the online-backup operation after one page, confirms a fresh process remains blocked by the recovery marker, and checks SQLite journal recovery leaves a structurally valid database. This is process-termination coverage, not power-loss durability or physical-device validation; restore remains unavailable.
+
+## Unreleased
+
+- Added a fresh-process rollback-interruption test: the child process is terminated after the pre-restore candidate has been copied back into the live SQLite connection but before rollback verification. A separate process must still observe the persistent startup block, while test-only direct inspection confirms the completed rollback data reopens intact. This is process-termination coverage, not power-loss durability or physical-device validation; restore remains unavailable.
+
+## Unreleased
+
+- Added a persistent restore-in-progress startup block before the first live SQLite change. The marker is cleared only after the requested database or verified rollback is confirmed; startup remains blocked if the process exits mid-transaction. Legacy rollback-failure markers remain recognized, and regression tests cover marker lifecycle and rollback recovery. Restore remains unavailable pending further crash-boundary and physical-device validation.
+
+- Expanded private encrypted-restore transaction regression coverage: wrong passwords, truncated encrypted sources, and live database-lock contention must fail without publishing a safety archive or changing original conversation/message data. Strengthened the successful restore test to verify exact restored message content. Restore remains unavailable pending crash/restart and physical-device validation.
+
+## Unreleased
+
+- Added native per-mode microphone permission gates for Awareness, Voice Conversation and Push-to-Talk; all default off, and current PTT capture now requires both the master privacy gate and explicit PTT opt-in.
+- Synchronized saved voice-mode permissions with the native manager before opening the master gate; UI preference changes now wait for native acknowledgement.
+
+## Unreleased
+
+- Hardened the master microphone privacy control: user changes are sent to the native capture manager directly, voice controls stay locked during synchronization, and failed synchronization offers an explicit retry.
+- Recorded an Urdu TTS evaluation shortlist. Kani-TTS-400M-UR is the lead Urdu-script evaluation candidate; no TTS model is approved or bundled yet.
+
+## 2026-11-29 — Backend-enforced microphone privacy gate
+- Made the native microphone capture manager fail closed: privacy is OFF on every app launch, and capture requests are rejected before device access until the saved setting is explicitly synchronized.
+- Added a native privacy-setting command. Turning the gate off drops the active stream and clears completed in-memory audio; completed samples cannot be consumed while privacy is disabled.
+- Synchronized the saved setting during frontend startup and kept voice-mode controls unavailable until the native backend confirms its state.
+- Added regression tests for default-closed behavior, blocked capture, enable-without-auto-capture, and repeated privacy-off operations.
+- Kept Awareness, Voice Conversation, and Push-to-Talk as independent preferences; speech engines and end-to-end voice behavior remain unimplemented.
+
+## 2026-11-29 — Batch #342
+- Fixed the shared first-launch readiness regression from runs #339–#341: GGUF model paths now reject every Unicode control character before canonicalization, matching executable-path validation.
+- Kept missing-path reporting unchanged for ordinary paths and retained the opened-file regular-file checks. The existing newline, tab, and carriage-return regression test now covers both path types.
+
+## 2026-11-29 — Batch #341
+- Made conversation activity timestamps monotonic when appending messages or renaming a conversation: an operating-system clock adjustment can no longer move an existing conversation's updated timestamp backwards.
+- Added a regression test that simulates a future stored timestamp, then appends and renames while verifying the timestamp remains unchanged.
+
+## 2026-11-29 — Batch #340
+- Bounded explicit local-runtime recovery retry delays to 30 seconds in addition to the existing maximum of three attempts, preventing an accidental or misconfigured recovery policy from pausing startup for an arbitrarily long period.
+- Added boundary tests for the maximum accepted delay and a rejected 31-second delay; the default recovery policy remains unchanged.
+
+## 2026-11-29 — Batch #339
+- Hardened first-launch path validation to reject every Unicode control character, not only NUL, before touching the filesystem.
+- Rechecked the opened executable and GGUF file handles as regular files; executable permission checks and GGUF header/size checks now use metadata from the opened file to reduce path-swap inconsistencies.
+- Added regression coverage for newline, tab, and carriage-return paths.
+
+## 2026-11-29 — Batch #338
+- Required plaintext snapshot inputs and encrypted archive inputs to resolve to regular files before reading, then rechecked the opened file handle instead of relying only on path metadata.
+- Added cross-platform regression coverage proving directories are rejected before temporary output files are created; the encrypted backup format and destination no-overwrite behaviour are unchanged.
+
+## 2026-11-29 — Batch #337
+- Bounded local companion/personality-settings loading to 512 KiB, with regular-file checks before and after opening and a capped read.
+- Added regression coverage for oversized and directory paths, plus a round-trip test proving the maximum supported set of 20 custom profiles and 16 KiB instruction fields fits within the persistence limit.
+
+## 2026-11-29 — Batch #336
+- Corrected the new engine-settings rejection tests to inspect the Result error without imposing an unrelated Debug requirement on the production settings-store type.
+
+## 2026-11-29 — Batch #335
+- Bounded local engine-settings loading to 32 KiB, checking that the settings path is a regular file and enforcing the limit again on the opened handle and during the read.
+- Rejected all control characters in configured executable/model paths, with regression coverage for oversized files, directory paths, and invalid path characters.
+
+## 2026-11-28 — Batch #330
+- Corrected the #327 model-catalogue regression tests to inspect expected errors without requiring the production `ModelCatalog` type to implement `Debug`.
+- This shared compile-time test issue blocked the downstream #328 and #329 commits too; the focused correction preserves the production API and fixes the common blocker for all three batches.
+
+## 2026-11-28 — Batch #329
+- Bounded local llama.cpp JSON responses before deserialization: health responses are limited to 64 KiB and non-streaming generation responses to 4 MiB.
+- Oversized or malformed response bodies now fail as invalid responses instead of allowing unbounded JSON-body allocation. Added tests for valid and oversized bounded reads.
+
+## 2026-11-28 — Batch #328
+- Enforced the existing application resource ceilings at the `RuntimeConfig` boundary as well, so direct backend callers cannot request more than 32,768 context tokens or 256 CPU threads.
+- Added exact-boundary and over-limit tests for both settings; loopback validation and existing defaults are unchanged.
+
+## 2026-11-28 — Batch #327
+- Bounded local model catalogue loading to 64 MiB, checking that the catalogue is a regular file and enforcing the limit again while reading to protect against file growth after the metadata check.
+- Prevented writing a catalogue larger than the same limit and added regression coverage for oversized catalogue files and directory paths.
+
+## 2026-11-28 — Three-run batch cycle: Runs #312–#314
+
+- **Run #312:** Changed local inference settings persistence to write and sync a temporary file in the destination directory, then atomically replace the saved settings. Added a regression test for replacing and reloading existing settings.
+- **Run #313:** Applied the same atomic-replacement guarantee to the local GGUF model catalogue, preventing a failed save from first deleting the previous catalogue. Added a regression test for multiple updates and reload.
+- **Run #314:** Expanded first-launch setup readiness coverage for directory paths and invalid or oversized paths. These checks remain read-only and never launch the selected executable.
+
+## 2026-11-28 — Restore candidate regression fix
+- Fixed guarded candidate copying so the backup-only v2 manifest is removed from the live application database after SQLite online-backup completes. This prevents subsequent verified snapshots from failing while creating a fresh backup manifest.
+- Corrected the mismatch regression test to use different aggregate inventories rather than different record text with identical counts.
+- Kept all restore functionality backend-only; no command or UI is enabled.
+
+## 2026-11-28 — Batch #293
+- Added guarded live-connection copy and verification primitives for a previously staged, fully verified restore candidate.
+- The copy uses SQLite's online-backup API against the existing live connection while the exclusive database guard is held; a separate verification snapshot runs the complete SQLite/manifest verifier and compares schema plus all aggregate content counts.
+- Added tests for replacing a test database under the runtime/database gates, matching the candidate inventory, and rejecting a mismatched live inventory without changing it.
+- These are backend primitives only. No restore command or UI is enabled, and the primitives are not yet wrapped in the encrypted safety-archive/rollback/crash-recovery transaction.
+
+## 2026-11-28 — Batch #292
+- Added an encrypted-backup candidate staging pipeline that decrypts a user-selected `.msbackup` only inside a private temporary workspace, then uses the isolated SQLite online-backup candidate verifier from Batch #291.
+- The decrypted source workspace is explicitly closed before the candidate is returned; cleanup failures are surfaced and the candidate is discarded rather than silently retained.
+- Added tests for encrypted candidate fidelity, temporary workspace cleanup, live database non-mutation, and wrong-password rejection without changing the encrypted source.
+- This remains a backend-only preparation primitive. It does not replace the live database, initiate rollback, or enable restore in the UI; crash recovery and physical-device validation remain incomplete.
+
+## 2026-11-28 — Batch #291
+- Added SQLite's online-backup API as an explicitly enabled rusqlite capability and a private restore-candidate preparation primitive.
+- The primitive first fully verifies a v2 source backup, copies it into an isolated temporary SQLite database, runs the complete integrity/foreign-key/schema/manifest verifier again, and compares every aggregate inventory and manifest field with the source.
+- The candidate owns a private temporary workspace and is removed when dropped. Candidate preparation never opens or mutates the live ConversationStore connection and is not wired to a restore command or UI.
+- Added regression tests for successful online-copy fidelity, candidate cleanup, live-database non-mutation, and invalid-source rejection. Actual live restore, rollback, crash recovery, and physical-device validation remain incomplete.
+
+## 2026-11-28 — Batch #290
+- Added a separately callable encrypted pre-restore safety-archive operation. It acquires the runtime operation gate first and then the exact live SQLite connection lock used by normal database operations.
+- While both gates are held, it snapshots the current database through the restore guard, encrypts the snapshot with the existing Argon2id/XChaCha20-Poly1305 format, decrypts it into a private verification workspace, and checks SQLite integrity, foreign keys, schema, and the v2 manifest before publishing.
+- Publishes with an atomic no-overwrite hard link and reports temporary plaintext cleanup failures. Added tests for successful verification, destination preservation, and fail-fast runtime/database contention.
+- The operation is registered as a backend command but is not exposed in the UI or invoked by the restore preview. Actual restore, rollback, and crash recovery remain unavailable.
+
+## 2026-11-28 — Batch #289
+- Fixed the cross-platform desktop packaging failure caused by npm resolving @tauri-apps/api 2.13.0 alongside the Rust Tauri crate 2.12.x.
+- Pinned the JavaScript Tauri API to 2.12.0 so its minor release line matches the Rust-side Tauri dependency. This prevents npm's broad ^2.0.0 range from silently advancing the API to an incompatible minor release during CI installs.
+- No application behaviour or backup/restore capability changed.
+
+## 2026-11-28 — Batch #286
+- Added a typed exclusive database restore guard that can create a consistent, manifest-bearing, fully verified SQLite safety snapshot while retaining the already-held live connection lock. The guarded path avoids recursively acquiring the same mutex and therefore avoids self-deadlock during the pre-restore safety-copy stage.
+- Refactored ordinary local backup creation to share the same snapshot implementation. Added a regression test that creates and verifies a safety snapshot under the restore guard and confirms live data remains unchanged. The snapshot is still plaintext SQLite at this stage; encrypted safety-archive orchestration and actual restore remain unavailable.
+
+## 2026-11-28 — Batch #285
+- Added a fail-fast exclusive database restore lock using the exact mutex shared by every ConversationStore read and write. A restore can now reserve the live SQLite connection without replacing the file underneath it; normal database operations remain blocked until the guard is released.
+- Added regression tests proving restore refuses a busy database and that holding the restore guard excludes concurrent normal database work. This is a coordination primitive only; no restore operation or UI is enabled.
+
+## 2026-11-28 — Batch #284
+- Added a non-blocking exclusive runtime-operation gate for future database restores. It rejects starting, ready, and generating states and shares the same mutex as runtime start, generation, stop, and recovery so a new runtime operation cannot race a restore holding the guard.
+- Added regression tests for allowed and rejected runtime states, fail-fast busy behaviour, and exclusive guard lifetime. Restore remains unavailable; no database data is changed.
+
+## 2026-11-28 — Batch #283
+- Added a dedicated encrypted Backup & Restore safety design covering live SQLite connection constraints, explicit confirmation, a user-selected encrypted pre-restore safety archive, runtime coordination, database locking, destination verification, rollback, crash recovery, failure-injection tests, and physical-device validation.
+- Updated the roadmap's current status and immediate next actions to reflect the implemented local runtime and backup work. Actual restore remains unavailable; this batch changes documentation only.
+
+## 2026-11-28 — Batch #281
+- Corrected the foreign-key corruption regression fixture to disable SQLite write-time foreign-key enforcement only on its isolated test connection, allowing the read-only verifier to be tested against a deliberately damaged backup. Normal application connections remain unchanged.
+
+## 2026-11-28 — Batch #279
+- Strengthened read-only database backup verification with SQLite's full integrity check and an explicit foreign-key relationship check, in addition to schema, required-table, and manifest/inventory validation.
+- Added regression tests for valid full-integrity backups and backups containing broken conversation-message relationships. Verification remains read-only; actual restore is still disabled.
+
+## 2026-11-28 — Batch #278
+- Fixed a command-registration regression from Batch #277: restored the existing encrypted-backup verification Tauri command while retaining the new read-only restore preview command.
+- No backup format, restore behaviour, or personal data handling was changed by this repair.
+
+## 2026-11-28 — Batch #277
+- Added a read-only encrypted-backup restore impact preview. It authenticates and verifies the selected archive, then compares aggregate record counts with the current local database.
+- The preview exposes no personal record contents or identifiers and does not modify the backup or live database. It explicitly explains that a future restore would replace current database content; actual restore remains disabled pending a proven live-connection, safety-copy, rollback, and crash-recovery design.
+
+## 2026-11-28 — Batch #276
+- Expanded encrypted-backup regression coverage for empty files, exact chunk boundaries, modified headers, oversized chunk declarations, trailing bytes, and destination no-overwrite guarantees.
+- Confirmed malformed encrypted containers fail without leaving partial plaintext output. Restore and cloud backup remain unavailable.
+
+## 2026-11-28 — Batch #270
+- Added a separate password-protected .msbackup format using Argon2id and XChaCha20-Poly1305 authenticated encryption, processed in bounded 1 MiB chunks.
+- Encrypted backups are decrypted to a temporary file and checked with the existing SQLite integrity and manifest verifier before publication. Existing .msbackup destinations are never overwritten.
+- Added password-based encrypted-backup verification; the selected encrypted file remains unchanged and temporary plaintext is removed after checking.
+- Kept the original unencrypted .sqlite3 backup option separate. Passwords are not saved; losing one means the encrypted backup cannot be recovered. Restore and cloud backup remain unavailable.
+
+## 2026-11-28 — Batch #247
+- Hardened diagnostic storage classification: zero-capacity volumes now report unavailable instead of a false critical warning, and inconsistent available-space values are safely clamped. Added threshold and Windows drive-path regression coverage.
+
+## 2026-11-28
+- Fixed Windows diagnostic volume matching so drive roots and nested paths use normalized separators and case-insensitive component boundaries. Also resolve the nearest existing ancestor for nested app-data/model locations that have not been created yet. Added regression tests; no paths or drive identifiers are exposed.
+
+## 2026-11-28
+- Added runtime health detection for unexpected termination of the single managed llama-server child. Existing status refresh now marks a ready/generating session as failed if its child has exited, clears stale active-session details, and presents a plain-language recovery hint. No unrelated processes are enumerated, no process ID is exposed, and no additional polling timer is introduced.
+
+## 2026-11-28
+- Added an active local runtime session summary with model file size, configured context length, CPU-thread setting, and monotonic uptime. Session details are cleared after a successful stop or failed startup, and the status response deliberately omits local file paths and process IDs. Model file size is explicitly described as storage size rather than a memory-fit estimate.
+
+## 2026-11-28
+- Fixed a JSX closing-brace error in the Local AI settings results panel. Also ensure an invalidated in-flight setup check cannot leave the busy state stuck, and clear old results when selecting a model from the library.
+
+## 2026-11-28
+- Added a user-triggered local setup file check for the llama.cpp server and GGUF model. The server check validates file presence/type and platform executable permissions without launching it; the model check validates a regular .gguf file, non-empty data and GGUF header. Results appear in first-run onboarding and Local AI settings, run off the UI thread, and are invalidated when paths change. Existing pre-launch SHA-256 verification remains authoritative for registered models.
+
+- Added Windows live GPU monitoring through PDH GPU Engine and Dedicated Usage counters, generic adapter grouping, peak-engine semantics, optional DXGI memory capacity, and explicit partial/unsupported reporting.
+- Added the first live GPU monitoring slice: per-adapter AMDGPU utilisation and VRAM allocation on supported Linux systems, explicit unsupported states elsewhere, generic adapter labels, safe bounds, and local-only sampling.
+- Added a fresh GPU inventory and per-adapter reservation-headroom context to GGUF model-memory evidence, shown separately from host-RAM/KV-cache results and without claiming GPU model fit or offload support.\n- Added HIARM GPU memory reservation-headroom assessment with per-adapter critical/constrained bands, partial-inventory preservation, and a Settings summary; values remain advisory and are never pooled across GPUs.\n- Added mid-entry aggregate metadata-section enforcement for GGUF string arrays, with sparse-file regression coverage.
+- Added GGUF string-payload boundary preflight before allocating string buffers, and tied metadata-only file-size reporting to the opened parser handle.
+- Added a 64 MiB aggregate GGUF metadata-section work budget in both inspection paths, with checked per-entry accounting and sparse-file regression coverage.
+- Reduced GGUF tensor-descriptor allocation overhead with inline fixed-size dimensions, incremental collection growth, and an 8 MiB aggregate tensor-name storage budget; added regression coverage.
+- Corrected the Batch #151 aggregate GGUF metadata-key regression fixture so every key stays within the per-string limit while their combined size exceeds the aggregate limit; production safety limits are unchanged.
+- Hardened GGUF tensor descriptor integrity by rejecting duplicate tensor data offsets, including mixed known and unsupported tensor types, before payload-size analysis; retained separate coverage for overlapping ranges at distinct offsets.
+- Hardened GGUF metadata inspection against competing architecture-specific aliases: multiple keys that map to the same recognised field now fail explicitly instead of silently allowing the last value to win; unrelated vendor metadata remains supported.
+# Changelog
+
+## 2026-12-14 — Native panic recovery notice verification
+
+- #1085 introduced the next-launch notice for a validated, previously unseen native panic marker. Its first workflow failed because TypeScript could not safely retain a nullable marker across the asynchronous clipboard callback.
+- #1086 captures the validated code and report ID before the callback; Windows, Linux, macOS, and Gitleaks all passed. The notice remains local, content-free, and does not claim to identify hard crashes or the underlying cause.
+
+- Fixed GGUF tensor element-count comparison compilation by storing an owned status string and updating all existing tensor-analysis evidence fixtures with the new fields.
+- Added a GGUF tensor element-count cross-check using checked dimension arithmetic, with a separate comparison against optional file-reported parameter-count metadata; values are explicitly advisory and do not imply unique model parameters.
+- Fixed Batch #133 TypeScript compatibility and null-safe formatting for optional KV-cache evidence values.
+- Added a local, user-triggered GGUF host-memory evidence check comparing the theoretical one-sequence FP16 KV-cache estimate with fresh available system RAM; it explicitly excludes model-weight residency and does not claim model fit.
+- Extended GGUF tensor overlap validation to check known payload ends against every next descriptor start, including unsupported tensor types whose payload sizes remain unknown.
+- Reject overlapping known GGUF tensor payload ranges and check aggregate counters with checked arithmetic; descriptor storage order is validated independently of descriptor listing order.
+- Fixed unsupported GGML tensor types to return an unknown payload size safely instead of entering block arithmetic with a zero block size.
+
+## 2026-11-26
+- Added user-triggered GGUF tensor descriptor analysis that groups tensor counts and known payload sizes by verified GGML type without loading model weights. Unsupported types remain explicitly unknown; stored payload size is not runtime RAM/VRAM.
+- Added startup timing and baseline-relative memory-growth diagnostics for the managed llama-server process. Settings now shows elapsed time to readiness, the first valid resident/virtual sample, observed peaks, and signed peak-minus-initial growth; values remain local and informational, not pure model-load benchmarks or model-only allocations.
+- Added bounded startup-phase peak memory sampling for the managed llama-server child while the local engine becomes ready, retaining observed resident/virtual maxima and displaying the latest successful startup report in Settings. Values are process-wide observed maxima, not guaranteed peaks or model-only memory.
+- Fixed the generation command's Rust return type to forward the peak/boundary memory report expected by the frontend.
+- Added request-scoped peak resident/virtual memory sampling for the managed llama-server process during generation, using targeted 250 ms samples plus before/after readings. Reported peaks are observed maxima, not guaranteed true peaks.
+- Added a before/after memory boundary report around each successful local generation, including signed resident/virtual deltas for the managed llama-server child. These point-in-time samples are not peak or model-only memory measurements.
+- Added an explicit, local-only memory snapshot for the single managed llama-server child process, reporting resident and virtual memory without enumerating unrelated processes. The snapshot is informational and does not represent model-only or GPU memory.
+
+All notable project changes are recorded here. The project is in foundation/prototype development; no application release has been made.
+
+## 2026-11-25
+- Added an explicit GGUF-derived KV-cache estimate for the configured context length, with separate key/value figures, FP16 assumptions, checked arithmetic, missing-metadata handling, and regression tests. The estimate is not total model RAM/VRAM or a model-fit guarantee.
+- Added explicit, bounded GGUF v2/v3 metadata inspection to the local model library, reporting architecture, model name, file type/known quantisation, parameter count, context and architecture dimensions where present. Inspection is local, read-only, runs off the UI thread, and never loads tensor weights or claims compatibility.
+- Added HIARM matching of the configured GGUF model file to its containing storage volume, showing free-space headroom and explicit unresolved-path states without reading model contents or transmitting the path.
+- Added an on-demand midSunday process-memory snapshot showing resident physical memory and virtual address space, with explicit unavailable states and a privacy boundary that queries no other processes.
+- Added runtime-detected CPU instruction-set inventory for x86/x86-64 (SSE, AVX, AVX2, FMA) and AArch64 NEON, displayed in System & hardware with explicit runtime-compatibility caveats.
+- Added a preliminary local HIARM capability assessment based on installed RAM and logical CPU count, including an independent low-current-memory warning and explicit limitations. It is informational only and does not select models or change settings.
+- Added the first local HIARM hardware inventory baseline for OS, CPU, RAM, and storage, with on-demand refresh in Settings. GPU detection and adaptive recommendations remain future work.
+- Recorded the internal commercial licensing plan: one-time lifetime-use target, six months of included updates, paid upgrades thereafter, verified website checkout, email/recovery delivery, one active device, transfer/revocation, and strict separation from private app data. Pricing, offline verification policy, payment/email providers, and final legal terms remain open.
+
+## 2026-11-25
+- Confirmed Windows 10 and Windows 11 as the intended Windows support targets; Windows 10 version 22H2 is the initial compatibility baseline, with earlier builds subject to dependency and real-device validation. Added planned diagnostics covering startup/runtime health, missing prerequisites, crash/error dialogs, a Diagnostics centre, local-only-by-default logs, and user-approved diagnostic export.
+- Recorded cloud-provider migration and disconnect behaviour, separate remote-backup deletion controls, and encrypted-backup default-password rotation. Password changes affect future backups only; existing archives retain their original password/recovery-key protection, and a recovery key can authorise changing the default after a forgotten password.
+- Corrected the legacy unversioned-database migration test to expect schema version 8 after the saved-memory FTS5 migration; the migration and data-preservation behavior were already passing.
+- Added SQLite FTS5 indexing and local search for saved memories. A schema v8 migration builds the index for existing records and installs insert/update/delete triggers to keep it synchronized. Search treats input as bounded literal terms rather than raw FTS syntax, requires all terms to match, orders results by relevance and recency, and returns 25 results per page. Added regression coverage for index lifecycle, updates, deletion, clearing, pagination, and query safety. Search runs entirely in the local database.
+- Added validated saved-memory JSON import as a non-destructive merge. Imports use a versioned format, enforce file/item limits and content/timestamp validation, run transactionally, remap database IDs, preserve source timestamps, skip exact duplicates, and never overwrite existing memories. Added regression tests for successful/repeated imports, malformed files, unsupported versions, duplicate IDs, and all-or-nothing validation. The convenience JSON format is not encrypted and remains separate from the planned encrypted Backup & Restore system.
+- Updated the existing memory-size/export regression test to reflect removal of the old 100-entry cap; it now verifies 125 entries can be saved, exported, and cleared while empty and oversized entries remain rejected.
+- Removed the arbitrary 100-entry cap from explicitly saved memories. Each entry retains its existing content validation, while the separate 20-entry / 4 KiB prompt-context budget remains unchanged. Added a Rust regression test proving more than 100 memories persist without automatic eviction.
+- Added source-linked controls for saved conversation-derived Awareness facts. Users can review the original message and explicitly delete only the linked saved fact while preserving the conversation. The Rust transaction verifies the item/message relationship and source existence, records metadata-only history, and blocks matching relearning with a one-way fingerprint. Added regression coverage for mismatched-source rejection and successful deletion.
+- Added an OFF-by-default control for using approved Awareness in local chat. When explicitly enabled alongside the Awareness master switch, the app retrieves only keyword-relevant approved items (maximum 12 entries / 2 KiB), frames them as untrusted reference data, and leaves new-learning permissions independent. Added Rust tests for opt-in gating and relevance filtering.
+- Recorded the product decision for optional Backup & Restore: manual, daily, and weekly schedules; user-selectable backup contents; simple local-only and password-protected encrypted backup modes; versioned archives and safe restore; optional Google Drive storage with narrow Drive-only permissions and no access to midSunday itself. Cloud uploads must always be encrypted locally, and backup secrets must never be sent to Google.
+- Extended the read-only source-evidence viewer to approved/saved conversation-derived Awareness items. Added Rust regression coverage confirming evidence lookup returns only existing user messages and rejects assistant messages, missing IDs, and invalid IDs.\n- Added a read-only source-evidence viewer to Learning Review. Conversation-derived suggestions can open the exact original user-authored message through a Rust-validated local lookup; assistant messages and missing/deleted sources are not exposed. The source is displayed locally and is never copied into activity history.
+- Added an explicitly user-triggered local conversation analysis action: only the currently open conversation is sent to the already-running loopback model, source-linked screened candidates enter Learning Review, and nothing becomes permanent without approval. Added strict JSON parsing, source-message validation, duplicate suppression for pending/saved facts, UI consent/status messaging, and regression tests. No background analysis, in-app-search extraction, or cloud transfer was added.
+- Corrected the remaining Awareness ingestion fixture to assert the actual database-generated source-message ID instead of a hard-coded ID; source provenance validation remains unchanged.
+- Fixed four legacy Awareness tests to create real conversation messages and use their persisted IDs, preserving strict source-provenance validation.
+- Hardened Awareness provenance and review actions: conversation-derived entries require an existing source message; approval and rejection use atomic transactions; settings and suppression are rechecked at approval. Added regression coverage for missing/deleted sources and failed approvals.
+- Corrected the legacy unversioned-database migration test to expect schema version 7 after the source-lifecycle migration; the migration itself and data-preservation assertions were already passing.
+- Added Awareness source-lifecycle integrity: deleting one conversation or clearing all conversations now atomically removes its linked learned Awareness items and pending suggestions, records metadata-only deletion history, and preserves unrelated manual Awareness, saved memories, and other chats. Added schema-v7 provenance indexes and regression tests.
+- Corrected the legacy unversioned-database migration test to expect schema version 6 after the new Awareness review-queue migration; all original conversation data assertions remain unchanged.
+- Added the local Awareness Learning Review queue with a versioned SQLite migration, Rust-enforced source/master/category/suppression checks, explicit approve/reject actions, and rejection fingerprints. Suggestions remain pending until user approval; the automatic local extractor is not connected yet.
+- Fixed the legacy Awareness-settings regression test to update the migration-created default preference row instead of inserting a duplicate primary key.
+- Added independently switchable local Awareness category exclusions in Settings; exclusions are validated, normalized, persisted backward-compatibly, and enforced in Rust by a guarded automatic-ingestion command. Added regression tests for master/source opt-in, category exclusions, deletion fingerprints, legacy settings, and invalid categories. No automatic extraction or activity collection is active yet.
+- Hardened local Awareness screening for credential labels and token prefixes, email addresses, phone-like numeric sequences, long identifiers, payment details, private-message labels, address labels, and selected identity-document labels. Added Rust regression coverage; automatic learning remains disabled and screening is not comprehensive.
+
+## 2026-11-24
+- Added local Awareness relearning exclusions: deleted, replaced, and cleared item text is represented only by a SHA-256 fingerprint plus source/category/timestamp metadata; future ingestion can check exclusions before learning.
+- Added source-record provenance to Awareness items, an exclusions review/clear control, and regression tests for normalized matching, deliberate re-entry, and no raw deleted text in the exclusion table.
+- Added metadata-only Awareness activity history for manual add/edit/delete/clear/export events, with review and independent clear-history control; no Awareness item text or raw activity content is stored in the history.
+- Added local Awareness item management: deliberate user-entry, categories, provenance metadata, edit/delete/clear controls, JSON export, and a separate UI list.
+- Added conservative backend screening that rejects common password/credential labels, known token prefixes, email-like identifiers, and long numeric strings before saving Awareness items. This is a first-pass filter, not comprehensive sensitive-data detection; automatic learning remains disabled.
+- Added the first local Awareness foundation: SQLite schema v3 preserves existing conversations and saved memories while creating separate future Awareness-item and metadata-only activity-history tables.
+- Added persisted, independently controlled Awareness master, conversation-learning, and in-app-search-learning preferences; every switch defaults OFF, and source choices remain saved when the master switch is paused.
+- Added a Settings → Awareness panel that clearly explains that automatic learning is not active yet; these controls save preferences only and do not collect conversation or search content.
+- Added a local GGUF model library: manually register existing files, record source/licence metadata, compute streaming SHA-256 fingerprints, detect duplicate content, select registered models, and remove catalogue entries without deleting model files. No download or model copy is performed.
+- Added device-local persistence for llama-server/model paths and inference tuning settings, restored them on startup, exposed context-length and CPU-thread controls, and validated their ranges. Settings contain paths and tuning values only, not chat content or credentials.
+- Made the local HTTP cancellation test portable across operating systems: it accepts clean EOF and the standard TCP disconnect errors produced when a client cancels a response, while still failing on unexpected reads or I/O errors.
+- Hardened conversation backup handling: imported titles are normalised using the same validation as newly created conversations, added round-trip and malformed-metadata tests, and exports now read from one consistent SQLite transaction so concurrent changes cannot create mixed snapshots.
+- Added safe conversation backup import: validates version, size, counts, identifiers, timestamps, roles, and message limits; merges without overwriting existing chats, skips exact duplicates, remaps imported IDs, and commits atomically. Full database restore and cross-version restore remain future work.
+- Added a versioned SQLite schema marker and a safe startup guard against opening databases from a newer unsupported schema.
+- Added portable, versioned JSON export for all saved conversations and messages, plus a separate clear-all-history action in Settings. Clearing conversation history does not touch the future memory store; import/restore is intentionally not included yet.
+- Added local SQLite conversation persistence: create/list/open/rename/delete conversations, save user and assistant messages, and reload the latest conversation at startup. The database lives in the OS application-data directory; real-device restart testing remains pending.
+- Hardened multi-turn context handling: the frontend now excludes empty/system messages and sends the newest eligible history within the backend byte/count limits; current prompts are capped at 32 KiB in both frontend and Rust validation.
+- Added multi-turn user/assistant conversation context to local llama.cpp requests, with strict history size/content validation and ordering tests.
+- Added native file pickers for an existing llama-server executable and GGUF model using the Tauri dialog plugin with a narrowly scoped open permission. No model download or cloud service was introduced.
+- Enabled automatic Windows, Linux, and macOS build checks on pushes to `main` and pull requests targeting `main`; all three independent workflows can run in parallel. Kept manual dispatch for on-demand package artifacts. Automatic CI runs do not upload build artifacts, limiting storage use; standard hosted runners are used, with no larger paid runners configured. The newly enabled automatic builds have not yet been validated.
+- Added separate manual-only Linux and macOS prototype build workflows alongside the existing Windows workflow. Linux initially packages AppImage and Debian formats; macOS initially packages a DMG. Added cross-platform build documentation and updated the roadmap to make all three desktop platforms explicit targets, with Windows remaining the development priority. These workflows have not yet been run; successful CI builds will not replace later real-device testing.
+- Updated the manual Windows workflow to retain the generated `package-lock.json` alongside the installer (when produced), with 7-day artifact retention, and clarified that the standard public-repository Windows runner is free while larger runners and artifact storage remain separate considerations.
+- Replaced the static welcome screen with the first interactive companion workspace: conversation navigation, local-session message composer, suggested prompts, companion selection, privacy/system settings prototypes, responsive layouts, and a Rust-core status indicator. The UI clearly labels the chat as a prototype; it does not generate AI replies or persist messages. No model, voice, memory store, or hardware detector is connected.
+- Added a manual-only GitHub Actions workflow to compile the prototype on a hosted Windows runner and retain the NSIS installer artifact for 7 days. Runs #1 and #2 stopped during setup because the pinned artifact-upload action v3 was deprecated; the workflow now pins the official v4 action. Run #3 passed dependency installation and the TypeScript/Vite frontend build, then stopped during Tauri packaging because the required Windows icon file was missing. The artifact upload succeeded and retained the generated npm lockfile. Added an initial Windows ICO asset in a follow-up commit; Windows installer validation is still pending. Further runs remain manual and subject to the zero-cost rule.
+- Added instructions for manually starting the Windows build and retrieving its artifact.
+- Completed the Tauri 2 versus Electron desk evaluation and recorded Tauri 2 as the provisional direction for the first Windows shell prototype; production approval remains pending measurements.
+- Scaffolded the first Tauri 2 + Rust + React + TypeScript + Vite desktop shell under prototype/desktop-shell, including a harmless Rust status command and a minimal capability allow-list.
+- The desktop application has not yet completed a Windows installer build or been launched on a Windows machine. No AI model, speech engine, cloud service, telemetry, or paid dependency has been added. The generated npm lockfile is available in the Run #3 artifact but has not yet been committed.
+
+## 2026-11-23
+- Added Urdu-specific STT/TTS research, including commercial-licence blockers and lightweight experimental candidates.
+- Expanded the read-only FRIDAY reuse review to cover frontend, native workspace code, capabilities, security/product documents, CI workflows, and repository hygiene.
+- Added preliminary upstream licence observations to the licence register; no candidate is approved for bundling.
+- Added initial Phase 1 feasibility research covering desktop frameworks, local LLM runtime/model candidates, STT/TTS, SQLite, hardware questions, and licensing risks.
+- Updated roadmap and README with Phase 1 research status and next actions.
+- Established the complete product and development roadmap.
+- Added the initial project overview, product specification, architecture proposal, decision log, and risk register.
+- Added offline-first, hardware compatibility, voice/language, personality/character, privacy/safety, and commercial licensing requirements.
+- Added a read-only FRIDAY reuse analysis based on the files listed in that document.
+- No application code or runtime features have been implemented.
+
+
+## 2026-11-24
+- Added GGUF magic-header validation when registering models and before launching the local engine.
+- Added on-demand SHA-256 and file-size verification for registered models, with clear missing/modified-file status.
+- Added launch preflight so a registered model cannot silently change after it was fingerprinted; unregistered GGUF files remain usable with a clear no-saved-fingerprint status.
+- Added Rust regression tests for invalid GGUF headers, modified/missing files, and unregistered model preflight.
+
+
+## 2026-11-24
+- Added explicit, user-controlled local memory with separate SQLite storage, edit/delete controls, persistent enable/disable preference, bounded prompt context, and versioned JSON export.
+- Strengthened Girlfriend style to be loving, sweet, playful, romantic, and confidently flirty when welcomed; strengthened Boyfriend style to be loving, attentive, caring, and reassuring.
+- Added database schema version 2 migration and regression tests for memory CRUD, limits, export, disabled-by-default behaviour, and preserving existing conversations.
+- Added Girlfriend and Boyfriend companion styles with warm, affectionate, playful guidance and explicit boundaries against exclusivity pressure, isolation, guilt, and dependency-building.
+- Added device-local persistence for selected companion preferences and custom style notes, plus create/edit/delete support for up to 20 named custom character profiles.
+- Added a versioned, validated companion-settings store with Rust tests for persistence, malformed files, duplicate names, invalid selections, and size limits. Real desktop restart testing remains pending.
+- Connected Best friend, Mentor, Professional, and Custom character choices to actual local system prompts.
+- Added editable custom style notes, bounded to 4,000 characters in the UI.
+- Added Rust-side 8 KiB system-prompt validation and ensured system instructions precede saved conversation context without entering the transcript.
+- Added regression tests for system-prompt size limits and system-message ordering.
+
+
+## 2026-11-24
+- Added optional, device-local preferred-name settings with an opt-in for natural use in conversations.
+- Added Rust validation and persistence tests for the user profile.
+- Clarified in Settings that 100 saved memories is the storage-entry cap, while only up to 20 recent entries / 4 KiB are included in a local model prompt when memory is enabled.
+- Clarified that full memory storage never triggers automatic deletion and that disabling memory keeps saved entries stored but out of model context.
+
+
+## 2026-11-25
+- Added Windows DXGI process-specific local and non-local GPU memory budget snapshots, including current usage, OS budget, reservation headroom, and explicit partial/unavailable states.
+- Displayed GPU memory data in Settings → System & hardware as a user-triggered point-in-time snapshot; the check does not reserve memory or alter GPU settings.
+- Added serialization regression coverage for the GPU memory-budget payload. Real-device validation against Windows telemetry remains pending.
+
+- Improved Windows GPU memory-budget diagnostics: label the sampled DXGI node (currently node 0), preserve independent HRESULT failure codes for local/non-local segments, and display these details in System & hardware. Multi-node enumeration and real-device validation remain pending.
+
+- Added a collection timestamp to hardware snapshots and show the actual localised last-checked time in Settings → System & hardware; the timestamp is diagnostic metadata only and is not uploaded or persisted as device history.
+
+
+- Added local HIARM storage headroom indicators with safe free-space percentages, Healthy/Low/Critical/Unknown classifications, accessible used-space meters, and regression tests. Model-specific storage fit remains future work.
+- Fixed nullable GGUF parameter-count and context-length rendering so the shared frontend TypeScript build succeeds on Windows, Linux, and macOS.
+- Extended the GGUF inspector with selected GQA, key/value head, RoPE, MoE expert, quantisation-version, and alignment metadata; added UI fields and synthetic regression coverage.
+
+- Fixed the startup-memory diagnostics test fixture to initialize the new report field and removed the resulting Rust warnings; the runtime behaviour is unchanged.
+
+- Added a GGUF-reported context-length advisory to KV-cache and host-memory evidence reports, distinguishing within/above/missing metadata without treating file metadata as a hard runtime limit; added regression coverage.
+
+- Fixed TypeScript null-safety in the GGUF-reported context display by using optional chaining and a nullish fallback for unavailable metadata.
+
+- Added bounded GGUF tensor-name parsing and structural validation for empty, truncated, invalid UTF-8, and duplicate descriptor names, with regression coverage. Tensor weights remain unread.
+
+- Added GGUF metadata-key uniqueness checks to both inspection paths, rejecting duplicate known or unknown keys while preserving distinct unknown metadata and adding regression coverage.
+
+- Hardened GGUF metadata parsing in both inspection paths: reject empty metadata keys and non-canonical boolean encodings (only 0/1 accepted) for scalar values and array elements; added valid/invalid regression coverage. Tensor weights remain unread.
+
+- Improved GGUF metadata array handling: fixed-width arrays now use checked bulk skipping, boolean arrays are validated in bounded chunks, and truncated numeric arrays are rejected with regression coverage in both inspector paths.
+
+- Fixed the Batch #143 GGUF array regression fixture to include required 32-byte tensor-data alignment padding, so the valid zero-tensor file is accepted by both inspection paths while truncated numeric arrays remain rejected.
+
+
+- Hardened recognised GGUF metadata fields: string fields reject non-string values, numeric fields reject incompatible/negative encodings, 32-bit fields reject overflow, and tensor analysis validates alignment and parameter-count types consistently. Unknown metadata remains supported; regression tests cover malformed encodings.
+
+- Hardened GGUF architecture metadata consistency: recognised architecture-specific fields must match the declared `general.architecture` namespace regardless of metadata order, and are rejected when the declaration is missing. Added regression coverage; tensor weights remain unread.
+
+- Unified the GGUF tensor-count safety limit across metadata inspection and tensor-storage analysis using a shared one-million-descriptor cap, with regression coverage for both entry points.
+
+
+- Hardened GGUF tensor-storage analysis with a checked minimum-descriptor-size preflight, rejecting impossible header counts before allocating descriptor and tensor-name collections; added regression coverage.
+
+
+- Added an 8 MiB aggregate GGUF metadata-key memory budget to both inspection paths and removed metadata-entry-count-based preallocation; oversized key sets now fail safely with regression coverage.
+
+
+- Hardened GGUF tensor data-offset boundaries: tensor analysis now uses the opened file handle's length and rejects offsets at or beyond EOF, including unsupported tensor types; added regression coverage while preserving unknown payload-size reporting.
+
+
+- Bounded GGUF tensor-storage inspection memory with a checked 64 MiB aggregate budget for descriptor records and duplicate-name indexing, applied before collection allocation; retained separate tensor-name and tensor-count limits and added boundary regression tests.
+
+- Corrected the GGUF string-array metadata-budget sparse-file regression fixture to include the full array header and string-length field; production parser limits and behaviour are unchanged.
+
+- Fixed the GGUF string-array metadata-budget regression fixture to reopen its sparse test file read-only before parser inspection; production parser behaviour is unchanged.
+
+- Hardened GGUF string-array scanning so a declared string payload that would exceed the aggregate 64 MiB metadata-section budget is rejected before allocating or reading that payload; added regression coverage for the preflight.
+
+- Hardened both GGUF metadata inspectors to reject a metadata key whose declared length exceeds the remaining aggregate 8 MiB key budget before allocating or reading its payload; added a cursor-position regression test.
+
+- Hardened GGUF metadata-section accounting so metadata keys and scalar string values are rejected before allocation/read when their declared payload would cross the aggregate 64 MiB section budget; added cursor-boundary regression tests.
+
+- Added preflight checks for fixed-width numeric and boolean GGUF metadata arrays so declared payloads that cross the 64 MiB section budget are rejected before seeking or reading; added cursor-boundary regression tests.
+
+- Hardened GGUF string parsing so the complete 8-byte string-length prefix must fit inside the remaining aggregate metadata-section budget before it is read; added cursor-boundary regression tests for metadata keys and scalar strings.
+- Corrected the existing GGUF string-array section-budget regression test to expect the length prefix to remain unread when it crosses the metadata boundary; parser behavior unchanged.
+
+- Hardened GGUF metadata-section accounting further: both inspectors now preflight metadata value-type tags, fixed-width scalar payloads, and complete array headers before reading bytes that would cross the 64 MiB boundary; added sparse-file cursor-boundary regression coverage.
+
+- Corrected the Batch #169 sparse-file regression fixture to restore its intended cursor position after reopening; parser changes remain unchanged.
+
+- Unified GGUF declared tensor-alignment validation across metadata inspection and tensor-storage analysis; malformed values (zero, non-power-of-two, or above 4096 bytes) are now rejected consistently, with valid/invalid cross-inspector regression coverage.
+
+- Strengthened GGUF architecture metadata validation: reject blank architecture identifiers, zero-valued dimensions/counts, KV-head counts above total heads, and expert-used counts above total experts; added focused regression coverage.
+
+- Corrected the GGUF architecture-semantic regression fixture to declare `general.architecture = "llama"` before testing `llama.*` fields; production validation remains unchanged.
+
+
+- HIARM now reduces its suggested starting profile when current available RAM is under the conservative headroom threshold, while preserving the installed-memory tier and making no automatic settings changes. Added cross-platform regression coverage.
+
+
+- Added a derived GPU inventory assessment to HIARM snapshots, distinguishing hardware adapters from software renderers and reporting conservative per-adapter memory summaries without claiming inference compatibility or pooling GPU memory.
+
+
+- Added the approved Live System Monitor feature to the roadmap: a local-first, cross-platform dashboard for CPU, RAM, GPU, storage, network, battery, and midSunday process usage, with bounded sampling, honest unsupported states, privacy safeguards, and real-hardware validation requirements. Implementation is scheduled after Batch #177.
+
+
+- Began the Live System Monitor implementation with an opt-in, local CPU/RAM/process-memory dashboard, bounded recent-activity bars, and a stateful Rust sampler. GPU live utilisation, network, battery, and live disk activity remain planned follow-up work.
+
+
+- Extended the Live System Monitor with aggregate system-wide network download/upload rates and midSunday-process-only disk read/write rates. Added bounded network history and counter-reset/warm-up handling; interface names and other process details remain uncollected.
+
+
+- Added cross-platform battery telemetry to the opt-in System Monitor, including energy-weighted charge aggregation and combined battery state. No battery identifiers are collected; no-battery and unavailable states remain explicit.
+
+
+- Added system-wide disk read/write throughput to the opt-in System Monitor, distinct from midSunday process I/O, with bounded history and no exposed volume or device identifiers.
+
+- Added opt-in, cross-platform launch-at-sign-in registration for Windows, Linux, and macOS. The setting reads the operating-system state, confirms changes, reports failures, and remains disabled unless the user enables it.
+- Added separate Pause sampling, Resume sampling, and Stop & clear controls to the local System Monitor. Pausing retains the bounded in-memory history without collecting additional readings; navigating away from Settings still pauses sampling automatically.
+
+
+## 2026-11-27
+- Added five built-in Appearance & Themes choices (Sunday Green, Midnight Blue, Lavender Dream, Rose Blossom, Warm Sand), plus Follow system / Light / Dark modes. Preferences apply immediately and are stored locally on the device; no account, network connection, or paid service is used.
+
+
+## 2026-11-27
+- Added local accessibility preferences: Standard/Large/Largest interface text, Comfortable/Compact settings spacing, and Reduce motion. Existing theme preferences now load before being written, preventing first-launch defaults from overwriting saved choices.
+
+
+## 2026-11-27
+- Added a first-launch setup guide to the empty conversation workspace. It reflects the configured local llama.cpp executable, GGUF model path, and live engine readiness, with direct links to local AI settings and companion selection. The guide explains that compatible files are user-supplied and introduces no downloads, account, cloud dependency, or network check.
+
+
+- Batch #238: Kept runtime status reads non-blocking during active inference. The UI no longer waits for the session mutex held by streaming generation; idle ready-state refreshes continue checking the managed child, while generation failures flow through the existing result/error path. Added a lock-contention regression test. Physical-device validation remains pending.
+
+
+- Batch #239: Added Settings → Diagnostics with an explicit read-only local health check for app version/platform, SQLite integrity and schema version, registered model count, and managed engine state. The check does not read conversation or memory content, open model files, expose local paths, repair data, or send telemetry. Added a Rust database-health regression test.
+\n\n## 2026-11-28\n- Expanded the local Diagnostics health check to inspect configured llama.cpp executable readiness and the selected GGUF file. Registered models are checked against their saved size and SHA-256 fingerprint; unregistered files receive only a GGUF header check. Slow file verification runs off the UI thread, remains read-only, and never launches binaries or exposes paths.\n
+
+## 2026-11-28 — Batch #241
+- Fixed the escaped-newline syntax error in the ModelCatalog declaration that caused #240 to fail on Windows, Linux, and macOS. Added a shared-clone regression test for the background model-verification handle.
+
+
+## 2026-11-28 — Batch #242
+- Added an explicit, user-initiated JSON export for the current sanitized Diagnostics health-check snapshot using the native save dialog. The report contains only displayed health-check fields and a timestamp; it excludes conversations, memories, local paths, model contents, and credentials. No automatic upload or sharing.
+- Added Rust regression tests for report contents and file-extension validation.
+
+
+## 2026-11-28 — Batch #243
+- Added a privacy review step before diagnostic report export. Users can inspect every included category and value, see the timestamp behavior, and review explicit exclusions before the save action becomes available. Running a fresh health check resets review approval.
+
+
+- Added privacy-preserving Diagnostics checks for free and total space on the app-data and configured model volumes, with conservative healthy/low/critical states and no mount-path or drive-identifier disclosure.
+
+
+- Fixed cross-platform Rust compilation for storage-volume diagnostics and completed the diagnostic export fixture with the new storage fields.
+
+## 2026-11-28 — Batch #248
+- Corrected the diagnostic storage-capacity regression fixture to use realistic GiB-scale values. The test still verifies that reported free space is clamped to total capacity, while respecting the absolute low-space thresholds.
+
+## 2026-11-28 — Batch #249
+- Corrected the remaining storage diagnostics test expectation: 9 bytes of free space is critical under the documented absolute 2 GiB threshold, not low. GiB-scale fixtures continue to cover the low and percentage boundaries.
+
+
+## 2026-11-28 — Batch #250
+- Added a root-level React error boundary so render/lifecycle failures display a readable, theme-aware recovery screen instead of blanking the desktop window.
+- Added an explicit reload action and guidance to revisit Settings → Diagnostics if the issue repeats.
+- Kept exception messages and stack traces out of the recovery screen; no error details are persisted or exported. Native crashes, Rust panics, and asynchronous event-handler failures remain separate roadmap work.
+
+
+## 2026-11-28 — Batch #251
+- Fixed the root React entry point to mount App inside AppErrorBoundary. Batch #250 imported the boundary but did not wrap the actual StrictMode root, causing TypeScript's unused-import check to fail on all platforms.
+
+
+## 2026-11-28 — Batch #252
+- Added a collection timestamp to diagnostic snapshots and a versioned JSON export schema (`formatVersion: 1`). The Settings view and reviewed preview distinguish the health-check time from the later report-save time.
+- Starting a new health check now immediately invalidates the prior snapshot, review approval, and export status. A failed retry can no longer leave an older report available as though it reflected the latest check.
+- Added regression coverage for report version and snapshot timestamp fields.
+
+
+## 2026-11-28 — Batch #253
+- Expanded diagnostic-export privacy regression coverage: tests now assert the exact top-level and snapshot JSON field allowlists.
+- Added a regression test using a unique private path marker to ensure server/model readiness details and app-data/model-volume diagnostics do not echo configured paths into serialized diagnostic snapshots.
+- Confirmed private conversation and memory categories remain absent from the report schema.
+
+
+## 2026-11-28 — Batch #254
+- Added a plain-language Diagnostics health overview with an overall state and a short list of findings that need attention or are informational.
+- Unconfigured server/model settings are presented as setup guidance rather than failures, and a stopped local engine is explicitly treated as normal when idle.
+- Kept the overview derived from the existing read-only snapshot; no new collection, automatic repair, telemetry, or network behavior was added.
+
+
+## 2026-11-28 — Batch #255
+- Added contextual navigation shortcuts to Diagnostics findings for the configured local server, GGUF model, and local model catalogue. Users can jump directly to the related settings section without hunting through the Settings page.
+- Navigation respects Reduce motion, scrolls the destination into view, and moves keyboard focus to the destination section. The shortcuts are navigation-only; they do not modify files, start the engine, or perform repairs.
+
+
+## 2026-11-28 — Batch #256
+- Improved Diagnostics storage clarity by showing available capacity, total capacity, and percentage used for app-data and model volumes, with compact visual usage meters.
+- Unknown or invalid measurements remain explanatory text without a fabricated percentage or meter. The reviewed export preview uses the same safe formatting; collection and report schema are unchanged.
+
+
+## 2026-11-28 — Batch #257
+- Added an explicit local SQLite database backup. SQLite creates a consistent snapshot while database access is serialized, then the app opens the result read-only and verifies integrity plus schema version before reporting success.
+- The backup includes conversations, saved memories, and Awareness data stored in SQLite. It stays on the device, refuses to overwrite an existing file, and uses a dedicated .sqlite3 destination.
+- Clearly disclosed that this initial database-only backup is unencrypted and does not include model files or separate application settings. Restore, encryption, and cloud backup remain future work.
+
+
+## 2026-11-28 — Batch #258
+- Added a Settings action to verify an existing local SQLite backup. The selected file is opened read-only, checked with SQLite quick_check, checked against the current schema version, and checked for required midSunday database structures.
+- Verification reports only integrity status, schema version, and file size. It does not read out personal content, modify the selected file, or restore data.
+- Added clear rejection for empty, invalid, incomplete, or unsupported-schema files. Successful verification is not a substitute for end-to-end restore testing.
+
+
+## 2026-11-28 — Batch #260
+- Added regression tests for successful read-only verification of a real SQLite backup, including byte-for-byte confirmation that verification does not modify it.
+- Added rejection coverage for empty files, non-SQLite data, unsupported extensions, incomplete midSunday schemas, and unsupported schema versions.
+- Updated the roadmap to mark the implemented backup-verification test coverage complete. Physical-device validation remains pending.
+
+
+## 2026-11-28 — Batch #261
+- Extended read-only backup verification to report aggregate counts for conversations, messages, saved memories, and Awareness items, helping users understand a backup before a future restore workflow.
+- Kept the summary free of personal text, titles, timestamps, record IDs, and paths. Added regression assertions for all four counts; verification remains non-mutating.
+
+
+## 2026-11-28 — Batch #262
+- Hardened local backup creation by generating and verifying a temporary SQLite snapshot first, then publishing it with an atomic no-overwrite hard link on the destination volume.
+- A destination that appears after backup creation begins cannot be silently replaced. Existing files remain byte-for-byte unchanged, and temporary files are cleaned up after success or failure.
+- Added regression checks for existing destination preservation and missing-folder failure. Filesystem-specific physical-device validation remains pending.
+
+- Added a versioned metadata manifest to new local SQLite backups, recording creation time, app/schema versions, and privacy-safe aggregate counts. Verification rejects mismatched or unsupported manifests while continuing to recognise older pre-manifest backups as legacy. The manifest contains no personal content and does not add encryption or enable restore.
+
+
+## 2026-11-28 — Batch #265
+- Hardened read-only SQLite backup verification so an absent manifest is treated as legacy only when the manifest object is genuinely absent. A view or other unexpected SQLite object using the manifest name is rejected.
+- Required every present manifest table to contain exactly one metadata row before its fields are trusted; malformed lookalikes and extra rows now fail closed.
+- Added regression tests for valid legacy backups, manifest views, and multiple metadata rows. Verification remains read-only; this does not add encryption, cryptographic authenticity, or restore.
+
+
+## 2026-11-28 — Batch #266
+- Upgraded newly created local SQLite backup manifests to format v2, adding privacy-safe aggregate counts for Awareness activity/history, relearning exclusions, pending Learning Review suggestions, and app-preference records.
+- Extended read-only verification to compare all five additional counts with the database. Existing v1 manifests and pre-manifest legacy backups remain supported.
+- Expanded the verification summary with counts only; preference values and all personal content remain hidden. The backup is still unencrypted and restore remains unavailable.
+
+
+## 2026-11-28 — Batch #300
+- Strengthened guarded restore destination verification with an internal SHA-256 fingerprint over all application-owned table rows and typed SQLite values, in addition to schema and aggregate inventory checks.
+- Kept fingerprints private and excluded backup-container metadata and SQLite-managed FTS implementation tables.
+- Replaced the count-only mismatch test with a same-count/different-content regression test. Restore remains unavailable pending rollback, crash recovery, failure injection, and physical-device validation.
+
+
+## 2026-11-28 — Batch #302
+- Added a guarded rollback-aware candidate operation: if applying or verifying a staged restore candidate fails, the verified pre-restore candidate is copied back into the existing live SQLite connection and checked with full destination verification.
+- Added deterministic post-copy verification failure injection proving that rollback restores the original conversation content.
+- Critical rollback-verification failures now produce an explicit recovery error directing the caller to preserve the encrypted safety archive and stop using the database. Restore remains unavailable pending persistent recovery blocking, crash/restart recovery, full transaction-boundary failure injection, and physical-device validation.
+
+## 2026-11-28 — Batch #304
+- Expanded the guarded restore operation seams so tests can inject failures in candidate copy, candidate verification, rollback copy, and rollback verification.
+- Added regression tests proving a failed initial copy rolls back successfully, while rollback-copy and rollback-verification failures return the explicit critical recovery error. The rollback-verification test independently confirms the original records were copied back.
+- Restore remains unavailable pending a persistent recovery-blocked state, crash/restart recovery, remaining transaction-boundary tests, and physical-device validation.
+
+## 2026-11-28 — Batch #305
+- Added a versioned persistent recovery marker outside SQLite, containing no personal database content or backup credentials.
+- Marker creation is exclusive and durable; existing markers are preserved, and malformed, partial, unreadable, or unsupported markers fail closed.
+- App startup checks the marker before opening SQLite and blocks normal database startup when recovery is required.
+- Added regression tests for clean startup, persistent blocking, marker preservation, malformed/partial markers, and unsupported versions. The marker is not yet wired into rollback failures and has no clearing/bypass command; restore remains unavailable.
+
+
+## 2026-11-28 — Batch #306
+
+- Connected rollback-copy or rollback-verification failure to the persistent recovery marker.
+- The marker is written before returning a critical rollback error; errors distinguish successful marker persistence from marker-write failure.
+- Added an integration regression test proving a rollback failure persists a marker that blocks normal startup.
+- Restore remains unavailable; crash/restart recovery and physical Windows/Linux/macOS validation are still required.
+
+
+## 2026-11-28 — Batch #307
+
+- Made recovery-marker writes idempotent when a valid marker already exists, preserving its original contents.
+- Added regression coverage for rollback-verification failure and confirmed that the persisted marker blocks normal startup.
+- Added regression coverage for marker-write failure and the distinct manual-recovery error path.
+- Restore remains unavailable pending recovery-only startup, crash/restart testing, and physical platform validation.
+
+
+## 2026-11-28 — Batch #308
+- Hardened persistent recovery-marker validation with a strict 256-byte maximum and a bounded read, including protection against a file growing after its initial size check.
+- Required the marker path to be a regular file and rejected unknown JSON fields; malformed, oversized, and non-regular markers continue to fail closed.
+- Added regression tests for oversized marker content, unknown fields, and a directory at the marker path. No marker-clearing command, recovery UI, or restore capability was added.
+
+
+## 2026-11-28 — Batch #310
+- Added a fresh-process regression test that writes a recovery marker, launches a separate test-runner process, and confirms the shared startup guard still blocks the marked data directory.
+- Kept the child-process probe inert during ordinary test execution unless its private test-only environment variable is supplied.
+- This verifies process-boundary persistence only; it does not claim power-loss durability, SQLite crash recovery, recovery UI, marker clearing, or restore availability.
+
+
+## 2026-11-28 — Batch #311
+- Expanded the fresh-process recovery guard test harness to check both clean startup and fail-closed outcomes.
+- Added subprocess regression cases proving valid, malformed/partial, and unsupported-version markers block normal startup in an independent process.
+- Kept the child probe inert during ordinary test execution unless its private test-only environment variables are supplied.
+- No recovery UI, marker-clearing operation, or restore capability was added.
+
+
+## 2026-11-28 — Batch #331
+- Fixed cross-platform model-catalogue path validation by inspecting filesystem metadata before opening the path, so directories are rejected consistently on Windows, Linux, and macOS.
+- Re-check the opened file handle and retain the existing 64 MiB metadata and bounded-read protections to guard against path replacement and file growth.
+- This addresses the Windows-only directory-test failure from validation run #330 without weakening the catalogue safety checks.
+
+
+## 2026-11-28 — Batch #332
+- Hardened conversation backup import by enforcing globally unique message identifiers across the entire archive, matching the database's identifier invariant rather than checking each conversation separately.
+- Added a regression test with the same message ID in two different conversations and verified the archive is rejected before any conversation is imported.
+
+
+## 2026-11-28 — Batch #333
+- Added a shared opened-handle validation step to both GGUF metadata inspection and tensor-storage analysis.
+- The parsers now require the actual opened handle to identify a regular file before trusting its length, preserving the same-handle size check used for bounded parsing.
+- Added regular-file coverage and a Unix directory-handle regression test; path-level extension and existence checks remain in place.
+
+
+## 2026-11-28 — Batch #334
+- Updated the local llama-server supervisor to clear its child-process handle after `try_wait` observes and reaps an exited process.
+- Prevents the supervisor from continuing to expose a stale process ID after an unexpected server exit; repeated stop calls remain safe.
+- Expanded the child-process lifecycle regression test to assert that the PID is cleared after exit detection.
+
+
+## 2026-11-29 — Batch #343
+- Hardened local model preflight so empty, oversized, or control-character paths are rejected before filesystem access.
+- Require the canonical selected path to identify a regular file before GGUF header validation.
+- Added invalid-path and Unix directory-path regression coverage.
+
+
+## 2026-11-29 — Batch #344
+- Expanded adaptive hardware-assessment regression coverage at the 6/12/24/48 GiB RAM tier boundaries.
+- Verified incomplete CPU inventory remains undetermined, the pressure threshold is strict, and over-reported available RAM is safely clamped.
+
+
+## 2026-11-29 — Batch #345
+- Added recovery integration tests proving invalid retry policies and zero timing values are rejected before the existing server process is stopped or a replacement process is started.
+- Confirmed the failed session remains failed and its process stop count remains unchanged on both rejected paths.
+
+
+## 2026-11-29 — Batch #346
+- Corrected the recovery-precondition test harness to reserve and release an ephemeral loopback port without spawning an accept thread.
+- Prevents the test from waiting indefinitely while preserving the assertion that invalid recovery settings are rejected before any process stop or replacement launch.
+## 2026-11-29
+- Added independent Awareness, Voice Conversation, and Push-to-Talk preference controls to Settings and home-screen quick controls. Preferences persist locally; all modes and the master in-app microphone privacy gate default off. These controls do not yet activate native capture or speech engines.
+- Updated the voice roadmap and implementation audit to distinguish the preference UI and native capture foundation from the still-unimplemented end-to-end STT/TTS experience.
+
+
+## 2026-12-01 — Batch #507
+- Centralized encrypted pre-restore safety-archive publication in a shared atomic no-replace helper.
+- On Unix, sync the destination directory after publishing and before creating the recovery marker or writing to live SQLite. If directory sync fails, leave the archive in place and stop before live-database mutation. Windows retains atomic no-replace publication; no power-loss durability claim is made for its directory entry.
+- Added a child-process interruption test that terminates immediately after archive publication and verifies the archive is complete/authentic, the original live database is unchanged, and no recovery marker exists.
+- This is process-termination coverage, not power-loss or physical-device validation. Restore remains unavailable.
+
+
+## 2026-12-01 — Batch #508
+- Added a test-only authenticated-chunk hook to the encrypted backup writer without changing its production API or encryption format.
+- Added a child-process test that terminates during encrypted safety-archive creation and verifies no partial destination archive is published. On Unix, the orphaned encrypted temporary file must have owner-only permissions; the test removes its fixture afterward.
+- Documented that abrupt termination may leave an unpublished temporary encrypted file and that automatic orphan cleanup is a separate safety concern. Restore remains unavailable.
+\n\n## 2026-12-01 — Batch #509
+- Replaced the static safety-archive interruption precondition test with a real child-process test of the complete private restore transaction.
+- The child opens the live database, stages the requested restore candidate, takes the guarded pre-restore snapshot, writes the first authenticated safety-archive encryption chunk, and pauses before encryption finalization or publication. The parent terminates it and verifies that no safety archive or recovery marker exists and the original live database records remain intact after reopening.
+- The interruption hook is compiled only for tests; production continues to call the unchanged encryption API. Restore remains unavailable pending further crash/restart and physical-device validation.\n\n## 2026-12-01 — Batch #510\n- Fixed the integrated restore-encryption interruption fixture to respect the database's 32 KiB per-message limit. It now creates a multi-message snapshot larger than one authenticated encryption chunk and verifies every original message after the child process is terminated.
+
+## 2026-12-01 — Batch #511
+- Added an integrated child-process interruption test after the complete encrypted pre-restore safety archive has been decrypted and fully verified, but before destination publication.
+- Verified that no destination archive or recovery marker exists, every original live message survives reopening, and the private temporary encrypted archive remains independently decryptable and valid.
+- Asserted owner-only (0700) permissions for both abandoned temporary workspaces on Unix. Documented that abrupt termination can leave plaintext snapshot data behind and that private directory permissions are not a substitute for safe orphan cleanup.
+- Restore remains unavailable; this is process-termination coverage, not power-loss or physical-device validation.
+
+## 2026-12-01 — Batch #512
+- Fixed the #511 Unix workspace-permission failure by explicitly restricting both plaintext and encrypted restore temporary directories to owner-only mode 0700 before writing any snapshot or archive data.
+- Restore now fails closed if either permission restriction cannot be applied; it no longer relies on process umask or temporary-directory defaults.
+- Kept the interruption test asserting both abandoned workspaces are 0700. Orphan cleanup and Windows ACL/physical-device validation remain outstanding.
+
+## 2026-12-01 — Batch #515
+- Added an end-to-end child-process interruption test for the actual restore transaction immediately after its verified encrypted pre-restore safety archive is published and before recovery-marker creation or live-database mutation.
+- Verified the published archive remains decryptable, the original live database survives reopening unchanged, no recovery marker is created at this boundary, and startup cleanup removes only the abandoned app-owned plaintext workspace.
+- Added a test-only pause hook; production restore behaviour and encryption format are unchanged. The separately staged encrypted temporary archive still has its own cleanup policy. Restore remains unavailable pending remaining transaction-boundary and physical-device validation.
+
+## 2026-12-02 — Batch #516
+- Added an end-to-end child-process interruption test for the actual restore transaction immediately after the persistent recovery marker is written and before the first live-database copy.
+- Verified a fresh process is blocked by the marker, the original database remains unchanged after reopening, the encrypted safety archive is retained, and startup cleanup removes only the abandoned plaintext workspace.
+- Added a test-only pause hook; production restore behaviour is unchanged. Restore remains unavailable pending remaining transaction-boundary and physical-device validation.
+
+## 2026-12-02 — Batch #517
+- Hardened Unix restore-workspace lock opening with the platform's audited `O_NOFOLLOW` flag, so a symlink substituted at the final lock-file path cannot be followed during open.
+- Added a regression test proving a symlink lock is rejected and its target file remains unchanged.
+- This closes the final-component lock-file symlink check/open race on the supported Linux and macOS targets; workspace-root path races and Windows reparse-point handling remain separate audit items. Restore remains unavailable.
+
+
+## 2026-12-05 — Restore security proof checkpoint (#613–#640)
+- Replaced the earlier constrained-token filesystem peer with a separately provisioned non-administrator standard-user account and a working positive control.
+- Fixed peer diagnostic-file permissions so the native test records the precise checkpoint reached by the child process.
+- Confirmed the protected staging-root and app-owned parent denial checks pass on the hosted Windows runner.
+- Removed the environment-dependent assertion that standard users cannot create children directly under the machine-wide ProgramData root; app-owned staging checks remain intact.
+- Verified Run #640 passed Windows, Linux, macOS, and Gitleaks.
+- Recorded the evidence limitation: a separate standard-user account is tested; same-account hostile-process isolation, named-pipe authorization, tamper response, installer protection, and production Restore remain unproven. Restore remains unavailable.
+
+## 2026-12-06 — Batch #651
+- Extended the disposable Windows Restore broker proof to provision two separate non-administrator standard-user accounts and verify both can launch the no-CRT control executable.
+- Added a negative named-pipe authorization test: the second account, which is absent from the protected pipe DACL, must receive exactly ERROR_ACCESS_DENIED before the intended client connects.
+- Retained the intended-client positive path, effective protected-DACL inspection, impersonated-token SID validation, fixed 36-byte ping, and fixed PONG verification.
+- Added bounded diagnostics and cleanup for the second account and its progress file; updated the Restore security design and roadmap with the exact evidence boundary.
+- The proof remains test-only. It does not distinguish hostile processes under the same permitted user SID or enable production Restore.
+
+## 2026-12-06 — Batch #652
+- Extended the disposable Windows Restore pipe server to handle three bounded sessions, rejecting incomplete disconnects and malformed frames before accepting the intended valid ping.
+- Added dedicated standard-user test clients for an 8-byte partial-frame disconnect and a complete frame with invalid magic.
+- Required explicit service-side rejection markers before proceeding to the next client and retained the final impersonated-SID/PONG positive control.
+- Updated the Restore probe documentation and roadmap with the test-only scope and same-SID limitation.
+
+
+## 2026-12-06 — Batch #653
+- Fixed the Windows message-mode pipe receive loop so it reads the first available message instead of waiting for 36 bytes before reading.
+- The 8-byte partial client message is now rejected based on the actual short read; this avoids waiting forever on buffered bytes that PeekNamedPipe can continue to report after the client disconnects.
+- Preserved the bounded reconnect sequence, malformed-frame rejection, unrelated-account DACL denial, and valid impersonated-SID/PONG control. Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #654
+- Reworked the Windows disposable named-pipe probe to use bounded nonblocking message-mode reads instead of PeekNamedPipe followed by a blocking read.
+- Short messages and disconnected peers are rejected explicitly while preserving malformed-frame rejection and the valid PONG control.
+- Increased the escaped-descendant regression fixture lifetime to reduce timing sensitivity on hosted macOS runners and improved assertion diagnostics.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #655
+- Corrected the escaped-descendant regression assertions to pass literal format strings directly to Rust's `assert!` macro instead of nesting `format!` calls.
+- Preserved the platform-specific expected transport errors while retaining the actual error value in failure diagnostics.
+- The #654 CI failure was a shared test-compilation error affecting Windows, Linux, and macOS; the named-pipe and process-containment runtime tests had not yet run in that attempt.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #656
+- Fixed the Windows partial-frame fixture's delivery race: after writing the 8-byte message, the disposable client now calls FlushFileBuffers before disconnecting.
+- The flush is a delivery barrier that waits until the service consumes the short message, preventing unread buffered pipe data from being discarded when the client closes.
+- Improved the failure diagnostic to include the client's progress checkpoints and the service report if short-frame rejection is still missing.
+- Updated both Windows probe documents to describe the delivery guarantee and the exact test boundary.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #657
+- Fixed the remaining Windows malformed-frame delivery race: the disposable client now flushes its complete invalid 36-byte message before disconnecting.
+- Added a client checkpoint confirming the service consumed the malformed message before disconnect.
+- Updated both Windows probe documents to describe delivery barriers for both negative protocol cases.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #658
+- Added a protected DACL to the disposable Windows SCM service object, granting full control only to LocalSystem and BUILTIN Administrators.
+- Read back and validate the service-object DACL, requiring exactly the two intended allow ACEs and a protected DACL.
+- Added an unrelated standard-user peer test requiring ERROR_ACCESS_DENIED for service start, stop, configuration change, deletion, DACL change, and owner change rights.
+- Kept the creator's existing service handle for bounded lifecycle management and cleanup; the proof remains test-only.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #659
+- Added fixed-seed deterministic mutation campaigns for request and response decoding, including truncation, byte mutations, invalid UTF-8, malformed JSON, duplicate fields, unknown operations, and oversized input.
+- Added real child-process regression coverage proving malformed protocol corpus items fail closed and emit no stdout protocol response.
+- Kept fuzz-style tests deterministic, bounded, dependency-free, and part of the existing cross-platform Rust test suite.
+- The campaign is parser/worker-protocol coverage, not a native named-pipe fuzzer, executable authentication proof, OS sandbox, or production Restore authorization.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #660
+- Added direct handle-based DELETE-access denial checks for the service-created staging marker and protected staging directory.
+- Required the same-user standard-user peer to receive ERROR_ACCESS_DENIED when opening either object with DELETE access requested.
+- Retained the separate path-based delete/rename, write, DACL, owner, and cleanup assertions.
+- This is a hosted-Windows access-control proof only; administrator, kernel, service-SID, hostile same-SID, crash-recovery, and production Restore guarantees remain outside its scope.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #661
+- Added a second lifecycle to the disposable Windows service probe: restart the service, wait for its staging marker and pipe readiness, then terminate the service process without a graceful stop request.
+- Required the staging marker and exact fixture contents to remain after abrupt process termination.
+- Added explicit removal and post-removal verification for the abandoned staging root and parent.
+- Documented that this is harness cleanup evidence only, not production startup recovery, transaction journaling, or production Restore.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #662
+- Fixed the #661 Windows failure: the CI harness attempted to inspect a staging marker that its intentionally restrictive ACL denied.
+- Explicitly granted the current harness token's user SID access to the disposable staging parent/root and added a readback assertion for that ACE.
+- Kept the unrelated standard-user peer excluded and retained checks against broad principal ACEs on the protected staging root.
+- This is test-harness-only access, not a production Restore ACL change.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #663
+- Corrected the disposable Windows service lifecycle: it now reports SERVICE_RUNNING as soon as the protected named-pipe listener is ready, rather than remaining in SERVICE_START_PENDING while waiting for client sessions.
+- Added detailed SCM state, service-type, and process-ID diagnostics to the abrupt-exit probe precondition.
+- Preserved all service-object, named-pipe, staging ACL, peer-denial, and cleanup checks.
+- This is a test-harness lifecycle correction; production Restore remains unavailable.
+- Full platform CI verification is pending.
+
+
+### Batch #664 — synchronize the crash probe on confirmed SCM readiness
+
+The #663 log showed a valid own-process PID while SCM still reported START_PENDING. The harness watched the `pipe=ready` report, which was written immediately before the service called SetServiceStatus(SERVICE_RUNNING); it could therefore query SCM in the gap between those operations. ReportStatus now returns the SetServiceStatus result, the service fails with the Win32 error if publishing SERVICE_RUNNING fails, and it writes a separate `scm=running` checkpoint only after the SCM update succeeds. The restart probe waits for that checkpoint before querying/terminating the service. This fixes the ordering race without weakening service security checks or treating a pipe-ready marker as proof of SCM readiness.
+
+
+## 2026-12-06 — Batch #664
+- Fixed the crash-probe readiness race: the service now confirms successful SetServiceStatus(SERVICE_RUNNING) before writing `scm=running`.
+- The restart test waits for the post-SCM checkpoint rather than treating `pipe=ready` as proof that SCM has transitioned to RUNNING.
+- SetServiceStatus failures now surface their Win32 error instead of being silently ignored.
+- Existing security boundaries and peer-denial checks remain intact; production Restore remains unavailable.
+- Full platform CI verification is pending.
+
+
+## [Unreleased] — Windows Restore probe synchronization
+
+- **#665:** Make the disposable Windows crash-probe wait for SCM-confirmed SERVICE_RUNNING before reading the service PID and terminating the process. The wait is bounded and reports early service-stop diagnostics. CI verification pending.
+
+
+## [Unreleased] — Windows Restore probe cleanup
+
+- **#666:** Close the crash-marker input stream before removing the abandoned staging tree, avoiding Windows file-sharing denial during cleanup. CI verification pending.
+
+
+## [Unreleased] — Windows Restore same-SID security boundary
+
+- **#667:** Added a second independent named-pipe client process under the same disposable user account/SID as the intended client.
+- The test requires both processes to receive the fixed PONG response, documenting that SID-only validation authorizes the account rather than a particular executable.
+- Preserved unrelated-account denial, malformed-frame rejection, and existing staging protections.
+- This is an explicit test-only limitation demonstration; production Restore remains unavailable.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #668
+- Fixed the two-session named-pipe lifecycle: disconnect the first client while retaining the single-instance pipe handle for the second client, then close it after both expected sessions.
+- All four CI jobs passed: Windows, Linux, macOS, and Gitleaks.
+- #668 supersedes the failed #667 test attempt; the failure was the prematurely closed pipe instance handle.
+
+## [Unreleased] — Batch #669: verified disposable-resource teardown
+- Added an explicit success-path finalizer for the Windows Restore probe.
+- The finalizer verifies service stop/deletion, SCM removal, disposable-account deletion, and removal of every tracked fixture/report/progress path.
+- The existing destructor remains as best-effort fallback cleanup on exceptional exits.
+- Full platform CI verification is pending.
+
+
+## [Unreleased] — Batch #670: exhaustive failure-path probe cleanup
+- Initialized and used the dedicated pipe-client progress file independently from the later same-user peer progress file; both paths are separately tracked for cleanup.
+- Cleanup now attempts all tracked resource removals and aggregates errors rather than stopping at the first failure.
+- Explicit cleanup now runs when setup or testing throws, with the destructor retained as a best-effort fallback.
+- CI verification is pending.
+
+
+## [Unreleased] — Batch #670 Windows follow-up
+- Corrected the pipe-client fixture to create, pass, and read its dedicated `pipe_progress` file. The separate `peer_progress` file is initialized later for the staging-access peer test; the two roles no longer share or accidentally use an empty path.
+- Windows CI had exposed the missing initialization as `CreateFileW(peer progress file)` failing with Win32 error 3. Cross-platform verification is pending.
+
+
+## [Unreleased] — Batch #672: fault-injected cleanup aggregation
+- Extracted the shared cleanup-step wrapper used by the disposable-resource finalizer.
+- Added deterministic fault injection for a standard exception and an unknown exception, with a successful step between them; the proof asserts every step runs and both failures are aggregated.
+- The proof runs in the native Windows Restore probe before disposable resources are created. Verified by all four CI checks in #672.
+
+
+
+## [Unreleased] — Batch #673: fault-inject tracked-path cleanup
+- Extracted a tracked-path cleanup wrapper shared by the real disposable-resource finalizer and its deterministic test.
+- Injected a failure at the path-removal callback boundary, verified the failed path remains tracked, and then verified a later independent fixture path is actually removed.
+- Added fixture cleanup after the proof, including catch-path fallback removal of the temporary root. Verified by all four CI checks in #673.
+
+
+
+## [Unreleased] — Batch #674: fault-inject tracked-account cleanup
+- Added a tracked-account cleanup wrapper shared by the real disposable-account finalizer and a synthetic test.
+- Injected failure for one synthetic account name, verified that identity remains tracked, and verified a later successful synthetic cleanup clears its tracked name.
+- The test does not call Windows account-management APIs. CI verification pending.
+
+
+## [Unreleased] — Batch #675: fault-inject tracked SCM-handle cleanup
+- Added a tracked-handle cleanup wrapper that clears handles only after the close callback succeeds.
+- Applied it to the real disposable service and SCM manager handle finalization paths.
+- Added deterministic synthetic-sentinel coverage: an injected close failure retains the first handle while a later successful callback clears only its own handle.
+- Synthetic handle values are never passed to Windows APIs. Genuine CloseServiceHandle failure injection and production Restore recovery remain unproven.
+- CI verification pending.
+
+
+## [Unreleased] — Batch #676: tracked crash-probe process handle cleanup
+- Moved the disposable service crash-probe process handle into the shared cleanup record so exceptional exits retain ownership for finalization.
+- Routed its normal close through the tracked-handle wrapper; failed termination, wait, or close paths no longer discard the tracked handle.
+- Added synthetic Win32-handle fault-injection coverage. Sentinels are never passed to Windows APIs.
+- Genuine CloseHandle failure injection and production Restore recovery remain unproven; CI verification pending.
+
+
+## [Unreleased] — Batch #678: tracked standard-user child process handles
+- Follow-up #679 adds destructor-backed fallback closure for handles still owned after the checked cleanup attempt, and terminates the child after timeout or wait failure.
+- Reworked the CreateProcessWithLogonW peer launcher to retain both PROCESS_INFORMATION handles until the shared tracked-handle wrapper confirms closure.
+- Process/thread handles remain owned through wait, timeout, termination, and exit-code error paths; cleanup failures are reported alongside the primary failure.
+- Timeout handling remains bounded and includes the last progress checkpoint in diagnostics.
+- Genuine CloseHandle failure injection and production Restore process supervision/recovery remain unproven; CI verification pending.
+
+
+## [Unreleased] — Batch #680: exception-safe disposable-user token ownership
+- Added scoped ownership for the LogonUserW token used to inspect the disposable standard user's group membership.
+- Token ownership now survives exceptions from token-information inspection; normal closure is checked and failed closure retains a destructor-backed best-effort retry.
+- Genuine Windows token-handle close failure injection and production Restore token handling/recovery remain unproven; CI verification pending.
+
+
+## 2026-12-06 — Batch #698: scope NetAPI buffer ownership
+- Added a non-copyable scoped owner for buffers returned by Windows NetAPI functions, using NetApiBufferFree exclusively.
+- Applied it to the NetUserGetInfo disposable-account deletion verification path so exceptions cannot leak a returned USER_INFO_0 buffer.
+- Checked normal release status and retained ownership for best-effort destructor cleanup if release reports failure.
+- Full platform CI verification is pending.
+
+
+## 2026-12-06 — Batch #699: exercise NetAPI buffer owner cleanup
+- Added a native self-test using NetApiBufferAllocate to exercise the matching NetApiBufferFree owner.
+- Verified the checked-close path clears ownership and added an intentional exception-unwind path to exercise destructor fallback.
+- The test runs before disposable service/account resources are created; it does not inject a genuine NetApiBufferFree failure.
+- Full platform CI verification is pending.
+
+
+## [Unreleased] — Batch #705: validate Windows token-information structures
+- Restricted SID-list parsing to TokenGroups and TokenRestrictedSids, removing the redundant fallback that treated every other information class as TOKEN_GROUPS.
+- Validated the TOKEN_GROUPS header and entry count against the returned buffer size before iteration; invalid SID entries are rejected.
+- Validated the TokenUser structure and user SID before SID conversion.
+- Added a native contract self-test for unsupported information-class rejection and both supported SID-list queries.
+- This hardens parsing in the disposable Windows test harness only; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #706: bound token SID pointers to returned buffers
+- Added a shared validator that requires TokenUser, TokenGroups, and TokenRestrictedSids SID pointers to reside wholly inside the GetTokenInformation result buffer.
+- Checks the minimum SID header is available before SID validation and confirms the full SID length fits before converting it to text.
+- Rejects address-range overflow and out-of-buffer SID pointers. This hardens parsing in the disposable Windows harness only; production Restore authorization remains unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #707: validate GetTokenInformation returned lengths
+- Captured the successful GetTokenInformation byte count separately from the input capacity, rejected zero or over-capacity results, and resized the token buffer to the exact returned length.
+- Added native contract checks for shorter and exact valid lengths plus zero and oversized invalid lengths.
+- Subsequent token structure and SID bounds checks now operate on the API-reported result length. This remains disposable Windows harness hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #708: validate SID declared lengths before API inspection
+- Added a bounded SID-header extent check that reads SubAuthorityCount only after the SID header is proven to be inside the returned token buffer.
+- Requires the full declared SID to fit before calling IsValidSid/GetLengthSid, then verifies GetLengthSid agrees with the calculated extent.
+- Added synthetic-buffer contract checks for exact-length, truncated, and external-pointer cases; synthetic pointers are not passed to Windows APIs. Production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## 2026-12-07 — Batch #709: validate token SID-list parser boundaries
+- Extracted the TOKEN_GROUPS buffer parser from the live token query so malformed layouts can be tested directly.
+- Added synthetic-buffer checks for valid populated/empty lists and rejection of truncated headers/arrays, excessive entry counts, external SID pointers, and truncated declared SID extents.
+- Malformed synthetic pointers are rejected before SID conversion APIs are called. This remains disposable Windows test-harness hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## 2026-12-07 — Batch #709 Windows follow-up: fix duplicate test constant
+- Removed the duplicate local SID header-size declaration reported by MSVC; the contract test reuses its existing constant. No parser behavior changed. Full CI verification pending.
+
+
+## [Unreleased] — Batch #711: validate SID alignment and semantic limits
+- Require SID pointers to be DWORD-aligned before reading the SID header, in addition to existing returned-buffer bounds checks.
+- Added synthetic parser tests for misaligned pointers, invalid SID revision, and subauthority counts exceeding the Windows SID maximum.
+- Malformed SID structures must be rejected before SID text conversion. This remains disposable Windows probe hardening; production Restore authorization and executable authentication remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #712: separate SID payloads from token metadata
+- Reject SID pointers that overlap TokenUser, TOKEN_GROUPS, or SID_AND_ATTRIBUTES metadata, requiring SID payloads to start after the enclosing structure.
+- Explicitly reject unsupported SID revisions and subauthority counts above the Windows maximum before calling Windows SID inspection APIs.
+- Added synthetic contract tests for pointers into each metadata region. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. All four CI jobs passed: Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #713: reject overlapping token SID payloads
+- Validate all SID extents in a token SID list before converting any entry to text, then reject overlapping backing byte ranges.
+- Preserve valid duplicate SID values when each entry points to a separate, non-overlapping copy.
+- Added synthetic contract tests for overlapping SID payload rejection and separate duplicate-value acceptance. This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #714: validate service SID lookup output lengths
+- Validate LookupAccountNameW's returned SID and domain lengths against their allocated capacities before consuming the outputs.
+- Pass explicit capacities matching allocated buffers, preserve the sizing-call error, and validate the complete returned SID before string conversion.
+- Generalized the shared returned-buffer-length validator used by token information and added this lookup path to its coverage. This remains disposable Windows probe hardening; production Restore authorization and recovery remain unproven. CI verification pending.
+- Windows follow-up: added forward declarations for the shared returned-length and SID validators because `LookupServiceSid` calls them before their definitions; this resolves the MSVC C3861 compile errors without changing validation behavior.
+
+
+## [Unreleased] — Batch #717: harden peer SID and path buffer boundaries
+- Applied the shared returned-buffer-length and structural SID validation to the disposable peer account's LookupAccountNameW path.
+- Replaced fixed MAX_PATH buffers for GetTempPathW and ProgramData environment lookup with dynamically sized buffers and explicit handling of API-reported lengths and errors.
+- These are disposable Windows probe/harness hardening changes; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #718 Windows follow-up: retain the dynamically resolved temp path
+- Fixed the Windows compile failure caused by the path-buffer refactor removing the `temp` string while later peer-progress fixture paths still referenced it.
+- Materialize the successfully resolved GetTempPathW buffer once as `temp`, then reuse it for the report directory and all progress-file paths.
+- No SID validation or access-control behavior changed; Windows CI verification pending.
+
+
+## [Unreleased] — Batch #719: harden executable-path and SCM query buffers
+- Replaced the harness's fixed MAX_PATH GetModuleFileNameW call with bounded dynamic buffer growth and explicit handling of zero results, truncation, and DWORD-capacity overflow.
+- Added native contract tests for path-buffer growth and rejection of zero/overflowing capacities.
+- Tightened QueryServiceConfig2W sizing-call handling, preserving its immediate Win32 error and verifying the required SERVICE_SID_INFO size before consuming the allocated buffer.
+- These changes harden the disposable Windows probe only; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #720: verify exact pipe and staging ACL permissions
+- Added bounds-aware validation for simple allow-ACE SID headers and declared SID extents.
+- Tightened named-pipe ACL verification to require the exact three-principal allow-list and intended masks: SYSTEM/service full access, peer read/write only.
+- Tightened staging-directory ACL verification to require exact principal counts, masks, and inheritance flags, allowing the Authenticated Users traverse ACE only on the parent directory.
+- Reject duplicate, unexpected, deny, and unsupported ACE types rather than overlooking them. This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #721: compare mapped named-pipe access masks
+- Corrected named-pipe ACL checks to use file-object-mapped access masks: `FILE_ALL_ACCESS` for SYSTEM/service and `FILE_GENERIC_READ | FILE_GENERIC_WRITE` for the peer.
+- Retained exact ACE allow-list and fail-closed handling. This fixes a disposable probe assertion exposed by Windows #720; production Restore authorization and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #724: bound allow-ACE parsing to its containing ACL
+- Pass the containing ACL into the shared simple allow-ACE SID validator and verify the ACE header and declared size fit within the ACL extent before reading its payload.
+- Apply the bounded parser to named-pipe, staging-directory, and SCM service-object DACL verification.
+- Add synthetic-ACL contract coverage for valid allow ACEs and malformed deny, truncated-header, padded-payload, invalid-revision, excessive-subauthority, and ACL-overrun cases.
+- This remains disposable Windows probe hardening; production Restore authorization, executable authentication, and recovery remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #725: correct synthetic SID test access
+- Correct the synthetic ACE test to access SID revision and subauthority count through a SID* view of the SidStart payload; the SDK field itself is a DWORD.
+- No ACL parser behavior or production Restore capability changed. CI verification pending.
+
+
+## [Unreleased] — Batch #726: fix service-object ACL verifier argument
+- Correct the service-object DACL parser call to pass `actual_dacl`, fixing MSVC C2065 caused by an out-of-scope identifier.
+- No ACL policy or production Restore behavior changed. CI verification pending.
+
+
+## [Unreleased] — Batch #727: validate ACL entry boundaries and sequence metadata
+- Validate supported ACL revisions and walk the complete declared ACE sequence with bounded headers, DWORD-aligned sizes, and in-ACL extents before accepting an ACE pointer.
+- Require the supplied ACE pointer to match a declared entry boundary; reject pointers into ACE payloads or unused ACL storage and inconsistent AceCount values.
+- Extend synthetic ACL contracts for revision, count, trailing-entry, alignment, and pointer-boundary failures. No production Restore behavior or authorization policy is enabled. CI verification pending.
+
+
+## [Unreleased] — Batch #728: validate ACLs before diagnostic enumeration
+- Validate the complete ACL ACE sequence once before diagnostic enumeration and read only bounded ACE headers from the validated snapshot.
+- Report malformed diagnostic ACLs without further ACE reads or SID dereferences; avoid repeated full-ACL scans.
+- Production Restore behavior remains unchanged. CI verification pending.
+
+
+## [Unreleased] — Batch #729: reuse validated ACL snapshots in verifiers
+- Refactored named-pipe, service-object, and staging-directory DACL verification to validate each complete ACE sequence once and iterate bounded ACE-header snapshots.
+- Per-ACE SID checks now use the remaining extent established by the validated snapshot rather than triggering another full ACL scan.
+- Preserved the exact allow-lists, masks, inheritance requirements, and fail-closed behavior. Production Restore remains unavailable; CI verification pending.
+
+
+## [Unreleased] — Batch #730: bound ACL snapshot allocation by declared storage
+- Added a physical-capacity preflight check so ACL AceCount must fit in the declared storage before the validator reserves snapshot memory.
+- Added native synthetic tests for valid snapshot identity/order and impossible ACE counts.
+- Existing ACL parsing and exact authorization checks are unchanged. Production Restore remains unavailable; CI verification pending.
+
+
+## [Unreleased] — Batch #731: multi-entry ACL snapshot contracts
+- Added a three-entry synthetic ACL test proving that validated snapshots preserve ACE count, pointer identity, and order.
+- Covered exact-boundary and empty structural ACL snapshots while retaining unused ACL slack as distinct from declared entries.
+- Added rejection checks for a sequence count overrun, a malformed middle ACE, and a final ACE extending beyond the ACL.
+- These are disposable Windows probe parser tests; production Restore and executable identity authentication remain unavailable.
+
+
+## [Unreleased] — Batch #732: per-entry ACL extent contracts
+- Extended the multi-entry synthetic ACL test to assert the remaining bounded byte extent for each ACE pointer.
+- Covered both trailing ACL slack and a sequence ending exactly at the ACL boundary, including first, middle, and final entry extents.
+- This protects the extent contract used by bounded SID parsing; production Restore remains unavailable.
+
+
+
+## [Unreleased] — Batch #734: validate ACL base-pointer alignment
+- Reject a null ACL pointer before reading ACL fields, then require its base address to be DWORD-aligned before accessing the typed ACL header.
+- Add a synthetic misaligned-base test using an in-memory byte buffer; the malformed pointer is rejected before typed field access and is never passed to Windows security APIs.
+- This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven.
+
+
+
+## [Unreleased] — Batch #735: reject null and truncated ACL headers
+- Add a native contract test that rejects a null ACL pointer.
+- Verify that zero-sized and one-byte-truncated ACL extents are rejected before ACE sequence processing, including the empty-ACE case.
+- This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable.
+
+
+## [Unreleased] — Batch #736: test exact ACE flags and supported ACE types
+- Added a shared exact ACE-flag predicate used by the named-pipe, SCM service-object, and staging-directory DACL verifiers without changing their expected flags.
+- Added synthetic checks for the exact non-inheriting and object/container-inheriting policies, rejecting inheritance-only, no-propagate, inherited, audit, and mixed flag combinations.
+- Extended simple allow-ACE contract tests to reject object, callback, audit, and mandatory-label ACE types in addition to deny ACEs.
+- Authorization allow-lists and masks are unchanged. This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #737: test simple allow-ACE SID parser boundaries
+- Added an explicit null ACE-header check before the lower-level SID parser reads ACE fields.
+- Added direct contract tests for an exact ACE extent and rejection of a remaining extent shorter than the declared ACE size.
+- Added malformed SID subauthority-count/payload mismatch cases, including zero-count metadata paired with a non-empty payload.
+- Authorization principals and masks are unchanged. This remains disposable Windows probe hardening; production Restore, executable identity authentication, and same-SID isolation remain unproven. CI verification pending.
+
+
+## [Unreleased] — Batch #737 Windows follow-up
+- Explicitly select the lower-level `PACE_HEADER` overload in the null-pointer contract test, avoiding overload ambiguity with the ACL-based parser.
+- Declare the synthetic SID view and its baseline subauthority count before the malformed-count cases, keeping the test variables in scope.
+- No parser behavior, authorization principals, or access masks changed. Full CI verification pending.
+
+
+## [Unreleased] — Batch #739: fix duplicate SID test local
+- Removed the second same-scope declaration of `valid_count` in the native synthetic SID contract test; the test now reuses the baseline captured before its malformed-count mutations.
+- No runtime parser behavior or authorization policy changed. Full CI verification pending.
+
+
+## [Unreleased] — Batch #740: validate protected DACL descriptor metadata
+- Centralize the security-descriptor control check shared by the named-pipe, service-object, and staging-directory DACL verifiers.
+- Require a supported descriptor revision and both DACL-present and DACL-protected control bits, in addition to the existing non-null ACL and exact ACE checks.
+- Add synthetic native contract tests for null/absent/unprotected/protected DACL states, cleared protection, and unsupported descriptor revisions.
+- No authorization principals or access masks changed. This remains disposable Windows probe hardening; production Restore and executable identity authentication remain unavailable. CI verification pending.
+
+
+## [Unreleased] — Batch #755: test interruption after live candidate copy
+- Added a test-only pause after the requested restore candidate is copied into the live SQLite connection but before its contents are verified.
+- Added a child-process termination test proving a fresh process remains blocked by the persistent recovery marker, even though the replacement copy completed.
+- Verified the encrypted pre-restore archive remains available and abandoned private plaintext workspace cleanup does not remove the recovery marker.
+- This strengthens the backend crash-boundary test only. Physical power-loss validation remains outstanding and Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #756: retain startup block when recovery-marker clearing fails
+- Added failure-injection coverage for recovery-marker clearing after a verified requested restore.
+- Added equivalent coverage after a verified rollback to the pre-restore database.
+- Both tests assert the operation reports the clear failure, leaves startup blocked, and retains the verified database contents.
+- Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #757: stop before writes if recovery marker cannot be saved
+- Added deterministic failure-injection coverage for failure to persist the recovery-required marker.
+- Asserted that neither requested nor rollback copy, candidate verification, nor marker clearing runs after the marker write fails.
+- Verified the original live database remains unchanged and normal startup is not blocked by a marker that was never created.
+- Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #758: restore marker after directory-sync failure
+- Hardened Unix recovery-marker clearing: if unlink succeeds but syncing the containing directory fails, midSunday attempts to recreate and durably persist the marker before returning an error.
+- Added deterministic coverage for the unlink-success/directory-sync-failure boundary and verified the recreated marker continues blocking startup.
+- If marker recreation also fails, the operation returns a critical error and instructs preserving the encrypted safety archive.
+- Restore remains unavailable to users; CI verification pending.
+
+
+## [Unreleased] — Batch #760: test recovery-marker clear failure ordering
+- Added coverage proving marker unlink failure prevents later directory-sync and recreation operations, leaving the original valid marker intact.
+- Added coverage proving malformed marker validation occurs before any mutation operation.
+- Added Unix coverage for simultaneous directory-sync and marker-recreation failures, checking the critical error and explicit encrypted-archive preservation warning.
+- These tests document the best-effort boundary under simultaneous filesystem failures; Restore remains unavailable to users pending broader validation.
+
+
+## [Unreleased] — Batch #761: cover uncertain marker recreation and non-Unix clearing
+- Added a Unix failure-injection test where marker recreation writes a valid marker but reports a durability error; the test verifies the marker remains valid and blocks both current and fresh-process startup.
+- Added a non-Unix contract test proving marker clearing does not invoke Unix-only directory-sync or marker-recreation callbacks and that a fresh process is allowed after successful removal.
+- Restore remains unavailable to users pending broader validation; CI verification pending.
+
+
+## [Unreleased] — Batch #762: adversarial recovery-marker parsing coverage
+- Added a malformed-document matrix for non-object JSON, missing/duplicate fields, type mismatches, invalid timestamps, unsupported reasons, unknown fields, and trailing data.
+- Verified malformed marker bytes remain unchanged and cannot be cleared while startup stays fail-closed.
+- Verified current and explicitly supported legacy reason codes are accepted as valid recovery markers.
+- Restore remains unavailable to users pending broader validation; CI verification pending.
+
+
+## [Unreleased] — Batch #763: cover recovery-marker numeric and key-encoding boundaries
+- Expanded malformed-marker coverage for numeric type mismatches, negative and overflowing integers, invalid reason-code types, and duplicate keys whose JSON escape sequences decode to the same field name.
+- Added an exact 256-byte valid-marker boundary test; the marker remains byte-for-byte intact and continues blocking startup.
+- No accepted marker format or runtime recovery behavior changed. Restore remains unavailable to users pending broader validation; CI verification pending.
+
+
+## [Unreleased] — Batch #764: reject blocking Unix FIFO marker paths
+- Added nonblocking semantics to Unix recovery-marker opens, preserving no-follow and close-on-exec flags.
+- Added a named-pipe regression test to ensure a non-regular marker is rejected without waiting for a writer and remains untouched.
+- No accepted marker format changed. CI verification pending.
+
+
+## [Unreleased] — Batch #765: refuse startup during an active restore
+- Added a startup preparation gate that treats an already-held cross-process restore-workspace lock as a fatal startup condition.
+- Application setup now stops before opening SQLite when another process owns the restore transaction lock.
+- Extended the independent-process regression to prove startup rejects while the lock-holder child is alive, leaves its workspace untouched, and performs cleanup after the child exits.
+- This closes the ignored-busy-lock startup path only; it does not establish a lifetime single-instance lock or general cross-process SQLite safety. Restore remains unavailable to users.
+
+
+## [Unreleased] — Batch #766: lifetime single-instance lock
+- Added a dedicated application-instance lock, separate from the restore transaction lock.
+- Startup acquires it before recovery checks and SQLite opening; Tauri-managed state retains the handle for the application's lifetime.
+- A second process is rejected while the first instance is active, with an independent-process regression test.
+- Added lock-domain independence and Unix/Windows reparse-point rejection tests. This is not a general defense against arbitrary same-user processes or external SQLite clients.
+
+
+## [Unreleased] — Batch #767: harden application and restore lock lifecycle
+- Added nonblocking Unix lock-file opens while preserving no-follow checks, preventing an unexpected FIFO from stalling startup.
+- Added regression coverage rejecting FIFO paths for both lock types without modifying them.
+- Extended Unix permission checks to cover the application-instance lock as well as the restore-workspace lock; both must be owner-only.
+- Added an independent-process termination test proving the active instance lock blocks a second process and is released for a fresh instance after owner death.
+- Existing Windows reparse-point handling and lock-domain separation remain unchanged. This does not protect against arbitrary same-user processes or external SQLite clients.
+
+
+## [Unreleased] — Batch #768: combine known model-memory evidence
+- Added a checked lower-bound sum of known GGUF tensor payload and estimated FP16 KV-cache bytes to per-model memory evidence.
+- Added separate statuses for insufficient metadata, unavailable RAM, partial tensor analysis, and known components above/below currently available RAM.
+- Displayed the known-component total, its percentage of available RAM, and its explanation in the model library.
+- Explicitly documented that GGUF tensor payload is storage evidence rather than resident-memory proof; this does not create benchmark-backed recommendations or a model-fit guarantee.
+
+
+## [Unreleased] — Batch #782: privacy-safe benchmark history export
+- Added a versioned JSON export for saved aggregate benchmark reports, including a creation timestamp.
+- Added a native save dialog and an explicit local export action in Local AI settings.
+- Kept prompts, generated answers, raw samples, conversations, memories, local paths, and process identifiers out of exported records.
+- Rejected empty exports, exports larger than 1 MiB, and destinations resolving to the benchmark-history database itself.
+- CI verification pending.
+
+
+## 2026-12-08 — Benchmark comparison integrity
+
+- Benchmark history comparisons now require fully completed reports with the same verified model fingerprint, suite version, context length, and repetition settings.
+- Partial/cancelled runs and cases without the full measured sample count are excluded from comparison.
+- Matching cases show median generation time, first-content latency, end-to-end output rate, and peak sampled resident-memory changes when observations are available.
+- Unavailable values and zero-baseline percentage changes are labelled honestly; same-model reports that fail comparison requirements explain why.
+- Added regression coverage for comparison eligibility and missing-data boundaries.
+
+## [Unreleased] — Batch #795: cross-model benchmark evidence
+- Added a separate cross-model comparison path for reports with distinct verified model-file fingerprints.
+- Reused strict eligibility checks for fully completed reports, matching reported machine context, llama-server executable fingerprint, context length, CPU-thread setting, suite version, and repetition settings.
+- Added Saved benchmark history UI for cross-model comparisons, including model fingerprint prefixes, model file sizes, and per-case speed/memory metrics.
+- Added regression tests proving cross-model comparisons reject identical/missing identities, different runtime or machine context, mismatched settings, partial runs, and malformed evidence.
+- Kept same-model-over-time comparisons separate and unchanged. Cross-model measurements do not score answer quality, certify model fit, rank all models, or switch the active model.
+- Cross-platform CI verification pending.
+
+## [Unreleased] — Batch #875: verify benchmark Date-boundary history reads
+- Prove a report ending exactly at the inclusive JavaScript Date limit survives save and history readback.
+- Independently corrupt persisted start and completion timestamps just beyond the Date limit and verify reads fail closed without deleting the stored report.
+- No benchmark measurements, export format, or comparison eligibility rules changed.
+
+## [Unreleased] — Batch #876: import/export inclusive Date-boundary round-trip
+- Verify an imported report ending exactly at the inclusive JavaScript Date maximum is accepted.
+- Verify export metadata at that same maximum is accepted.
+- Export the imported history again and confirm the boundary timestamp is preserved.
+- No benchmark measurements or comparison rules changed.
+
+## [Unreleased] — Batch #877: enforce benchmark import read limit
+- Bound the bytes actually read from benchmark-history imports to 1 MiB, even if a file changes size after its initial metadata check.
+- Add exact-limit and over-limit regression coverage for the bounded reader.
+- Preserve the existing import format, validation rules, and stored history.
+
+## [Unreleased] — Batch #878: bound native PC-action approvals
+- Cap pending native PC-action approvals at 128 and reclaim expired entries before preparing a new preview.
+- Return a clear capacity error when all slots contain unexpired approvals.
+- Add regression coverage for the cap and automatic expiry cleanup; preserve explicit consent and one-use semantics.
+
+
+
+### Batch #879 — bounded filename discovery allocation
+- Keep filename-search directory enumeration memory bounded by retaining only the lexicographically earliest entries that fit the remaining 500-entry scan allowance.
+- Preserve deterministic result ordering and add regression coverage for directories larger than the scan cap.
+- Clarify that the entry-retention cap does not guarantee a time limit for enumerating extremely large directories.
+
+
+### Batch #879 follow-up — truncation overflow reporting
+- Preserve a per-directory overflow flag when entries exceed the remaining scan allowance, including when a later lexicographically earlier entry replaces a retained entry.
+- Apply the truncation flag after processing the bounded retained set so selected directories are still handled and the global scan limit remains enforced.
+- Restore accurate truncation reporting for both the existing hard-limit test and the large-directory regression test.
+
+
+## [Unreleased] — Batch #921: serialize overlapping PC Control operations
+- Added synchronous per-operation guards for selected-folder search, text preview, preview sharing, application catalog refresh, and application selection.
+- Preserved independent operation concurrency while rejecting duplicate work within each operation family.
+- Added regression coverage for independent slots and isolated failure-path release; workflow #921 passed Windows, Linux, macOS, and Gitleaks.
+
+
+- Hardened macOS application executable metadata collection: bundle root, Contents, and MacOS are opened through stable directory descriptors with no-follow semantics, and each executable candidate is opened relative to the anchored MacOS descriptor before its metadata is read. Existing entry-count, filename, path-length, regular-file, and deterministic-order bounds remain enforced. This closes the path-replacement gap in executable fingerprint collection; it remains a freshness/containment check, not a code-signature or malware assessment.
+
+
+- Anchored macOS executable-directory enumeration to the already-open Contents/MacOS directory descriptor using fdopendir/readdir. Every discovered child name is opened with openat relative to that same descriptor and O_NOFOLLOW; iterator errors fail closed instead of returning a partial fingerprint. Existing entry-count, executable-count, filename, path-length, and regular-file bounds remain enforced.
+
+
+## [Unreleased] — Batch #937: descriptor-anchored macOS executable enumeration
+- Enumerate Contents/MacOS through fdopendir/readdir on a duplicate of the already-open directory descriptor.
+- Open each discovered child relative to that same descriptor with openat and O_NOFOLLOW; fail closed on iterator errors.
+- Preserve bounded entry, executable, filename, and path limits. Workflow #937 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #938: reject non-regular macOS bundle entries safely
+- Add a macOS FIFO regression fixture inside Contents/MacOS.
+- Verify the descriptor-anchored collector rejects the FIFO as a non-regular file without blocking, relying on nonblocking candidate opens.
+- Preserve existing symlink rejection and bounded enumeration. Workflow #938 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #939: verify macOS executable metadata bounds
+- Test the 32-entry executable capacity, deterministic metadata ordering, and rejection of an empty executable directory.
+- Preserve the existing 256 directory-entry, filename, path-length, and non-regular-entry safeguards. Workflow #939 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #940: verify macOS Info.plist read boundaries
+- Test acceptance at the exact 64 KiB Info.plist limit and rejection above that limit.
+- Add a FIFO fixture proving Info.plist is rejected without blocking; non-regular metadata is rejected before reading. Workflow #940 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #941/#942: detect macOS application-bundle replacement
+- Add a regression test for atomic replacement of an executable at the same pathname using an equal-sized replacement file.
+- Correct the test fixture after #941 exposed an unequal-length fixture; workflow #942 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #946/#949: share pinned macOS bundle descriptors
+- Record the verified bundle-root identity binding and the shared open Contents descriptor used by both Info.plist and executable metadata collection.
+- The #949 regression test replaces Contents at the same pathname while retaining its original descriptor and verifies both collectors continue reading the same original directory. Intermediate workflows #944 and #945 failed macOS and were corrected in #946; intermediate #947 and #948 also failed before the corrected #949 commit. Workflows #946 and #949 each passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #950: fingerprint macOS Contents directory identity
+- Include the opened Contents directory's device and inode in the bounded executable metadata fingerprint.
+- Add regression coverage proving an identical replacement Contents tree at the same pathname changes the fingerprint.
+- Preserve descriptor-relative reads and existing metadata bounds; workflow #950 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #951: fingerprint macOS executable-directory identity
+- Include the opened Contents/MacOS directory's device and inode in the bounded application metadata fingerprint.
+- Add regression coverage for same-path directory replacement while preserving the original executable inode and bytes.
+- Keep enumeration descriptor-relative and retain the existing entry/path/metadata bounds; workflow #951 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #952: reject directory mutation during macOS enumeration
+- Compare descriptor-derived Contents/MacOS directory metadata before and after enumeration and fail closed when the snapshot changes.
+- Add regression coverage for a directory entry added after the initial snapshot.
+- The corrected final commit passed Windows, Linux, macOS, and Gitleaks in workflow #953; intermediate workflow #952 failed macOS.
+
+
+## [Unreleased] — Batch #953: stable macOS Info.plist reads
+- Retain the opened Info.plist descriptor and its initial metadata snapshot through bounded bundle fingerprint collection.
+- Recheck the same Info.plist handle after executable enumeration, and recheck the opened bundle-root and Contents directory snapshots before accepting the combined fingerprint.
+- Add regression coverage for a same-size Info.plist rewrite occurring after its bounded read but before the full bundle snapshot completes.
+- The final corrected commit passed Windows, Linux, macOS, and Gitleaks in workflow #955; intermediate workflow #954 failed macOS due to a missing test import.
+
+
+## [Unreleased] — Batch #956: retain Info.plist descriptor through fingerprint assembly
+- Retain the opened Info.plist descriptor and metadata snapshot through combined bundle fingerprint assembly; add same-size post-read rewrite regression coverage. Workflow #956 passed all four checks.
+
+## [Unreleased] — Documentation reconciliation #957–#958
+- Reconciled the earlier #943 mapping and #942–#955 verification history. Both documentation workflows passed all four checks; the later #961 reconciliation records the omitted #956/#957 entries.
+
+## [Unreleased] — Batch #960: retain executable descriptors through final stability validation
+- Retain the opened Contents/MacOS directory and executable descriptors with metadata snapshots through the final bundle stability check; add same-size post-enumeration executable mutation coverage. #959 failed macOS due to an unadapted snapshot compatibility wrapper and stale test expectation; corrected workflow #960 passed all four checks.
+
+## [Unreleased] — Batch #961: documentation reconciliation
+- Reconciled the implementation and CI history through #960, including #956–#960 and the exact running tally. Workflow #961 passed all four checks.
+
+## [Unreleased] — Batch #962: compare complete macOS metadata identity
+- Extend snapshot comparison with ownership and hard-link count; add a hard-link mutation regression. Workflow #962 passed all four checks.
+
+## [Unreleased] — Batch #965: complete macOS metadata fingerprint
+- Serialize full filesystem metadata (identity, ownership, link count, flags, creation time, size, and high-resolution modification/change times); replace brittle permission mutation with a stable directory-entry mutation test and isolate executable records from directory metadata. #963 and #964 failed macOS during implementation/test refinement; corrected workflow #965 passed all four checks.
+
+## [Unreleased] — Batch #966: documentation reconciliation
+- Updated the documented history through #965 and recorded the exact #942–#965 tally. Workflow #966 passed all four checks.
+
+## [Unreleased] — Batch #967: bind bundle-root and Contents metadata
+- Add regression coverage proving root and Contents directory metadata changes alter the macOS bundle fingerprint. Workflow #967 passed all four checks.
+
+## [Unreleased] — Batch #968: documentation reconciliation
+- Updated the documented history through #967. Workflow #968 passed all four checks.
+
+## [Unreleased] — Batch #969–#970: bind Info.plist metadata into the fingerprint
+- Retain and fingerprint the complete Info.plist metadata snapshot; add a metadata-only mutation regression. #969 passed all four checks; #970 corrected the fingerprint domain separator from v2 to v3 and also passed all four checks.
+
+## [Unreleased] — Batch #971–#973: include macOS flags and creation time
+- Extend metadata comparison and serialization with filesystem flags and birth time; add a flags-only regression. #971 and #972 failed macOS due to platform-specific MetadataExt method/import mismatches; #973 corrected the imports and passed all four checks.
+
+## [Unreleased] — Batch #974: documentation reconciliation
+- Reconciled documentation through #973. Workflow #974 passed all four checks.
+
+## [Unreleased] — Batch #975: filesystem-flag-only fingerprint regression
+- Verify flag-only changes to both Info.plist and an executable alter the fingerprint while file contents remain unchanged; restore flags after testing. Workflow #975 passed all four checks.
+
+## [Unreleased] — Batch #976: documentation reconciliation
+- Recorded #974 and #975 separately in the changelog and implementation status. Workflow #976 passed all four checks.
+
+## [Unreleased] — Batch #977: validate stability after fingerprint serialization
+- Move final stability validation after combined fingerprint serialization; recheck retained Info.plist, executable, Contents, and bundle-root snapshots immediately before accepting the fingerprint. Add post-read/post-enumeration filesystem-flag mutation regressions. Workflow #977 passed all four checks.
+
+## [Unreleased] — Batch #978: documentation reconciliation
+- Reconciled the history through #977 and recorded the running tally. Workflow #978 passed all four checks.
+
+## [Unreleased] — Batch #979–#980: bind bundle paths to retained descriptors
+- Reopen and validate canonical bundle-root and Contents paths against retained descriptor metadata; add same-path replacement regressions. #979 passed all four checks. #980 refined the Contents replacement test to refresh the still-open root metadata after child rename, isolating the path-to-descriptor check; #980 passed all four checks.
+
+## [Unreleased] — Batch #981: documentation reconciliation
+- Recorded #978–#980 and the running tally in the changelog and implementation status. Workflow #981 passed all four checks.
+
+## [Unreleased] — Batch #982–#985: bind Info.plist and executable paths to retained descriptors
+- Extend final path validation to Info.plist, Contents/MacOS, and each executable using descriptor-relative no-follow opens; retain executable names with their open files and metadata.
+- #982 and #983 exposed macOS compile/test integration issues; #984 corrected a stale test call but exposed a rename-induced ctime change in the executable descriptor snapshot. #985 refreshed the retained descriptor metadata after rename so the regression reaches the intended replacement-path check. Workflow #985 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #987: reject symlink substitutions during final bundle validation
+- Add macOS regressions that replace the retained Info.plist, Contents/MacOS directory, and executable pathname with symlinks to byte-identical targets after descriptors are opened.
+- Verify final descriptor-relative path validation rejects each substitution through no-follow opens.
+
+## [Unreleased] — Batch #988: reject bundle-root and Contents symlink substitutions
+- Add macOS regressions that replace the bundle-root and Contents directory paths with symlinks to separate, byte-identical bundle fixtures after the original descriptors are opened.
+- Verify canonical-root validation and descriptor-relative no-follow traversal reject both substitutions.
+- Reconcile #986 documentation and #987 implementation verification: both workflows passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #988: verification confirmed
+- Workflow #988 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #989–#990: reject symlinked macOS bundle ancestors
+- Walk canonical bundle-root paths from the filesystem root using descriptor-relative opens with `O_NOFOLLOW`, retaining each opened parent while resolving the next component.
+- Add regression coverage proving an ancestor replaced by a symlink cannot redirect the descriptor walk.
+- Workflow #989 exposed a missing macOS test-trait import; #990 corrected the import and passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #991: bind GGUF verification to an opened file
+- Read the GGUF header and calculate the SHA-256 fingerprint through the same opened file descriptor, rather than reopening the model pathname between validation steps.
+- Compare file metadata before and after fingerprinting and fail closed when the file changes during the read.
+- Add regression coverage proving pathname replacement after opening cannot redirect the fingerprint to a different file.
+- Workflow #991 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #992: keep local model-catalogue work off the async runtime
+- Run GGUF registration, verification, and catalogue removal through Tauri's blocking-worker pool; keep multi-gigabyte hashing and catalogue persistence from occupying async/UI execution threads.
+- Preserve the existing catalogue APIs and report worker-join failures through the established background-worker error mapping.
+- Workflow #992 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #993: run legacy database backup I/O in background workers
+- Move local database backup creation and backup-file verification into Tauri blocking workers so SQLite snapshot copying and integrity checks do not occupy async/UI execution threads.
+- Clone the shared conversation-store handle before dispatch; preserve existing backup semantics and error reporting.
+- Encrypted backup and restore commands already use background workers; this batch covers the legacy plaintext database backup and verification commands only.
+- Workflow #993 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #994: run conversation and saved-memory database operations in background workers
+- Dispatch conversation listing, history reads, create/update/delete, import/export, and clearing through a shared Tauri blocking-worker helper.
+- Dispatch saved-memory listing, search, create/update/delete, import/export, clearing, and memory-enable settings through the same helper.
+- Preserve the existing SQLite operations and serialized store access while keeping database work off async/UI execution threads.
+- Workflow #994 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batches #995–#996: background Awareness and profile database work
+- Move Awareness history, suppressions, suggestions, items, settings, user-profile operations, and conversation-analysis database access into Tauri blocking workers.
+- Correct a redundant `Result` flattening in the diagnostics database-health fallback that caused #995's Rust core tests to fail on all three platforms; #996 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #997: background benchmark-history operations
+- Move benchmark-history listing, save, delete, clear, import, and export operations into Tauri blocking workers.
+- Reuse the shared background-operation helper while preserving existing validation, SQLite semantics, retention, and import/export behaviour.
+- Workflow #997 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #998: move live System Monitor sampling off async execution threads
+- Share the System Monitor through `Arc` and dispatch each live operating-system sample through Tauri's blocking-worker pool.
+- Preserve the existing sampler state, sampling history, telemetry sources, and opt-in local-only behaviour.
+- Workflow #998 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #999: background PC application discovery and verification
+- Move application-catalogue refresh and selected-application verification into Tauri blocking workers.
+- Share the catalogue safely through `Arc` while preserving identity checks, launch-time validation, and PC Control approval synchronization.
+- Workflow #999 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #1000: background local file and process operations
+- Move speech-model storage-folder changes, speech-model selection, diagnostic report export, and managed runtime process-memory sampling into Tauri blocking workers.
+- Reuse the shared blocking-worker helper and preserve existing validation, file handling, and runtime snapshot semantics.
+- Workflow #1000 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #1006: finish background execution for speech lifecycle controls
+- Move speech-output stop and process-status inspection into Tauri blocking workers, keeping process termination and polling off async/UI execution threads.
+- Move speech-model download cancellation through the shared blocking-worker helper while preserving the existing cancellation token and status transitions.
+- Add regression coverage for the speech-output manager's shared lifecycle state across cloned handles.
+- Reconcile verified work from #1004–#1005; #1005 passed Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batch #1007: keep PC Control approval waits off async execution threads
+- Dispatch PC action approval, one-use approval consumption, and preview cancellation through the shared Tauri blocking-worker helper.
+- Preserve the shared action gate, validation order, permission recheck, broker semantics, and the rule that approval consumption itself has no operating-system side effects.
+- Reconcile verified speech lifecycle work from #1006; #1006 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batch #1008: share bounded settings-file persistence
+- Introduce one shared bounded UTF-8 settings reader and same-directory atomic writer for Engine, Companion, and PC Control settings.
+- Preserve each settings store's existing size limit, validation, error wording, and domain-specific behaviour while removing duplicated file-persistence code.
+- Add regression coverage for missing and small files, size limits, directory rejection, and atomic replacement.
+- The initial #1008 workflow exposed a module-visibility issue in standalone Rust test targets. The #1009 correction fixed the module wiring; workflow #1009 passed Windows, Linux, macOS, and Gitleaks, verifying the combined implementation.
+
+
+## [Unreleased] — Batches #1045–#1048: companion language and personality experience
+- Add device-local reply-language preferences for Automatic, English, Urdu script, and Roman Urdu, connected to chat and Voice Conversation prompts.
+- Extend local greetings and the Greetings Editor to Roman Urdu; make first-launch greetings reflect the selected companion personality.
+- #1046's greeting integration needed a TypeScript scope correction; #1047 passed Windows, Linux, macOS, and Gitleaks. #1048 passed all four checks.
+
+
+## [Unreleased] — Batch #1049: reliable custom-character deletion
+- Persist custom-profile removal before updating the conversation-to-character map.
+- Add focused regression coverage for remapping conversations that referenced a deleted profile.
+- Workflow #1049 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batches #1050–#1056: reliable companion settings and profile state
+- Keep conversation-to-personality mappings aligned with saved settings; surface failed local persistence instead of publishing unsaved state.
+- Validate stored personality IDs, reconcile stale conversation mappings at startup, and safely roll back cross-store selection changes when possible.
+- Restore the last saved companion-settings snapshot after a failed save so unsaved drafts cannot silently become active.
+- Work from #1050–#1055 was verified by their subsequent passing runs; #1056 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batches #1057–#1058: regional language defaults
+- Add a device-local region preference with locale/time-zone hints and manual Pakistan/International selection; keep country and response-language preferences independent.
+- Add the Pakistan region default of Roman Urdu while retaining Automatic, English, Urdu script, and Roman Urdu choices, plus per-message language overrides.
+- Correct an isolated Rust test fixture after #1057; #1058 passed Windows, Linux, macOS, and Gitleaks.
+
+## [Unreleased] — Batches #1059–#1064: guided custom personality creation and editing
+- Add a guided local custom-personality builder with bounded structured choices, safe user-authored notes, and an instruction preview.
+- Add persistent structured editing while preserving legacy profiles and their existing instructions; generated instructions remain directly editable and regeneration is explicit.
+- Resolve TypeScript, test-syntax, control-character, and Rust fixture issues found during the initial attempts. #1062 verified the guided builder; #1064 verified the structured editor and compatibility correction across Windows, Linux, macOS, and Gitleaks.
+
+
+## [Unreleased] — Batches #1076–#1077: local diagnostic incident history
+- Add a device-local recent incident list containing only stable error codes, report IDs, and timestamps; retain at most 50 incidents for 30 days and provide an explicit clear-history control.
+- Exclude incident history from diagnostic exports and discard unknown codes, malformed IDs, expired entries, duplicates, and free-form content.
+- Correct the diagnostic-history test import issue; workflow #1077 passed Windows, Linux, macOS, and Gitleaks, verifying the combined #1076 implementation.
+
+
+## 2026-12-14 — Batches #1078–#1081: asynchronous and native diagnostic capture (verified)
+- #1078 adds safe in-app notices for uncaught global errors and unhandled promise rejections, with stable code MS-APP-001 and local incident history.
+- #1079 adds a Rust panic hook that records only a fixed MS-NATIVE-001 marker, timestamp, and incident identifier in a bounded device-local log. #1080 corrects the rotation boundary; #1081 expands regression coverage so both rotated files are exercised.
+- #1079 and #1080 had failed intermediate workflows; #1081 passed Windows, Linux, macOS, and Gitleaks, verifying the native marker and rotation implementation.
+- Panic payloads, source paths, and stack traces are not persisted. Hard native crashes and forced process termination remain separate work.
+
+
+## [Unreleased] — Batch #1118: resilient startup diagnostic notices
+- Prevent late startup-check responses from reopening a notice after dismissal or overwriting a newer retry; invalidate pending results when the notice unmounts.
+- Add an explicit retry action when the delayed startup health check fails, while keeping startup non-blocking.
+- Add regression coverage for stale requests, retry supersession, dismissal, and unmount invalidation.
+- Reconcile verified diagnostics hardening from #1109–#1117; #1117 passed Windows, Linux, macOS, and the repository secret scan.
+
+
+## [Unreleased] — Batch #1119: bound startup diagnostic wait time
+- Add a 15-second frontend timeout for the delayed startup health snapshot so a stalled native request cannot leave the notice waiting indefinitely.
+- Reuse the existing failure and retry experience on timeout; late native completion cannot update the UI because the timeout race has already settled and the request gate still guards updates.
+- Add regression tests for timely completion, stalled requests, and invalid timeout durations. A frontend timeout does not cancel a native operation already in progress.
+
+
+## [Unreleased] — Batch #1121: keep model registration lookup off the async executor
+- Run canonical model-path registration lookup through the existing blocking-worker helper.
+- Verify registration remains inventory membership rather than a content-fingerprint audit; symlink aliases resolve to the same registered path.
+- Workflow #1121 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1122: keep startup runtime inspection off the async executor
+- Move runtime status snapshots and engine-settings reads into the shared blocking-worker pool during startup health checks.
+- Preserve the unavailable-runtime fallback and saved settings semantics; add regression coverage for the startup state collector.
+- Keep database health checks and filesystem/storage inspection on their existing blocking-worker paths.
+
+
+
+
+## [Unreleased] — Batches #1123–#1124: keep manual diagnostics inspection off the async executor
+- Move model-catalogue count, runtime status, and engine-settings reads into the shared blocking-worker pool before manual file and audio checks.
+- Correct the catalogue ownership handoff in #1124; workflow #1124 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1125: bound manual diagnostics wait time
+- Add a 15-second frontend timeout to the manual local health check so a stalled native request releases the UI and offers a retry.
+- Guard results by request sequence and invalidate pending requests when the app component unmounts, preventing stale completions from replacing newer results.
+- A timeout does not cancel a native operation that is already running; it only releases the UI.
+
+
+## [Unreleased] — Batch #1142: verify millisecond native panic timestamps
+- Correct the stale timestamp expectation in the native diagnostic-log regression test after the writer switched to millisecond precision.
+- Workflow #1142 passed Windows, Linux, macOS, and the repository secret scan, verifying the timestamp writer/reader compatibility and the same-second Clear history fix.
+
+
+## [Unreleased] — Batch #1143: recover partial diagnostic-history clear failures
+- Snapshot the affected local-storage keys before clearing and attempt to restore their previous values if a later write/removal fails.
+- Keep the limitation explicit: local storage has no multi-key transaction, so rollback remains best-effort if the storage provider continues failing.
+- Workflow #1143 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1144: preserve history when storage reads fail
+- Distinguish an unavailable local-storage read from a genuinely empty history before recording a new incident.
+- Refuse the write when existing history cannot be read, avoiding accidental replacement of the prior history with only the newest incident.
+- Treat local change-event dispatch as a notification only; a successfully persisted incident remains successful if notification dispatch fails.
+- Add regression tests for read failure and event-dispatch failure.
+- Workflow #1144 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Batch #1145: batch native diagnostic-marker imports
+- Persist a bounded marker import with one history write and one import-ledger write, then emit one local change notification.
+- Attempt to restore both previous values if either write fails; preserve the documented best-effort limitation of browser local storage.
+- Add regression tests for write batching, partial-write recovery, and storage-read failure.
+- Workflow #1145 passed Windows, Linux, macOS, and the repository secret scan.
