@@ -472,7 +472,7 @@ void RunBroker() {
             reference_startup.StartupInfo.cb = sizeof(reference_startup);
             reference_startup.lpAttributeList = attributes.value;
             std::vector<wchar_t> reference_command(g_fixture_path.begin(), g_fixture_path.end());
-            reference_command.push_back(L'\\0');
+            reference_command.push_back(L'\0');
             PROCESS_INFORMATION reference_information{};
             if (CreateProcessAsUserW(nullptr, nullptr, reference_command.data(), nullptr, nullptr, FALSE,
                     CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
