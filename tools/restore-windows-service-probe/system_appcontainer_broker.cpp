@@ -175,6 +175,55 @@ void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package
                 std::string(sid.begin(), sid.end()));
     }
 }
+std::string Utf8(const std::wstring& value) {
+    if (value.empty()) return {};
+    if (value.size() > static_cast<size_t>(INT_MAX))
+        throw std::runtime_error("UTF-8 diagnostic input is too large");
+    const int input_length = static_cast<int>(value.size());
+    const int output_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+        value.data(), input_length, nullptr, 0, nullptr, nullptr);
+    if (output_length <= 0)
+        throw std::runtime_error("WideCharToMultiByte(UTF-8 diagnostic sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    std::string output(static_cast<size_t>(output_length), '\\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), input_length,
+        output.data(), output_length, nullptr, nullptr) != output_length)
+        throw std::runtime_error("WideCharToMultiByte(UTF-8 diagnostic) failed;win32=" +
+            std::to_string(GetLastError()));
+    return output;
+}
+void VerifyLaunchPaths() {
+    const DWORD fixture_attributes = GetFileAttributesW(g_fixture_path.c_str());
+    if (fixture_attributes == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("fixture executable is not visible to LocalSystem;path=" +
+            Utf8(g_fixture_path) + ";win32=" + std::to_string(GetLastError()));
+    if (fixture_attributes & FILE_ATTRIBUTE_DIRECTORY)
+        throw std::runtime_error("fixture executable path resolves to a directory;path=" + Utf8(g_fixture_path));
+    Handle fixture;
+    fixture.value = CreateFileW(g_fixture_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (fixture.value == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("LocalSystem cannot open fixture executable;path=" +
+            Utf8(g_fixture_path) + ";win32=" + std::to_string(GetLastError()));
+
+    const DWORD working_attributes = GetFileAttributesW(g_staging_root.c_str());
+    if (working_attributes == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("working directory is not visible to LocalSystem;path=" +
+            Utf8(g_staging_root) + ";win32=" + std::to_string(GetLastError()));
+    if (!(working_attributes & FILE_ATTRIBUTE_DIRECTORY))
+        throw std::runtime_error("working directory path is not a directory;path=" + Utf8(g_staging_root));
+
+    const std::wstring marker_directory = std::filesystem::path(g_marker_path).parent_path().wstring();
+    const DWORD marker_attributes = GetFileAttributesW(marker_directory.c_str());
+    if (marker_attributes == INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("marker parent directory is not visible to LocalSystem;path=" +
+            Utf8(marker_directory) + ";win32=" + std::to_string(GetLastError()));
+    if (!(marker_attributes & FILE_ATTRIBUTE_DIRECTORY))
+        throw std::runtime_error("marker parent path is not a directory;path=" + Utf8(marker_directory));
+    AppendReport(L"system-broker-paths=verified;fixture=" + g_fixture_path +
+        L";working-directory=" + g_staging_root + L";marker-directory=" + marker_directory);
+}
 void VerifyMarker() {
     Handle marker;
     marker.value = CreateFileW(g_marker_path.c_str(), GENERIC_READ, FILE_SHARE_READ,
@@ -232,6 +281,7 @@ void RunBroker() {
         PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security, sizeof(security), nullptr, nullptr),
         "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
+    VerifyLaunchPaths();
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --write-staging-marker \"" + g_marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
@@ -248,8 +298,9 @@ void RunBroker() {
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
             g_staging_root.c_str(), &startup.StartupInfo, &information)) {
         const DWORD error = GetLastError();
-        throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);win32=" +
-            std::to_string(error));
+        throw std::runtime_error("CreateProcessAsUserW(SECURITY_CAPABILITIES);fixture=" +
+            Utf8(g_fixture_path) + ";working-directory=" + Utf8(g_staging_root) +
+            ";desktop=" + Utf8(g_desktop_path) + ";win32=" + std::to_string(error));
     }
     ChildProcess child_process;
     child_process.value = information.hProcess;
