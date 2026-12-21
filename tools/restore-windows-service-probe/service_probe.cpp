@@ -3696,6 +3696,70 @@ static_assert(!std::is_copy_constructible<ProcessInformationHandleOwner>::value,
 static_assert(!std::is_copy_assignable<ProcessInformationHandleOwner>::value,
     "process information handles must not be duplicated by assignment");
 
+static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::wstring& command,
+    const std::wstring& username, const std::wstring& password, SC_HANDLE service,
+    const std::wstring& report_path, const std::wstring& progress_path) {
+    std::vector<wchar_t> cmd(command.begin(), command.end());
+    cmd.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const std::wstring cwd = std::filesystem::path(executable).parent_path().wstring();
+    const BOOL created = CreateProcessWithLogonW(username.c_str(), L".", password.c_str(), 0,
+        executable.c_str(), cmd.data(), CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
+        cwd.c_str(), &startup, &process);
+    if (!created)
+        throw std::runtime_error("CreateProcessWithLogonW(suspended trusted peer) failed: " + std::to_string(GetLastError()));
+    ProcessInformationHandleOwner owned;
+    owned.Adopt(process);
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+        reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
+        "QueryServiceStatusEx(trusted pipe peer registration)");
+    if (!status.dwProcessId) throw std::runtime_error("LocalService PID is zero");
+    ScopedFileHandle service_process;
+    service_process.value = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, status.dwProcessId);
+    Check(service_process.value != INVALID_HANDLE_VALUE, "OpenProcess(LocalService trusted peer registration)");
+    HANDLE remote_handle = nullptr;
+    Check(DuplicateHandle(GetCurrentProcess(), owned.process, service_process.value,
+        &remote_handle, 0, FALSE, DUPLICATE_SAME_ACCESS),
+        "DuplicateHandle(trusted pipe peer process)");
+    {
+        std::wofstream out(std::filesystem::path(report_path), std::ios::app);
+        if (!out) throw std::runtime_error("cannot publish trusted pipe process handle");
+        out << L"pipe-trusted-process-handle=" << reinterpret_cast<ULONG_PTR>(remote_handle) << L"\n";
+        out.flush();
+        if (!out) throw std::runtime_error("cannot flush trusted pipe process handle");
+    }
+    if (ResumeThread(owned.thread) == static_cast<DWORD>(-1))
+        throw std::runtime_error("ResumeThread(trusted pipe peer) failed: " + std::to_string(GetLastError()));
+    const DWORD wait = WaitForSingleObject(owned.process, 60000);
+    if (wait != WAIT_OBJECT_0) {
+        const DWORD error = wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT;
+        TerminateProcess(owned.process, ERROR_TIMEOUT);
+        WaitForSingleObject(owned.process, 5000);
+        throw std::runtime_error("trusted pipe peer wait failed: " + std::to_string(error));
+    }
+    DWORD exit_code = 1;
+    Check(GetExitCodeProcess(owned.process, &exit_code), "GetExitCodeProcess(trusted pipe peer)");
+    service_process.CloseChecked("CloseHandle(LocalService process)");
+    std::vector<std::string> failures;
+    AttemptTrackedHandleCleanup(failures, owned.thread, "close trusted peer thread",
+        [](HANDLE h, const char*) { Check(CloseHandle(h), "CloseHandle(trusted peer thread)"); });
+    AttemptTrackedHandleCleanup(failures, owned.process, "close trusted peer process",
+        [](HANDLE h, const char*) { Check(CloseHandle(h), "CloseHandle(trusted peer process)"); });
+    if (!failures.empty()) throw std::runtime_error(failures.front());
+    if (exit_code != 0) {
+        const std::wstring progress = ReadFile(progress_path);
+        std::string detail;
+        for (wchar_t c : progress) detail += c <= 0x7f ? static_cast<char>(c) : '?';
+        throw std::runtime_error("trusted pipe peer exited " + std::to_string(exit_code) + "; " + detail);
+    }
+    return exit_code;
+}
+
 static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
     const std::wstring& username,const std::wstring& password,const std::wstring& progress_path) {
     std::vector<wchar_t> cmd(command.begin(),command.end());
@@ -4777,7 +4841,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if(!malformed_rejected)throw std::runtime_error("service did not record rejection of the malformed frame");
     const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " +
         Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.pipe_progress);
-    const DWORD pipe_exit = LaunchStandardUserPeer(executable, pipe_command, cleanup.peer_username, cleanup.peer_password, cleanup.pipe_progress);
+    const DWORD pipe_exit = LaunchTrustedPipePeer(executable, pipe_command, cleanup.peer_username,
+        cleanup.peer_password, cleanup.service, cleanup.report, cleanup.pipe_progress);
     if (pipe_exit != 0) throw std::runtime_error("standard-user named-pipe client failed with exit code " + std::to_string(pipe_exit));
     bool pipe_accepted=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}
@@ -4790,15 +4855,17 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const DWORD same_sid_exit = LaunchStandardUserPeer(executable, same_sid_command,
         cleanup.peer_username, cleanup.peer_password, cleanup.same_sid_progress);
     if (same_sid_exit != 0)
-        throw std::runtime_error("same-SID hostile-process demonstration did not reach the expected permitted pipe session");
+        throw std::runtime_error("same-SID hostile process did not complete its rejection check");
     const std::wstring same_sid_progress = ReadFile(cleanup.same_sid_progress);
     if (same_sid_progress.find(L"separate-hostile-process-started") == std::wstring::npos ||
-        same_sid_progress.find(L"client-pong-verified") == std::wstring::npos)
-        throw std::runtime_error("same-SID hostile-process proof did not record a distinct process receiving PONG");
+        same_sid_progress.find(L"hostile-process-rejected") == std::wstring::npos ||
+        same_sid_progress.find(L"client-pong-verified") != std::wstring::npos)
+        throw std::runtime_error("same-SID hostile process was not demonstrably rejected");
     report = ReadFile(cleanup.report);
-    const auto first_accept = report.find(L"pipe=accepted");
-    if (first_accept == std::wstring::npos || report.find(L"pipe=accepted", first_accept + 1) == std::wstring::npos)
-        throw std::runtime_error("service did not record both valid same-SID pipe sessions");
+    if (report.find(L"pipe=accepted") == std::wstring::npos ||
+        report.find(L"pipe=identity-rejected") == std::wstring::npos ||
+        report.find(L"pipe=trusted-process-proof-complete") == std::wstring::npos)
+        throw std::runtime_error("service did not prove trusted acceptance and hostile rejection");
 
     std::vector<DWORD> accepted_client_pids;
     std::vector<DWORD> accepted_client_sessions;
@@ -4829,17 +4896,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             }
         }
     }
-    if (accepted_client_pids.size() != 2 || accepted_client_pids[0] == accepted_client_pids[1])
-        throw std::runtime_error("intended and same-SID pipe clients were not observed as two distinct process IDs");
-    if (accepted_client_sessions.size() != 2)
-        throw std::runtime_error("service did not report both connected-client session IDs");
-    if (accepted_client_logon_sids.size() != 2)
-        throw std::runtime_error("service did not report both authenticated client logon SIDs");
-    const bool clients_share_logon_session =
-        _wcsicmp(accepted_client_logon_sids[0].c_str(), accepted_client_logon_sids[1].c_str()) == 0;
+    if (accepted_client_pids.size() != 1 || accepted_client_sessions.size() != 1 ||
+        accepted_client_logon_sids.size() != 1)
+        throw std::runtime_error("service did not report exactly one authenticated trusted client");
     std::wcout << L"pipe-intended-logon-sid=" << accepted_client_logon_sids[0] << L"\\n";
-    std::wcout << L"pipe-hostile-logon-sid=" << accepted_client_logon_sids[1] << L"\\n";
-    std::wcout << L"pipe-clients-share-logon-session=" << (clients_share_logon_session ? L"yes" : L"no") << L"\\n";
+    std::wcout << L"pipe-hostile-process-rejected=yes\\n";
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
