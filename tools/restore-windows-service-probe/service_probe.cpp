@@ -2378,15 +2378,18 @@ static void RunPipeServer() {
             GetProcAddress(kernelbase, "CompareObjectHandles")) : nullptr;
         if (!compare_objects) throw std::runtime_error("CompareObjectHandles is unavailable");
         AppendServiceReport(L"pipe=trusted-process-registered");
+        AppendServiceReport(L"pipe-stage=trusted-handle-loaded");
         DWORD client_process_id = 0;
         DWORD pipe_session_id = 0;
         Check(GetNamedPipeClientProcessId(pipe_owner.value, &client_process_id),
             "GetNamedPipeClientProcessId");
         Check(GetNamedPipeClientSessionId(pipe_owner.value, &pipe_session_id),
             "GetNamedPipeClientSessionId");
+        AppendServiceReport(L"pipe-stage=client-pid-session-read pid=" + std::to_wstring(client_process_id) + L" session=" + std::to_wstring(pipe_session_id));
         if (client_process_id == 0)
             throw std::runtime_error("named-pipe client process ID is zero");
         if(!ImpersonateNamedPipeClient(pipe_owner.value))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
+        AppendServiceReport(L"pipe-stage=client-impersonation-succeeded");
         struct ScopedImpersonation {
             bool active = true;
             ScopedImpersonation() = default;
@@ -2419,9 +2422,16 @@ static void RunPipeServer() {
             throw std::runtime_error("named-pipe session ID does not match the impersonated client token session");
         ScopedFileHandle connecting_process;
         connecting_process.value = OpenProcess(0, FALSE, client_process_id);
-        if (connecting_process.value == INVALID_HANDLE_VALUE)
-            throw std::runtime_error("OpenProcess(pipe client identity) failed: " + std::to_string(GetLastError()));
+        if (!connecting_process.value || connecting_process.value == INVALID_HANDLE_VALUE) {
+            const DWORD error = GetLastError();
+            AppendServiceReport(L"pipe-stage=open-client-process-failed error=" + std::to_wstring(error));
+            throw std::runtime_error("OpenProcess(pipe client identity) failed: " + std::to_string(error));
+        }
+        AppendServiceReport(L"pipe-stage=open-client-process-succeeded");
+        SetLastError(ERROR_SUCCESS);
         const BOOL is_trusted = compare_objects(trusted_process, connecting_process.value);
+        const DWORD compare_error = GetLastError();
+        AppendServiceReport(std::wstring(L"pipe-stage=compare-object-handles result=") + (is_trusted ? L"true" : L"false") + L" last-error=" + std::to_wstring(compare_error));
         connecting_process.CloseChecked("CloseHandle(pipe client identity)");
         if (!is_trusted) {
             AppendServiceReport(L"pipe=identity-rejected");
@@ -2436,16 +2446,27 @@ static void RunPipeServer() {
         AppendServiceReport(L"pipe-client-session=" + std::to_wstring(pipe_session_id));
         AppendServiceReport(L"pipe-client-logon-sid=" + client_logon_sid);
         AppendServiceReport(L"pipe=trusted-process-matched");
+        AppendServiceReport(L"pipe-stage=trusted-client-confirmed");
         const char response[]="PONG";DWORD written=0;
-        if(!WriteFile(pipe_owner.value,response,4,&written,nullptr)||written!=4)
-            throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
-        // DisconnectNamedPipe discards unread data. Flush waits until the
-        // intended client has consumed PONG before the server closes.
-        const BOOL flushed=FlushFileBuffers(pipe_owner.value);const DWORD flush_error=GetLastError();
-        // Keep the pipe instance handle alive so the next bounded session
-        // can reconnect through the same single-instance pipe.
-        DisconnectNamedPipe(pipe_owner.value);
+        SetLastError(ERROR_SUCCESS);
+        const BOOL write_ok = WriteFile(pipe_owner.value,response,4,&written,nullptr);
+        const DWORD write_error = write_ok ? ERROR_SUCCESS : GetLastError();
+        AppendServiceReport(L"pipe-stage=pong-write result=" + std::wstring(write_ok ? L"true" : L"false") + L" bytes=" + std::to_wstring(written) + L" error=" + std::to_wstring(write_error));
+        if(!write_ok || written!=4)
+            throw std::runtime_error("fixed PONG response write failed: "+std::to_string(write_error));
+        // Flush waits until the intended client has consumed PONG. Record
+        // both the flush and disconnect results before advancing the proof.
+        AppendServiceReport(L"pipe-stage=pong-flush-started");
+        SetLastError(ERROR_SUCCESS);
+        const BOOL flushed=FlushFileBuffers(pipe_owner.value);
+        const DWORD flush_error=flushed ? ERROR_SUCCESS : GetLastError();
+        AppendServiceReport(L"pipe-stage=pong-flush result=" + std::wstring(flushed ? L"true" : L"false") + L" error=" + std::to_wstring(flush_error));
+        SetLastError(ERROR_SUCCESS);
+        const BOOL disconnected_ok = DisconnectNamedPipe(pipe_owner.value);
+        const DWORD disconnect_error = disconnected_ok ? ERROR_SUCCESS : GetLastError();
+        AppendServiceReport(L"pipe-stage=trusted-disconnect result=" + std::wstring(disconnected_ok ? L"true" : L"false") + L" error=" + std::to_wstring(disconnect_error));
         if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
+        if(!disconnected_ok)throw std::runtime_error("DisconnectNamedPipe(trusted client) failed: "+std::to_string(disconnect_error));
         AppendServiceReport(L"pipe=accepted");++accepted;
     }
     if (accepted != 1 || rejected != 1)
