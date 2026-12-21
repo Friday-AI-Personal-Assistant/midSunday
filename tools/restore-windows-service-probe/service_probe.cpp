@@ -2442,7 +2442,7 @@ static void RunPipeServer() {
         if (token_session_id != pipe_session_id)
             throw std::runtime_error("named-pipe session ID does not match the impersonated client token session");
         ScopedFileHandle connecting_process;
-        connecting_process.value = OpenProcess(0, FALSE, client_process_id);
+        connecting_process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client_process_id);
         if (!connecting_process.value || connecting_process.value == INVALID_HANDLE_VALUE) {
             const DWORD error = GetLastError();
             AppendServiceReport(L"pipe-stage=open-client-process-failed error=" + std::to_wstring(error));
@@ -3400,7 +3400,8 @@ static void CreateDisposableStandardUser(std::wstring& username, std::wstring& p
     if(Contains(groups,L"S-1-5-32-544")) throw std::runtime_error("disposable peer unexpectedly belongs to BUILTIN Administrators");
 }
 static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
-    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path=L"");
+    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path=L"",
+    const std::wstring& service_sid=L"");
 static int RunPeerProbe(int argc, wchar_t** argv) {
     if (argc < 9) throw std::runtime_error("peer probe arguments are incomplete");
     const std::wstring root = argv[2], parent = argv[3], program_data = argv[4];
@@ -3798,6 +3799,33 @@ static_assert(!std::is_copy_constructible<ProcessInformationHandleOwner>::value,
 static_assert(!std::is_copy_assignable<ProcessInformationHandleOwner>::value,
     "process information handles must not be duplicated by assignment");
 
+static void GrantRestrictedLocalServiceProcessQueryAccess(HANDLE process,
+    const std::wstring& service_sid) {
+    if (!process || process == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("cannot set process DACL on an invalid client handle");
+    // A restricted LocalService token must pass both normal and restricting
+    // SID checks. Grant only PROCESS_QUERY_LIMITED_INFORMATION to LocalService
+    // and this exact service SID; no other process rights are granted.
+    const std::wstring sddl = L"D:P(A;;0x1000;;;LS)(A;;0x1000;;;" + service_sid + L")";
+    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(pipe client process DACL)");
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    Check(GetSecurityDescriptorDacl(descriptor.value, &present, &dacl, &defaulted),
+        "GetSecurityDescriptorDacl(pipe client process)");
+    if (!present || !dacl)
+        throw std::runtime_error("pipe client process DACL descriptor is missing");
+    const DWORD set_result = SetSecurityInfo(process, SE_KERNEL_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, dacl, nullptr);
+    descriptor.CloseChecked("LocalFree(pipe client process DACL descriptor)");
+    if (set_result != ERROR_SUCCESS)
+        throw std::runtime_error("SetSecurityInfo(pipe client process DACL) failed: " +
+            std::to_string(set_result));
+}
+
 static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::wstring& command,
     const std::wstring& username, const std::wstring& password, SC_HANDLE service,
     const std::wstring& report_path, const std::wstring& progress_path) {
@@ -3814,6 +3842,8 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
         throw std::runtime_error("CreateProcessWithLogonW(suspended trusted peer) failed: " + std::to_string(GetLastError()));
     ProcessInformationHandleOwner owned;
     owned.Adopt(process);
+    const std::wstring service_sid = LookupServiceSid(g_service_name);
+    GrantRestrictedLocalServiceProcessQueryAccess(owned.process, service_sid);
     SERVICE_STATUS_PROCESS status{};
     DWORD needed = 0;
     Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
@@ -3971,7 +4001,8 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
 }
 
 static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::wstring& command,
-    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path) {
+    const std::wstring& username,const std::wstring& password,const std::wstring& progress_path,
+    const std::wstring& service_sid) {
     std::vector<wchar_t> cmd(command.begin(),command.end());
     cmd.push_back(L'\0');
     STARTUPINFOW startup{};
@@ -3982,8 +4013,9 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
     // These probes use explicit paths and do not need the disposable account profile.
     // Avoid profile loading so process-startup validation tests only the supplied token
     // and executable, not profile initialization on the hosted runner.
+    const DWORD creation_flags = CREATE_NO_WINDOW | (service_sid.empty() ? 0 : CREATE_SUSPENDED);
     const BOOL created=CreateProcessWithLogonW(username.c_str(),L".",password.c_str(),0,
-        executable.c_str(),cmd.data(),CREATE_NO_WINDOW,nullptr,cwd.c_str(),&startup,&process);
+        executable.c_str(),cmd.data(),creation_flags,nullptr,cwd.c_str(),&startup,&process);
     const DWORD create_error=GetLastError();
     if(!created)
         throw std::runtime_error("CreateProcessWithLogonW(standard-user peer) failed with Win32 error "+std::to_string(create_error));
@@ -3992,6 +4024,12 @@ static DWORD LaunchStandardUserPeer(const std::wstring& executable,const std::ws
     // tracked until the shared close wrapper confirms each CloseHandle succeeded.
     ProcessInformationHandleOwner owned;
     owned.Adopt(process);
+    if (!service_sid.empty()) {
+        GrantRestrictedLocalServiceProcessQueryAccess(owned.process, service_sid);
+        if (ResumeThread(owned.thread) == static_cast<DWORD>(-1))
+            throw std::runtime_error("ResumeThread(same-SID hostile pipe client) failed: " +
+                std::to_string(GetLastError()));
+    }
     DWORD exit_code=1;
     std::string primary_failure;
     std::wstring progress;
@@ -5079,7 +5117,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring same_sid_command = Quote(executable) + L" --same-sid-hostile-client " + Quote(pipe_name) + L" " +
         Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.same_sid_progress);
     const DWORD same_sid_exit = LaunchStandardUserPeer(executable, same_sid_command,
-        cleanup.peer_username, cleanup.peer_password, cleanup.same_sid_progress);
+        cleanup.peer_username, cleanup.peer_password, cleanup.same_sid_progress,
+        LookupServiceSid(g_service_name));
     if (same_sid_exit != 0)
         throw std::runtime_error("same-SID hostile process did not complete its rejection check");
     const std::wstring same_sid_progress = ReadFile(cleanup.same_sid_progress);
