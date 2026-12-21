@@ -109,7 +109,8 @@ std::wstring TokenUserSid(HANDLE token) {
 }
 std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
     const auto buffer = TokenBuffer(token, information_class);
-    if (buffer.size() < sizeof(TOKEN_GROUPS)) throw std::runtime_error("token SID-list buffer is truncated");
+    // Empty token SID lists may contain only GroupCount; sizeof(TOKEN_GROUPS) includes one entry.
+    if (buffer.size() < offsetof(TOKEN_GROUPS, Groups)) throw std::runtime_error("token SID-list buffer is truncated");
     const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
     const size_t count = groups->GroupCount;
     if (count > (buffer.size() - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
