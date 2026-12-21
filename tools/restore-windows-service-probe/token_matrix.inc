@@ -1074,18 +1074,14 @@ static void RunPhase(wchar_t phase) {
         // The SCM token contains S-1-5-33 (Write Restricted) both as an enabled
         // group and in its restricting-SID list. The simulated M5 token in phase
         // A has the same restricting list but does not carry S-1-5-33 as a normal
-        // group. Disable only that group in a derived diagnostic token to test
-        // whether the extra group membership explains the SCM-token difference.
-        const std::vector<std::wstring> scm_restrictors = {
-            ctx.service_sid, L"S-1-1-0", ctx.logon_sid, L"S-1-5-33"
-        };
+        // group. Ask CreateRestrictedToken to disable only that group without
+        // adding another restricting list; the snapshot will show whether Windows
+        // preserves the SCM token's existing restricting SIDs in this derivative.
         CaseSpec& write_restricted_group = add(
             L"R-disable-writerestricted-group", sim,
-            L"derived from the SCM-created restricted token; disable S-1-5-33 as a normal group while retaining the SCM restricting-SID list");
+            L"derived from the SCM-created restricted token; disable S-1-5-33 as a normal group; no new restricting SIDs requested");
         write_restricted_group.restricted_api = true;
-        write_restricted_group.write_restricted = true;
         write_restricted_group.disable_sids = {L"S-1-5-33"};
-        write_restricted_group.restrict_sids = scm_restrictors;
     }
 
     for (const auto& spec : specs) {
