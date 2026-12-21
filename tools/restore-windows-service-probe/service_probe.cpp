@@ -500,7 +500,7 @@ static std::wstring GrantAppContainerProfileChildCreationToServiceSid(
     original_descriptor.value = original_descriptor_raw;
 
     EXPLICIT_ACCESSW access{};
-    access.grfAccessPermissions = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+    access.grfAccessPermissions = FILE_ALL_ACCESS;
     access.grfAccessMode = GRANT_ACCESS;
     access.grfInheritance = NO_INHERITANCE;
     access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
@@ -2972,7 +2972,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             report << L"appcontainer-profile=ready\n"
                    << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
                    << L"appcontainer-profile-folder=" << profile_folder << L"\n"
-                   << L"appcontainer-profile-service-sid-create-rights=granted;mask=0x6;inheritance=none\n"
+                   << L"appcontainer-profile-service-sid-create-rights=granted;mask=0x1F01FF;inheritance=none\n"
                    << enumeration_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
