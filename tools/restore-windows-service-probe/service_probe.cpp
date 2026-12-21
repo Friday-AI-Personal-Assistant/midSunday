@@ -3797,7 +3797,10 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
         "QueryServiceStatusEx(trusted pipe peer registration)");
     if (!status.dwProcessId) throw std::runtime_error("LocalService PID is zero");
     ScopedFileHandle service_process;
-    service_process.value = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
+    // The failure-boundary liveness probe uses WaitForSingleObject on this handle.
+    // SYNCHRONIZE is required for that query; without it WAIT_FAILED/ERROR_ACCESS_DENIED
+    // describes our handle rights, not the LocalService process state.
+    service_process.value = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
         FALSE, status.dwProcessId);
     Check(service_process.value != INVALID_HANDLE_VALUE, "OpenProcess(LocalService trusted peer registration)");
     HANDLE remote_handle = nullptr;
