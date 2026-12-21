@@ -2263,6 +2263,31 @@ static void RunPipeServer() {
     if(pipe_owner.value==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
     VerifyPipeDacl(pipe_owner.value,service_sid,g_peer_sid);
     AppendServiceReport(L"pipe=ready");
+    ULONG_PTR trusted_handle_value = 0;
+    const ULONGLONG registration_deadline = GetTickCount64() + 30000;
+    while (GetTickCount64() < registration_deadline) {
+        const std::wstring contents = ReadFile(g_report_path);
+        const std::wstring key = L"pipe-trusted-process-handle=";
+        const size_t at = contents.find(key);
+        if (at != std::wstring::npos) {
+            const size_t begin = at + key.size();
+            const size_t end = contents.find_first_of(L"\\r\\n", begin);
+            const std::wstring raw = contents.substr(begin, end == std::wstring::npos ? end : end - begin);
+            try { trusted_handle_value = static_cast<ULONG_PTR>(std::stoull(raw)); }
+            catch (...) { throw std::runtime_error("trusted process handle registration is malformed"); }
+            break;
+        }
+        if (g_stop_event.Wait(50) == WAIT_OBJECT_0)
+            throw std::runtime_error("service stopped before trusted process registration");
+    }
+    if (!trusted_handle_value) throw std::runtime_error("trusted process handle registration timed out");
+    HANDLE trusted_process = reinterpret_cast<HANDLE>(trusted_handle_value);
+    HMODULE kernelbase = GetModuleHandleW(L"KernelBase.dll");
+    using CompareObjectHandlesFn = BOOL (WINAPI*)(HANDLE, HANDLE);
+    auto compare_objects = kernelbase ? reinterpret_cast<CompareObjectHandlesFn>(
+        GetProcAddress(kernelbase, "CompareObjectHandles")) : nullptr;
+    if (!compare_objects) throw std::runtime_error("CompareObjectHandles is unavailable");
+    AppendServiceReport(L"pipe=trusted-process-registered");
     // Publish SCM readiness before notifying the harness. The harness must
     // never infer SERVICE_RUNNING from the earlier pipe-ready checkpoint.
     if (!ReportStatus(SERVICE_RUNNING)) {
@@ -2271,9 +2296,8 @@ static void RunPipeServer() {
     }
     AppendServiceReport(L"scm=running");
     unsigned accepted=0;
-    // Two valid sessions are intentional: the second is a separate process
-    // with the same permitted user SID, demonstrating the ACL's limit.
-    for(int session=0;session<5&&accepted<2;++session) {
+    unsigned rejected=0;
+    for(int session=0;session<5&&(accepted<1||rejected<1);++session) {
         bool connected=false;
         const ULONGLONG connect_deadline=GetTickCount64()+15000;
         while(GetTickCount64()<connect_deadline) {
@@ -2390,9 +2414,25 @@ static void RunPipeServer() {
             throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
         if (token_session_id != pipe_session_id)
             throw std::runtime_error("named-pipe session ID does not match the impersonated client token session");
+        ScopedFileHandle connecting_process;
+        connecting_process.value = OpenProcess(0, FALSE, client_process_id);
+        if (connecting_process.value == INVALID_HANDLE_VALUE)
+            throw std::runtime_error("OpenProcess(pipe client identity) failed: " + std::to_string(GetLastError()));
+        const BOOL is_trusted = compare_objects(trusted_process, connecting_process.value);
+        connecting_process.CloseChecked("CloseHandle(pipe client identity)");
+        if (!is_trusted) {
+            AppendServiceReport(L"pipe=identity-rejected");
+            ++rejected;
+            Check(DisconnectNamedPipe(pipe_owner.value), "DisconnectNamedPipe(untrusted process)");
+            DWORD listen_mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
+            Check(SetNamedPipeHandleState(pipe_owner.value, &listen_mode, nullptr, nullptr),
+                "SetNamedPipeHandleState(relisten after identity rejection)");
+            continue;
+        }
         AppendServiceReport(L"pipe-client-pid=" + std::to_wstring(client_process_id));
         AppendServiceReport(L"pipe-client-session=" + std::to_wstring(pipe_session_id));
         AppendServiceReport(L"pipe-client-logon-sid=" + client_logon_sid);
+        AppendServiceReport(L"pipe=trusted-process-matched");
         const char response[]="PONG";DWORD written=0;
         if(!WriteFile(pipe_owner.value,response,4,&written,nullptr)||written!=4)
             throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
@@ -2405,7 +2445,11 @@ static void RunPipeServer() {
         if(!flushed)throw std::runtime_error("fixed PONG response flush failed: "+std::to_string(flush_error));
         AppendServiceReport(L"pipe=accepted");++accepted;
     }
-    if(accepted!=2)throw std::runtime_error("pipe server did not complete both the intended and same-SID sessions");
+    if (accepted != 1 || rejected != 1)
+        throw std::runtime_error("pipe server did not accept one trusted process and reject one same-SID process");
+    if (!CloseHandle(trusted_process))
+        throw std::runtime_error("CloseHandle(trusted process handle) failed: " + std::to_string(GetLastError()));
+    AppendServiceReport(L"pipe=trusted-process-proof-complete");
     pipe_owner.CloseChecked("CloseHandle(named-pipe server)");
 }
 static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstring& stage) {
@@ -2449,9 +2493,13 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
 }
 static int RunSameSidHostilePipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path) {
     WritePipeClientCheckpoint(progress_path,L"separate-hostile-process-started");
-    // This process deliberately uses the same account and SID as the intended
-    // client. The service cannot distinguish the executable by SID alone.
-    return RunPipeClient(name,expected_sid,progress_path);
+    try {
+        (void)RunPipeClient(name, expected_sid, progress_path);
+    } catch (const std::exception&) {
+        WritePipeClientCheckpoint(progress_path, L"hostile-process-rejected");
+        return 0;
+    }
+    throw std::runtime_error("same-SID hostile process unexpectedly received PONG");
 }
 static std::string NarrowAsciiLabel(const wchar_t* label) {
     std::string result;
