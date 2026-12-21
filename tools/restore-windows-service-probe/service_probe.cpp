@@ -3824,14 +3824,44 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
         [](HANDLE h, const char*) { Check(CloseHandle(h), "CloseHandle(trusted peer process)"); });
     if (!failures.empty()) throw std::runtime_error(failures.front());
     if (exit_code != 0) {
-        const auto diagnostic_text = [](const std::wstring& value) {
-            std::string result;
-            const size_t limit = value.size() < 12000 ? value.size() : 12000;
-            for (size_t i = 0; i < limit; ++i) {
-                const wchar_t ch = value[i];
-                result.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+        const auto diagnostic_text = [](const std::wstring& value, bool pipe_report) {
+            std::vector<std::wstring> selected;
+            std::wistringstream lines(value);
+            std::wstring line;
+            while (std::getline(lines, line)) {
+                if (!line.empty() && line.back() == L'\\r') line.pop_back();
+                if (line.empty()) continue;
+                if (!pipe_report ||
+                    line.find(L"pipe") != std::wstring::npos ||
+                    line.find(L"error") != std::wstring::npos ||
+                    line.find(L"exception") != std::wstring::npos ||
+                    line.find(L"fatal") != std::wstring::npos ||
+                    line.find(L"appcontainer") != std::wstring::npos) {
+                    selected.push_back(line);
+                }
             }
-            if (value.size() > limit) result += "...<truncated>";
+            std::string result;
+            constexpr size_t limit = 16000;
+            for (const auto& entry : selected) {
+                std::string printable;
+                printable.reserve(entry.size());
+                for (wchar_t ch : entry)
+                    printable.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+                if (result.size() + printable.size() + 1 > limit) {
+                    result += "\\n...<diagnostics truncated; retained matching lines>...";
+                    break;
+                }
+                if (!result.empty()) result += "\\n";
+                result += printable;
+            }
+            if (result.empty() && !value.empty()) {
+                const size_t start = value.size() > limit ? value.size() - limit : 0;
+                for (size_t i = start; i < value.size(); ++i) {
+                    const wchar_t ch = value[i];
+                    result.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+                }
+                if (start != 0) result = "...<tail>..." + result;
+            }
             return result;
         };
         std::wstring service_report;
@@ -3849,8 +3879,8 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
             progress_read_error = std::string("client progress read failed: ") + error.what();
         }
         std::string detail = "trusted pipe peer exited " + std::to_string(exit_code) +
-            "; service report: " + (service_report.empty() ? "<empty>" : diagnostic_text(service_report)) +
-            "; client progress: " + (client_progress.empty() ? "<empty>" : diagnostic_text(client_progress));
+            "; service report: " + (service_report.empty() ? "<empty>" : diagnostic_text(service_report, true)) +
+            "; client progress: " + (client_progress.empty() ? "<empty>" : diagnostic_text(client_progress, false));
         if (!report_read_error.empty()) detail += "; " + report_read_error;
         if (!progress_read_error.empty()) detail += "; " + progress_read_error;
         throw std::runtime_error(detail);
