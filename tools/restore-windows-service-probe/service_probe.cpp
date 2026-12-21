@@ -4953,6 +4953,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
+            L"appcontainer-profile-registry-service-sid-write-rights=",
             L"localservice-direct-appcontainer-create=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
