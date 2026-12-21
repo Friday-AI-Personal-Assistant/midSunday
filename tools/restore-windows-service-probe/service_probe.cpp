@@ -2394,16 +2394,19 @@ static void RunPipeServer() {
         SetLastError(ERROR_SUCCESS);
         const BOOL impersonation_ok = ImpersonateNamedPipeClient(pipe_owner.value);
         const DWORD impersonation_error = impersonation_ok ? ERROR_SUCCESS : GetLastError();
-        // This checkpoint is the first operation after the API returns. It
-        // distinguishes an API failure from any later token/identity failure.
-        AppendServiceReport(std::wstring(L"pipe-stage=client-impersonation-returned result=") +
-            (impersonation_ok ? L"true" : L"false") +
-            L" error=" + std::to_wstring(impersonation_error));
         if (!impersonation_ok) {
-            AppendServiceReport(L"pipe-stage=client-impersonation-failed error=" + std::to_wstring(impersonation_error));
-            throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(impersonation_error));
+            // A failed impersonation leaves the service thread in its original
+            // security context, so service-only diagnostics are safe here.
+            AppendServiceReport(L"pipe-stage=client-impersonation-returned result=false error=" +
+                std::to_wstring(impersonation_error));
+            AppendServiceReport(L"pipe-stage=client-impersonation-failed error=" +
+                std::to_wstring(impersonation_error));
+            throw std::runtime_error("ImpersonateNamedPipeClient failed: " +
+                std::to_string(impersonation_error));
         }
-        AppendServiceReport(L"pipe-stage=client-impersonation-succeeded");
+        // Establish the revert guard immediately. No report-file access is
+        // permitted while impersonating: the report lives in LocalService-
+        // protected staging and the client must not inherit access to it.
         struct ScopedImpersonation {
             bool active = true;
             ScopedImpersonation() = default;
@@ -2430,6 +2433,10 @@ static void RunPipeServer() {
         }
         client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
         impersonation.RevertChecked();
+        // Only write service-protected diagnostics after reverting to the
+        // LocalService identity. This also proves the API returned successfully.
+        AppendServiceReport(L"pipe-stage=client-impersonation-returned result=true error=0");
+        AppendServiceReport(L"pipe-stage=client-impersonation-succeeded");
         if(!token_ok||_wcsicmp(client_sid.c_str(),g_peer_sid.c_str())!=0)
             throw std::runtime_error("client token SID mismatch; token error "+std::to_string(token_error));
         if (token_session_id != pipe_session_id)
