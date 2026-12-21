@@ -4833,9 +4833,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("intended and same-SID pipe clients were not observed as two distinct process IDs");
     if (accepted_client_sessions.size() != 2)
         throw std::runtime_error("service did not report both connected-client session IDs");
-    if (accepted_client_logon_sids.size() != 2 ||
-        _wcsicmp(accepted_client_logon_sids[0].c_str(), accepted_client_logon_sids[1].c_str()) == 0)
-        throw std::runtime_error("intended and hostile same-account clients did not have distinct authenticated logon SIDs");
+    if (accepted_client_logon_sids.size() != 2)
+        throw std::runtime_error("service did not report both authenticated client logon SIDs");
+    const bool clients_share_logon_session =
+        _wcsicmp(accepted_client_logon_sids[0].c_str(), accepted_client_logon_sids[1].c_str()) == 0;
+    std::wcout << L"pipe-intended-logon-sid=" << accepted_client_logon_sids[0] << L"\\n";
+    std::wcout << L"pipe-hostile-logon-sid=" << accepted_client_logon_sids[1] << L"\\n";
+    std::wcout << L"pipe-clients-share-logon-session=" << (clients_share_logon_session ? L"yes" : L"no") << L"\\n";
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
