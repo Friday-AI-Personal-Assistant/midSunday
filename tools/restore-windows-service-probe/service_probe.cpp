@@ -1230,14 +1230,33 @@ static void RunLocalServiceAppContainerStagingProbe() {
             package_directory_name.Length = static_cast<USHORT>(child_path.size() * sizeof(wchar_t));
             package_directory_name.MaximumLength = static_cast<USHORT>(
                 package_directory_name.Length + sizeof(wchar_t));
+            const std::wstring service_sid_for_object_directory =
+                LookupServiceSid(g_service_name);
+            const std::wstring package_sid_for_object_directory = SidText(package_sid.value);
+            const std::wstring object_directory_sddl =
+                L"D:(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;" +
+                service_sid_for_object_directory + L")(A;;GA;;;" +
+                package_sid_for_object_directory + L")"
+                L"(A;OICI;GA;;;SY)(A;OICI;GA;;;LS)(A;OICI;GA;;;" +
+                service_sid_for_object_directory + L")(A;OICI;GA;;;" +
+                package_sid_for_object_directory + L")";
+            PSECURITY_DESCRIPTOR object_directory_descriptor = nullptr;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    object_directory_sddl.c_str(), SDDL_REVISION_1,
+                    &object_directory_descriptor, nullptr))
+                throw std::runtime_error("ConvertStringSecurityDescriptorToSecurityDescriptorW(AppContainer object directory) failed with Win32 error " +
+                    std::to_string(GetLastError()));
+
             OBJECT_ATTRIBUTES package_directory_attributes{};
             package_directory_attributes.Length = sizeof(package_directory_attributes);
             package_directory_attributes.ObjectName = &package_directory_name;
             package_directory_attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_OPENIF;
+            package_directory_attributes.SecurityDescriptor = object_directory_descriptor;
             HANDLE package_directory = nullptr;
             const NTSTATUS package_directory_create_status = nt_create_directory(
                 &package_directory, kDirectoryAllAccess | READ_CONTROL,
                 &package_directory_attributes);
+            LocalFree(object_directory_descriptor);
             std::wstringstream package_directory_create_text;
             package_directory_create_text << L"0x" << std::hex << std::uppercase
                 << static_cast<unsigned long>(package_directory_create_status);
