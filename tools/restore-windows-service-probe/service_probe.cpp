@@ -2272,6 +2272,7 @@ static void RunPipeServer() {
     AppendServiceReport(L"scm=running");
     unsigned accepted=0;
     unsigned rejected=0;
+    HANDLE trusted_process = nullptr;
     for(int session=0;session<5&&(accepted<1||rejected<1);++session) {
         bool connected=false;
         const ULONGLONG connect_deadline=GetTickCount64()+15000;
@@ -2370,7 +2371,7 @@ static void RunPipeServer() {
                 throw std::runtime_error("service stopped before trusted process registration");
         }
         if (!trusted_handle_value) throw std::runtime_error("trusted process handle registration timed out");
-        HANDLE trusted_process = reinterpret_cast<HANDLE>(trusted_handle_value);
+        trusted_process = reinterpret_cast<HANDLE>(trusted_handle_value);
         HMODULE kernelbase = GetModuleHandleW(L"KernelBase.dll");
         using CompareObjectHandlesFn = BOOL (WINAPI*)(HANDLE, HANDLE);
         auto compare_objects = kernelbase ? reinterpret_cast<CompareObjectHandlesFn>(
