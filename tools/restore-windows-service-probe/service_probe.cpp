@@ -1224,6 +1224,69 @@ static void RunLocalServiceAppContainerStagingProbe() {
     std::vector<wchar_t> local_service_mutable_command(
         local_service_command.begin(), local_service_command.end());
     local_service_mutable_command.push_back(L'\0');
+    // Isolate the SECURITY_CAPABILITIES launch boundary using the exact
+    // SCM-created restricted LocalService caller, executable, command line,
+    // working directory, and target desktop. This ordinary child is only
+    // created suspended and immediately terminated; it is diagnostic only.
+    STARTUPINFOW local_service_baseline_startup{};
+    local_service_baseline_startup.cb = sizeof(local_service_baseline_startup);
+    local_service_baseline_startup.lpDesktop =
+        const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
+    std::vector<wchar_t> local_service_baseline_command(
+        local_service_command.begin(), local_service_command.end());
+    local_service_baseline_command.push_back(L'\\0');
+    PROCESS_INFORMATION local_service_baseline_child{};
+    if (CreateProcessW(nullptr, local_service_baseline_command.data(),
+            nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
+            g_staging_path.c_str(), &local_service_baseline_startup,
+            &local_service_baseline_child)) {
+        const BOOL terminated = TerminateProcess(
+            local_service_baseline_child.hProcess, ERROR_PROCESS_ABORTED);
+        const DWORD wait = WaitForSingleObject(local_service_baseline_child.hProcess, 5000);
+        CloseHandle(local_service_baseline_child.hThread);
+        CloseHandle(local_service_baseline_child.hProcess);
+        if (!terminated || wait != WAIT_OBJECT_0)
+            throw std::runtime_error("LocalService ordinary baseline child cleanup failed");
+        AppendServiceReport(L"localservice-baseline-same-desktop=create-terminated");
+    } else {
+        const DWORD baseline_error = GetLastError();
+        AppendServiceReport(L"localservice-baseline-same-desktop=failed;win32=" +
+            std::to_wstring(baseline_error));
+    }
+
+    // Keep the AppContainer attribute unchanged but inherit the service's
+    // existing desktop. Comparing this with the authoritative target-desktop
+    // attempt isolates desktop selection from AppContainer token creation.
+    STARTUPINFOEXW local_service_inherited_desktop_startup{};
+    local_service_inherited_desktop_startup.StartupInfo.cb =
+        sizeof(local_service_inherited_desktop_startup);
+    local_service_inherited_desktop_startup.StartupInfo.lpDesktop = nullptr;
+    local_service_inherited_desktop_startup.lpAttributeList = attribute_list;
+    std::vector<wchar_t> local_service_inherited_desktop_command(
+        local_service_command.begin(), local_service_command.end());
+    local_service_inherited_desktop_command.push_back(L'\\0');
+    PROCESS_INFORMATION local_service_inherited_desktop_child{};
+    if (CreateProcessW(nullptr, local_service_inherited_desktop_command.data(),
+            nullptr, nullptr, FALSE,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+            nullptr, g_staging_path.c_str(),
+            &local_service_inherited_desktop_startup.StartupInfo,
+            &local_service_inherited_desktop_child)) {
+        const BOOL terminated = TerminateProcess(
+            local_service_inherited_desktop_child.hProcess, ERROR_PROCESS_ABORTED);
+        const DWORD wait = WaitForSingleObject(
+            local_service_inherited_desktop_child.hProcess, 5000);
+        CloseHandle(local_service_inherited_desktop_child.hThread);
+        CloseHandle(local_service_inherited_desktop_child.hProcess);
+        if (!terminated || wait != WAIT_OBJECT_0)
+            throw std::runtime_error("LocalService inherited-desktop AppContainer control cleanup failed");
+        AppendServiceReport(L"localservice-appcontainer-inherited-desktop=create-terminated");
+    } else {
+        const DWORD inherited_error = GetLastError();
+        AppendServiceReport(L"localservice-appcontainer-inherited-desktop=failed;win32=" +
+            std::to_wstring(inherited_error));
+    }
+
     PROCESS_INFORMATION local_service_child{};
     if (CreateProcessW(nullptr, local_service_mutable_command.data(),
             nullptr, nullptr, FALSE,
