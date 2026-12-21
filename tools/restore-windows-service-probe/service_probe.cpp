@@ -1242,6 +1242,34 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 << static_cast<unsigned long>(package_directory_create_status);
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-create-or-open=ntstatus=" +
                 package_directory_create_text.str());
+            if (package_directory) {
+                ULONG object_descriptor_bytes = 0;
+                NTSTATUS object_query_status = nt_query_security(package_directory,
+                    DACL_SECURITY_INFORMATION, nullptr, 0, &object_descriptor_bytes);
+                if (object_descriptor_bytes != 0) {
+                    std::vector<BYTE> object_descriptor(object_descriptor_bytes);
+                    object_query_status = nt_query_security(package_directory,
+                        DACL_SECURITY_INFORMATION,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(object_descriptor.data()),
+                        static_cast<ULONG>(object_descriptor.size()), &object_descriptor_bytes);
+                    if (object_query_status >= 0) {
+                        LPWSTR object_descriptor_text = nullptr;
+                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                                reinterpret_cast<PSECURITY_DESCRIPTOR>(object_descriptor.data()),
+                                SDDL_REVISION_1, DACL_SECURITY_INFORMATION,
+                                &object_descriptor_text, nullptr)) {
+                            AppendServiceReport(L"localservice-appcontainer-object-package-directory-sddl=" +
+                                std::wstring(object_descriptor_text));
+                            LocalFree(object_descriptor_text);
+                        }
+                    }
+                }
+                std::wstringstream object_query_text;
+                object_query_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(object_query_status);
+                AppendServiceReport(L"localservice-appcontainer-object-package-directory-query-security=ntstatus=" +
+                    object_query_text.str());
+            }
             if (package_directory_create_status >= 0 && package_directory) {
                 precreated_package_directory = package_directory;
                 AppendServiceReport(L"localservice-appcontainer-object-package-directory-held-open=1");
@@ -5141,6 +5169,8 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-appcontainer-object-parent-sddl=",
             L"localservice-appcontainer-object-parent-query-security=",
             L"localservice-appcontainer-object-package-directory-create-or-open=",
+            L"localservice-appcontainer-object-package-directory-sddl=",
+            L"localservice-appcontainer-object-package-directory-query-security=",
             L"localservice-appcontainer-object-package-directory-open=",
             L"localservice-appcontainer-object-package-directory-held-open=",
             L"localservice-create-appcontainer-token-after-object-precreate=",
