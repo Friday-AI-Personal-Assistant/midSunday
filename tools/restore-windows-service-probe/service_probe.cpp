@@ -4759,7 +4759,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             std::wcout << L"DIAGNOSTIC: broker access marker missing: " << marker << std::endl;
             continue;
         }
-        const size_t marker_end = report.find_first_of(L"\\r\\n", marker_position);
+        const size_t marker_end = report.find_first_of(L"\r\n", marker_position);
         std::wcout << L"DIAGNOSTIC: "
             << report.substr(marker_position, marker_end == std::wstring::npos
                 ? std::wstring::npos : marker_end - marker_position) << std::endl;
