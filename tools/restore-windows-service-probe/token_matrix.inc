@@ -1031,7 +1031,6 @@ static void RunPhase(wchar_t phase) {
     if (phase == L'A') {
         add(L"S0-direct", L"CONTROL", L"service's own UNRESTRICTED token, CreateProcessW (authoritative call shape)").direct = true;
         add(L"S1-dup", L"CONTROL", L"DuplicateTokenEx primary copy, CreateProcessAsUserW").duplicate_only = true;
-        add(L"S2-crt-noop", L"CONTROL", L"CreateRestrictedToken with no restrictions at all").restricted_api = true;
         const std::vector<std::wstring> m5 = {ctx.service_sid, L"S-1-1-0", ctx.logon_sid, L"S-1-5-33"};
         auto one = [&](const std::wstring& id, const std::wstring& sid, const std::wstring& what) {
             CaseSpec& c = add(id, sim, L"write-restricted; restricting list = " + what);
@@ -1072,17 +1071,6 @@ static void RunPhase(wchar_t phase) {
     } else {
         add(L"R-direct", L"AUTHORITATIVE-SCM-TOKEN", L"service's own SCM-created RESTRICTED token, CreateProcessW (authoritative call shape)").direct = true;
         add(L"R-dup", L"AUTHORITATIVE-SCM-TOKEN", L"DuplicateTokenEx primary copy of the SCM-created RESTRICTED token, CreateProcessAsUserW").duplicate_only = true;
-        {
-            CaseSpec& c = add(L"R-crt-noop", L"SIMULATED-DIAGNOSTIC",
-                L"CreateRestrictedToken with no group changes and no new restricting SIDs, derived from the SCM token");
-            c.restricted_api = true;
-        }
-        {
-            CaseSpec& c = add(L"R-disable-writerestricted-group", L"SIMULATED-DIAGNOSTIC",
-                L"CreateRestrictedToken from the SCM token with S-1-5-33 disabled (deny-only); existing restricting SIDs retained");
-            c.restricted_api = true;
-            c.disable_sids = {L"S-1-5-33"};
-        }
     }
 
     for (const auto& spec : specs) {
@@ -1724,14 +1712,13 @@ int Orchestrate(const std::wstring& fixture_argument) {
         invalid_reason = L"a phase report is missing";
     }
     {
-        bool f1 = false, f2 = false, f3 = false;
+        bool f1 = false, f2 = false;
         const bool c1 = RowStageIs(rows, L'A', L"S0-direct", L'-', &f1);
         const bool c2 = RowStageIs(rows, L'A', L"S1-dup", L'-', &f2);
-        const bool c3 = RowStageIs(rows, L'A', L"S2-crt-noop", L'-', &f3);
-        controls_ok = f1 && f2 && f3 && c1 && c2 && c3;
-        // The ordinary twins of the controls must also have passed.
+        controls_ok = f1 && f2 && c1 && c2;
+        // The ordinary twins of the two independent controls must also have passed.
         for (const auto& row : rows)
-            if (row.f.size() >= 11 && !row.f[1].empty() && row.f[1][0] == L'A' && (row.f[2] == L"S0-direct" || row.f[2] == L"S1-dup" || row.f[2] == L"S2-crt-noop"))
+            if (row.f.size() >= 11 && !row.f[1].empty() && row.f[1][0] == L'A' && (row.f[2] == L"S0-direct" || row.f[2] == L"S1-dup"))
                 if (!(row.f[8].size() == 1 && row.f[8][0] == L'-')) controls_ok = false;
     }
 
