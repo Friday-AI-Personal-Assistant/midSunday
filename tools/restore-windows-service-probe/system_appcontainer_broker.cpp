@@ -355,6 +355,84 @@ void ReportProfileFolderContexts(HANDLE local_service_token) {
         throw std::runtime_error("RevertToSelf after AppContainer profile-folder diagnostic failed;win32=" +
             std::to_string(GetLastError()));
 }
+void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
+    if (!ImpersonateLoggedOnUser(impersonation_token)) {
+        AppendReport(L"system-broker-localservice-appcontainer-registry=impersonation-failed;win32=" +
+            std::to_wstring(GetLastError()));
+        return;
+    }
+
+    HKEY current_user = nullptr;
+    const LSTATUS root_status = RegOpenCurrentUser(KEY_READ, &current_user);
+    AppendReport(L"system-broker-localservice-appcontainer-registry-hkcu=" +
+        std::wstring(root_status == ERROR_SUCCESS ? L"opened" : L"failed") +
+        L";win32=" + std::to_wstring(root_status));
+    if (root_status == ERROR_SUCCESS) {
+        const std::wstring mapping_path =
+            L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+        HKEY mapping_root = nullptr;
+        const LSTATUS mapping_status = RegOpenKeyExW(current_user, mapping_path.c_str(),
+            0, KEY_READ, &mapping_root);
+        AppendReport(L"system-broker-localservice-appcontainer-mapping-root=" +
+            std::wstring(mapping_status == ERROR_SUCCESS ? L"opened" : L"failed") +
+            L";win32=" + std::to_wstring(mapping_status));
+        if (mapping_status == ERROR_SUCCESS) {
+            HKEY profile_key = nullptr;
+            const LSTATUS read_status = RegOpenKeyExW(mapping_root, g_package_sid.c_str(),
+                0, KEY_READ, &profile_key);
+            AppendReport(L"system-broker-localservice-appcontainer-registry-read=" +
+                std::wstring(read_status == ERROR_SUCCESS ? L"opened" : L"failed") +
+                L";win32=" + std::to_wstring(read_status));
+            if (read_status == ERROR_SUCCESS) {
+                DWORD needed = 0;
+                LSTATUS security_status = RegGetKeySecurity(profile_key,
+                    DACL_SECURITY_INFORMATION, nullptr, &needed);
+                if (security_status == ERROR_INSUFFICIENT_BUFFER && needed != 0) {
+                    std::vector<BYTE> descriptor(needed);
+                    security_status = RegGetKeySecurity(profile_key,
+                        DACL_SECURITY_INFORMATION,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()), &needed);
+                    if (security_status == ERROR_SUCCESS) {
+                        LPWSTR descriptor_text = nullptr;
+                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                                SDDL_REVISION_1, DACL_SECURITY_INFORMATION,
+                                &descriptor_text, nullptr)) {
+                            AppendReport(L"system-broker-localservice-appcontainer-registry-sddl=" +
+                                std::wstring(descriptor_text));
+                            LocalFree(descriptor_text);
+                        } else {
+                            AppendReport(L"system-broker-localservice-appcontainer-registry-sddl-error=" +
+                                std::to_wstring(GetLastError()));
+                        }
+                    }
+                }
+                AppendReport(L"system-broker-localservice-appcontainer-registry-security-query-win32=" +
+                    std::to_wstring(security_status));
+                RegCloseKey(profile_key);
+            }
+
+            HKEY write_key = nullptr;
+            const LSTATUS write_status = RegOpenKeyExW(mapping_root, g_package_sid.c_str(),
+                0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &write_key);
+            AppendReport(L"system-broker-localservice-appcontainer-registry-write=" +
+                std::wstring(write_status == ERROR_SUCCESS ? L"opened" : L"failed") +
+                L";win32=" + std::to_wstring(write_status));
+            if (write_key) RegCloseKey(write_key);
+            RegCloseKey(mapping_root);
+        }
+        RegCloseKey(current_user);
+    }
+
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    AppendReport(L"system-broker-localservice-appcontainer-registry-revert=" +
+        std::to_wstring(reverted ? 1 : 0) + L";win32=" + std::to_wstring(revert_error));
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf after LocalService AppContainer registry probe failed;win32=" +
+            std::to_string(revert_error));
+}
+
 void ReportLocalServicePathAccess(HANDLE impersonation_token) {
     if (!ImpersonateLoggedOnUser(impersonation_token)) {
         AppendReport(L"system-broker-localservice-path-access=impersonation-failed;win32=" +
@@ -627,6 +705,7 @@ void RunBroker() {
     // context. Compare LocalSystem process context with the exact LocalService
     // source-token thread context before attempting AppContainer launch.
     ReportProfileFolderContexts(local_service_impersonation_token.value);
+    ReportLocalServiceAppContainerRegistryAccess(local_service_impersonation_token.value);
     ReportLocalServicePathAccess(local_service_impersonation_token.value);
 
     SIZE_T attribute_bytes = 0;
