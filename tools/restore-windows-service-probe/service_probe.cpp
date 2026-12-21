@@ -4354,6 +4354,11 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     }
     cleanup.system_broker_service_name.clear();
 
+    // Mark the one-shot broker phase complete before releasing LocalService.
+    // The service is restarted later by the crash-recovery proof; that second
+    // launch must reuse this completed broker result instead of waiting for a
+    // broker process that the harness intentionally does not launch again.
+    WriteBrokerMarker(staging_root + L"\\appcontainer-broker-complete.txt");
     // Release the waiting LocalService process regardless of the broker result.
     // On failure it continues the existing LocalService-side diagnostic path.
     WriteBrokerMarker(staging_root + L"\\appcontainer-broker-result.txt");
