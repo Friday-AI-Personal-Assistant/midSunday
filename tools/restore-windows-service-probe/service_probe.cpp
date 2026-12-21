@@ -2510,6 +2510,7 @@ static void LaunchSameLogonHostilePeer(const std::wstring& pipe_name,const std::
 static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path,
     const std::wstring& service_sid=L"",const std::wstring& hostile_progress_path=L"") {
     WritePipeClientCheckpoint(progress_path,L"client-entry");
+    WritePipeClientCheckpoint(progress_path,L"client-process-pid="+std::to_wstring(GetCurrentProcessId()));
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.value),"OpenProcessToken(pipe client)");
     const std::wstring actual=TokenUserSid(token.value);
@@ -3870,7 +3871,7 @@ static void LaunchSameLogonHostilePeer(const std::wstring& pipe_name,const std::
     const std::wstring command=Quote(executable)+L" --same-logon-hostile-client "+Quote(pipe_name)+L" "+
         Quote(expected_sid)+L" "+Quote(expected_logon_sid)+L" "+Quote(progress_path);
     std::vector<wchar_t> mutable_command(command.begin(),command.end());
-    mutable_command.push_back(L'\\0');
+    mutable_command.push_back(L'\0');
     STARTUPINFOW startup{};
     startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -5270,8 +5271,21 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         accepted_client_sessions.size() != 1 || accepted_client_logon_sids.size() != 1 ||
         accepted_client_pids[0] == rejected_client_pids[0])
         throw std::runtime_error("service did not report distinct trusted and hostile process identities");
-    if (same_sid_progress.find(L"hostile-process-pid=")==std::wstring::npos)
-        throw std::runtime_error("same-logon hostile child PID was not recorded");
+    const auto read_progress_pid = [](const std::wstring& progress,const std::wstring& key) {
+        const size_t at=progress.find(key);
+        if (at==std::wstring::npos) throw std::runtime_error("missing process PID checkpoint: "+std::string(key.begin(),key.end()));
+        const size_t begin=at+key.size();
+        const size_t end=progress.find_first_of(L"\\r\\n",begin);
+        const std::wstring raw=progress.substr(begin,end==std::wstring::npos?end:end-begin);
+        size_t consumed=0;
+        const unsigned long value=std::stoul(raw,&consumed);
+        if (consumed!=raw.size() || value==0 || value>MAXDWORD)
+            throw std::runtime_error("invalid process PID checkpoint: "+std::string(key.begin(),key.end()));
+        return static_cast<DWORD>(value);
+    };
+    if (read_progress_pid(ReadFile(cleanup.pipe_progress),L"client-process-pid=")!=accepted_client_pids[0] ||
+        read_progress_pid(same_sid_progress,L"hostile-process-pid=")!=rejected_client_pids[0])
+        throw std::runtime_error("service pipe-client PIDs do not match the independently recorded trusted and hostile process PIDs");
     std::wcout << L"pipe-intended-logon-sid=" << accepted_client_logon_sids[0] << L"\n";
     std::wcout << L"pipe-trusted-process-accepted=yes\n";
     std::wcout << L"pipe-same-logon-hostile-process-rejected=yes\n";
@@ -5498,11 +5512,13 @@ int wmain(int argc, wchar_t** argv) {
         const std::wstring module_path(module_buffer.data(), module_length);
         return RunTest(module_path, argv[1], argv[2]);
     } catch (const std::exception& error) {
-        if ((argc == 5 || argc == 7) && std::wstring(argv[1]) == L"--pipe-client") {
+        if (((argc == 5 || argc == 7) && std::wstring(argv[1]) == L"--pipe-client") ||
+            (argc == 6 && std::wstring(argv[1]) == L"--same-logon-hostile-client")) {
             try {
-                std::wofstream diagnostic(std::filesystem::path(argv[4]), std::ios::app);
+                const int progress_index = (argc == 6) ? 5 : 4;
+                std::wofstream diagnostic(std::filesystem::path(argv[progress_index]), std::ios::app);
                 if (diagnostic) {
-                    diagnostic << L"client-error=";
+                    diagnostic << ((argc == 6) ? L"hostile-error=" : L"client-error=");
                     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
                         diagnostic << static_cast<wchar_t>(*p);
                     diagnostic << L"\n";
