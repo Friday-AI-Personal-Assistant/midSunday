@@ -1380,7 +1380,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop after SYSTEM broker)");
 }
 
-static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
+static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0,
+    DWORD service_specific_error = 0) {
     if (!g_status_handle) {
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
@@ -1390,6 +1391,7 @@ static BOOL ReportStatus(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
     status.dwCurrentState = state;
     status.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP : 0;
     status.dwWin32ExitCode = error;
+    status.dwServiceSpecificExitCode = service_specific_error;
     status.dwWaitHint = hint;
     return SetServiceStatus(g_status_handle, &status);
 }
@@ -2390,8 +2392,14 @@ static void RunPipeServer() {
             throw std::runtime_error("named-pipe client process ID is zero");
         AppendServiceReport(L"pipe-stage=client-impersonation-started");
         SetLastError(ERROR_SUCCESS);
-        if(!ImpersonateNamedPipeClient(pipe_owner.value)) {
-            const DWORD impersonation_error = GetLastError();
+        const BOOL impersonation_ok = ImpersonateNamedPipeClient(pipe_owner.value);
+        const DWORD impersonation_error = impersonation_ok ? ERROR_SUCCESS : GetLastError();
+        // This checkpoint is the first operation after the API returns. It
+        // distinguishes an API failure from any later token/identity failure.
+        AppendServiceReport(std::wstring(L"pipe-stage=client-impersonation-returned result=") +
+            (impersonation_ok ? L"true" : L"false") +
+            L" error=" + std::to_wstring(impersonation_error));
+        if (!impersonation_ok) {
             AppendServiceReport(L"pipe-stage=client-impersonation-failed error=" + std::to_wstring(impersonation_error));
             throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(impersonation_error));
         }
@@ -2947,9 +2955,18 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 diagnostic.flush();
             }
         } catch (...) {}
-        ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+        // Publish a nonzero service-specific code as well as the flushed
+        // textual exception. SCM otherwise reports only the generic 1066.
+        ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR, 0, 1);
     } catch (...) {
-        ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR);
+        try {
+            std::wofstream diagnostic(std::filesystem::path(g_report_path), std::ios::app);
+            if (diagnostic) {
+                diagnostic << L"service-error=unknown non-standard exception\\n";
+                diagnostic.flush();
+            }
+        } catch (...) {}
+        ReportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR, 0, 2);
     }
     try {
         // Exclusive close waits for any control callback or stop-event wait to
@@ -3919,8 +3936,23 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
         } else {
             service_liveness += "; scm-query-error=" + std::to_string(GetLastError());
         }
+        // Keep the final service exception visible even if earlier pipe and
+        // AppContainer diagnostics fill the bounded report excerpt.
+        std::string service_exception;
+        {
+            std::wistringstream report_lines(service_report);
+            std::wstring report_line;
+            while (std::getline(report_lines, report_line)) {
+                if (report_line.rfind(L"service-error=", 0) == 0) {
+                    service_exception.clear();
+                    for (wchar_t ch : report_line)
+                        service_exception.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+                }
+            }
+        }
         std::string detail = "trusted pipe peer exited " + std::to_string(exit_code) +
             "; service liveness: " + service_liveness +
+            "; service exception: " + (service_exception.empty() ? "<not recorded>" : service_exception) +
             "; service report: " + (service_report.empty() ? "<empty>" : diagnostic_text(service_report, true)) +
             "; client progress: " + (client_progress.empty() ? "<empty>" : diagnostic_text(client_progress, false));
         if (!report_read_error.empty()) detail += "; " + report_read_error;
