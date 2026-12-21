@@ -4752,6 +4752,9 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
+            L"system-broker-profile-folder-localsystem-process=",
+            L"system-broker-profile-folder-localservice-thread=",
+            L"system-broker-localservice-path-access=",
             L"system-broker-localservice-window-station-open=",
             L"system-broker-localservice-desktop-open="}) {
         const size_t marker_position = report.find(marker);
