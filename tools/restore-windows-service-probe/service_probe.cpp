@@ -1090,6 +1090,40 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 if (lowbox_token) CloseHandle(lowbox_token);
             }
         }
+        if (lowbox_source_token.value) {
+            // Chromium uses this KernelBase helper rather than calling
+            // NtCreateLowBoxToken directly because it also prepares the
+            // AppContainer object namespace. Probe it separately to identify
+            // whether that setup is the LocalService access-denied boundary.
+            using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
+                HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+            HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+            auto create_appcontainer_token = kernelbase
+                ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                    GetProcAddress(kernelbase, "CreateAppContainerToken"))
+                : nullptr;
+            if (!create_appcontainer_token) {
+                AppendServiceReport(L"localservice-create-appcontainer-token=export-missing");
+            } else {
+                HANDLE appcontainer_token = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL created = create_appcontainer_token(
+                    lowbox_source_token.value, &security, &appcontainer_token);
+                const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                DWORD is_appcontainer = 0;
+                DWORD returned = 0;
+                const BOOL query_ok = created && appcontainer_token &&
+                    GetTokenInformation(appcontainer_token, TokenIsAppContainer,
+                        &is_appcontainer, sizeof(is_appcontainer), &returned);
+                AppendServiceReport(L"localservice-create-appcontainer-token=" +
+                    std::wstring(created ? L"success" : L"failed") +
+                    L";win32=" + std::to_wstring(create_error) +
+                    L";is-appcontainer=" +
+                    std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
+                    L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
+                if (appcontainer_token) CloseHandle(appcontainer_token);
+            }
+        }
     }
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
@@ -4933,6 +4967,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     for (const wchar_t* marker : {
             L"localservice-direct-appcontainer-create=",
             L"localservice-nt-create-lowbox-token=",
+            L"localservice-create-appcontainer-token=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
