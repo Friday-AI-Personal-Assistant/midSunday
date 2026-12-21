@@ -3244,7 +3244,14 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
     if (owner) {
         if (IsValidSid(owner)) {
             const auto owner_sid = SidText(owner);
-            out << "owner=" << std::string(owner_sid.begin(), owner_sid.end());
+            std::string owner_sid_ascii;
+            owner_sid_ascii.reserve(owner_sid.size());
+            for (wchar_t character : owner_sid) {
+                if (character > 0x7F)
+                    throw std::runtime_error("SID text unexpectedly contains non-ASCII characters");
+                owner_sid_ascii.push_back(static_cast<char>(character));
+            }
+            out << "owner=" << owner_sid_ascii;
         } else out << "owner=<invalid-sid>";
     } else out << "owner=<null>";
     if (!dacl) out << " dacl=<null>";
@@ -4102,7 +4109,7 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
             std::wistringstream lines(value);
             std::wstring line;
             while (std::getline(lines, line)) {
-                if (!line.empty() && line.back() == L'\\r') line.pop_back();
+                if (!line.empty() && line.back() == L'\r') line.pop_back();
                 if (line.empty()) continue;
                 if (!pipe_report ||
                     line.find(L"pipe") != std::wstring::npos ||
