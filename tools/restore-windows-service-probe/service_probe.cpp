@@ -7,6 +7,7 @@
 #define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
+#include <winternl.h>
 #include <aclapi.h>
 #include <sddl.h>
 #include <winsvc.h>
@@ -1123,6 +1124,109 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
                 if (appcontainer_token) CloseHandle(appcontainer_token);
             }
+        }
+    }
+    // CreateAppContainerToken also prepares the per-session Object Manager
+    // directories. Probe those namespace permissions without creating objects.
+    using NtOpenDirectoryObjectFunction = NTSTATUS (NTAPI*)(
+        PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+    using NtQuerySecurityObjectFunction = NTSTATUS (NTAPI*)(
+        HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, ULONG, PULONG);
+    HMODULE object_ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto nt_open_directory = object_ntdll
+        ? reinterpret_cast<NtOpenDirectoryObjectFunction>(
+            GetProcAddress(object_ntdll, "NtOpenDirectoryObject"))
+        : nullptr;
+    auto nt_query_security = object_ntdll
+        ? reinterpret_cast<NtQuerySecurityObjectFunction>(
+            GetProcAddress(object_ntdll, "NtQuerySecurityObject"))
+        : nullptr;
+    if (!nt_open_directory || !nt_query_security) {
+        AppendServiceReport(L"localservice-appcontainer-object-namespace=nt-export-missing");
+    } else {
+        DWORD session_id = 0;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), &session_id)) {
+            AppendServiceReport(L"localservice-appcontainer-object-namespace=session-query-failed;win32=" +
+                std::to_wstring(GetLastError()));
+        } else {
+            const std::wstring parent_path = L"\\Sessions\\" +
+                std::to_wstring(session_id) + L"\\AppContainerNamedObjects";
+            const std::wstring child_path = parent_path + L"\\" + SidText(package_sid.value);
+            auto open_object_directory = [&](const std::wstring& object_path, ACCESS_MASK desired_access,
+                    HANDLE* output) {
+                UNICODE_STRING object_name{};
+                object_name.Buffer = const_cast<PWSTR>(object_path.c_str());
+                object_name.Length = static_cast<USHORT>(object_path.size() * sizeof(wchar_t));
+                object_name.MaximumLength = static_cast<USHORT>(object_name.Length + sizeof(wchar_t));
+                OBJECT_ATTRIBUTES object_attributes{};
+                object_attributes.Length = sizeof(object_attributes);
+                object_attributes.ObjectName = &object_name;
+                object_attributes.Attributes = OBJ_CASE_INSENSITIVE;
+                return nt_open_directory(output, desired_access, &object_attributes);
+            };
+            constexpr ACCESS_MASK kDirectoryQuery = 0x0001;
+            constexpr ACCESS_MASK kDirectoryTraverse = 0x0002;
+            constexpr ACCESS_MASK kDirectoryCreateObject = 0x0004;
+            constexpr ACCESS_MASK kDirectoryCreateSubdirectory = 0x0008;
+            constexpr ACCESS_MASK kDirectoryAllAccess = 0x000F;
+            HANDLE parent_create_handle = nullptr;
+            const NTSTATUS parent_create_status = open_object_directory(
+                parent_path, kDirectoryCreateSubdirectory, &parent_create_handle);
+            std::wstringstream parent_create_text;
+            parent_create_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(parent_create_status);
+            AppendServiceReport(L"localservice-appcontainer-object-parent-create-subdirectory=ntstatus=" +
+                parent_create_text.str());
+            if (parent_create_handle) CloseHandle(parent_create_handle);
+
+            HANDLE parent_read_handle = nullptr;
+            const NTSTATUS parent_read_status = open_object_directory(
+                parent_path, READ_CONTROL | kDirectoryQuery | kDirectoryTraverse,
+                &parent_read_handle);
+            std::wstringstream parent_read_text;
+            parent_read_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(parent_read_status);
+            AppendServiceReport(L"localservice-appcontainer-object-parent-read=ntstatus=" +
+                parent_read_text.str());
+            if (parent_read_handle) {
+                ULONG needed = 0;
+                NTSTATUS query_status = nt_query_security(parent_read_handle,
+                    DACL_SECURITY_INFORMATION, nullptr, 0, &needed);
+                if (needed != 0) {
+                    std::vector<BYTE> descriptor(needed);
+                    query_status = nt_query_security(parent_read_handle,
+                        DACL_SECURITY_INFORMATION,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                        static_cast<ULONG>(descriptor.size()), &needed);
+                    if (query_status >= 0) {
+                        LPWSTR descriptor_text = nullptr;
+                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                                SDDL_REVISION_1, DACL_SECURITY_INFORMATION,
+                                &descriptor_text, nullptr)) {
+                            AppendServiceReport(L"localservice-appcontainer-object-parent-sddl=" +
+                                std::wstring(descriptor_text));
+                            LocalFree(descriptor_text);
+                        }
+                    }
+                }
+                std::wstringstream query_text;
+                query_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(query_status);
+                AppendServiceReport(L"localservice-appcontainer-object-parent-query-security=ntstatus=" +
+                    query_text.str());
+                CloseHandle(parent_read_handle);
+            }
+
+            HANDLE package_directory = nullptr;
+            const NTSTATUS package_directory_status = open_object_directory(
+                child_path, kDirectoryAllAccess, &package_directory);
+            std::wstringstream package_directory_text;
+            package_directory_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(package_directory_status);
+            AppendServiceReport(L"localservice-appcontainer-object-package-directory-open=ntstatus=" +
+                package_directory_text.str());
+            if (package_directory) CloseHandle(package_directory);
         }
     }
     SIZE_T attribute_bytes = 0;
@@ -4968,6 +5072,11 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-direct-appcontainer-create=",
             L"localservice-nt-create-lowbox-token=",
             L"localservice-create-appcontainer-token=",
+            L"localservice-appcontainer-object-parent-create-subdirectory=",
+            L"localservice-appcontainer-object-parent-read=",
+            L"localservice-appcontainer-object-parent-sddl=",
+            L"localservice-appcontainer-object-parent-query-security=",
+            L"localservice-appcontainer-object-package-directory-open=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
