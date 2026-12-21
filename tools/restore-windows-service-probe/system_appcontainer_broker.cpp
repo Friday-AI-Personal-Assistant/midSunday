@@ -292,10 +292,24 @@ void ReportAppContainerProfileFolder(const wchar_t* context) {
          << std::hex << static_cast<unsigned long>(result);
     if (SUCCEEDED(result) && path) {
         const DWORD attributes = GetFileAttributesW(path);
+        HANDLE enumerate = CreateFileW(path, FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        const DWORD enumerate_error = enumerate == INVALID_HANDLE_VALUE
+            ? GetLastError() : ERROR_SUCCESS;
+        HANDLE create_child = CreateFileW(path, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        const DWORD create_child_error = create_child == INVALID_HANDLE_VALUE
+            ? GetLastError() : ERROR_SUCCESS;
         line << L";path=" << path
              << L";exists=" << (attributes != INVALID_FILE_ATTRIBUTES ? 1 : 0)
              << L";directory=" << (attributes != INVALID_FILE_ATTRIBUTES &&
-                 (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0);
+                 (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0)
+             << L";list-traverse-open-win32=" << enumerate_error
+             << L";create-child-open-win32=" << create_child_error;
+        if (enumerate != INVALID_HANDLE_VALUE) CloseHandle(enumerate);
+        if (create_child != INVALID_HANDLE_VALUE) CloseHandle(create_child);
     } else {
         line << L";path-unavailable";
     }
