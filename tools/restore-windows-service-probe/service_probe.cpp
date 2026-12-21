@@ -3824,10 +3824,36 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
         [](HANDLE h, const char*) { Check(CloseHandle(h), "CloseHandle(trusted peer process)"); });
     if (!failures.empty()) throw std::runtime_error(failures.front());
     if (exit_code != 0) {
-        const std::wstring progress = ReadFile(progress_path);
-        std::string detail;
-        for (wchar_t c : progress) detail += c <= 0x7f ? static_cast<char>(c) : '?';
-        throw std::runtime_error("trusted pipe peer exited " + std::to_string(exit_code) + "; " + detail);
+        const auto diagnostic_text = [](const std::wstring& value) {
+            std::string result;
+            const size_t limit = value.size() < 12000 ? value.size() : 12000;
+            for (size_t i = 0; i < limit; ++i) {
+                const wchar_t ch = value[i];
+                result.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+            }
+            if (value.size() > limit) result += "...<truncated>";
+            return result;
+        };
+        std::wstring service_report;
+        std::wstring client_progress;
+        std::string report_read_error;
+        std::string progress_read_error;
+        try {
+            service_report = ReadFile(report_path);
+        } catch (const std::exception& error) {
+            report_read_error = std::string("service report read failed: ") + error.what();
+        }
+        try {
+            client_progress = ReadFile(progress_path);
+        } catch (const std::exception& error) {
+            progress_read_error = std::string("client progress read failed: ") + error.what();
+        }
+        std::string detail = "trusted pipe peer exited " + std::to_string(exit_code) +
+            "; service report: " + (service_report.empty() ? "<empty>" : diagnostic_text(service_report)) +
+            "; client progress: " + (client_progress.empty() ? "<empty>" : diagnostic_text(client_progress));
+        if (!report_read_error.empty()) detail += "; " + report_read_error;
+        if (!progress_read_error.empty()) detail += "; " + progress_read_error;
+        throw std::runtime_error(detail);
     }
     return exit_code;
 }
