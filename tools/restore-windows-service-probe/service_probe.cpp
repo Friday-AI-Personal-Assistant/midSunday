@@ -4813,6 +4813,8 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
+            L"appcontainer-profile-service-sid-create-rights=",
+            L"localservice-direct-appcontainer-create=",
             L"system-broker-profile-folder-localsystem-process=",
             L"system-broker-profile-folder-localservice-thread=",
             L"system-broker-localservice-path-access=",
