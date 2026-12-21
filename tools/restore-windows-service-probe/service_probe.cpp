@@ -1236,7 +1236,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
             package_directory_attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_OPENIF;
             HANDLE package_directory = nullptr;
             const NTSTATUS package_directory_create_status = nt_create_directory(
-                &package_directory, kDirectoryAllAccess, &package_directory_attributes);
+                &package_directory, kDirectoryAllAccess | READ_CONTROL,
+                &package_directory_attributes);
             std::wstringstream package_directory_create_text;
             package_directory_create_text << L"0x" << std::hex << std::uppercase
                 << static_cast<unsigned long>(package_directory_create_status);
