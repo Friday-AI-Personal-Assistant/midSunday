@@ -1361,6 +1361,17 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 package_directory_text.str());
             if (package_directory_read) CloseHandle(package_directory_read);
 
+            HANDLE package_directory_sacl = nullptr;
+            const NTSTATUS package_directory_sacl_status = open_object_directory(
+                child_path, kDirectoryQuery | ACCESS_SYSTEM_SECURITY,
+                &package_directory_sacl);
+            std::wstringstream package_directory_sacl_text;
+            package_directory_sacl_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(package_directory_sacl_status);
+            AppendServiceReport(L"localservice-appcontainer-object-package-directory-sacl-access=ntstatus=" +
+                package_directory_sacl_text.str());
+            if (package_directory_sacl) CloseHandle(package_directory_sacl);
+
             if (precreated_package_directory) {
                 const std::wstring rpc_control_name = L"RPC Control";
                 UNICODE_STRING rpc_control_unicode{};
@@ -5277,6 +5288,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-appcontainer-object-package-directory-sddl=",
             L"localservice-appcontainer-object-package-directory-query-security=",
             L"localservice-appcontainer-object-package-directory-open=",
+            L"localservice-appcontainer-object-package-directory-sacl-access=",
             L"localservice-appcontainer-object-package-directory-held-open=",
             L"localservice-create-appcontainer-token-after-object-precreate=",
             L"localservice-appcontainer-object-rpc-control-create-or-open=",
