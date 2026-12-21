@@ -5429,7 +5429,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
     FinalizeDisposableResources(cleanup);
-    std::wcout << L"PASS: LocalService restricted service SID AppContainer proof; inherited restricting SIDs; protected service-object DACL; unrelated standard-user denials; trusted pipe client accepted by process-object identity; distinct hostile child with the same user SID and logon SID rejected; protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\n";
+    std::wcout << L"PASS: SCM LocalService restricted service SID and protected-staging proof; AppContainer broker diagnostic verified while direct LocalService AppContainer launch remains unresolved (Win32 error 5); trusted pipe client accepted by process-object identity; distinct hostile child with the same user SID and logon SID rejected; unrelated standard-user denials; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\n";
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture) {
