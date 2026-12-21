@@ -2521,7 +2521,7 @@ static int RunDeniedPipeClient(const std::wstring& name,const std::wstring& expe
 static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
-    ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
+    ReportStatus(SERVICE_START_PENDING, NO_ERROR, 60000);
     if (g_token_matrix_mode != 0) {
         TokenMatrixServiceMain();
         return;
@@ -2797,6 +2797,12 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     }
     try {
         WriteIdentityReport();
+        // This proof includes a separate SYSTEM broker launch and can take longer
+        // than the SCM's short default startup window. Refresh the bounded hint
+        // before entering the expensive security setup; readiness is still not
+        // published until RunPipeServer has created and verified its pipe.
+        if (!ReportStatus(SERVICE_START_PENDING, NO_ERROR, 60000))
+            throw std::runtime_error("SetServiceStatus(extended AppContainer startup) failed with Win32 error " + std::to_string(GetLastError()));
         RunLocalServiceAppContainerStagingProbe();
         RunPipeServer();
         g_stop_event.Wait(60000);
@@ -3423,7 +3429,7 @@ static void TerminateServiceProcessForCrashProbe(SC_HANDLE service, HANDLE& trac
     // succeeds, but SCM may briefly return a cached START_PENDING snapshot.
     // Poll SCM itself before trusting the process ID.
     bool running = false;
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    for (int attempt = 0; attempt < 600; ++attempt) {
         Check(QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
             reinterpret_cast<BYTE*>(&status), sizeof(status), &needed),
             "QueryServiceStatusEx(wait for crash-probe readiness)");
