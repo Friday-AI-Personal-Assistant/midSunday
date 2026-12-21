@@ -1226,6 +1226,59 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 CloseHandle(parent_read_handle);
             }
 
+            HANDLE parent_all_access_handle = nullptr;
+            const NTSTATUS parent_all_access_status = open_object_directory(
+                parent_path, kDirectoryAllAccess | READ_CONTROL, &parent_all_access_handle);
+            std::wstringstream parent_all_access_text;
+            parent_all_access_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(parent_all_access_status);
+            AppendServiceReport(L"localservice-appcontainer-object-parent-all-access=ntstatus=" +
+                parent_all_access_text.str());
+            if (parent_all_access_handle) CloseHandle(parent_all_access_handle);
+
+            const std::wstring session_base_path = L"\\Sessions\\" +
+                std::to_wstring(session_id) + L"\\BaseNamedObjects";
+            const std::wstring base_named_objects_path =
+                session_id == 0 ? L"\\BaseNamedObjects" : session_base_path;
+            HANDLE base_named_objects_handle = nullptr;
+            const NTSTATUS base_named_objects_status = open_object_directory(
+                base_named_objects_path, kDirectoryAllAccess | READ_CONTROL,
+                &base_named_objects_handle);
+            std::wstringstream base_named_objects_text;
+            base_named_objects_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(base_named_objects_status);
+            AppendServiceReport(L"localservice-appcontainer-base-named-objects-all-access=ntstatus=" +
+                base_named_objects_text.str());
+            if (base_named_objects_handle) {
+                ULONG base_needed = 0;
+                NTSTATUS base_query_status = nt_query_security(base_named_objects_handle,
+                    DACL_SECURITY_INFORMATION, nullptr, 0, &base_needed);
+                if (base_needed != 0) {
+                    std::vector<BYTE> base_descriptor(base_needed);
+                    base_query_status = nt_query_security(base_named_objects_handle,
+                        DACL_SECURITY_INFORMATION,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(base_descriptor.data()),
+                        static_cast<ULONG>(base_descriptor.size()), &base_needed);
+                    if (base_query_status >= 0) {
+                        LPWSTR base_descriptor_text = nullptr;
+                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                                reinterpret_cast<PSECURITY_DESCRIPTOR>(base_descriptor.data()),
+                                SDDL_REVISION_1, DACL_SECURITY_INFORMATION,
+                                &base_descriptor_text, nullptr)) {
+                            AppendServiceReport(L"localservice-appcontainer-base-named-objects-sddl=" +
+                                std::wstring(base_descriptor_text));
+                            LocalFree(base_descriptor_text);
+                        }
+                    }
+                }
+                std::wstringstream base_query_text;
+                base_query_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(base_query_status);
+                AppendServiceReport(L"localservice-appcontainer-base-named-objects-query-security=ntstatus=" +
+                    base_query_text.str());
+                CloseHandle(base_named_objects_handle);
+            }
+
             UNICODE_STRING package_directory_name{};
             package_directory_name.Buffer = const_cast<PWSTR>(child_path.c_str());
             package_directory_name.Length = static_cast<USHORT>(child_path.size() * sizeof(wchar_t));
@@ -5216,6 +5269,10 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-appcontainer-object-parent-read=",
             L"localservice-appcontainer-object-parent-sddl=",
             L"localservice-appcontainer-object-parent-query-security=",
+            L"localservice-appcontainer-object-parent-all-access=",
+            L"localservice-appcontainer-base-named-objects-all-access=",
+            L"localservice-appcontainer-base-named-objects-sddl=",
+            L"localservice-appcontainer-base-named-objects-query-security=",
             L"localservice-appcontainer-object-package-directory-create-or-open=",
             L"localservice-appcontainer-object-package-directory-sddl=",
             L"localservice-appcontainer-object-package-directory-query-security=",
