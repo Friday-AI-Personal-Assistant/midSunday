@@ -473,56 +473,6 @@ static std::wstring LookupServiceSid(const std::wstring& name) {
     (void)ValidateTokenBufferSid(sid, reinterpret_cast<PSID>(sid.data()), "LookupAccountNameW SID");
     return SidText(reinterpret_cast<PSID>(sid.data()));
 }
-static std::wstring GrantAppContainerProfileChildCreationToServiceSid(
-        const std::wstring& package_sid, const std::wstring& service_sid) {
-    PWSTR raw_path = nullptr;
-    const HRESULT folder_result = GetAppContainerFolderPath(package_sid.c_str(), &raw_path);
-    if (FAILED(folder_result) || !raw_path)
-        throw std::runtime_error("GetAppContainerFolderPath(profile DACL preparation) failed with HRESULT " +
-            std::to_string(static_cast<unsigned long>(folder_result)));
-    const std::wstring profile_path(raw_path);
-    CoTaskMemFree(raw_path);
-
-    ScopedLocalAllocation<PSID> service_sid_raw;
-    Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_raw.value),
-        "ConvertStringSidToSidW(AppContainer profile service SID ACE)");
-
-    PACL original_dacl = nullptr;
-    PSECURITY_DESCRIPTOR original_descriptor_raw = nullptr;
-    const DWORD query_status = GetNamedSecurityInfoW(
-        const_cast<LPWSTR>(profile_path.c_str()), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION, nullptr, nullptr, &original_dacl, nullptr,
-        &original_descriptor_raw);
-    if (query_status != ERROR_SUCCESS)
-        throw std::runtime_error("GetNamedSecurityInfoW(AppContainer profile DACL) failed with Win32 error " +
-            std::to_string(query_status));
-    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> original_descriptor;
-    original_descriptor.value = original_descriptor_raw;
-
-    EXPLICIT_ACCESSW access{};
-    access.grfAccessPermissions = FILE_ALL_ACCESS;
-    access.grfAccessMode = GRANT_ACCESS;
-    access.grfInheritance = NO_INHERITANCE;
-    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
-    access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(service_sid_raw.value);
-
-    PACL updated_dacl_raw = nullptr;
-    const DWORD acl_status = SetEntriesInAclW(1, &access, original_dacl, &updated_dacl_raw);
-    if (acl_status != ERROR_SUCCESS)
-        throw std::runtime_error("SetEntriesInAclW(AppContainer profile service SID ACE) failed with Win32 error " +
-            std::to_string(acl_status));
-    ScopedLocalAllocation<PACL> updated_dacl;
-    updated_dacl.value = updated_dacl_raw;
-
-    const DWORD set_status = SetNamedSecurityInfoW(
-        const_cast<LPWSTR>(profile_path.c_str()), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_dacl.value, nullptr);
-    if (set_status != ERROR_SUCCESS)
-        throw std::runtime_error("SetNamedSecurityInfoW(AppContainer profile service SID ACE) failed with Win32 error " +
-            std::to_string(set_status));
-    return profile_path;
-}
 static size_t ValidateReturnedBufferLength(size_t capacity, DWORD returned, const char* label) {
     if (returned == 0 || static_cast<size_t>(returned) > capacity)
         throw std::runtime_error(std::string(label) + " returned an invalid byte count");
@@ -2901,15 +2851,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!package_sid.value || !IsValidSid(package_sid.value))
                 throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
 
-            // CreateAppContainerProfile grants the LocalService account access,
-            // but the later restricted service token also requires its exact
-            // service SID to pass write access checks. Grant only the two
-            // directory child-creation rights on this profile folder; do not
-            // broaden the ACE to other users or descendants.
-            const std::wstring service_sid = LookupServiceSid(g_service_name);
-            const std::wstring profile_folder = GrantAppContainerProfileChildCreationToServiceSid(
-                SidText(package_sid.value), service_sid);
-
             ScopedSidAllocation local_service_sid;
             Check(ConvertStringSidToSidW(L"S-1-5-19", &local_service_sid.value),
                 "ConvertStringSidToSidW(LocalService account SID for profile enumeration)");
@@ -2971,8 +2912,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
             report << L"appcontainer-profile=ready\n"
                    << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
-                   << L"appcontainer-profile-folder=" << profile_folder << L"\n"
-                   << L"appcontainer-profile-service-sid-create-rights=granted;mask=0x1F01FF;inheritance=none\n"
                    << enumeration_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
@@ -4813,7 +4752,6 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
-            L"appcontainer-profile-service-sid-create-rights=",
             L"localservice-direct-appcontainer-create=",
             L"system-broker-profile-folder-localsystem-process=",
             L"system-broker-profile-folder-localservice-thread=",
