@@ -473,86 +473,6 @@ static std::wstring LookupServiceSid(const std::wstring& name) {
     (void)ValidateTokenBufferSid(sid, reinterpret_cast<PSID>(sid.data()), "LookupAccountNameW SID");
     return SidText(reinterpret_cast<PSID>(sid.data()));
 }
-static void GrantAppContainerProfileRegistryWriteRightsToServiceSid(
-        const std::wstring& package_sid, const std::wstring& service_sid) {
-    struct RegistryKey {
-        HKEY value = nullptr;
-        ~RegistryKey() { if (value) RegCloseKey(value); }
-    };
-
-    RegistryKey current_user, mappings, profile;
-    LSTATUS status = RegOpenCurrentUser(KEY_READ, &current_user.value);
-    if (status != ERROR_SUCCESS)
-        throw std::runtime_error("RegOpenCurrentUser(profile registry DACL preparation) failed with Win32 error " +
-            std::to_string(status));
-    const std::wstring mapping_path =
-        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
-    status = RegOpenKeyExW(current_user.value, mapping_path.c_str(), 0, KEY_READ | WRITE_DAC, &mappings.value);
-    if (status != ERROR_SUCCESS)
-        throw std::runtime_error("RegOpenKeyExW(AppContainer mapping root) failed with Win32 error " +
-            std::to_string(status));
-    status = RegOpenKeyExW(mappings.value, package_sid.c_str(), 0,
-        READ_CONTROL | WRITE_DAC, &profile.value);
-    if (status != ERROR_SUCCESS)
-        throw std::runtime_error("RegOpenKeyExW(AppContainer profile mapping WRITE_DAC) failed with Win32 error " +
-            std::to_string(status));
-
-    ScopedLocalAllocation<PSID> service_sid_raw;
-    Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_raw.value),
-        "ConvertStringSidToSidW(AppContainer profile registry service SID)");
-
-    EXPLICIT_ACCESSW access{};
-    access.grfAccessPermissions = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
-    access.grfAccessMode = GRANT_ACCESS;
-    access.grfInheritance = NO_INHERITANCE;
-    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
-    access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(service_sid_raw.value);
-
-    auto grant_registry_write = [&](HKEY target, const char* label) {
-        DWORD descriptor_bytes = 0;
-        LSTATUS query = RegGetKeySecurity(target, DACL_SECURITY_INFORMATION,
-            nullptr, &descriptor_bytes);
-        if (query != ERROR_INSUFFICIENT_BUFFER || descriptor_bytes == 0)
-            throw std::runtime_error(std::string("RegGetKeySecurity sizing failed for ") + label +
-                ";win32=" + std::to_string(query));
-        std::vector<BYTE> descriptor_buffer(descriptor_bytes);
-        query = RegGetKeySecurity(target, DACL_SECURITY_INFORMATION,
-            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_buffer.data()), &descriptor_bytes);
-        if (query != ERROR_SUCCESS)
-            throw std::runtime_error(std::string("RegGetKeySecurity failed for ") + label +
-                ";win32=" + std::to_string(query));
-
-        BOOL dacl_present = FALSE;
-        BOOL dacl_defaulted = FALSE;
-        PACL original_dacl = nullptr;
-        Check(GetSecurityDescriptorDacl(
-            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_buffer.data()),
-            &dacl_present, &original_dacl, &dacl_defaulted),
-            "GetSecurityDescriptorDacl(AppContainer profile registry key)");
-        if (!dacl_present)
-            throw std::runtime_error(std::string("registry key has no DACL: ") + label);
-
-        PACL updated_dacl_raw = nullptr;
-        const DWORD acl_status = SetEntriesInAclW(1, &access, original_dacl, &updated_dacl_raw);
-        if (acl_status != ERROR_SUCCESS)
-            throw std::runtime_error(std::string("SetEntriesInAclW failed for ") + label +
-                ";win32=" + std::to_string(acl_status));
-        ScopedLocalAllocation<PACL> updated_dacl;
-        updated_dacl.value = updated_dacl_raw;
-        const DWORD set_status = SetSecurityInfo(target, SE_REGISTRY_KEY,
-            DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_dacl.value, nullptr);
-        if (set_status != ERROR_SUCCESS)
-            throw std::runtime_error(std::string("SetSecurityInfo failed for ") + label +
-                ";win32=" + std::to_string(set_status));
-    };
-
-    // The restricted service token must pass write access checks on both the
-    // AppContainer mapping root and this package's mapping key. Grant only
-    // KEY_SET_VALUE | KEY_CREATE_SUB_KEY to this service SID on each key.
-    grant_registry_write(mappings.value, "AppContainer mapping root");
-    grant_registry_write(profile.value, "AppContainer profile mapping key");
-}
 static size_t ValidateReturnedBufferLength(size_t capacity, DWORD returned, const char* label) {
     if (returned == 0 || static_cast<size_t>(returned) > capacity)
         throw std::runtime_error(std::string(label) + " returned an invalid byte count");
@@ -3056,10 +2976,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!package_sid.value || !IsValidSid(package_sid.value))
                 throw std::runtime_error("LocalService AppContainer profile returned an invalid package SID");
 
-            const std::wstring service_sid = LookupServiceSid(g_service_name);
-            GrantAppContainerProfileRegistryWriteRightsToServiceSid(
-                SidText(package_sid.value), service_sid);
-
             ScopedSidAllocation local_service_sid;
             Check(ConvertStringSidToSidW(L"S-1-5-19", &local_service_sid.value),
                 "ConvertStringSidToSidW(LocalService account SID for profile enumeration)");
@@ -3121,7 +3037,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
             report << L"appcontainer-profile=ready\n"
                    << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
-                   << L"appcontainer-profile-registry-service-sid-write-rights=granted;mask=0x6;inheritance=none;targets=mapping-root+profile-key\n"
                    << enumeration_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
@@ -4962,7 +4877,6 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
-            L"appcontainer-profile-registry-service-sid-write-rights=",
             L"localservice-direct-appcontainer-create=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
