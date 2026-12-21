@@ -1130,6 +1130,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // directories. Keep a narrowly scoped package directory handle alive so
     // the subsequent CreateProcessW attempt can test the existing-directory path.
     HANDLE precreated_package_directory = nullptr;
+    HANDLE precreated_rpc_control_directory = nullptr;
     using NtOpenDirectoryObjectFunction = NTSTATUS (NTAPI*)(
         PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
     using NtCreateDirectoryObjectFunction = NTSTATUS (NTAPI*)(
@@ -1306,6 +1307,29 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-open=ntstatus=" +
                 package_directory_text.str());
             if (package_directory_read) CloseHandle(package_directory_read);
+
+            if (precreated_package_directory) {
+                const std::wstring rpc_control_name = L"RPC Control";
+                UNICODE_STRING rpc_control_unicode{};
+                rpc_control_unicode.Buffer = const_cast<PWSTR>(rpc_control_name.c_str());
+                rpc_control_unicode.Length = static_cast<USHORT>(
+                    rpc_control_name.size() * sizeof(wchar_t));
+                rpc_control_unicode.MaximumLength = static_cast<USHORT>(
+                    rpc_control_unicode.Length + sizeof(wchar_t));
+                OBJECT_ATTRIBUTES rpc_control_attributes{};
+                rpc_control_attributes.Length = sizeof(rpc_control_attributes);
+                rpc_control_attributes.RootDirectory = precreated_package_directory;
+                rpc_control_attributes.ObjectName = &rpc_control_unicode;
+                rpc_control_attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_OPENIF;
+                const NTSTATUS rpc_control_status = nt_create_directory(
+                    &precreated_rpc_control_directory,
+                    kDirectoryAllAccess | READ_CONTROL, &rpc_control_attributes);
+                std::wstringstream rpc_control_text;
+                rpc_control_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(rpc_control_status);
+                AppendServiceReport(L"localservice-appcontainer-object-rpc-control-create-or-open=ntstatus=" +
+                    rpc_control_text.str());
+            }
 
             if (precreated_package_directory) {
                 using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
@@ -1744,6 +1768,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
         AppendServiceReport(L"localservice-appcontainer-privilege-probes=skipped-direct-launch-succeeded");
     }
 
+    if (precreated_rpc_control_directory) {
+        CloseHandle(precreated_rpc_control_directory);
+        precreated_rpc_control_directory = nullptr;
+    }
     if (precreated_package_directory) {
         CloseHandle(precreated_package_directory);
         precreated_package_directory = nullptr;
@@ -5194,6 +5222,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-appcontainer-object-package-directory-open=",
             L"localservice-appcontainer-object-package-directory-held-open=",
             L"localservice-create-appcontainer-token-after-object-precreate=",
+            L"localservice-appcontainer-object-rpc-control-create-or-open=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
