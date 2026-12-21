@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
+#include <aclapi.h>
 #include <userenv.h>
 #include <objbase.h>
 #include <sddl.h>
@@ -297,19 +298,45 @@ void ReportAppContainerProfileFolder(const wchar_t* context) {
             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
         const DWORD enumerate_error = enumerate == INVALID_HANDLE_VALUE
             ? GetLastError() : ERROR_SUCCESS;
-        HANDLE create_child = CreateFileW(path, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+        HANDLE add_file = CreateFileW(path, FILE_ADD_FILE,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-        const DWORD create_child_error = create_child == INVALID_HANDLE_VALUE
+        const DWORD add_file_error = add_file == INVALID_HANDLE_VALUE
             ? GetLastError() : ERROR_SUCCESS;
+        HANDLE add_subdirectory = CreateFileW(path, FILE_ADD_SUBDIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        const DWORD add_subdirectory_error = add_subdirectory == INVALID_HANDLE_VALUE
+            ? GetLastError() : ERROR_SUCCESS;
+
+        PSECURITY_DESCRIPTOR folder_descriptor = nullptr;
+        const DWORD descriptor_status = GetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            nullptr, nullptr, nullptr, nullptr, &folder_descriptor);
         line << L";path=" << path
              << L";exists=" << (attributes != INVALID_FILE_ATTRIBUTES ? 1 : 0)
              << L";directory=" << (attributes != INVALID_FILE_ATTRIBUTES &&
                  (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0)
              << L";list-traverse-open-win32=" << enumerate_error
-             << L";create-child-open-win32=" << create_child_error;
+             << L";add-file-open-win32=" << add_file_error
+             << L";add-subdirectory-open-win32=" << add_subdirectory_error
+             << L";security-descriptor-status=" << descriptor_status;
+        if (descriptor_status == ERROR_SUCCESS && folder_descriptor) {
+            LPWSTR descriptor_text = nullptr;
+            if (ConvertSecurityDescriptorToStringSecurityDescriptorW(folder_descriptor,
+                    SDDL_REVISION_1,
+                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                    &descriptor_text, nullptr)) {
+                line << L";sddl=" << descriptor_text;
+                LocalFree(descriptor_text);
+            } else {
+                line << L";sddl-conversion-win32=" << GetLastError();
+            }
+        }
+        if (folder_descriptor) LocalFree(folder_descriptor);
         if (enumerate != INVALID_HANDLE_VALUE) CloseHandle(enumerate);
-        if (create_child != INVALID_HANDLE_VALUE) CloseHandle(create_child);
+        if (add_file != INVALID_HANDLE_VALUE) CloseHandle(add_file);
+        if (add_subdirectory != INVALID_HANDLE_VALUE) CloseHandle(add_subdirectory);
     } else {
         line << L";path-unavailable";
     }
