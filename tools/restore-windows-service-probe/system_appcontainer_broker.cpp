@@ -476,7 +476,67 @@ void RunBroker() {
         const DWORD error = GetLastError();
         bool impersonated_launch_succeeded = false;
         std::string impersonated_result = "not-run";
-        if (error == ERROR_FILE_NOT_FOUND) {
+        std::string lowbox_token_result = "not-run";
+
+        // Chromium's Windows implementation creates a LowBox token from the
+        // restricted LocalService base token while running as SYSTEM, then
+        // launches with that token instead of asking LocalService to create
+        // an AppContainer process via SECURITY_CAPABILITIES. Test that exact
+        // token-construction boundary without changing the source token.
+        using CreateAppContainerTokenFunction =
+            BOOL (WINAPI *)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+        HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+        auto create_appcontainer_token = kernelbase
+            ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                GetProcAddress(kernelbase, "CreateAppContainerToken"))
+            : nullptr;
+        if (!create_appcontainer_token) {
+            lowbox_token_result = "api-unavailable-win32-" +
+                std::to_string(GetLastError());
+        } else {
+            Handle lowbox_token;
+            HANDLE raw_lowbox_token = nullptr;
+            if (!create_appcontainer_token(source_token.value, &security,
+                    &raw_lowbox_token)) {
+                lowbox_token_result = "token-create-failed-win32-" +
+                    std::to_string(GetLastError());
+            } else if (!raw_lowbox_token) {
+                lowbox_token_result = "token-create-returned-null-handle";
+            } else {
+                lowbox_token.value = raw_lowbox_token;
+                TOKEN_TYPE lowbox_type = TokenImpersonation;
+                DWORD lowbox_type_bytes = 0;
+                if (!GetTokenInformation(lowbox_token.value, TokenType,
+                        &lowbox_type, sizeof(lowbox_type), &lowbox_type_bytes)) {
+                    lowbox_token_result = "token-type-query-failed-win32-" +
+                        std::to_string(GetLastError());
+                } else if (lowbox_type_bytes != sizeof(lowbox_type) ||
+                        lowbox_type != TokenPrimary) {
+                    lowbox_token_result = "created-token-is-not-primary";
+                } else {
+                    STARTUPINFOW lowbox_startup{};
+                    lowbox_startup.cb = sizeof(lowbox_startup);
+                    lowbox_startup.lpDesktop =
+                        const_cast<LPWSTR>(g_desktop_path.c_str());
+                    PROCESS_INFORMATION lowbox_information{};
+                    if (CreateProcessAsUserW(lowbox_token.value,
+                            g_fixture_path.c_str(), mutable_command.data(),
+                            nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
+                            g_staging_root.c_str(), &lowbox_startup,
+                            &lowbox_information)) {
+                        information = lowbox_information;
+                        impersonated_launch_succeeded = true;
+                        lowbox_token_result = "created-primary-token-and-child-suspended";
+                        AppendReport(L"system-broker-lowbox-token-launch=created-suspended");
+                    } else {
+                        lowbox_token_result = "launch-failed-win32-" +
+                            std::to_string(GetLastError());
+                    }
+                }
+            }
+        }
+
+        if (!impersonated_launch_succeeded && error == ERROR_FILE_NOT_FOUND) {
             // The AppContainer profile is per-user and was provisioned by
             // LocalService. Retry the documented target-token launch while
             // the broker thread impersonates that same LocalService identity,
@@ -631,7 +691,8 @@ void RunBroker() {
             ";desktop=" + Utf8(g_desktop_path) + ";win32=" + std::to_string(error) +
             ";baseline-control=" + baseline_result +
             ";inherited-desktop-control=" + control_result +
-            ";impersonated-localservice-control=" + impersonated_result);
+            ";impersonated-localservice-control=" + impersonated_result +
+            ";system-lowbox-token-control=" + lowbox_token_result);
         }
     }
     ChildProcess child_process;
