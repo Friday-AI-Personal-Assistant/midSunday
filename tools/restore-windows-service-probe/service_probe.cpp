@@ -1234,7 +1234,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
     std::vector<wchar_t> local_service_baseline_command(
         local_service_command.begin(), local_service_command.end());
-    local_service_baseline_command.push_back(L'\\0');
+    local_service_baseline_command.push_back(L'\0');
     PROCESS_INFORMATION local_service_baseline_child{};
     if (CreateProcessW(nullptr, local_service_baseline_command.data(),
             nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
@@ -1264,7 +1264,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     local_service_inherited_desktop_startup.lpAttributeList = attribute_list;
     std::vector<wchar_t> local_service_inherited_desktop_command(
         local_service_command.begin(), local_service_command.end());
-    local_service_inherited_desktop_command.push_back(L'\\0');
+    local_service_inherited_desktop_command.push_back(L'\0');
     PROCESS_INFORMATION local_service_inherited_desktop_child{};
     if (CreateProcessW(nullptr, local_service_inherited_desktop_command.data(),
             nullptr, nullptr, FALSE,
