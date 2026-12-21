@@ -4751,6 +4751,19 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         throw std::runtime_error("LocalSystem AppContainer broker did not stop within 30 seconds");
 
     const std::wstring report = ReadFile(cleanup.report);
+    for (const wchar_t* marker : {
+            L"system-broker-localservice-window-station-open=",
+            L"system-broker-localservice-desktop-open="}) {
+        const size_t marker_position = report.find(marker);
+        if (marker_position == std::wstring::npos) {
+            std::wcout << L"DIAGNOSTIC: broker access marker missing: " << marker << std::endl;
+            continue;
+        }
+        const size_t marker_end = report.find_first_of(L"\\r\\n", marker_position);
+        std::wcout << L"DIAGNOSTIC: "
+            << report.substr(marker_position, marker_end == std::wstring::npos
+                ? std::wstring::npos : marker_end - marker_position) << std::endl;
+    }
     const bool passed = report.find(L"system-broker=passed") != std::wstring::npos;
     std::wcout << L"DIAGNOSTIC: LocalSystem AppContainer broker="
         << (passed ? L"passed" : L"failed; see system-broker report") << std::endl;
