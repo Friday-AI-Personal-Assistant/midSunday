@@ -4915,7 +4915,23 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.pipe_progress);
     const DWORD pipe_exit = LaunchTrustedPipePeer(executable, pipe_command, cleanup.peer_username,
         cleanup.peer_password, cleanup.service, cleanup.report, cleanup.pipe_progress);
-    if (pipe_exit != 0) throw std::runtime_error("standard-user named-pipe client failed with exit code " + std::to_string(pipe_exit));
+    if (pipe_exit != 0) {
+        report = ReadFile(cleanup.report);
+        const std::wstring client_progress = ReadFile(cleanup.pipe_progress);
+        const auto diagnostic_text = [](const std::wstring& value) {
+            std::string result;
+            const size_t limit = value.size() < 12000 ? value.size() : 12000;
+            for (size_t i = 0; i < limit; ++i) {
+                const wchar_t ch = value[i];
+                result.push_back(ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+            }
+            if (value.size() > limit) result += "...<truncated>";
+            return result;
+        };
+        throw std::runtime_error("standard-user named-pipe client failed with exit code " +
+            std::to_string(pipe_exit) + "; service report: " + diagnostic_text(report) +
+            "; client progress: " + diagnostic_text(client_progress));
+    }
     bool pipe_accepted=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}
     if(!pipe_accepted)throw std::runtime_error("service did not confirm the intended pipe client token and ping acceptance");
