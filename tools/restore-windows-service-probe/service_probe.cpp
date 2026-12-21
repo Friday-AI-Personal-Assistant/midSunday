@@ -3822,7 +3822,6 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
     }
     DWORD exit_code = 1;
     Check(GetExitCodeProcess(owned.process, &exit_code), "GetExitCodeProcess(trusted pipe peer)");
-    service_process.CloseChecked("CloseHandle(LocalService process)");
     std::vector<std::string> failures;
     AttemptTrackedHandleCleanup(failures, owned.thread, "close trusted peer thread",
         [](HANDLE h, const char*) { Check(CloseHandle(h), "CloseHandle(trusted peer thread)"); });
@@ -3884,13 +3883,48 @@ static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::ws
         } catch (const std::exception& error) {
             progress_read_error = std::string("client progress read failed: ") + error.what();
         }
+        // Sample the LocalService process and SCM state before cleanup. This
+        // distinguishes a live service stuck at an API boundary from a service
+        // that exited before the client observed the broken pipe.
+        std::string service_liveness = "LocalService PID=" + std::to_string(status.dwProcessId);
+        DWORD service_wait = WAIT_FAILED;
+        DWORD service_wait_error = ERROR_SUCCESS;
+        DWORD service_exit_code = 0;
+        if (service_process.value && service_process.value != INVALID_HANDLE_VALUE) {
+            SetLastError(ERROR_SUCCESS);
+            service_wait = WaitForSingleObject(service_process.value, 0);
+            if (service_wait == WAIT_FAILED) service_wait_error = GetLastError();
+            SetLastError(ERROR_SUCCESS);
+            if (!GetExitCodeProcess(service_process.value, &service_exit_code))
+                service_liveness += "; process-exit-query-error=" + std::to_string(GetLastError());
+            else
+                service_liveness += "; process-exit-code=" + std::to_string(service_exit_code);
+        } else {
+            service_liveness += "; process-handle=unavailable";
+        }
+        service_liveness += "; process-wait=" + std::to_string(service_wait);
+        if (service_wait_error != ERROR_SUCCESS)
+            service_liveness += "; process-wait-error=" + std::to_string(service_wait_error);
+        SERVICE_STATUS_PROCESS service_status{};
+        DWORD service_status_needed = 0;
+        if (QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
+                reinterpret_cast<BYTE*>(&service_status), sizeof(service_status),
+                &service_status_needed)) {
+            service_liveness += "; scm-state=" + std::to_string(service_status.dwCurrentState) +
+                "; scm-win32-exit=" + std::to_string(service_status.dwWin32ExitCode) +
+                "; scm-service-exit=" + std::to_string(service_status.dwServiceSpecificExitCode);
+        } else {
+            service_liveness += "; scm-query-error=" + std::to_string(GetLastError());
+        }
         std::string detail = "trusted pipe peer exited " + std::to_string(exit_code) +
+            "; service liveness: " + service_liveness +
             "; service report: " + (service_report.empty() ? "<empty>" : diagnostic_text(service_report, true)) +
             "; client progress: " + (client_progress.empty() ? "<empty>" : diagnostic_text(client_progress, false));
         if (!report_read_error.empty()) detail += "; " + report_read_error;
         if (!progress_read_error.empty()) detail += "; " + progress_read_error;
         throw std::runtime_error(detail);
     }
+    service_process.CloseChecked("CloseHandle(LocalService process)");
     return exit_code;
 }
 
