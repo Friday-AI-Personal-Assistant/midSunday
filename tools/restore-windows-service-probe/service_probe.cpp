@@ -5433,7 +5433,16 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("service did not report distinct trusted and hostile process identities");
     const auto read_progress_pid = [](const std::wstring& progress,const std::wstring& key) {
         const size_t at=progress.find(key);
-        if (at==std::wstring::npos) throw std::runtime_error("missing process PID checkpoint: "+std::string(key.begin(),key.end()));
+        if (at==std::wstring::npos) {
+            std::string key_ascii;
+            key_ascii.reserve(key.size());
+            for (wchar_t character : key) {
+                if (character > 0x7F)
+                    throw std::runtime_error("process PID checkpoint key unexpectedly contains non-ASCII characters");
+                key_ascii.push_back(static_cast<char>(character));
+            }
+            throw std::runtime_error("missing process PID checkpoint: " + key_ascii);
+        }
         const size_t begin=at+key.size();
         const size_t end=progress.find_first_of(L"\r\n",begin);
         const std::wstring raw=progress.substr(begin,end==std::wstring::npos?end:end-begin);
