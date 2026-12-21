@@ -1044,6 +1044,52 @@ static void RunLocalServiceAppContainerStagingProbe() {
     security.AppContainerSid = package_sid.value;
     security.Capabilities = nullptr;
     security.CapabilityCount = 0;
+
+    // Call the documented low-level AppContainer token constructor directly.
+    // This separates LowBox token creation from the later process-creation
+    // steps inside CreateProcessW. Microsoft documents that the source token
+    // must be queryable and the caller must be medium integrity or higher.
+    using NtCreateLowBoxTokenFunction = NTSTATUS (NTAPI*)(
+        PHANDLE, HANDLE, ACCESS_MASK, PVOID, PSID, ULONG,
+        PSID_AND_ATTRIBUTES, ULONG, PHANDLE);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto nt_create_lowbox_token = ntdll
+        ? reinterpret_cast<NtCreateLowBoxTokenFunction>(
+            GetProcAddress(ntdll, "NtCreateLowBoxToken"))
+        : nullptr;
+    if (!nt_create_lowbox_token) {
+        AppendServiceReport(L"localservice-nt-create-lowbox-token=export-missing");
+    } else {
+        ScopedTokenHandle lowbox_source_token;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &lowbox_source_token.value)) {
+            AppendServiceReport(L"localservice-nt-create-lowbox-token=source-token-open-failed;win32=" +
+                std::to_wstring(GetLastError()));
+        } else {
+            HANDLE lowbox_token = nullptr;
+            const NTSTATUS lowbox_status = nt_create_lowbox_token(
+                &lowbox_token, lowbox_source_token.value, TOKEN_ALL_ACCESS,
+                nullptr, security.AppContainerSid, security.CapabilityCount,
+                security.Capabilities, 0, nullptr);
+            std::wstringstream status_text;
+            status_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(lowbox_status);
+            if (lowbox_status >= 0 && lowbox_token) {
+                DWORD is_appcontainer = 0;
+                DWORD returned = 0;
+                const BOOL query_ok = GetTokenInformation(lowbox_token,
+                    TokenIsAppContainer, &is_appcontainer, sizeof(is_appcontainer), &returned);
+                AppendServiceReport(L"localservice-nt-create-lowbox-token=success;ntstatus=" +
+                    status_text.str() + L";is-appcontainer=" +
+                    std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
+                    L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
+                CloseHandle(lowbox_token);
+            } else {
+                AppendServiceReport(L"localservice-nt-create-lowbox-token=failed;ntstatus=" +
+                    status_text.str());
+                if (lowbox_token) CloseHandle(lowbox_token);
+            }
+        }
+    }
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes);
@@ -4885,6 +4931,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
             L"localservice-direct-appcontainer-create=",
+            L"localservice-nt-create-lowbox-token=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
