@@ -2455,6 +2455,7 @@ static void RunPipeServer() {
         AppendServiceReport(std::wstring(L"pipe-stage=compare-object-handles result=") + (is_trusted ? L"true" : L"false") + L" last-error=" + std::to_wstring(compare_error));
         connecting_process.CloseChecked("CloseHandle(pipe client identity)");
         if (!is_trusted) {
+            AppendServiceReport(L"pipe-rejected-client-pid=" + std::to_wstring(client_process_id));
             AppendServiceReport(L"pipe=identity-rejected");
             ++rejected;
             Check(DisconnectNamedPipe(pipe_owner.value), "DisconnectNamedPipe(untrusted process)");
@@ -2500,14 +2501,19 @@ static void RunPipeServer() {
 static void WritePipeClientCheckpoint(const std::wstring& path,const std::wstring& stage) {
     std::wofstream out(std::filesystem::path(path),std::ios::app);
     if(!out)throw std::runtime_error("cannot open pipe-client diagnostic file");
-    out<<stage<<L"\\n";out.flush();
+    out<<stage<<L"\n";out.flush();
     if(!out)throw std::runtime_error("cannot flush pipe-client diagnostic file");
 }
-static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path) {
+static void GrantRestrictedLocalServiceProcessQueryAccess(HANDLE process,const std::wstring& service_sid);
+static void LaunchSameLogonHostilePeer(const std::wstring& pipe_name,const std::wstring& expected_sid,
+    const std::wstring& expected_logon_sid,const std::wstring& service_sid,const std::wstring& progress_path);
+static int RunPipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path,
+    const std::wstring& service_sid=L"",const std::wstring& hostile_progress_path=L"") {
     WritePipeClientCheckpoint(progress_path,L"client-entry");
     ScopedTokenHandle token;
     Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.value),"OpenProcessToken(pipe client)");
     const std::wstring actual=TokenUserSid(token.value);
+    const std::wstring actual_logon_sid=ReadTokenLogonSid(token.value);
     token.CloseChecked("CloseHandle(pipe client token)");
     if(_wcsicmp(actual.c_str(),expected_sid.c_str())!=0)throw std::runtime_error("pipe client SID is not expected standard user");
     WritePipeClientCheckpoint(progress_path,L"client-token-verified");
@@ -2534,17 +2540,35 @@ static int RunPipeClient(const std::wstring& name,const std::wstring& expected_s
     pipe.CloseChecked("CloseHandle(pipe client)");
     if(!read_ok||received!=4||std::string(response,received)!="PONG")throw std::runtime_error("fixed PONG response invalid: "+std::to_string(read_error));
     WritePipeClientCheckpoint(progress_path,L"client-pong-verified");
+    if (!service_sid.empty() || !hostile_progress_path.empty()) {
+        if (service_sid.empty() || hostile_progress_path.empty())
+            throw std::runtime_error("same-logon hostile proof arguments are incomplete");
+        LaunchSameLogonHostilePeer(name, expected_sid, actual_logon_sid, service_sid, hostile_progress_path);
+    }
     return 0;
 }
-static int RunSameSidHostilePipeClient(const std::wstring& name,const std::wstring& expected_sid,const std::wstring& progress_path) {
+static int RunSameLogonHostilePipeClient(const std::wstring& name,const std::wstring& expected_sid,
+    const std::wstring& expected_logon_sid,const std::wstring& progress_path) {
     WritePipeClientCheckpoint(progress_path,L"separate-hostile-process-started");
+    WritePipeClientCheckpoint(progress_path,L"hostile-process-pid="+std::to_wstring(GetCurrentProcessId()));
+    ScopedTokenHandle token;
+    Check(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.value),"OpenProcessToken(same-logon hostile client)");
+    const std::wstring actual_sid=TokenUserSid(token.value);
+    const std::wstring actual_logon_sid=ReadTokenLogonSid(token.value);
+    token.CloseChecked("CloseHandle(same-logon hostile client token)");
+    if(_wcsicmp(actual_sid.c_str(),expected_sid.c_str())!=0)
+        throw std::runtime_error("hostile child user SID differs from trusted client");
+    WritePipeClientCheckpoint(progress_path,L"hostile-user-sid-verified");
+    if(_wcsicmp(actual_logon_sid.c_str(),expected_logon_sid.c_str())!=0)
+        throw std::runtime_error("hostile child logon SID differs from trusted client");
+    WritePipeClientCheckpoint(progress_path,L"hostile-logon-sid-verified");
     try {
         (void)RunPipeClient(name, expected_sid, progress_path);
     } catch (const std::exception&) {
         WritePipeClientCheckpoint(progress_path, L"hostile-process-rejected");
         return 0;
     }
-    throw std::runtime_error("same-SID hostile process unexpectedly received PONG");
+    throw std::runtime_error("same-logon hostile process unexpectedly received PONG");
 }
 static std::string NarrowAsciiLabel(const wchar_t* label) {
     std::string result;
@@ -3826,6 +3850,67 @@ static void GrantRestrictedLocalServiceProcessQueryAccess(HANDLE process,
             std::to_string(set_result));
 }
 
+static void LaunchSameLogonHostilePeer(const std::wstring& pipe_name,const std::wstring& expected_sid,
+    const std::wstring& expected_logon_sid,const std::wstring& service_sid,const std::wstring& progress_path) {
+    DWORD capacity=MAX_PATH;
+    std::vector<wchar_t> module_buffer(capacity);
+    DWORD length=0;
+    for (;;) {
+        SetLastError(ERROR_SUCCESS);
+        length=GetModuleFileNameW(nullptr,module_buffer.data(),capacity);
+        if (!length) throw std::runtime_error("GetModuleFileNameW(same-logon hostile child) failed: "+std::to_string(GetLastError()));
+        if (length<capacity) break;
+        const DWORD error=GetLastError();
+        if (error!=ERROR_INSUFFICIENT_BUFFER)
+            throw std::runtime_error("GetModuleFileNameW(same-logon hostile child) returned an ambiguous full buffer");
+        capacity=GrowPathBufferCapacity(capacity);
+        module_buffer.resize(capacity);
+    }
+    const std::wstring executable(module_buffer.data(),length);
+    const std::wstring command=Quote(executable)+L" --same-logon-hostile-client "+Quote(pipe_name)+L" "+
+        Quote(expected_sid)+L" "+Quote(expected_logon_sid)+L" "+Quote(progress_path);
+    std::vector<wchar_t> mutable_command(command.begin(),command.end());
+    mutable_command.push_back(L'\\0');
+    STARTUPINFOW startup{};
+    startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    const std::wstring cwd=std::filesystem::path(executable).parent_path().wstring();
+    if (!CreateProcessW(executable.c_str(),mutable_command.data(),nullptr,nullptr,FALSE,
+        CREATE_NO_WINDOW|CREATE_SUSPENDED,nullptr,cwd.c_str(),&startup,&process))
+        throw std::runtime_error("CreateProcessW(same-logon hostile child) failed: "+std::to_string(GetLastError()));
+    ProcessInformationHandleOwner owned;
+    owned.Adopt(process);
+    try {
+        // The child inherits this trusted client's exact token, including its
+        // logon SID. Grant only the restricted service's process-query right
+        // before allowing the child to connect.
+        GrantRestrictedLocalServiceProcessQueryAccess(owned.process,service_sid);
+        if (ResumeThread(owned.thread)==static_cast<DWORD>(-1))
+            throw std::runtime_error("ResumeThread(same-logon hostile child) failed: "+std::to_string(GetLastError()));
+        const DWORD wait=WaitForSingleObject(owned.process,60000);
+        if (wait!=WAIT_OBJECT_0) {
+            const DWORD error=wait==WAIT_FAILED?GetLastError():ERROR_TIMEOUT;
+            TerminateProcess(owned.process,ERROR_TIMEOUT);
+            WaitForSingleObject(owned.process,5000);
+            throw std::runtime_error("same-logon hostile child wait failed: "+std::to_string(error));
+        }
+        DWORD exit_code=1;
+        Check(GetExitCodeProcess(owned.process,&exit_code),"GetExitCodeProcess(same-logon hostile child)");
+        if (exit_code!=0)
+            throw std::runtime_error("same-logon hostile child exited with code "+std::to_string(exit_code));
+    } catch (...) {
+        if (owned.process) {
+            TerminateProcess(owned.process,ERROR_TIMEOUT);
+            WaitForSingleObject(owned.process,5000);
+        }
+        throw;
+    }
+    Check(CloseHandle(owned.thread),"CloseHandle(same-logon hostile child thread)");
+    owned.thread=nullptr;
+    Check(CloseHandle(owned.process),"CloseHandle(same-logon hostile child process)");
+    owned.process=nullptr;
+}
+
 static DWORD LaunchTrustedPipePeer(const std::wstring& executable, const std::wstring& command,
     const std::wstring& username, const std::wstring& password, SC_HANDLE service,
     const std::wstring& report_path, const std::wstring& progress_path) {
@@ -5087,8 +5172,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     bool malformed_rejected=false;
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=malformed-frame-rejected")!=std::wstring::npos){malformed_rejected=true;break;}Sleep(50);}
     if(!malformed_rejected)throw std::runtime_error("service did not record rejection of the malformed frame");
+    const std::wstring pipe_service_sid = LookupServiceSid(g_service_name);
     const std::wstring pipe_command = Quote(executable) + L" --pipe-client " + Quote(pipe_name) + L" " +
-        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.pipe_progress);
+        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.pipe_progress) + L" " +
+        Quote(pipe_service_sid) + L" " + Quote(cleanup.same_sid_progress);
     const DWORD pipe_exit = LaunchTrustedPipePeer(executable, pipe_command, cleanup.peer_username,
         cleanup.peer_password, cleanup.service, cleanup.report, cleanup.pipe_progress);
     if (pipe_exit != 0) {
@@ -5112,28 +5199,38 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     for(int i=0;i<100;++i){report=ReadFile(cleanup.report);if(report.find(L"pipe=accepted")!=std::wstring::npos){pipe_accepted=true;break;}Sleep(50);}
     if(!pipe_accepted)throw std::runtime_error("service did not confirm the intended pipe client token and ping acceptance");
 
-    // Launch a distinct process under the exact same local account/SID. If it
-    // also receives PONG, that is the expected limitation of SID-only identity.
-    const std::wstring same_sid_command = Quote(executable) + L" --same-sid-hostile-client " + Quote(pipe_name) + L" " +
-        Quote(cleanup.peer_user_sid) + L" " + Quote(cleanup.same_sid_progress);
-    const DWORD same_sid_exit = LaunchStandardUserPeer(executable, same_sid_command,
-        cleanup.peer_username, cleanup.peer_password, cleanup.same_sid_progress,
-        LookupServiceSid(g_service_name));
-    if (same_sid_exit != 0)
-        throw std::runtime_error("same-SID hostile process did not complete its rejection check");
+    // The trusted client spawned this hostile child, so both processes inherit
+    // the exact same user token and logon SID while retaining distinct process
+    // object identities.
     const std::wstring same_sid_progress = ReadFile(cleanup.same_sid_progress);
     if (same_sid_progress.find(L"separate-hostile-process-started") == std::wstring::npos ||
+        same_sid_progress.find(L"hostile-user-sid-verified") == std::wstring::npos ||
+        same_sid_progress.find(L"hostile-logon-sid-verified") == std::wstring::npos ||
         same_sid_progress.find(L"client-request-sent") == std::wstring::npos ||
         same_sid_progress.find(L"hostile-process-rejected") == std::wstring::npos ||
         same_sid_progress.find(L"client-pong-verified") != std::wstring::npos)
-        throw std::runtime_error("same-SID hostile process was not demonstrably rejected");
+        throw std::runtime_error("same-logon hostile child was not demonstrably rejected after sending a request");
     report = ReadFile(cleanup.report);
     if (report.find(L"pipe=accepted") == std::wstring::npos ||
         report.find(L"pipe=identity-rejected") == std::wstring::npos ||
         report.find(L"pipe=trusted-process-proof-complete") == std::wstring::npos)
         throw std::runtime_error("service did not prove trusted acceptance and hostile rejection");
 
+    const auto count_report_lines = [&](const std::wstring& prefix) {
+        size_t count=0;
+        std::wistringstream input(report);
+        std::wstring current;
+        while (std::getline(input,current)) if (current.rfind(prefix,0)==0) ++count;
+        return count;
+    };
+    if (count_report_lines(L"pipe-stage=compare-object-handles result=true")!=1 ||
+        count_report_lines(L"pipe-stage=compare-object-handles result=false")!=1 ||
+        count_report_lines(L"pipe=trusted-process-matched")!=1 ||
+        count_report_lines(L"pipe=identity-rejected")!=1 ||
+        count_report_lines(L"pipe-stage=pong-write result=true bytes=4 error=0")!=1)
+        throw std::runtime_error("process-object proof did not record exactly one trusted match, one hostile mismatch, and one successful PONG");
     std::vector<DWORD> accepted_client_pids;
+    std::vector<DWORD> rejected_client_pids;
     std::vector<DWORD> accepted_client_sessions;
     std::vector<std::wstring> accepted_client_logon_sids;
     {
@@ -5159,14 +5256,26 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 if (value.empty() || value.rfind(L"S-1-5-5-", 0) != 0)
                     throw std::runtime_error("named-pipe client logon SID report is missing or malformed");
                 accepted_client_logon_sids.push_back(value);
+            } else if (identity_line.rfind(L"pipe-rejected-client-pid=", 0) == 0) {
+                const std::wstring raw = identity_line.substr(25);
+                size_t consumed=0;
+                const unsigned long value=std::stoul(raw,&consumed);
+                if (consumed!=raw.size() || value==0 || value>MAXDWORD)
+                    throw std::runtime_error("rejected named-pipe client PID report is invalid");
+                rejected_client_pids.push_back(static_cast<DWORD>(value));
             }
         }
     }
-    if (accepted_client_pids.size() != 1 || accepted_client_sessions.size() != 1 ||
-        accepted_client_logon_sids.size() != 1)
-        throw std::runtime_error("service did not report exactly one authenticated trusted client");
-    std::wcout << L"pipe-intended-logon-sid=" << accepted_client_logon_sids[0] << L"\\n";
-    std::wcout << L"pipe-hostile-process-rejected=yes\\n";
+    if (accepted_client_pids.size() != 1 || rejected_client_pids.size() != 1 ||
+        accepted_client_sessions.size() != 1 || accepted_client_logon_sids.size() != 1 ||
+        accepted_client_pids[0] == rejected_client_pids[0])
+        throw std::runtime_error("service did not report distinct trusted and hostile process identities");
+    if (same_sid_progress.find(L"hostile-process-pid=")==std::wstring::npos)
+        throw std::runtime_error("same-logon hostile child PID was not recorded");
+    std::wcout << L"pipe-intended-logon-sid=" << accepted_client_logon_sids[0] << L"\n";
+    std::wcout << L"pipe-trusted-process-accepted=yes\n";
+    std::wcout << L"pipe-same-logon-hostile-process-rejected=yes\n";
+    std::wcout << L"pipe-proof=complete\n";
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
@@ -5306,7 +5415,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.staging_root.clear();
     cleanup.staging_parent.clear();
     FinalizeDisposableResources(cleanup);
-    std::wcout << L"PASS: LocalService restricted service SID AppContainer proof; inherited restricting SIDs; protected service-object DACL; unrelated standard-user denials; intended and separate hostile same-SID processes both received PONG (SID-only limitation confirmed); protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\\n";
+    std::wcout << L"PASS: LocalService restricted service SID AppContainer proof; inherited restricting SIDs; protected service-object DACL; unrelated standard-user denials; trusted pipe client accepted by process-object identity; distinct hostile child with the same user SID and logon SID rejected; protected staging; graceful cleanup; abrupt-exit marker retention; verified abandoned-tree cleanup; verified service/account/report/progress-fixture teardown.\n";
     return 0;
 }
 static int RunTest(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture) {
@@ -5360,7 +5469,9 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 4 && std::wstring(argv[1]) == L"--pipe-malformed-client") return RunPipeMalformedClient(argv[2],argv[3]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-denied-client") return RunDeniedPipeClient(argv[2],argv[3],argv[4]);
         if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3],argv[4]);
-        if (argc == 5 && std::wstring(argv[1]) == L"--same-sid-hostile-client") return RunSameSidHostilePipeClient(argv[2],argv[3],argv[4]);
+        if (argc == 7 && std::wstring(argv[1]) == L"--pipe-client") return RunPipeClient(argv[2],argv[3],argv[4],argv[5],argv[6]);
+        if (argc == 6 && std::wstring(argv[1]) == L"--same-logon-hostile-client")
+            return RunSameLogonHostilePipeClient(argv[2],argv[3],argv[4],argv[5]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
         if (argc == 3 && std::wstring(argv[1]) == L"--token-matrix") return TokenMatrixOrchestrator(argv[2]);
@@ -5387,14 +5498,14 @@ int wmain(int argc, wchar_t** argv) {
         const std::wstring module_path(module_buffer.data(), module_length);
         return RunTest(module_path, argv[1], argv[2]);
     } catch (const std::exception& error) {
-        if (argc == 5 && std::wstring(argv[1]) == L"--pipe-client") {
+        if ((argc == 5 || argc == 7) && std::wstring(argv[1]) == L"--pipe-client") {
             try {
                 std::wofstream diagnostic(std::filesystem::path(argv[4]), std::ios::app);
                 if (diagnostic) {
                     diagnostic << L"client-error=";
                     for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
                         diagnostic << static_cast<wchar_t>(*p);
-                    diagnostic << L"\\n";
+                    diagnostic << L"\n";
                     diagnostic.flush();
                 }
             } catch (...) {}
