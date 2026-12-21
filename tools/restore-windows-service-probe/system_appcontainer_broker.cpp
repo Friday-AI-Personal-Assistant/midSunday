@@ -126,6 +126,92 @@ bool Contains(const std::vector<std::wstring>& values, const std::wstring& wante
         return _wcsicmp(value.c_str(), wanted.c_str()) == 0;
     });
 }
+
+std::wstring FormatSidAttributes(HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
+    const auto buffer = TokenBuffer(token, information_class);
+    if (buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+        throw std::runtime_error("token SID-list buffer is truncated while reporting");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    const size_t count = groups->GroupCount;
+    if (count > (buffer.size() - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        throw std::runtime_error("token SID-list count exceeds its buffer while reporting");
+    std::wstringstream out;
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        if (i) out << L",";
+        out << SidText(groups->Groups[i].Sid) << L":0x" << std::hex
+            << groups->Groups[i].Attributes << std::dec;
+    }
+    return out.str();
+}
+
+void ReportTokenSnapshot(const wchar_t* label, HANDLE token) {
+    const auto user = TokenUserSid(token);
+    DWORD session_id = 0, returned = 0;
+    Check(GetTokenInformation(token, TokenSessionId, &session_id, sizeof(session_id), &returned),
+        "GetTokenInformation(snapshot TokenSessionId)");
+    if (returned != sizeof(session_id))
+        throw std::runtime_error("token session ID snapshot has an unexpected size");
+
+    TOKEN_TYPE type = TokenImpersonation;
+    Check(GetTokenInformation(token, TokenType, &type, sizeof(type), &returned),
+        "GetTokenInformation(snapshot TokenType)");
+    if (returned != sizeof(type))
+        throw std::runtime_error("token type snapshot has an unexpected size");
+
+    const auto integrity_buffer = TokenBuffer(token, TokenIntegrityLevel);
+    if (integrity_buffer.size() < sizeof(TOKEN_MANDATORY_LABEL))
+        throw std::runtime_error("token integrity snapshot is truncated");
+    const auto* integrity = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity_buffer.data());
+    if (!integrity->Label.Sid || !IsValidSid(integrity->Label.Sid))
+        throw std::runtime_error("token integrity SID is invalid");
+    const UCHAR* integrity_count = GetSidSubAuthorityCount(integrity->Label.Sid);
+    if (!integrity_count || *integrity_count == 0)
+        throw std::runtime_error("token integrity SID has no RID");
+    const DWORD integrity_rid = *GetSidSubAuthority(integrity->Label.Sid, *integrity_count - 1);
+
+    DWORD is_appcontainer = 0;
+    Check(GetTokenInformation(token, TokenIsAppContainer, &is_appcontainer,
+        sizeof(is_appcontainer), &returned), "GetTokenInformation(snapshot TokenIsAppContainer)");
+    if (returned != sizeof(is_appcontainer))
+        throw std::runtime_error("token AppContainer snapshot has an unexpected size");
+
+    std::wstring appcontainer_sid = L"none";
+    if (is_appcontainer) {
+        const auto app_buffer = TokenBuffer(token, TokenAppContainerSid);
+        if (app_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
+            throw std::runtime_error("token AppContainer SID snapshot is truncated");
+        const auto* app = reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(app_buffer.data());
+        appcontainer_sid = SidText(app->TokenAppContainer);
+    }
+
+    const auto privilege_buffer = TokenBuffer(token, TokenPrivileges);
+    if (privilege_buffer.size() < sizeof(DWORD))
+        throw std::runtime_error("token privilege snapshot is truncated");
+    const auto* privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(privilege_buffer.data());
+    if (privileges->PrivilegeCount >
+        (privilege_buffer.size() - sizeof(DWORD)) / sizeof(LUID_AND_ATTRIBUTES))
+        throw std::runtime_error("token privilege count exceeds its snapshot buffer");
+    std::wstringstream privilege_list;
+    for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
+        if (i) privilege_list << L",";
+        privilege_list << privileges->Privileges[i].Luid.HighPart << L":"
+            << privileges->Privileges[i].Luid.LowPart << L":0x" << std::hex
+            << privileges->Privileges[i].Attributes << std::dec;
+    }
+
+    std::wstringstream line;
+    line << L"token-snapshot-" << label
+         << L"=user:" << user
+         << L";type:" << (type == TokenPrimary ? L"primary" : L"impersonation")
+         << L";session:" << session_id
+         << L";integrity-rid:" << integrity_rid
+         << L";appcontainer:" << is_appcontainer
+         << L";appcontainer-sid:" << appcontainer_sid
+         << L";groups:[" << FormatSidAttributes(token, TokenGroups) << L"]"
+         << L";restricting-sids:[" << FormatSidAttributes(token, TokenRestrictedSids) << L"]"
+         << L";privileges:[" << privilege_list.str() << L"]";
+    AppendReport(line.str());
+}
 void VerifySourceToken(HANDLE token) {
     if (_wcsicmp(TokenUserSid(token).c_str(), L"S-1-5-19") != 0)
         throw std::runtime_error("duplicated source token user is not LocalService");
@@ -153,6 +239,7 @@ void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package
     Handle child_token;
     Check(OpenProcessToken(process, TOKEN_QUERY, &child_token.value),
         "OpenProcessToken(SYSTEM broker AppContainer child)");
+    ReportTokenSnapshot(L"broker-child-appcontainer", child_token.value);
     if (_wcsicmp(TokenUserSid(child_token.value).c_str(), L"S-1-5-19") != 0)
         throw std::runtime_error("child token user is not LocalService");
     DWORD is_appcontainer = 0, returned = 0;
@@ -401,6 +488,7 @@ void RunBroker() {
         &source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
         FALSE, 0), "DuplicateHandle(exact LocalService primary token)");
     VerifySourceToken(source_token.value);
+    ReportTokenSnapshot(L"broker-source-scm-token", source_token.value);
 
     // Impersonation APIs require an impersonation token. Keep the exact
     // LocalService primary token for CreateProcessAsUserW, but derive a
