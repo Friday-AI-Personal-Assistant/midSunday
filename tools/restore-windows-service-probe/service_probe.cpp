@@ -3999,10 +3999,54 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
 
     if (cleanup.service) {
         AttemptCleanupStep(failures, "stop disposable service", [&]() {
+            SERVICE_STATUS_PROCESS process_status{};
+            DWORD needed = 0;
+            Check(QueryServiceStatusEx(cleanup.service, SC_STATUS_PROCESS_INFO,
+                reinterpret_cast<BYTE*>(&process_status), sizeof(process_status), &needed),
+                "QueryServiceStatusEx(final cleanup)");
+            if (process_status.dwCurrentState == SERVICE_STOPPED) return;
+
+            // A service that never completed startup does not accept STOP.
+            // This is a disposable CI fixture, so terminate only its SCM-
+            // reported own-process PID, then wait for SCM to confirm STOPPED
+            // before attempting LocalService station-DACL recovery.
+            if (process_status.dwCurrentState == SERVICE_START_PENDING) {
+                if (process_status.dwProcessId == 0)
+                    throw std::runtime_error("START_PENDING disposable service has no process ID for bounded cleanup");
+                ScopedFileHandle process;
+                process.value = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE,
+                    FALSE, process_status.dwProcessId);
+                Check(process.value != INVALID_HANDLE_VALUE,
+                    "OpenProcess(stuck disposable service cleanup)");
+                if (!TerminateProcess(process.value, 0xE2)) {
+                    const DWORD error = GetLastError();
+                    if (WaitForSingleObject(process.value, 0) != WAIT_OBJECT_0)
+                        throw std::runtime_error("TerminateProcess(stuck disposable service) failed with Win32 error " +
+                            std::to_string(error));
+                }
+                const DWORD process_wait = WaitForSingleObject(process.value, 10000);
+                if (process_wait != WAIT_OBJECT_0)
+                    throw std::runtime_error("stuck disposable service process did not exit within ten seconds");
+                process.CloseChecked("CloseHandle(stuck disposable service process)");
+                bool stopped_after_termination = false;
+                for (int attempt = 0; attempt < 100; ++attempt) {
+                    Check(QueryServiceStatusEx(cleanup.service, SC_STATUS_PROCESS_INFO,
+                        reinterpret_cast<BYTE*>(&process_status), sizeof(process_status), &needed),
+                        "QueryServiceStatusEx(wait after stuck-service termination)");
+                    if (process_status.dwCurrentState == SERVICE_STOPPED) {
+                        stopped_after_termination = true;
+                        break;
+                    }
+                    Sleep(100);
+                }
+                if (!stopped_after_termination)
+                    throw std::runtime_error("SCM did not confirm STOPPED after terminating the stuck disposable service");
+                return;
+            }
+
             SERVICE_STATUS status{};
-            Check(QueryServiceStatus(cleanup.service, &status), "QueryServiceStatus(final cleanup)");
-            if (status.dwCurrentState == SERVICE_STOPPED) return;
-            Check(ControlService(cleanup.service, SERVICE_CONTROL_STOP, &status), "ControlService(final cleanup)");
+            Check(ControlService(cleanup.service, SERVICE_CONTROL_STOP, &status),
+                "ControlService(final cleanup)");
             bool stopped = false;
             for (int i = 0; i < 100; ++i) {
                 Check(QueryServiceStatus(cleanup.service, &status), "QueryServiceStatus(final stop wait)");
