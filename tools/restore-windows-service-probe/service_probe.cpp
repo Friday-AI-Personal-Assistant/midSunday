@@ -4857,23 +4857,22 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                    << ";service-state=" << (status_ok ? failure_status.dwCurrentState : 0)
                    << ";service-win32-exit=" << (status_ok ? failure_status.dwWin32ExitCode : 0)
                    << ";service-specific-exit=" << (status_ok ? failure_status.dwServiceSpecificExitCode : 0)
-                   << ";query-status-error=" << status_error
-                   << ";report-path=" << Utf8(cleanup.report);
+                   << ";query-status-error=" << status_error;
 
         // The service writes its own exception before reporting STOPPED. Surface
         // that exact diagnostic, along with the token snapshots needed to compare
         // the SYSTEM broker source and child, before cleanup removes the report.
         std::wistringstream report_lines(report);
-        std::wstring line;
-        while (std::getline(report_lines, line)) {
-            if (line.find(L"station-dacl-prepare-error=") == std::wstring::npos &&
-                line.find(L"station-dacl-readback-") == std::wstring::npos &&
-                line.find(L"token-snapshot-") == std::wstring::npos &&
-                line.find(L"system-broker=") == std::wstring::npos &&
-                line.find(L"system-broker-lowbox-token-launch=") == std::wstring::npos)
+        std::wstring report_line;
+        while (std::getline(report_lines, report_line)) {
+            if (report_line.find(L"station-dacl-prepare-error=") == std::wstring::npos &&
+                report_line.find(L"station-dacl-readback-") == std::wstring::npos &&
+                report_line.find(L"token-snapshot-") == std::wstring::npos &&
+                report_line.find(L"system-broker=") == std::wstring::npos &&
+                report_line.find(L"system-broker-lowbox-token-launch=") == std::wstring::npos)
                 continue;
             diagnostic << ";report-line=";
-            for (wchar_t ch : line)
+            for (wchar_t ch : report_line)
                 diagnostic << (ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
         }
         throw std::runtime_error(diagnostic.str());
