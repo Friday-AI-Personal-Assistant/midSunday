@@ -1346,8 +1346,13 @@ static void RunLocalServiceAppContainerStagingProbe() {
         throw std::runtime_error("LocalSystem broker failed to create and verify the AppContainer child; see system-broker report");
     }
     AppendServiceReport(L"appcontainer=verified-by-LocalSystem-broker-with-exact-restricted-LocalService-token");
-    station_dacl_restore.RestoreChecked();
-    AppendServiceReport(L"appcontainer-host-station-dacl=restored");
+    // Keep the narrowly-scoped station DACL in place through the subsequent
+    // crash-recovery restart. The harness restores the saved original DACL
+    // after the crash-recovery proof, using the dedicated cleanup service.
+    // Restoring here would remove LocalService's WRITE_DAC access and make
+    // re-preparation impossible without broadening permissions.
+    station_dacl_restore.DisarmAfterHandoff();
+    AppendServiceReport(L"appcontainer-host-station-dacl=restoration-deferred-to-harness-cleanup");
     private_desktop.CloseChecked("CloseDesktop(private AppContainer desktop after SYSTEM broker)");
 }
 
@@ -4807,84 +4812,19 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         Quote(cleanup.staging_root) + L" " + Quote(expected_user);
     const DWORD delete_peer_exit = LaunchStandardUserPeer(executable, delete_peer_command, cleanup.peer_username, cleanup.peer_password);
     if (delete_peer_exit != 0) throw std::runtime_error("empty-root delete peer failed with exit code " + std::to_string(delete_peer_exit));
-    // The first service run restores the LocalService window-station DACL
-    // before exiting. Re-prepare that same station before the crash-recovery
-    // restart; otherwise the second service instance would validate the
-    // original multi-ACE LocalService DACL as though it were still prepared.
+    // The first restricted-service run deliberately hands off the prepared
+    // station DACL instead of restoring it. Keep that exact, temporary ACL
+    // available for the crash-recovery restart; final cleanup restores the
+    // saved original descriptor through the dedicated recovery service.
     const std::wstring saved_station_descriptor = cleanup.report + L".station-dacl.bin";
-    if (!DeleteFileW(saved_station_descriptor.c_str()))
-        throw std::runtime_error("DeleteFileW(previous saved station descriptor before crash-recovery preparation) failed with Win32 error " +
-            std::to_string(GetLastError()));
-    const std::wstring prepared_station_marker = L"station-dacl=prepared-for-restricted-service";
-    auto count_report_marker = [&](const std::wstring& contents) {
-        size_t count = 0;
-        size_t offset = 0;
-        while ((offset = contents.find(prepared_station_marker, offset)) != std::wstring::npos) {
-            ++count;
-            offset += prepared_station_marker.size();
-        }
-        return count;
-    };
+    std::error_code station_descriptor_error;
+    if (!std::filesystem::exists(saved_station_descriptor, station_descriptor_error) ||
+        station_descriptor_error)
+        throw std::runtime_error("saved original station descriptor is unavailable for crash-recovery cleanup");
     report = ReadFile(cleanup.report);
-    const size_t prior_preparation_count = count_report_marker(report);
-    Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
-        SERVICE_NO_CHANGE, station_prepare_binary.c_str(), nullptr, nullptr, nullptr,
-        nullptr, nullptr, nullptr),
-        "ChangeServiceConfigW(crash-recovery station-DACL preparation command)");
-    Check(StartServiceW(cleanup.service, 0, nullptr),
-        "StartServiceW(crash-recovery station-DACL preparation)");
-    bool crash_station_prepared = false;
-    for (int attempt = 0; attempt < 150; ++attempt) {
-        report = ReadFile(cleanup.report);
-        if (count_report_marker(report) > prior_preparation_count) {
-            crash_station_prepared = true;
-            break;
-        }
-        SERVICE_STATUS prepare_status{};
-        Check(QueryServiceStatus(cleanup.service, &prepare_status),
-            "QueryServiceStatus(crash-recovery station-DACL preparation)");
-        if (prepare_status.dwCurrentState == SERVICE_STOPPED) break;
-        Sleep(100);
-    }
-    if (!crash_station_prepared) {
-        SERVICE_STATUS failure_status{};
-        const BOOL status_ok = QueryServiceStatus(cleanup.service, &failure_status);
-        const DWORD status_error = status_ok ? ERROR_SUCCESS : GetLastError();
-        report = ReadFile(cleanup.report);
-
-        std::ostringstream diagnostic;
-        diagnostic << "crash-recovery station-DACL preparation did not complete"
-                   << ";service-state=" << (status_ok ? failure_status.dwCurrentState : 0)
-                   << ";service-win32-exit=" << (status_ok ? failure_status.dwWin32ExitCode : 0)
-                   << ";service-specific-exit=" << (status_ok ? failure_status.dwServiceSpecificExitCode : 0)
-                   << ";query-status-error=" << status_error;
-
-        // The service writes its own exception before reporting STOPPED. Surface
-        // that exact diagnostic, along with the token snapshots needed to compare
-        // the SYSTEM broker source and child, before cleanup removes the report.
-        std::wistringstream report_lines(report);
-        std::wstring report_line;
-        while (std::getline(report_lines, report_line)) {
-            if (report_line.find(L"station-dacl-prepare-error=") == std::wstring::npos &&
-                report_line.find(L"station-dacl-readback-") == std::wstring::npos &&
-                report_line.find(L"token-snapshot-") == std::wstring::npos &&
-                report_line.find(L"system-broker=") == std::wstring::npos &&
-                report_line.find(L"system-broker-lowbox-token-launch=") == std::wstring::npos)
-                continue;
-            diagnostic << ";report-line=";
-            for (wchar_t ch : report_line)
-                diagnostic << (ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
-        }
-        throw std::runtime_error(diagnostic.str());
-    }
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        Check(QueryServiceStatus(cleanup.service, &status),
-            "QueryServiceStatus(after crash-recovery station-DACL preparation)");
-        if (status.dwCurrentState == SERVICE_STOPPED) break;
-        Sleep(50);
-    }
-    if (status.dwCurrentState != SERVICE_STOPPED)
-        throw std::runtime_error("crash-recovery station-DACL preparation service did not stop");
+    if (report.find(L"station-dacl=prepared-for-restricted-service") == std::wstring::npos ||
+        report.find(L"appcontainer-host-station-dacl=restoration-deferred-to-harness-cleanup") == std::wstring::npos)
+        throw std::runtime_error("prepared station DACL was not retained for crash-recovery restart");
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
         SERVICE_NO_CHANGE, service_binary.c_str(), nullptr, nullptr, nullptr,
         nullptr, nullptr, nullptr),
