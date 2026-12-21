@@ -593,7 +593,7 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
         throw std::invalid_argument("TokenSidList supports only token groups, restricted SIDs, and capabilities");
     return ParseTokenSidListBuffer(TokenBuffer(token, kind));
 }
-static std::wstring TokenLogonSid(HANDLE token) {
+static std::wstring ReadTokenLogonSid(HANDLE token) {
     const auto buffer = TokenBuffer(token, TokenGroups);
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
     if (buffer.size() < groups_offset)
@@ -2381,7 +2381,7 @@ static void RunPipeServer() {
         DWORD token_session_id = 0;
         if(token_ok) {
             client_sid=TokenUserSid(client_token.value);
-            client_logon_sid=TokenLogonSid(client_token.value);
+            client_logon_sid=ReadTokenLogonSid(client_token.value);
             token_session_id=TokenSessionIdValue(client_token.value);
         }
         client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
