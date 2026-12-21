@@ -1444,7 +1444,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
         if (created && (!terminated || wait != WAIT_OBJECT_0))
             throw std::runtime_error("AppContainer privilege diagnostic child cleanup failed");
     };
-    if (report.find(L"localservice-direct-appcontainer-create=created-suspended") == std::wstring::npos) {
+    if (ReadFile(g_report_path).find(L"localservice-direct-appcontainer-create=created-suspended") == std::wstring::npos) {
         run_privilege_probe(L"assign-primary", {SE_ASSIGNPRIMARYTOKEN_NAME});
         run_privilege_probe(L"increase-quota", {SE_INCREASE_QUOTA_NAME});
         run_privilege_probe(L"both", {SE_ASSIGNPRIMARYTOKEN_NAME, SE_INCREASE_QUOTA_NAME});
@@ -4878,6 +4878,9 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     const std::wstring report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
             L"localservice-direct-appcontainer-create=",
+            L"localservice-appcontainer-privilege-probe-assign-primary=",
+            L"localservice-appcontainer-privilege-probe-increase-quota=",
+            L"localservice-appcontainer-privilege-probe-both=",
             L"system-broker-profile-folder-localsystem-process=",
             L"system-broker-profile-folder-localservice-thread=",
             L"system-broker-localservice-path-access=",
