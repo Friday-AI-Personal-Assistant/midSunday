@@ -56,3 +56,17 @@ jobs:
           "@ | Set-Content -Path $cmd -Encoding ascii
           & cmd.exe /d /c $cmd
           if ($LASTEXITCODE -ne 0) { throw "Restricted Windows Restore security proof failed with exit code $LASTEXITCODE." }
+      - name: Token-composition diagnostic matrix (simulated results are NOT a security proof)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          # Diagnostic only. This step never replaces or masks the authoritative proof above:
+          # it runs after it (even when it failed), does not mask any failure, and its exit code
+          # never reflects a simulated result or the outcome of the SCM-created restricted token.
+          $exe = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.exe"
+          $fixture = Join-Path $env:RUNNER_TEMP "midsunday-appcontainer-fixture.exe"
+          if (-not (Test-Path $exe)) { throw "Probe executable is missing (the previous step failed before building it); the matrix cannot run." }
+          if (-not (Test-Path $fixture)) { throw "AppContainer fixture is missing; the matrix cannot run." }
+          & $exe --token-matrix $fixture
+          if ($LASTEXITCODE -ne 0) { throw "Token-composition matrix harness failed (exit code $LASTEXITCODE). This is a harness, control or cleanup failure, not a security result." }

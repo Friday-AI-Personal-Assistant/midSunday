@@ -40,6 +40,12 @@ static std::wstring g_fixture_path;
 static bool g_provision_appcontainer_profile_only = false;
 static bool g_prepare_station_dacl_only = false;
 static bool g_restore_station_dacl_only = false;
+// Diagnostic token-composition matrix (see token_matrix.inc). Additive only; 0 = not in matrix mode.
+static int g_token_matrix_mode = 0;
+static std::wstring g_token_matrix_profile_name;
+static void TokenMatrixServiceMain();
+static int TokenMatrixOrchestrator(const std::wstring& fixture);
+static int TokenMatrixParseMode(const std::wstring& argument);
 static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
@@ -2448,6 +2454,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(), ControlHandler, nullptr);
     if (!g_status_handle) return;
     ReportStatus(SERVICE_START_PENDING, NO_ERROR, 10000);
+    if (g_token_matrix_mode != 0) {
+        TokenMatrixServiceMain();
+        return;
+    }
     if (g_prepare_station_dacl_only) {
         try {
             // Prepare the station from its owning LocalService logon session.
@@ -4862,6 +4872,9 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
     }
 }
 
+// Diagnostic token-composition matrix: additive, runs only via --token-matrix.
+#include "token_matrix.inc"
+
 int wmain(int argc, wchar_t** argv) {
     try {
         if (argc >= 9) {
@@ -4882,6 +4895,10 @@ int wmain(int argc, wchar_t** argv) {
                 std::wstring(argv[7]) == L"--prepare-station-dacl";
             g_restore_station_dacl_only = argc >= 8 &&
                 std::wstring(argv[7]) == L"--restore-station-dacl";
+            if (argc == 8) {
+                g_token_matrix_mode = TokenMatrixParseMode(argv[7]);
+                if (g_token_matrix_mode != 0) g_token_matrix_profile_name = argv[5];
+            }
             return RunService();
         }
         if (argc == 4 && std::wstring(argv[1]) == L"--service-access-denied-client") return RunServiceAccessDeniedClient(argv[2],argv[3]);
@@ -4892,6 +4909,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc == 5 && std::wstring(argv[1]) == L"--same-sid-hostile-client") return RunSameSidHostilePipeClient(argv[2],argv[3],argv[4]);
         if (argc >= 9 && std::wstring(argv[1]) == L"--peer") return RunPeerProbe(argc, argv);
         if (argc >= 4 && std::wstring(argv[1]) == L"--peer-delete") return RunPeerDeleteProbe(argc, argv);
+        if (argc == 3 && std::wstring(argv[1]) == L"--token-matrix") return TokenMatrixOrchestrator(argv[2]);
         if (argc != 3)
             throw std::runtime_error("native probe requires the minimal peer and AppContainer fixture executable paths");
         DWORD module_capacity = MAX_PATH;
