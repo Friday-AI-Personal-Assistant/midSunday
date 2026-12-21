@@ -4846,8 +4846,38 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         if (prepare_status.dwCurrentState == SERVICE_STOPPED) break;
         Sleep(100);
     }
-    if (!crash_station_prepared)
-        throw std::runtime_error("crash-recovery station-DACL preparation did not complete");
+    if (!crash_station_prepared) {
+        SERVICE_STATUS failure_status{};
+        const BOOL status_ok = QueryServiceStatus(cleanup.service, &failure_status);
+        const DWORD status_error = status_ok ? ERROR_SUCCESS : GetLastError();
+        report = ReadFile(cleanup.report);
+
+        std::ostringstream diagnostic;
+        diagnostic << "crash-recovery station-DACL preparation did not complete"
+                   << ";service-state=" << (status_ok ? failure_status.dwCurrentState : 0)
+                   << ";service-win32-exit=" << (status_ok ? failure_status.dwWin32ExitCode : 0)
+                   << ";service-specific-exit=" << (status_ok ? failure_status.dwServiceSpecificExitCode : 0)
+                   << ";query-status-error=" << status_error
+                   << ";report-path=" << Utf8(cleanup.report);
+
+        // The service writes its own exception before reporting STOPPED. Surface
+        // that exact diagnostic, along with the token snapshots needed to compare
+        // the SYSTEM broker source and child, before cleanup removes the report.
+        std::wistringstream report_lines(report);
+        std::wstring line;
+        while (std::getline(report_lines, line)) {
+            if (line.find(L"station-dacl-prepare-error=") == std::wstring::npos &&
+                line.find(L"station-dacl-readback-") == std::wstring::npos &&
+                line.find(L"token-snapshot-") == std::wstring::npos &&
+                line.find(L"system-broker=") == std::wstring::npos &&
+                line.find(L"system-broker-lowbox-token-launch=") == std::wstring::npos)
+                continue;
+            diagnostic << ";report-line=";
+            for (wchar_t ch : line)
+                diagnostic << (ch >= 32 && ch <= 126 ? static_cast<char>(ch) : '?');
+        }
+        throw std::runtime_error(diagnostic.str());
+    }
     for (int attempt = 0; attempt < 100; ++attempt) {
         Check(QueryServiceStatus(cleanup.service, &status),
             "QueryServiceStatus(after crash-recovery station-DACL preparation)");
