@@ -1127,7 +1127,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
         }
     }
     // CreateAppContainerToken also prepares the per-session Object Manager
-    // directories. Probe those namespace permissions without creating objects.
+    // directories. Keep a narrowly scoped package directory handle alive so
+    // the subsequent CreateProcessW attempt can test the existing-directory path.
+    HANDLE precreated_package_directory = nullptr;
     using NtOpenDirectoryObjectFunction = NTSTATUS (NTAPI*)(
         PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
     using NtCreateDirectoryObjectFunction = NTSTATUS (NTAPI*)(
@@ -1240,7 +1242,12 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 << static_cast<unsigned long>(package_directory_create_status);
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-create-or-open=ntstatus=" +
                 package_directory_create_text.str());
-            if (package_directory) CloseHandle(package_directory);
+            if (package_directory_create_status >= 0 && package_directory) {
+                precreated_package_directory = package_directory;
+                AppendServiceReport(L"localservice-appcontainer-object-package-directory-held-open=1");
+            } else if (package_directory) {
+                CloseHandle(package_directory);
+            }
 
             HANDLE package_directory_read = nullptr;
             const NTSTATUS package_directory_status = open_object_directory(
@@ -1251,6 +1258,34 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-open=ntstatus=" +
                 package_directory_text.str());
             if (package_directory_read) CloseHandle(package_directory_read);
+
+            if (precreated_package_directory) {
+                using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
+                    HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+                HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+                auto create_appcontainer_token_retry = kernelbase
+                    ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                        GetProcAddress(kernelbase, "CreateAppContainerToken"))
+                    : nullptr;
+                ScopedTokenHandle retry_source_token;
+                if (!create_appcontainer_token_retry) {
+                    AppendServiceReport(L"localservice-create-appcontainer-token-after-object-precreate=export-missing");
+                } else if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                        &retry_source_token.value)) {
+                    AppendServiceReport(L"localservice-create-appcontainer-token-after-object-precreate=source-open-failed;win32=" +
+                        std::to_wstring(GetLastError()));
+                } else {
+                    HANDLE retry_appcontainer_token = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL retry_created = create_appcontainer_token_retry(
+                        retry_source_token.value, &security, &retry_appcontainer_token);
+                    const DWORD retry_error = retry_created ? ERROR_SUCCESS : GetLastError();
+                    AppendServiceReport(L"localservice-create-appcontainer-token-after-object-precreate=" +
+                        std::wstring(retry_created ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(retry_error));
+                    if (retry_appcontainer_token) CloseHandle(retry_appcontainer_token);
+                }
+            }
         }
     }
     SIZE_T attribute_bytes = 0;
@@ -1659,6 +1694,11 @@ static void RunLocalServiceAppContainerStagingProbe() {
         run_privilege_probe(L"both", {SE_ASSIGNPRIMARYTOKEN_NAME, SE_INCREASE_QUOTA_NAME});
     } else {
         AppendServiceReport(L"localservice-appcontainer-privilege-probes=skipped-direct-launch-succeeded");
+    }
+
+    if (precreated_package_directory) {
+        CloseHandle(precreated_package_directory);
+        precreated_package_directory = nullptr;
     }
 
     // Keep an all-access handle to this restricted service token alive while
@@ -5102,6 +5142,8 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-appcontainer-object-parent-query-security=",
             L"localservice-appcontainer-object-package-directory-create-or-open=",
             L"localservice-appcontainer-object-package-directory-open=",
+            L"localservice-appcontainer-object-package-directory-held-open=",
+            L"localservice-create-appcontainer-token-after-object-precreate=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
