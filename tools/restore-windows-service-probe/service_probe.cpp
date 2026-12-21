@@ -1130,6 +1130,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
     // directories. Probe those namespace permissions without creating objects.
     using NtOpenDirectoryObjectFunction = NTSTATUS (NTAPI*)(
         PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+    using NtCreateDirectoryObjectFunction = NTSTATUS (NTAPI*)(
+        PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
     using NtQuerySecurityObjectFunction = NTSTATUS (NTAPI*)(
         HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, ULONG, PULONG);
     HMODULE object_ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -1137,11 +1139,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
         ? reinterpret_cast<NtOpenDirectoryObjectFunction>(
             GetProcAddress(object_ntdll, "NtOpenDirectoryObject"))
         : nullptr;
+    auto nt_create_directory = object_ntdll
+        ? reinterpret_cast<NtCreateDirectoryObjectFunction>(
+            GetProcAddress(object_ntdll, "NtCreateDirectoryObject"))
+        : nullptr;
     auto nt_query_security = object_ntdll
         ? reinterpret_cast<NtQuerySecurityObjectFunction>(
             GetProcAddress(object_ntdll, "NtQuerySecurityObject"))
         : nullptr;
-    if (!nt_open_directory || !nt_query_security) {
+    if (!nt_open_directory || !nt_create_directory || !nt_query_security) {
         AppendServiceReport(L"localservice-appcontainer-object-namespace=nt-export-missing");
     } else {
         DWORD session_id = 0;
@@ -1217,15 +1223,34 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 CloseHandle(parent_read_handle);
             }
 
+            UNICODE_STRING package_directory_name{};
+            package_directory_name.Buffer = const_cast<PWSTR>(child_path.c_str());
+            package_directory_name.Length = static_cast<USHORT>(child_path.size() * sizeof(wchar_t));
+            package_directory_name.MaximumLength = static_cast<USHORT>(
+                package_directory_name.Length + sizeof(wchar_t));
+            OBJECT_ATTRIBUTES package_directory_attributes{};
+            package_directory_attributes.Length = sizeof(package_directory_attributes);
+            package_directory_attributes.ObjectName = &package_directory_name;
+            package_directory_attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_OPENIF;
             HANDLE package_directory = nullptr;
+            const NTSTATUS package_directory_create_status = nt_create_directory(
+                &package_directory, kDirectoryAllAccess, &package_directory_attributes);
+            std::wstringstream package_directory_create_text;
+            package_directory_create_text << L"0x" << std::hex << std::uppercase
+                << static_cast<unsigned long>(package_directory_create_status);
+            AppendServiceReport(L"localservice-appcontainer-object-package-directory-create-or-open=ntstatus=" +
+                package_directory_create_text.str());
+            if (package_directory) CloseHandle(package_directory);
+
+            HANDLE package_directory_read = nullptr;
             const NTSTATUS package_directory_status = open_object_directory(
-                child_path, kDirectoryAllAccess, &package_directory);
+                child_path, kDirectoryAllAccess, &package_directory_read);
             std::wstringstream package_directory_text;
             package_directory_text << L"0x" << std::hex << std::uppercase
                 << static_cast<unsigned long>(package_directory_status);
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-open=ntstatus=" +
                 package_directory_text.str());
-            if (package_directory) CloseHandle(package_directory);
+            if (package_directory_read) CloseHandle(package_directory_read);
         }
     }
     SIZE_T attribute_bytes = 0;
@@ -5075,6 +5100,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"localservice-appcontainer-object-parent-read=",
             L"localservice-appcontainer-object-parent-sddl=",
             L"localservice-appcontainer-object-parent-query-security=",
+            L"localservice-appcontainer-object-package-directory-create-or-open=",
             L"localservice-appcontainer-object-package-directory-open=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
