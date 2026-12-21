@@ -761,6 +761,7 @@ struct CaseSpec {
     bool duplicate_only = false;  // DuplicateTokenEx primary copy
     bool restricted_api = false;  // CreateRestrictedToken
     bool write_restricted = false;
+    std::vector<std::wstring> disable_sids;
     std::vector<std::wstring> restrict_sids;
 };
 struct CaseResult {
@@ -829,6 +830,16 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
             ReportText(L"mx.case[" + label + L"].stageT=" + r.t_text);
             return r;
         }
+        std::vector<std::vector<BYTE>> disabled_sid_storage;
+        disabled_sid_storage.reserve(spec.disable_sids.size());
+        for (const auto& text : spec.disable_sids) disabled_sid_storage.push_back(SidBytes(text));
+        std::vector<SID_AND_ATTRIBUTES> disabled_groups(disabled_sid_storage.size());
+        std::wstring disabled_requested;
+        for (size_t i = 0; i < disabled_sid_storage.size(); ++i) {
+            disabled_groups[i].Sid = reinterpret_cast<PSID>(disabled_sid_storage[i].data());
+            disabled_groups[i].Attributes = 0;
+            disabled_requested += (i ? L"," : L"") + spec.disable_sids[i] + L"(attrs=0)";
+        }
         std::vector<std::vector<BYTE>> sid_storage;
         sid_storage.reserve(spec.restrict_sids.size());
         for (const auto& text : spec.restrict_sids) sid_storage.push_back(SidBytes(text));
@@ -844,17 +855,21 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         if (spec.duplicate_only)
             api_text = L"DuplicateTokenEx(MAXIMUM_ALLOWED,SecurityImpersonation,TokenPrimary)";
         else
-            api_text = L"CreateRestrictedToken(flags=0x" + Hex(api_flags) + L",restricting-sids=" +
-                std::to_wstring(sid_storage.size()) + L")";
+            api_text = L"CreateRestrictedToken(flags=0x" + Hex(api_flags) +
+                L",disable-groups=" + std::to_wstring(disabled_groups.size()) +
+                L",restricting-sids=" + std::to_wstring(sid_storage.size()) + L")";
         ReportText(L"mx.case[" + label + L"].stageT.api=" + api_text);
+        ReportText(L"mx.case[" + label + L"].stageT.disable-groups-requested=" +
+            (disabled_requested.empty() ? std::wstring(L"none") : disabled_requested));
         ReportText(L"mx.case[" + label + L"].stageT.restricting-list-requested=" + (requested.empty() ? std::wstring(L"none") : requested));
         BOOL ok = FALSE;
         SetLastError(ERROR_SUCCESS);
         if (spec.duplicate_only)
             ok = DuplicateTokenEx(source, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &derived);
         else
-            ok = CreateRestrictedToken(source, api_flags, 0, nullptr, 0, nullptr,
-                static_cast<DWORD>(sids.size()), sids.empty() ? nullptr : sids.data(), &derived);
+            ok = CreateRestrictedToken(source, api_flags,
+                static_cast<DWORD>(disabled_groups.size()), disabled_groups.empty() ? nullptr : disabled_groups.data(),
+                0, nullptr, static_cast<DWORD>(sids.size()), sids.empty() ? nullptr : sids.data(), &derived);
         const DWORD gle = ok ? ERROR_SUCCESS : GetLastError();
         r.t_text = ok ? L"T-OK " + api_text : L"T-FAIL " + api_text + L" gle=" + std::to_wstring(gle);
         ReportText(L"mx.case[" + label + L"].stageT.result=" + std::wstring(ok ? L"ok" : L"failed") + L";gle=" + std::to_wstring(gle));
@@ -1057,6 +1072,17 @@ static void RunPhase(wchar_t phase) {
     } else {
         add(L"R-direct", L"AUTHORITATIVE-SCM-TOKEN", L"service's own SCM-created RESTRICTED token, CreateProcessW (authoritative call shape)").direct = true;
         add(L"R-dup", L"AUTHORITATIVE-SCM-TOKEN", L"DuplicateTokenEx primary copy of the SCM-created RESTRICTED token, CreateProcessAsUserW").duplicate_only = true;
+        {
+            CaseSpec& c = add(L"R-crt-noop", L"SIMULATED-DIAGNOSTIC",
+                L"CreateRestrictedToken with no group changes and no new restricting SIDs, derived from the SCM token");
+            c.restricted_api = true;
+        }
+        {
+            CaseSpec& c = add(L"R-disable-writerestricted-group", L"SIMULATED-DIAGNOSTIC",
+                L"CreateRestrictedToken from the SCM token with S-1-5-33 disabled (deny-only); existing restricting SIDs retained");
+            c.restricted_api = true;
+            c.disable_sids = {L"S-1-5-33"};
+        }
     }
 
     for (const auto& spec : specs) {
