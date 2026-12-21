@@ -1327,9 +1327,134 @@ static void RunLocalServiceAppContainerStagingProbe() {
             std::to_wstring(GetLastError()));
     }
 
+    // Diagnostic only: test whether the SCM-created restricted token's
+    // disabled process-creation privileges explain the AppContainer launch
+    // denial. Each attempt restores the exact previous privilege state before
+    // the service continues; this is not a proposed production privilege grant.
+    auto run_privilege_probe = [&](const wchar_t* label,
+            std::initializer_list<const wchar_t*> privilege_names) {
+        struct PrivilegeBuffer {
+            DWORD PrivilegeCount = 0;
+            LUID_AND_ATTRIBUTES Privileges[2]{};
+        };
+        struct PrivilegeRestore {
+            HANDLE token = nullptr;
+            PrivilegeBuffer previous{};
+            bool active = false;
+            ~PrivilegeRestore() {
+                if (active && token)
+                    (void)AdjustTokenPrivileges(token, FALSE,
+                        reinterpret_cast<PTOKEN_PRIVILEGES>(&previous), 0, nullptr, nullptr);
+            }
+            bool RestoreNow(DWORD* error) {
+                if (!active) { if (error) *error = ERROR_SUCCESS; return true; }
+                SetLastError(ERROR_SUCCESS);
+                const BOOL restored = AdjustTokenPrivileges(token, FALSE,
+                    reinterpret_cast<PTOKEN_PRIVILEGES>(&previous), 0, nullptr, nullptr);
+                const DWORD result = restored ? GetLastError() : GetLastError();
+                if (error) *error = result;
+                if (restored && result == ERROR_SUCCESS) active = false;
+                return restored && result == ERROR_SUCCESS;
+            }
+        };
+
+        ScopedTokenHandle adjustment_token;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
+                &adjustment_token.value)) {
+            AppendServiceReport(L"localservice-appcontainer-privilege-probe-" +
+                std::wstring(label) + L"=token-open-failed;win32=" +
+                std::to_wstring(GetLastError()));
+            return;
+        }
+
+        PrivilegeBuffer requested{};
+        for (const wchar_t* name : privilege_names) {
+            if (requested.PrivilegeCount >= 2) {
+                AppendServiceReport(L"localservice-appcontainer-privilege-probe-" +
+                    std::wstring(label) + L"=too-many-privileges");
+                return;
+            }
+            LUID luid{};
+            if (!LookupPrivilegeValueW(nullptr, name, &luid)) {
+                AppendServiceReport(L"localservice-appcontainer-privilege-probe-" +
+                    std::wstring(label) + L"=lookup-failed;win32=" +
+                    std::to_wstring(GetLastError()));
+                return;
+            }
+            requested.Privileges[requested.PrivilegeCount].Luid = luid;
+            requested.Privileges[requested.PrivilegeCount].Attributes = SE_PRIVILEGE_ENABLED;
+            ++requested.PrivilegeCount;
+        }
+        if (requested.PrivilegeCount == 0) return;
+
+        PrivilegeRestore restore{};
+        restore.token = adjustment_token.value;
+        DWORD previous_bytes = sizeof(restore.previous);
+        SetLastError(ERROR_SUCCESS);
+        const BOOL adjusted = AdjustTokenPrivileges(adjustment_token.value, FALSE,
+            reinterpret_cast<PTOKEN_PRIVILEGES>(&requested), sizeof(requested),
+            reinterpret_cast<PTOKEN_PRIVILEGES>(&restore.previous), &previous_bytes);
+        const DWORD adjust_error = GetLastError();
+        restore.active = restore.previous.PrivilegeCount != 0;
+        if (!adjusted || adjust_error == ERROR_NOT_ALL_ASSIGNED) {
+            DWORD restore_error = ERROR_SUCCESS;
+            const bool restored = restore.RestoreNow(&restore_error);
+            AppendServiceReport(L"localservice-appcontainer-privilege-probe-" +
+                std::wstring(label) + L"=adjust-failed;win32=" +
+                std::to_wstring(adjust_error) + L";partial-restore=" +
+                std::to_wstring(restored ? 1 : 0) + L";restore-win32=" +
+                std::to_wstring(restore_error));
+            if (!restored)
+                throw std::runtime_error("could not restore partial token privilege adjustment");
+            return;
+        }
+
+        std::vector<wchar_t> command(local_service_command.begin(), local_service_command.end());
+        command.push_back(L'\0');
+        PROCESS_INFORMATION child{};
+        const BOOL created = CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+            g_staging_path.c_str(), &local_service_startup.StartupInfo, &child);
+        const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+        BOOL terminated = TRUE;
+        DWORD wait = WAIT_OBJECT_0;
+        DWORD cleanup_error = ERROR_SUCCESS;
+        if (created) {
+            terminated = TerminateProcess(child.hProcess, ERROR_PROCESS_ABORTED);
+            cleanup_error = terminated ? ERROR_SUCCESS : GetLastError();
+            wait = WaitForSingleObject(child.hProcess, 5000);
+            if (wait != WAIT_OBJECT_0 && cleanup_error == ERROR_SUCCESS)
+                cleanup_error = GetLastError();
+            CloseHandle(child.hThread);
+            CloseHandle(child.hProcess);
+        }
+
+        DWORD restore_error = ERROR_SUCCESS;
+        const bool restored = restore.RestoreNow(&restore_error);
+        AppendServiceReport(L"localservice-appcontainer-privilege-probe-" +
+            std::wstring(label) + L"=adjusted;create=" +
+            std::wstring(created ? L"created-suspended" : L"failed") +
+            L";create-win32=" + std::to_wstring(create_error) +
+            L";child-cleanup=" + std::to_wstring(terminated && wait == WAIT_OBJECT_0 ? 1 : 0) +
+            L";child-cleanup-win32=" + std::to_wstring(cleanup_error) +
+            L";restore=" + std::to_wstring(restored ? 1 : 0) +
+            L";restore-win32=" + std::to_wstring(restore_error));
+        if (!restored)
+            throw std::runtime_error("could not restore token privileges after AppContainer launch probe");
+        if (created && (!terminated || wait != WAIT_OBJECT_0))
+            throw std::runtime_error("AppContainer privilege diagnostic child cleanup failed");
+    };
+    if (report.find(L"localservice-direct-appcontainer-create=created-suspended") == std::wstring::npos) {
+        run_privilege_probe(L"assign-primary", {SE_ASSIGNPRIMARYTOKEN_NAME});
+        run_privilege_probe(L"increase-quota", {SE_INCREASE_QUOTA_NAME});
+        run_privilege_probe(L"both", {SE_ASSIGNPRIMARYTOKEN_NAME, SE_INCREASE_QUOTA_NAME});
+    } else {
+        AppendServiceReport(L"localservice-appcontainer-privilege-probes=skipped-direct-launch-succeeded");
+    }
+
     // Keep an all-access handle to this restricted service token alive while
     // the separate LocalSystem broker duplicates this exact primary token.
-    // No token groups or privileges are changed in the LocalService process.
+    // The privilege differential above restores every adjusted privilege.
     ScopedTokenHandle broker_source_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &broker_source_token.value),
         "OpenProcessToken(harness broker source handle)");
