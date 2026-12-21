@@ -376,6 +376,13 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         AppendReport(L"system-broker-localservice-appcontainer-mapping-root=" +
             std::wstring(mapping_status == ERROR_SUCCESS ? L"opened" : L"failed") +
             L";win32=" + std::to_wstring(mapping_status));
+        HKEY mapping_write_key = nullptr;
+        const LSTATUS mapping_write_status = RegOpenKeyExW(current_user, mapping_path.c_str(),
+            0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping_write_key);
+        AppendReport(L"system-broker-localservice-appcontainer-mapping-root-write=" +
+            std::wstring(mapping_write_status == ERROR_SUCCESS ? L"opened" : L"failed") +
+            L";win32=" + std::to_wstring(mapping_write_status));
+        if (mapping_write_key) RegCloseKey(mapping_write_key);
         if (mapping_status == ERROR_SUCCESS) {
             HKEY profile_key = nullptr;
             const LSTATUS read_status = RegOpenKeyExW(mapping_root, g_package_sid.c_str(),
