@@ -1061,8 +1061,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
         AppendServiceReport(L"localservice-nt-create-lowbox-token=export-missing");
     } else {
         ScopedTokenHandle lowbox_source_token;
-        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &lowbox_source_token.value)) {
-            AppendServiceReport(L"localservice-nt-create-lowbox-token=source-token-open-failed;win32=" +
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                &lowbox_source_token.value)) {
+            AppendServiceReport(L"localservice-nt-create-lowbox-token=source-token-open-failed;access=query+duplicate;win32=" +
                 std::to_wstring(GetLastError()));
         } else {
             HANDLE lowbox_token = nullptr;
