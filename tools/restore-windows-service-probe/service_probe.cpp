@@ -1166,7 +1166,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
             };
             constexpr ACCESS_MASK kDirectoryQuery = 0x0001;
             constexpr ACCESS_MASK kDirectoryTraverse = 0x0002;
-            constexpr ACCESS_MASK kDirectoryCreateObject = 0x0004;
             constexpr ACCESS_MASK kDirectoryCreateSubdirectory = 0x0008;
             constexpr ACCESS_MASK kDirectoryAllAccess = 0x000F;
             HANDLE parent_create_handle = nullptr;
