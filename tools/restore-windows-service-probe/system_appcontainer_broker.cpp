@@ -402,7 +402,7 @@ void VerifyMarker() {
         !std::equal(contents, contents + read, expected))
         throw std::runtime_error("AppContainer marker contents do not match");
 }
-void VerifyBrokerDesktopAccess() {
+void VerifyBrokerDesktopAccess(HANDLE local_service_impersonation_token) {
     const size_t separator = g_desktop_path.find_last_of(L'\\');
     if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
         throw std::runtime_error("broker desktop path must contain a window-station and desktop name;path=" +
@@ -410,6 +410,31 @@ void VerifyBrokerDesktopAccess() {
 
     const std::wstring station_name = g_desktop_path.substr(0, separator);
     const std::wstring desktop_name = g_desktop_path.substr(separator + 1);
+
+    // Probe the exact SCM-created LocalService token against the same named
+    // window-station access requested by the SYSTEM control. This is diagnostic
+    // only: it does not change either user-object DACL.
+    if (!ImpersonateLoggedOnUser(local_service_impersonation_token)) {
+        AppendReport(L"system-broker-localservice-window-station-open=impersonation-failed;win32=" +
+            std::to_wstring(GetLastError()));
+    } else {
+        SetLastError(ERROR_SUCCESS);
+        HWINSTA service_station = OpenWindowStationW(
+            station_name.c_str(), FALSE,
+            WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS);
+        const DWORD open_error = service_station ? ERROR_SUCCESS : GetLastError();
+        const BOOL reverted = RevertToSelf();
+        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+        if (service_station) (void)CloseWindowStation(service_station);
+        AppendReport(L"system-broker-localservice-window-station-open=" +
+            std::wstring(service_station ? L"opened" : L"failed") +
+            L";win32=" + std::to_wstring(open_error) +
+            L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+            L";revert-win32=" + std::to_wstring(revert_error));
+        if (!reverted)
+            throw std::runtime_error("RevertToSelf after LocalService window-station access probe failed;win32=" +
+                std::to_string(revert_error));
+    }
 
     // GetProcessWindowStation returns the broker's existing station handle.
     // Keep it assigned while temporarily switching to the LocalService station,
@@ -433,13 +458,48 @@ void VerifyBrokerDesktopAccess() {
             Utf8(station_name) + ";win32=" + std::to_string(error));
     }
 
+    // With the target station assigned, repeat the desktop open while the
+    // calling thread carries the exact restricted LocalService token. A failure
+    // here isolates the desktop DACL/access check from AppContainer creation.
+    if (!ImpersonateLoggedOnUser(local_service_impersonation_token)) {
+        const DWORD error = GetLastError();
+        const BOOL restored = SetProcessWindowStation(original_station);
+        const DWORD restore_error = restored ? ERROR_SUCCESS : GetLastError();
+        const BOOL closed = restored ? CloseWindowStation(target_station) : FALSE;
+        throw std::runtime_error("ImpersonateLoggedOnUser(LocalService desktop access probe) failed;win32=" +
+            std::to_string(error) + ";restore-station=" + std::to_string(restored ? 1 : 0) +
+            ";restore-win32=" + std::to_string(restore_error) +
+            ";close-station=" + std::to_string(closed ? 1 : 0));
+    }
+    SetLastError(ERROR_SUCCESS);
+    HDESK service_desktop = OpenDesktopW(
+        desktop_name.c_str(), 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+    const DWORD service_desktop_error = service_desktop ? ERROR_SUCCESS : GetLastError();
+    const BOOL service_reverted = RevertToSelf();
+    const DWORD service_revert_error = service_reverted ? ERROR_SUCCESS : GetLastError();
+    if (service_desktop) (void)CloseDesktop(service_desktop);
+    AppendReport(L"system-broker-localservice-desktop-open=" +
+        std::wstring(service_desktop ? L"opened" : L"failed") +
+        L";win32=" + std::to_wstring(service_desktop_error) +
+        L";revert=" + std::to_wstring(service_reverted ? 1 : 0) +
+        L";revert-win32=" + std::to_wstring(service_revert_error));
+    if (!service_reverted) {
+        const BOOL restored = SetProcessWindowStation(original_station);
+        const DWORD restore_error = restored ? ERROR_SUCCESS : GetLastError();
+        const BOOL closed = restored ? CloseWindowStation(target_station) : FALSE;
+        throw std::runtime_error("RevertToSelf after LocalService desktop access probe failed;win32=" +
+            std::to_string(service_revert_error) + ";restore-station=" +
+            std::to_string(restored ? 1 : 0) + ";restore-win32=" +
+            std::to_string(restore_error) + ";close-station=" + std::to_string(closed ? 1 : 0));
+    }
+
     HDESK target_desktop = OpenDesktopW(
         desktop_name.c_str(), 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
     if (!target_desktop) {
         const DWORD error = GetLastError();
         const BOOL restored = SetProcessWindowStation(original_station);
         const DWORD restore_error = restored ? ERROR_SUCCESS : GetLastError();
-        const BOOL closed = CloseWindowStation(target_station);
+        const BOOL closed = restored ? CloseWindowStation(target_station) : FALSE;
         const DWORD close_error = closed ? ERROR_SUCCESS : GetLastError();
         throw std::runtime_error("OpenDesktopW(SYSTEM broker target);station=" +
             Utf8(station_name) + ";desktop=" + Utf8(desktop_name) +
@@ -513,7 +573,7 @@ void RunBroker() {
 
     // Confirm that the broker can independently resolve and open the exact
     // window station and private desktop before attempting process creation.
-    VerifyBrokerDesktopAccess();
+    VerifyBrokerDesktopAccess(local_service_impersonation_token.value);
 
     LocalSid package_sid;
     Check(ConvertStringSidToSidW(g_package_sid.c_str(), &package_sid.value),
