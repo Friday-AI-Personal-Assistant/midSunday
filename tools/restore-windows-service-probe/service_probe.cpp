@@ -2962,7 +2962,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         try {
             std::wofstream diagnostic(std::filesystem::path(g_report_path), std::ios::app);
             if (diagnostic) {
-                diagnostic << L"service-error=unknown non-standard exception\\n";
+                diagnostic << L"service-error=unknown non-standard exception\n";
                 diagnostic.flush();
             }
         } catch (...) {}
