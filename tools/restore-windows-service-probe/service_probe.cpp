@@ -487,7 +487,7 @@ static void GrantAppContainerProfileRegistryWriteRightsToServiceSid(
             std::to_string(status));
     const std::wstring mapping_path =
         L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
-    status = RegOpenKeyExW(current_user.value, mapping_path.c_str(), 0, KEY_READ, &mappings.value);
+    status = RegOpenKeyExW(current_user.value, mapping_path.c_str(), 0, KEY_READ | WRITE_DAC, &mappings.value);
     if (status != ERROR_SUCCESS)
         throw std::runtime_error("RegOpenKeyExW(AppContainer mapping root) failed with Win32 error " +
             std::to_string(status));
@@ -496,28 +496,6 @@ static void GrantAppContainerProfileRegistryWriteRightsToServiceSid(
     if (status != ERROR_SUCCESS)
         throw std::runtime_error("RegOpenKeyExW(AppContainer profile mapping WRITE_DAC) failed with Win32 error " +
             std::to_string(status));
-
-    DWORD descriptor_bytes = 0;
-    status = RegGetKeySecurity(profile.value, DACL_SECURITY_INFORMATION, nullptr, &descriptor_bytes);
-    if (status != ERROR_INSUFFICIENT_BUFFER || descriptor_bytes == 0)
-        throw std::runtime_error("RegGetKeySecurity(AppContainer profile DACL sizing) failed with Win32 error " +
-            std::to_string(status));
-    std::vector<BYTE> descriptor_buffer(descriptor_bytes);
-    status = RegGetKeySecurity(profile.value, DACL_SECURITY_INFORMATION,
-        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_buffer.data()), &descriptor_bytes);
-    if (status != ERROR_SUCCESS)
-        throw std::runtime_error("RegGetKeySecurity(AppContainer profile DACL) failed with Win32 error " +
-            std::to_string(status));
-
-    BOOL dacl_present = FALSE;
-    BOOL dacl_defaulted = FALSE;
-    PACL original_dacl = nullptr;
-    Check(GetSecurityDescriptorDacl(
-        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_buffer.data()),
-        &dacl_present, &original_dacl, &dacl_defaulted),
-        "GetSecurityDescriptorDacl(AppContainer profile mapping)");
-    if (!dacl_present)
-        throw std::runtime_error("AppContainer profile registry mapping has no DACL");
 
     ScopedLocalAllocation<PSID> service_sid_raw;
     Check(ConvertStringSidToSidW(service_sid.c_str(), &service_sid_raw.value),
@@ -531,19 +509,49 @@ static void GrantAppContainerProfileRegistryWriteRightsToServiceSid(
     access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
     access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(service_sid_raw.value);
 
-    PACL updated_dacl_raw = nullptr;
-    const DWORD acl_status = SetEntriesInAclW(1, &access, original_dacl, &updated_dacl_raw);
-    if (acl_status != ERROR_SUCCESS)
-        throw std::runtime_error("SetEntriesInAclW(AppContainer profile registry service SID ACE) failed with Win32 error " +
-            std::to_string(acl_status));
-    ScopedLocalAllocation<PACL> updated_dacl;
-    updated_dacl.value = updated_dacl_raw;
+    auto grant_registry_write = [&](HKEY target, const char* label) {
+        DWORD descriptor_bytes = 0;
+        LSTATUS query = RegGetKeySecurity(target, DACL_SECURITY_INFORMATION,
+            nullptr, &descriptor_bytes);
+        if (query != ERROR_INSUFFICIENT_BUFFER || descriptor_bytes == 0)
+            throw std::runtime_error(std::string("RegGetKeySecurity sizing failed for ") + label +
+                ";win32=" + std::to_string(query));
+        std::vector<BYTE> descriptor_buffer(descriptor_bytes);
+        query = RegGetKeySecurity(target, DACL_SECURITY_INFORMATION,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_buffer.data()), &descriptor_bytes);
+        if (query != ERROR_SUCCESS)
+            throw std::runtime_error(std::string("RegGetKeySecurity failed for ") + label +
+                ";win32=" + std::to_string(query));
 
-    const DWORD set_status = SetSecurityInfo(profile.value, SE_REGISTRY_KEY,
-        DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_dacl.value, nullptr);
-    if (set_status != ERROR_SUCCESS)
-        throw std::runtime_error("SetSecurityInfo(AppContainer profile registry service SID ACE) failed with Win32 error " +
-            std::to_string(set_status));
+        BOOL dacl_present = FALSE;
+        BOOL dacl_defaulted = FALSE;
+        PACL original_dacl = nullptr;
+        Check(GetSecurityDescriptorDacl(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_buffer.data()),
+            &dacl_present, &original_dacl, &dacl_defaulted),
+            "GetSecurityDescriptorDacl(AppContainer profile registry key)");
+        if (!dacl_present)
+            throw std::runtime_error(std::string("registry key has no DACL: ") + label);
+
+        PACL updated_dacl_raw = nullptr;
+        const DWORD acl_status = SetEntriesInAclW(1, &access, original_dacl, &updated_dacl_raw);
+        if (acl_status != ERROR_SUCCESS)
+            throw std::runtime_error(std::string("SetEntriesInAclW failed for ") + label +
+                ";win32=" + std::to_string(acl_status));
+        ScopedLocalAllocation<PACL> updated_dacl;
+        updated_dacl.value = updated_dacl_raw;
+        const DWORD set_status = SetSecurityInfo(target, SE_REGISTRY_KEY,
+            DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_dacl.value, nullptr);
+        if (set_status != ERROR_SUCCESS)
+            throw std::runtime_error(std::string("SetSecurityInfo failed for ") + label +
+                ";win32=" + std::to_string(set_status));
+    };
+
+    // The restricted service token must pass write access checks on both the
+    // AppContainer mapping root and this package's mapping key. Grant only
+    // KEY_SET_VALUE | KEY_CREATE_SUB_KEY to this service SID on each key.
+    grant_registry_write(mappings.value, "AppContainer mapping root");
+    grant_registry_write(profile.value, "AppContainer profile mapping key");
 }
 static size_t ValidateReturnedBufferLength(size_t capacity, DWORD returned, const char* label) {
     if (returned == 0 || static_cast<size_t>(returned) > capacity)
@@ -3113,7 +3121,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
             report << L"appcontainer-profile=ready\n"
                    << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
-                   << L"appcontainer-profile-registry-service-sid-write-rights=granted;mask=0x6;inheritance=none\n"
+                   << L"appcontainer-profile-registry-service-sid-write-rights=granted;mask=0x6;inheritance=none;targets=mapping-root+profile-key\n"
                    << enumeration_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
