@@ -5275,7 +5275,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         const size_t at=progress.find(key);
         if (at==std::wstring::npos) throw std::runtime_error("missing process PID checkpoint: "+std::string(key.begin(),key.end()));
         const size_t begin=at+key.size();
-        const size_t end=progress.find_first_of(L"\\r\\n",begin);
+        const size_t end=progress.find_first_of(L"\r\n",begin);
         const std::wstring raw=progress.substr(begin,end==std::wstring::npos?end:end-begin);
         size_t consumed=0;
         const unsigned long value=std::stoul(raw,&consumed);
