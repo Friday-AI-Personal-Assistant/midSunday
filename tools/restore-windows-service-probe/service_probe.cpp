@@ -539,10 +539,11 @@ static void GrantAppContainerProfileRegistryWriteRightsToServiceSid(
     ScopedLocalAllocation<PACL> updated_dacl;
     updated_dacl.value = updated_dacl_raw;
 
-    status = RegSetKeySecurity(profile.value, DACL_SECURITY_INFORMATION, updated_dacl.value);
-    if (status != ERROR_SUCCESS)
-        throw std::runtime_error("RegSetKeySecurity(AppContainer profile registry service SID ACE) failed with Win32 error " +
-            std::to_string(status));
+    const DWORD set_status = SetSecurityInfo(profile.value, SE_REGISTRY_KEY,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_dacl.value, nullptr);
+    if (set_status != ERROR_SUCCESS)
+        throw std::runtime_error("SetSecurityInfo(AppContainer profile registry service SID ACE) failed with Win32 error " +
+            std::to_string(set_status));
 }
 static size_t ValidateReturnedBufferLength(size_t capacity, DWORD returned, const char* label) {
     if (returned == 0 || static_cast<size_t>(returned) > capacity)
