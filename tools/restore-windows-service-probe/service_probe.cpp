@@ -2263,31 +2263,6 @@ static void RunPipeServer() {
     if(pipe_owner.value==INVALID_HANDLE_VALUE)throw std::runtime_error("CreateNamedPipeW(explicit DACL) failed: "+std::to_string(create_error));
     VerifyPipeDacl(pipe_owner.value,service_sid,g_peer_sid);
     AppendServiceReport(L"pipe=ready");
-    ULONG_PTR trusted_handle_value = 0;
-    const ULONGLONG registration_deadline = GetTickCount64() + 30000;
-    while (GetTickCount64() < registration_deadline) {
-        const std::wstring contents = ReadFile(g_report_path);
-        const std::wstring key = L"pipe-trusted-process-handle=";
-        const size_t at = contents.find(key);
-        if (at != std::wstring::npos) {
-            const size_t begin = at + key.size();
-            const size_t end = contents.find_first_of(L"\\r\\n", begin);
-            const std::wstring raw = contents.substr(begin, end == std::wstring::npos ? end : end - begin);
-            try { trusted_handle_value = static_cast<ULONG_PTR>(std::stoull(raw)); }
-            catch (...) { throw std::runtime_error("trusted process handle registration is malformed"); }
-            break;
-        }
-        if (g_stop_event.Wait(50) == WAIT_OBJECT_0)
-            throw std::runtime_error("service stopped before trusted process registration");
-    }
-    if (!trusted_handle_value) throw std::runtime_error("trusted process handle registration timed out");
-    HANDLE trusted_process = reinterpret_cast<HANDLE>(trusted_handle_value);
-    HMODULE kernelbase = GetModuleHandleW(L"KernelBase.dll");
-    using CompareObjectHandlesFn = BOOL (WINAPI*)(HANDLE, HANDLE);
-    auto compare_objects = kernelbase ? reinterpret_cast<CompareObjectHandlesFn>(
-        GetProcAddress(kernelbase, "CompareObjectHandles")) : nullptr;
-    if (!compare_objects) throw std::runtime_error("CompareObjectHandles is unavailable");
-    AppendServiceReport(L"pipe=trusted-process-registered");
     // Publish SCM readiness before notifying the harness. The harness must
     // never infer SERVICE_RUNNING from the earlier pipe-ready checkpoint.
     if (!ReportStatus(SERVICE_RUNNING)) {
@@ -2375,6 +2350,33 @@ static void RunPipeServer() {
             Check(SetNamedPipeHandleState(pipe_owner.value,&listen_mode,nullptr,nullptr),"SetNamedPipeHandleState(relisten after malformed frame)");
             continue;
         }
+        // Delay trusted-client registration until a complete, valid request
+        // arrives. Earlier malformed/disconnect probes must still be serviced.
+        ULONG_PTR trusted_handle_value = 0;
+        const ULONGLONG registration_deadline = GetTickCount64() + 30000;
+        while (GetTickCount64() < registration_deadline) {
+            const std::wstring contents = ReadFile(g_report_path);
+            const std::wstring key = L"pipe-trusted-process-handle=";
+            const size_t at = contents.find(key);
+            if (at != std::wstring::npos) {
+                const size_t begin = at + key.size();
+                const size_t end = contents.find_first_of(L"\\r\\n", begin);
+                const std::wstring raw = contents.substr(begin, end == std::wstring::npos ? end : end - begin);
+                try { trusted_handle_value = static_cast<ULONG_PTR>(std::stoull(raw)); }
+                catch (...) { throw std::runtime_error("trusted process handle registration is malformed"); }
+                break;
+            }
+            if (g_stop_event.Wait(50) == WAIT_OBJECT_0)
+                throw std::runtime_error("service stopped before trusted process registration");
+        }
+        if (!trusted_handle_value) throw std::runtime_error("trusted process handle registration timed out");
+        HANDLE trusted_process = reinterpret_cast<HANDLE>(trusted_handle_value);
+        HMODULE kernelbase = GetModuleHandleW(L"KernelBase.dll");
+        using CompareObjectHandlesFn = BOOL (WINAPI*)(HANDLE, HANDLE);
+        auto compare_objects = kernelbase ? reinterpret_cast<CompareObjectHandlesFn>(
+            GetProcAddress(kernelbase, "CompareObjectHandles")) : nullptr;
+        if (!compare_objects) throw std::runtime_error("CompareObjectHandles is unavailable");
+        AppendServiceReport(L"pipe=trusted-process-registered");
         DWORD client_process_id = 0;
         DWORD pipe_session_id = 0;
         Check(GetNamedPipeClientProcessId(pipe_owner.value, &client_process_id),
@@ -4906,6 +4908,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("same-SID hostile process did not complete its rejection check");
     const std::wstring same_sid_progress = ReadFile(cleanup.same_sid_progress);
     if (same_sid_progress.find(L"separate-hostile-process-started") == std::wstring::npos ||
+        same_sid_progress.find(L"client-request-sent") == std::wstring::npos ||
         same_sid_progress.find(L"hostile-process-rejected") == std::wstring::npos ||
         same_sid_progress.find(L"client-pong-verified") != std::wstring::npos)
         throw std::runtime_error("same-SID hostile process was not demonstrably rejected");
