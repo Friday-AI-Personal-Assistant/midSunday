@@ -593,6 +593,30 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
         throw std::invalid_argument("TokenSidList supports only token groups, restricted SIDs, and capabilities");
     return ParseTokenSidListBuffer(TokenBuffer(token, kind));
 }
+static std::wstring TokenLogonSid(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenGroups);
+    const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
+    if (buffer.size() < groups_offset)
+        throw std::runtime_error("GetTokenInformation(TokenGroups) returned a truncated logon-SID header");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    const size_t available_entries = (buffer.size() - groups_offset) / sizeof(SID_AND_ATTRIBUTES);
+    if (groups->GroupCount > available_entries)
+        throw std::runtime_error("GetTokenInformation(TokenGroups) returned a truncated logon-SID array");
+    std::wstring result;
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        if ((groups->Groups[i].Attributes & SE_GROUP_LOGON_ID) != SE_GROUP_LOGON_ID)
+            continue;
+        PSID sid = ValidateTokenBufferSid(buffer, groups->Groups[i].Sid,
+            "GetTokenInformation(TokenGroups logon SID)", groups_offset +
+                static_cast<size_t>(groups->GroupCount) * sizeof(SID_AND_ATTRIBUTES));
+        if (!result.empty())
+            throw std::runtime_error("client token contains more than one logon SID");
+        result = SidText(sid);
+    }
+    if (result.empty())
+        throw std::runtime_error("client token has no logon SID");
+    return result;
+}
 static DWORD TokenGroupAttributesForSid(HANDLE token, const std::wstring& expected_sid) {
     const auto buffer = TokenBuffer(token, TokenGroups);
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
@@ -2353,9 +2377,11 @@ static void RunPipeServer() {
         const BOOL token_ok=OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&client_token.value);
         const DWORD token_error=GetLastError();
         std::wstring client_sid;
+        std::wstring client_logon_sid;
         DWORD token_session_id = 0;
         if(token_ok) {
             client_sid=TokenUserSid(client_token.value);
+            client_logon_sid=TokenLogonSid(client_token.value);
             token_session_id=TokenSessionIdValue(client_token.value);
         }
         client_token.CloseChecked("CloseHandle(named-pipe client thread token)");
@@ -2366,6 +2392,7 @@ static void RunPipeServer() {
             throw std::runtime_error("named-pipe session ID does not match the impersonated client token session");
         AppendServiceReport(L"pipe-client-pid=" + std::to_wstring(client_process_id));
         AppendServiceReport(L"pipe-client-session=" + std::to_wstring(pipe_session_id));
+        AppendServiceReport(L"pipe-client-logon-sid=" + client_logon_sid);
         const char response[]="PONG";DWORD written=0;
         if(!WriteFile(pipe_owner.value,response,4,&written,nullptr)||written!=4)
             throw std::runtime_error("fixed PONG response write failed: "+std::to_string(GetLastError()));
@@ -4775,6 +4802,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     std::vector<DWORD> accepted_client_pids;
     std::vector<DWORD> accepted_client_sessions;
+    std::vector<std::wstring> accepted_client_logon_sids;
     {
         std::wistringstream identity_lines(report);
         std::wstring identity_line;
@@ -4793,6 +4821,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 if (consumed != raw.size() || value > MAXDWORD)
                     throw std::runtime_error("named-pipe client session report is invalid");
                 accepted_client_sessions.push_back(static_cast<DWORD>(value));
+            } else if (identity_line.rfind(L"pipe-client-logon-sid=", 0) == 0) {
+                const std::wstring value = identity_line.substr(22);
+                if (value.empty() || value.rfind(L"S-1-5-5-", 0) != 0)
+                    throw std::runtime_error("named-pipe client logon SID report is missing or malformed");
+                accepted_client_logon_sids.push_back(value);
             }
         }
     }
@@ -4800,6 +4833,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("intended and same-SID pipe clients were not observed as two distinct process IDs");
     if (accepted_client_sessions.size() != 2)
         throw std::runtime_error("service did not report both connected-client session IDs");
+    if (accepted_client_logon_sids.size() != 2 ||
+        _wcsicmp(accepted_client_logon_sids[0].c_str(), accepted_client_logon_sids[1].c_str()) == 0)
+        throw std::runtime_error("intended and hostile same-account clients did not have distinct authenticated logon SIDs");
 
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
