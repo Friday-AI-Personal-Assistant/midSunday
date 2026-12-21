@@ -2388,7 +2388,13 @@ static void RunPipeServer() {
         AppendServiceReport(L"pipe-stage=client-pid-session-read pid=" + std::to_wstring(client_process_id) + L" session=" + std::to_wstring(pipe_session_id));
         if (client_process_id == 0)
             throw std::runtime_error("named-pipe client process ID is zero");
-        if(!ImpersonateNamedPipeClient(pipe_owner.value))throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(GetLastError()));
+        AppendServiceReport(L"pipe-stage=client-impersonation-started");
+        SetLastError(ERROR_SUCCESS);
+        if(!ImpersonateNamedPipeClient(pipe_owner.value)) {
+            const DWORD impersonation_error = GetLastError();
+            AppendServiceReport(L"pipe-stage=client-impersonation-failed error=" + std::to_wstring(impersonation_error));
+            throw std::runtime_error("ImpersonateNamedPipeClient failed: "+std::to_string(impersonation_error));
+        }
         AppendServiceReport(L"pipe-stage=client-impersonation-succeeded");
         struct ScopedImpersonation {
             bool active = true;
@@ -2937,7 +2943,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 diagnostic << L"service-error=";
                 for (const unsigned char* p = reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
                     diagnostic << static_cast<wchar_t>(*p);
-                diagnostic << L"\\n";
+                diagnostic << L"\n";
                 diagnostic.flush();
             }
         } catch (...) {}
