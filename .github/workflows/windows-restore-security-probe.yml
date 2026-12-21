@@ -85,14 +85,23 @@ jobs:
             if ($procmonStarted) {
               & $procmonExe /Terminate /Quiet
               if ($LASTEXITCODE -ne 0) { Write-Warning "ProcMon termination returned exit code $LASTEXITCODE." }
+              $terminateDeadline = (Get-Date).AddSeconds(10)
+              do {
+                $remainingProcmon = Get-Process -Name "Procmon64" -ErrorAction SilentlyContinue
+                if (-not $remainingProcmon) { break }
+                Start-Sleep -Milliseconds 250
+              } while ((Get-Date) -lt $terminateDeadline)
+              if ($remainingProcmon) { Write-Warning "ProcMon did not exit before CSV export." }
               if (Test-Path $procmonTrace) {
-                & $procmonExe /OpenLog $procmonTrace /SaveAs $procmonCsv /Quiet
-                if ($LASTEXITCODE -ne 0) { Write-Warning "ProcMon CSV export returned exit code $LASTEXITCODE." }
+                $exportProcess = Start-Process -FilePath $procmonExe -ArgumentList @("/OpenLog", $procmonTrace, "/SaveAs", $procmonCsv, "/Quiet") -Wait -PassThru
+                if ($exportProcess.ExitCode -ne 0) { Write-Warning "ProcMon CSV export returned exit code $($exportProcess.ExitCode)." }
                 if (Test-Path $procmonCsv) {
                   $denied = @(Import-Csv -LiteralPath $procmonCsv | Where-Object { $_.Result -eq "ACCESS DENIED" })
-                  Write-Host "ProcMon ACCESS DENIED event count: $($denied.Count)"
+                  Write-Output "ProcMon ACCESS DENIED event count: $($denied.Count)"
                   $denied | Select-Object -First 150 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" | Format-Table -Wrap
                   $denied | Export-Csv -LiteralPath $deniedCsv -NoTypeInformation
+                } else {
+                  Write-Warning "ProcMon did not produce the requested CSV export."
                 }
               }
             }
