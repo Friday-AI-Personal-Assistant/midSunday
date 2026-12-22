@@ -6340,7 +6340,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-lowbox-token-createprocessasuser=" ,
         L"localservice-create-appcontainer-token=" ,
         L"localservice-direct-appcontainer-create=" ,
-        L"localservice-appcontainer-inherited-desktop="
+        L"localservice-appcontainer-inherited-desktop=",
+        L"localservice-asuser-appcontainer-source-token=",
+        L"localservice-asuser-appcontainer-create="
     };
     {
         std::wistringstream diagnostic_lines(report);
