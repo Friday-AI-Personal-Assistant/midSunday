@@ -5648,6 +5648,111 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     return passed;
 }
 
+static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executable) {
+    // Exercise the same RAII owner used by the LocalService LowBox probe.
+    // Each child stays suspended: the test is about guaranteed teardown, not
+    // execution. An independent observer handle verifies termination after
+    // the guard unwinds.
+    for (int stage = 1; stage <= 4; ++stage) {
+        std::wstring command = Quote(executable) + L" --cleanup-guard-child";
+        std::vector<wchar_t> mutable_command(command.begin(), command.end());
+        mutable_command.push_back(L'\0');
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(executable.c_str(), mutable_command.data(),
+                nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                nullptr, nullptr, &startup, &child)) {
+            const DWORD error = GetLastError();
+            throw std::runtime_error("CreateProcessW(LowBox cleanup self-test) failed;stage=" +
+                std::to_string(stage) + ";win32=" + std::to_string(error));
+        }
+
+        HANDLE observer = nullptr;
+        if (!DuplicateHandle(GetCurrentProcess(), child.hProcess,
+                GetCurrentProcess(), &observer, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            const DWORD error = GetLastError();
+            (void)TerminateProcess(child.hProcess, ERROR_PROCESS_ABORTED);
+            (void)WaitForSingleObject(child.hProcess, 5000);
+            CloseHandle(child.hThread);
+            CloseHandle(child.hProcess);
+            throw std::runtime_error("DuplicateHandle(LowBox cleanup observer) failed;stage=" +
+                std::to_string(stage) + ";win32=" + std::to_string(error));
+        }
+
+        bool injected = false;
+        try {
+            auto exercise_guard = [&]() {
+                ScopedLowBoxChild guard;
+                guard.process = child.hProcess;
+                guard.thread = child.hThread;
+                child.hProcess = nullptr;
+                child.hThread = nullptr;
+
+                if (stage >= 2) {
+                    guard.job = CreateJobObjectW(nullptr, nullptr);
+                    if (!guard.job)
+                        throw std::runtime_error("CreateJobObjectW(LowBox cleanup self-test) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+                    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                    if (!SetInformationJobObject(guard.job, JobObjectExtendedLimitInformation,
+                            &limits, sizeof(limits)))
+                        throw std::runtime_error("SetInformationJobObject(LowBox cleanup self-test) failed;win32=" +
+                            std::to_string(GetLastError()));
+                }
+
+                if (stage >= 3) {
+                    if (!AssignProcessToJobObject(guard.job, guard.process))
+                        throw std::runtime_error("AssignProcessToJobObject(LowBox cleanup self-test) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    BOOL in_job = FALSE;
+                    if (!IsProcessInJob(guard.process, guard.job, &in_job) || !in_job)
+                        throw std::runtime_error("IsProcessInJob(LowBox cleanup self-test) failed;win32=" +
+                            std::to_string(GetLastError()));
+                }
+
+                if (stage == 4) {
+                    ScopedTokenHandle token;
+                    Check(OpenProcessToken(guard.process, TOKEN_QUERY, &token.value),
+                        "OpenProcessToken(LowBox cleanup self-test)");
+                    (void)TokenTypeValue(token.value);
+                }
+
+                throw std::runtime_error("injected LowBox child cleanup failure;stage=" +
+                    std::to_string(stage));
+            };
+            exercise_guard();
+        } catch (const std::exception& error) {
+            const std::string expected = "injected LowBox child cleanup failure;stage=" +
+                std::to_string(stage);
+            if (expected == error.what()) injected = true;
+            else {
+                CloseHandle(observer);
+                if (child.hThread) CloseHandle(child.hThread);
+                if (child.hProcess) CloseHandle(child.hProcess);
+                throw;
+            }
+        }
+
+        if (!injected) {
+            CloseHandle(observer);
+            throw std::runtime_error("LowBox child cleanup self-test did not reach its injected failure;stage=" +
+                std::to_string(stage));
+        }
+        const DWORD wait = WaitForSingleObject(observer, 5000);
+        DWORD exit_code = STILL_ACTIVE;
+        const BOOL exit_code_ok = wait == WAIT_OBJECT_0 &&
+            GetExitCodeProcess(observer, &exit_code);
+        CloseHandle(observer);
+        if (!exit_code_ok || exit_code == STILL_ACTIVE)
+            throw std::runtime_error("LowBox child cleanup self-test left a child running;stage=" +
+                std::to_string(stage) + ";wait=" + std::to_string(wait) +
+                ";win32=" + std::to_string(GetLastError()));
+    }
+    std::wcout << L"lowbox-child-guard-cleanup=verified;stages=after-create,after-job-create,after-job-assign,during-token-inspection\n";
+}
+
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
     cleanup.executable = executable;
     cleanup.system_broker_executable = (std::filesystem::path(executable).parent_path() / L"midsunday-restore-system-appcontainer-broker.exe").wstring();
@@ -5675,6 +5780,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     RunSecurityDescriptorControlContractSelfTest();
     RunTokenSidListContractSelfTest();
     RunDisposableAccountIdentitySelfTest();
+    VerifyLowBoxChildGuardExceptionalCleanup(executable);
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_account_created, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_account_created, cleanup.unrelated_user_sid, L"msU");
