@@ -6434,6 +6434,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // failure exception, hiding the result of the LowBox-token launch probe.
     const std::vector<std::wstring> appcontainer_diagnostic_prefixes = {
         L"localservice-nt-create-lowbox-token=" ,
+        L"localservice-nt-lowbox-with-object-handles=",
+        L"localservice-create-appcontainer-token-after-object-precreate=",
         L"localservice-lowbox-token-createprocessasuser=" ,
         L"localservice-create-appcontainer-token=" ,
         L"localservice-direct-appcontainer-create=" ,
