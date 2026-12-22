@@ -2860,6 +2860,73 @@ void RunBroker() {
                         ? L"created" : L"not-created") +
                     L";revert=" + std::to_wstring(native_reverted ? 1 : 0) +
                     L";revert-win32=" + std::to_wstring(native_revert_error);
+                if (native_status >= 0 && native_lowbox_token) {
+                    TOKEN_TYPE native_token_type = TokenImpersonation;
+                    DWORD native_token_type_bytes = 0;
+                    const BOOL native_type_queried = GetTokenInformation(
+                        native_lowbox_token, TokenType, &native_token_type,
+                        sizeof(native_token_type), &native_token_type_bytes);
+                    const DWORD native_type_error = native_type_queried
+                        ? ERROR_SUCCESS : GetLastError();
+                    native_delegation_result += L";token-type-query=" +
+                        std::wstring(native_type_queried &&
+                            native_token_type_bytes == sizeof(native_token_type)
+                                ? L"success" : L"failed") +
+                        L";token-type=" + std::to_wstring(
+                            static_cast<int>(native_token_type)) +
+                        L";token-type-win32=" + std::to_wstring(native_type_error);
+                    if (native_type_queried &&
+                        native_token_type_bytes == sizeof(native_token_type) &&
+                        native_token_type == TokenPrimary) {
+                        STARTUPINFOW native_startup{};
+                        native_startup.cb = sizeof(native_startup);
+                        native_startup.lpDesktop =
+                            const_cast<LPWSTR>(g_desktop_path.c_str());
+                        PROCESS_INFORMATION native_process{};
+                        const BOOL native_launch_created = CreateProcessAsUserW(
+                            native_lowbox_token, g_fixture_path.c_str(),
+                            mutable_command.data(), nullptr, nullptr, FALSE,
+                            CREATE_SUSPENDED, nullptr, g_staging_root.c_str(),
+                            &native_startup, &native_process);
+                        const DWORD native_launch_error = native_launch_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        native_delegation_result += L";launch=" +
+                            std::wstring(native_launch_created
+                                ? L"created-suspended" : L"failed") +
+                            L";launch-win32=" + std::to_wstring(native_launch_error);
+                        if (native_launch_created) {
+                            Handle native_process_handle;
+                            native_process_handle.value = native_process.hProcess;
+                            Handle native_thread_handle;
+                            native_thread_handle.value = native_process.hThread;
+                            try {
+                                VerifyChildToken(native_process_handle.value,
+                                    source_token.value, package_sid.value);
+                                Check(TerminateProcess(native_process_handle.value,
+                                    ERROR_PROCESS_ABORTED),
+                                    "TerminateProcess(native LowBox launch probe)");
+                                const DWORD native_terminated = WaitForSingleObject(
+                                    native_process_handle.value, 5000);
+                                if (native_terminated != WAIT_OBJECT_0)
+                                    throw std::runtime_error(
+                                        "native LowBox launch probe did not terminate while suspended");
+                                native_delegation_result +=
+                                    L";child-token=verified;terminated-before-resume=1";
+                            } catch (...) {
+                                if (WaitForSingleObject(native_process_handle.value, 0) ==
+                                        WAIT_TIMEOUT) {
+                                    (void)TerminateProcess(native_process_handle.value,
+                                        ERROR_PROCESS_ABORTED);
+                                    (void)WaitForSingleObject(native_process_handle.value, 5000);
+                                }
+                                CloseHandle(native_lowbox_token);
+                                throw;
+                            }
+                        }
+                    } else {
+                        native_delegation_result += L";launch=skipped-invalid-token-type";
+                    }
+                }
                 if (native_lowbox_token) CloseHandle(native_lowbox_token);
                 if (!native_reverted && native_revert_error != ERROR_SUCCESS)
                     throw std::runtime_error(
