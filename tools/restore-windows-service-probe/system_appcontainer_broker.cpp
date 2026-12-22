@@ -1922,6 +1922,22 @@ void RunBroker() {
             // Compare restricted-token creation using minimally requested
             // versus all-access duplicate handles. This isolates handle rights
             // without changing the SCM source token or production behavior.
+            // Test CreateAppContainerToken directly on unmodified duplicates
+            // of the SCM token. This distinguishes a duplicate-handle/token-type
+            // effect from the additional CreateRestrictedToken transformation.
+            auto direct_duplicate_appcontainer_probe =
+                [&](const wchar_t* label, HANDLE input) -> std::wstring {
+                    HANDLE output = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL created = create_appcontainer_token(
+                        input, &security, &output);
+                    const DWORD error = created ? ERROR_SUCCESS : GetLastError();
+                    if (output) CloseHandle(output);
+                    return std::wstring(label) + L"=" +
+                        (created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(error);
+                };
+
             HANDLE duplicated_primary_raw = nullptr;
             SetLastError(ERROR_SUCCESS);
             const BOOL duplicated_primary = DuplicateTokenEx(source_token.value,
@@ -1936,6 +1952,10 @@ void RunBroker() {
             if (duplicated_primary) {
                 Handle duplicated_primary_token;
                 duplicated_primary_token.value = duplicated_primary_raw;
+                source_probe_result += L";" +
+                    direct_duplicate_appcontainer_probe(
+                        L"scm-source-primary-direct-appcontainer",
+                        duplicated_primary_token.value);
                 source_probe_result += L";" +
                     restricted_token_probe(L"scm-source-primary-clone",
                         duplicated_primary_token.value, nullptr);
@@ -1979,6 +1999,10 @@ void RunBroker() {
             if (duplicated_impersonation) {
                 Handle duplicated_impersonation_token;
                 duplicated_impersonation_token.value = duplicated_impersonation_raw;
+                source_probe_result += L";" +
+                    direct_duplicate_appcontainer_probe(
+                        L"scm-source-impersonation-direct-appcontainer",
+                        duplicated_impersonation_token.value);
                 source_probe_result += L";" +
                     restricted_token_probe(L"scm-source-impersonation-clone",
                         duplicated_impersonation_token.value, nullptr);
