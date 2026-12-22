@@ -858,7 +858,7 @@ void VerifySectionCanaryDacl(HANDLE section_handle) {
             local_service = true;
         else if (trustee == L"S-1-1-0" && ace->Mask == 0x00000007 && !world)
             world = true;
-        else if (trustee == L"S-1-5-18" && ace->Mask == 0x001F001F && !system)
+        else if (trustee == L"S-1-5-18" && ace->Mask == 0x000F001F && !system)
             system = true;
         else {
             LocalFree(descriptor);
@@ -872,7 +872,7 @@ void VerifySectionCanaryDacl(HANDLE section_handle) {
 void CreateAndVerifySectionCanary(HANDLE local_service_token, SectionCanaryCleanup& cleanup) {
     cleanup.name = L"Global\\midSunday-Restore-SectionCanary-" +
         std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
-    const std::wstring sddl = L"D:P(A;;0x00000007;;;LS)(A;;0x00000007;;;WD)(A;;0x001F001F;;;SY)";
+    const std::wstring sddl = L"D:P(A;;0x00000007;;;LS)(A;;0x00000007;;;WD)(A;;0x000F001F;;;SY)";
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
