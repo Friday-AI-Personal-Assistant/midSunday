@@ -2156,7 +2156,7 @@ void RunBroker() {
                                     marker_path + L"\" --hold-open";
                                 std::vector<wchar_t> probe_command(
                                     probe_line.begin(), probe_line.end());
-                                probe_command.push_back(L'\\0');
+                                probe_command.push_back(L'\0');
                                 PROCESS_INFORMATION probe_process{};
                                 SetLastError(ERROR_SUCCESS);
                                 const BOOL launched = CreateProcessAsUserW(
