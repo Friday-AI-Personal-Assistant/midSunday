@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <climits>
+#include <cstring>
 
 namespace {
 std::wstring g_service_name;
@@ -1590,6 +1591,120 @@ void VerifyBrokerDesktopAccess(HANDLE local_service_impersonation_token) {
             ";close-win32=" + std::to_string(station_close_error));
 }
 
+
+struct StagingPathPins {
+    Handle parent;
+    Handle root;
+    std::wstring parent_path;
+    std::wstring root_path;
+    FILE_ID_INFO parent_identity{};
+    FILE_ID_INFO root_identity{};
+};
+
+FILE_ID_INFO VerifyPinnedDirectoryHandle(HANDLE handle, const std::wstring& label) {
+    FILE_ATTRIBUTE_TAG_INFO attributes{};
+    if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfo,
+            &attributes, sizeof(attributes)))
+        throw std::runtime_error("directory attribute query failed for " + Utf8(label) +
+            ";win32=" + std::to_string(GetLastError()));
+    if (!(attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("directory is not a plain non-reparse directory: " + Utf8(label));
+    FILE_ID_INFO identity{};
+    if (!GetFileInformationByHandleEx(handle, FileIdInfo, &identity, sizeof(identity)))
+        throw std::runtime_error("directory file identity query failed for " + Utf8(label) +
+            ";win32=" + std::to_string(GetLastError()));
+    return identity;
+}
+
+bool SameFileIdentity(const FILE_ID_INFO& left, const FILE_ID_INFO& right) {
+    return left.VolumeSerialNumber == right.VolumeSerialNumber &&
+        std::memcmp(left.FileId.Identifier, right.FileId.Identifier,
+            sizeof(left.FileId.Identifier)) == 0;
+}
+
+void VerifyStagingPathStillNamesPinnedDirectory(const std::wstring& path,
+        const FILE_ID_INFO& expected, const std::wstring& label) {
+    Handle reopened;
+    reopened.value = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        nullptr);
+    if (reopened.value == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("reopen staging path for identity verification failed;path=" +
+            Utf8(path) + ";win32=" + std::to_string(GetLastError()));
+    const FILE_ID_INFO actual = VerifyPinnedDirectoryHandle(reopened.value, label);
+    if (!SameFileIdentity(actual, expected))
+        throw std::runtime_error("staging path no longer names its pinned directory identity;path=" +
+            Utf8(path));
+}
+
+void RequireRenameBlocked(const std::wstring& path, const std::wstring& label) {
+    const std::wstring destination = path + L".midSunday-path-race-probe";
+    SetLastError(ERROR_SUCCESS);
+    const DWORD destination_attributes = GetFileAttributesW(destination.c_str());
+    if (destination_attributes != INVALID_FILE_ATTRIBUTES ||
+        GetLastError() != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("staging rename-probe destination already exists;path=" + Utf8(destination));
+    SetLastError(ERROR_SUCCESS);
+    const BOOL renamed = MoveFileExW(path.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH);
+    const DWORD error = renamed ? ERROR_SUCCESS : GetLastError();
+    if (renamed)
+        throw std::runtime_error("pinned staging " + Utf8(label) + " was unexpectedly renamed");
+    if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("pinned staging " + Utf8(label) +
+            " rename failed for an unexpected reason;win32=" + std::to_string(error));
+}
+
+void VerifyStagingPathPins(StagingPathPins& pins, const wchar_t* phase) {
+    const FILE_ID_INFO parent_handle_identity =
+        VerifyPinnedDirectoryHandle(pins.parent.value, L"staging parent handle");
+    const FILE_ID_INFO root_handle_identity =
+        VerifyPinnedDirectoryHandle(pins.root.value, L"staging root handle");
+    if (!SameFileIdentity(parent_handle_identity, pins.parent_identity) ||
+        !SameFileIdentity(root_handle_identity, pins.root_identity))
+        throw std::runtime_error("pinned staging directory identity changed while handles were held");
+
+    VerifyStagingPathStillNamesPinnedDirectory(pins.parent_path,
+        pins.parent_identity, L"staging parent path");
+    VerifyStagingPathStillNamesPinnedDirectory(pins.root_path,
+        pins.root_identity, L"staging root path");
+    RequireRenameBlocked(pins.root_path, L"root");
+    RequireRenameBlocked(pins.parent_path, L"parent");
+    VerifyStagingPathStillNamesPinnedDirectory(pins.parent_path,
+        pins.parent_identity, L"staging parent path after rename probe");
+    VerifyStagingPathStillNamesPinnedDirectory(pins.root_path,
+        pins.root_identity, L"staging root path after rename probe");
+
+    AppendReport(std::wstring(L"system-broker-staging-path-pin-") + phase +
+        L"=parent-no-reparse;root-no-reparse;parent-rename-denied;root-rename-denied;identity-unchanged=1");
+}
+
+void PinStagingPaths(StagingPathPins& pins, const std::wstring& staging_root) {
+    pins.root_path = staging_root;
+    pins.parent_path = std::filesystem::path(staging_root).parent_path().wstring();
+    if (pins.parent_path.empty() || pins.parent_path == pins.root_path)
+        throw std::runtime_error("staging parent path could not be resolved");
+    const DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    // Deliberately omit FILE_SHARE_DELETE. These handles pin both directories
+    // against rename/replacement for the lifetime of the AppContainer worker.
+    pins.parent.value = CreateFileW(pins.parent_path.c_str(),
+        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, flags, nullptr);
+    if (pins.parent.value == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("open staging parent pin failed;path=" +
+            Utf8(pins.parent_path) + ";win32=" + std::to_string(GetLastError()));
+    pins.parent_identity = VerifyPinnedDirectoryHandle(pins.parent.value, L"staging parent");
+    pins.root.value = CreateFileW(pins.root_path.c_str(),
+        FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, flags, nullptr);
+    if (pins.root.value == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("open staging root pin failed;path=" +
+            Utf8(pins.root_path) + ";win32=" + std::to_string(GetLastError()));
+    pins.root_identity = VerifyPinnedDirectoryHandle(pins.root.value, L"staging root");
+}
+
+
 void RunBroker() {
     Handle own_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &own_token.value),
@@ -1667,6 +1782,9 @@ void RunBroker() {
         "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
     VerifyLaunchPaths();
+    StagingPathPins staging_path_pins;
+    PinStagingPaths(staging_path_pins, g_staging_root);
+    VerifyStagingPathPins(staging_path_pins, L"before-child");
     std::wstring canary_path;
     CreateAndVerifyIsolationCanary(local_service_impersonation_token.value,
         package_sid.value, canary_path);
@@ -1964,6 +2082,7 @@ void RunBroker() {
     if (exit_code != 0)
         throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
     VerifyMarker();
+    VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-event-canary=query-sync-denied,modify-denied;source-localservice-event-canary=allowed;win32=5");

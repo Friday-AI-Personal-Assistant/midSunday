@@ -6373,6 +6373,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-localservice-job-object-canary=",
         L"system-broker-appcontainer-job-object-canary=",
         L"system-broker-appcontainer-job-object-canary-cleanup=",
+        L"system-broker-staging-path-pin-before-child=",
+        L"system-broker-staging-path-pin-after-child=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6504,6 +6506,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-appcontainer-job-object-canary-cleanup=") != 1 ||
         job_object_cleanup_record != L"system-broker-appcontainer-job-object-canary-cleanup=verified")
         throw std::runtime_error("named job object canary cleanup record is missing or unsuccessful");
+
+
+    const std::wstring staging_pin_before =
+        find_report_line(L"system-broker-staging-path-pin-before-child=");
+    const std::wstring staging_pin_after =
+        find_report_line(L"system-broker-staging-path-pin-after-child=");
+    if (count_report_lines(L"system-broker-staging-path-pin-before-child=") != 1 ||
+        staging_pin_before != L"system-broker-staging-path-pin-before-child=parent-no-reparse;root-no-reparse;parent-rename-denied;root-rename-denied;identity-unchanged=1")
+        throw std::runtime_error("staging parent/root no-reparse and pre-child rename-resistance proof is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-staging-path-pin-after-child=") != 1 ||
+        staging_pin_after != L"system-broker-staging-path-pin-after-child=parent-no-reparse;root-no-reparse;parent-rename-denied;root-rename-denied;identity-unchanged=1")
+        throw std::runtime_error("staging parent/root identity and post-child rename-resistance proof is missing or unsuccessful");
 
     const std::wstring lowbox_source_integrity_record =
         find_report_line(L"localservice-lowbox-source-integrity-rid=");
