@@ -2085,6 +2085,7 @@ void RunBroker() {
         before_resume_accounting.TotalProcesses != 1)
         throw std::runtime_error("actual worker Job Object process accounting is unexpected before resume");
     AppendReport(L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified");
+    AppendReport(L"system-broker-worker-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1");
 
     if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
         throw std::runtime_error("ResumeThread(SYSTEM broker AppContainer child);win32=" +

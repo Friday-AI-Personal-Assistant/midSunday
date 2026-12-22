@@ -6513,7 +6513,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring worker_job_before =
         find_report_line(L"system-broker-worker-job-before-resume=");
     if (count_report_lines(L"system-broker-worker-job-before-resume=") != 1 ||
-        worker_job_before != L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified")
+        worker_job_before != L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified") {
+        throw std::runtime_error("actual worker Job Object pre-resume proof is missing or unsuccessful");
+    }
+    const std::wstring worker_launch =
+        find_report_line(L"system-broker-worker-launch=");
+    if (count_report_lines(L"system-broker-worker-launch=") != 1 ||
+        worker_launch != L"system-broker-worker-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1")
         throw std::runtime_error("actual worker Job Object configuration and pre-resume membership proof is missing or unsuccessful");
 
     const std::wstring worker_job_close =
