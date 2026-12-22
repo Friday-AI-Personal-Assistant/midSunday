@@ -1973,6 +1973,59 @@ static void RunLocalServiceAppContainerStagingProbe() {
             std::to_wstring(inherited_error));
     }
 
+    // Compare CreateProcessAsUserW against the direct CreateProcessW
+    // SECURITY_CAPABILITIES path while keeping the same restricted LocalService
+    // caller, primary token, attribute list, desktop, command and working folder.
+    // This is diagnostic only: the child is created suspended and terminated.
+    ScopedTokenHandle local_service_asuser_token;
+    if (!OpenProcessToken(GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+            &local_service_asuser_token.value)) {
+        AppendServiceReport(L"localservice-asuser-appcontainer-source-token=failed;win32=" +
+            std::to_wstring(GetLastError()));
+    } else {
+        std::vector<wchar_t> local_service_asuser_command(
+            local_service_command.begin(), local_service_command.end());
+        local_service_asuser_command.push_back(L'\\0');
+        STARTUPINFOEXW local_service_asuser_startup{};
+        local_service_asuser_startup.StartupInfo.cb =
+            sizeof(local_service_asuser_startup);
+        local_service_asuser_startup.StartupInfo.lpDesktop =
+            const_cast<LPWSTR>(appcontainer_desktop_path.c_str());
+        local_service_asuser_startup.lpAttributeList = attribute_list;
+        PROCESS_INFORMATION local_service_asuser_child{};
+        ScopedLowBoxChild local_service_asuser_guard;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL asuser_created = CreateProcessAsUserW(
+            local_service_asuser_token.value, nullptr,
+            local_service_asuser_command.data(), nullptr, nullptr, FALSE,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+            nullptr, g_staging_path.c_str(),
+            &local_service_asuser_startup.StartupInfo,
+            &local_service_asuser_child);
+        const DWORD asuser_error = asuser_created ? ERROR_SUCCESS : GetLastError();
+        if (asuser_created) {
+            local_service_asuser_guard.process = local_service_asuser_child.hProcess;
+            local_service_asuser_guard.thread = local_service_asuser_child.hThread;
+            local_service_asuser_child.hProcess = nullptr;
+            local_service_asuser_child.hThread = nullptr;
+            if (!TerminateProcess(local_service_asuser_guard.process,
+                    ERROR_PROCESS_ABORTED))
+                throw std::runtime_error("TerminateProcess(LocalService CreateProcessAsUserW AppContainer diagnostic) failed with Win32 error " +
+                    std::to_string(GetLastError()));
+            const DWORD asuser_wait = WaitForSingleObject(
+                local_service_asuser_guard.process, 5000);
+            if (asuser_wait != WAIT_OBJECT_0)
+                throw std::runtime_error("LocalService CreateProcessAsUserW AppContainer diagnostic child did not stop");
+            local_service_asuser_guard.stopped = true;
+        }
+        AppendServiceReport(L"localservice-asuser-appcontainer-create=" +
+            std::wstring(asuser_created ? L"created-and-terminated" : L"failed") +
+            L";win32=" + std::to_wstring(asuser_error));
+        local_service_asuser_token.CloseChecked(
+            "CloseHandle(LocalService CreateProcessAsUserW diagnostic token)");
+    }
+
     PROCESS_INFORMATION local_service_child{};
     if (CreateProcessW(nullptr, local_service_mutable_command.data(),
             nullptr, nullptr, FALSE,
