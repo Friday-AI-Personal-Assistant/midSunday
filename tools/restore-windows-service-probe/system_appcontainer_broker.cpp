@@ -2090,6 +2090,95 @@ void RunBroker() {
             if (!normalized_attributes_zero)
                 throw std::runtime_error("normalized restricting-SID attributes are not zero");
 
+            // Repeat CreateRestrictedToken against the exact SCM-created
+            // LocalService token, now using a contract-correct restricting-SID
+            // array. Earlier attempts copied TokenRestrictedSids attributes
+            // (0x7), although SidsToRestrict requires Attributes=0.
+            // Test the original handle and fresh primary/impersonation
+            // duplicates so token type and handle provenance are observable.
+            auto normalized_scm_restricting_sid_probe =
+                [&](const wchar_t* label, HANDLE input) -> std::wstring {
+                    HANDLE output = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL created = CreateRestrictedToken(
+                        input, 0, 0, nullptr, 0, nullptr,
+                        static_cast<DWORD>(normalized_restricting_sids.size()),
+                        normalized_restricting_sids.empty()
+                            ? nullptr : normalized_restricting_sids.data(),
+                        &output);
+                    const DWORD error = created ? ERROR_SUCCESS : GetLastError();
+                    std::wstring result = std::wstring(label) + L"=" +
+                        (created ? L"created" : L"failed") +
+                        L";count=" + std::to_wstring(normalized_restricting_sids.size()) +
+                        L";attributes-zero=" + (normalized_attributes_zero ? L"1" : L"0") +
+                        L";win32=" + std::to_wstring(error);
+                    if (output) {
+                        Handle derived;
+                        derived.value = output;
+                        const std::wstring shape_label = std::wstring(label) + L"-shape";
+                        result += L";" + token_shape_probe(shape_label.c_str(), derived.value);
+
+                        HANDLE appcontainer_output = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL appcontainer_created =
+                            create_appcontainer_token(derived.value, &security,
+                                &appcontainer_output);
+                        const DWORD appcontainer_error = appcontainer_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        result += L";" + std::wstring(label) +
+                            L"-appcontainer=" +
+                            (appcontainer_created ? L"created" : L"failed") +
+                            L";win32=" + std::to_wstring(appcontainer_error);
+                        if (appcontainer_output) CloseHandle(appcontainer_output);
+                    }
+                    return result;
+                };
+
+            source_probe_result += L";" +
+                normalized_scm_restricting_sid_probe(
+                    L"scm-source-normalized-restricting-sids-clone",
+                    source_token.value);
+
+            HANDLE normalized_primary_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL normalized_primary_created = DuplicateTokenEx(
+                source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE |
+                    TOKEN_ASSIGN_PRIMARY, nullptr, SecurityImpersonation,
+                TokenPrimary, &normalized_primary_raw);
+            const DWORD normalized_primary_error = normalized_primary_created
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";scm-source-normalized-primary-duplicate=" +
+                std::wstring(normalized_primary_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(normalized_primary_error);
+            if (normalized_primary_created) {
+                Handle normalized_primary;
+                normalized_primary.value = normalized_primary_raw;
+                source_probe_result += L";" +
+                    normalized_scm_restricting_sid_probe(
+                        L"scm-primary-normalized-restricting-sids-clone",
+                        normalized_primary.value);
+            }
+
+            HANDLE normalized_impersonation_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL normalized_impersonation_created = DuplicateTokenEx(
+                source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE, nullptr,
+                SecurityImpersonation, TokenImpersonation,
+                &normalized_impersonation_raw);
+            const DWORD normalized_impersonation_error =
+                normalized_impersonation_created ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";scm-source-normalized-impersonation-duplicate=" +
+                std::wstring(normalized_impersonation_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(normalized_impersonation_error);
+            if (normalized_impersonation_created) {
+                Handle normalized_impersonation;
+                normalized_impersonation.value = normalized_impersonation_raw;
+                source_probe_result += L";" +
+                    normalized_scm_restricting_sid_probe(
+                        L"scm-impersonation-normalized-restricting-sids-clone",
+                        normalized_impersonation.value);
+            }
+
             HANDLE restricted_system_raw = nullptr;
             SetLastError(ERROR_SUCCESS);
             const BOOL restricted_system_created = CreateRestrictedToken(
