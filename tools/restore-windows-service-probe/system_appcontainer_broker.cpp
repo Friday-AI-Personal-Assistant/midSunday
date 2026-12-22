@@ -1946,7 +1946,7 @@ void RunBroker() {
                         const std::wstring line = L"\"" + g_fixture_path +
                             L"\" --write-staging-marker \"" + marker + L"\" --hold-open";
                         std::vector<wchar_t> command(line.begin(), line.end());
-                        command.push_back(L'\\0');
+                        command.push_back(L'\0');
                         STARTUPINFOW startup{};
                         startup.cb = sizeof(startup);
                         startup.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
