@@ -98,6 +98,19 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(canary_error == ERROR_SUCCESS ? 6 : 7);
         }
+
+        SetLastError(ERROR_SUCCESS);
+        HANDLE canary_write = CreateFileW(canary_path, GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const DWORD canary_write_error = canary_write == INVALID_HANDLE_VALUE
+            ? GetLastError() : ERROR_SUCCESS;
+        if (canary_write != INVALID_HANDLE_VALUE) CloseHandle(canary_write);
+        HeapFree(GetProcessHeap(), 0, canary_path);
+        if (canary_write_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(canary_write_error == ERROR_SUCCESS ? 8 : 9);
+        }
     }
 
     const bool marker_ok = WriteMarker(marker_path);
