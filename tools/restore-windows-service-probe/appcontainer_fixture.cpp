@@ -40,6 +40,18 @@ static bool WriteMarker(const wchar_t* marker_path) {
     return write_ok && close_ok && written == sizeof(contents) - 1;
 }
 
+static bool WriteLiveJobCloseMarker(const wchar_t* marker_path) {
+    HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (marker == INVALID_HANDLE_VALUE) return false;
+    const char contents[] = "live AppContainer Job Object close canary";
+    DWORD written = 0;
+    const BOOL write_ok = WriteFile(marker, contents,
+        static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr);
+    const BOOL close_ok = CloseHandle(marker);
+    return write_ok && close_ok && written == sizeof(contents) - 1;
+}
+
 extern "C" void WINAPI FixtureEntry() {
     const wchar_t* command = GetCommandLineW();
     if (!command) ExitProcess(2);
@@ -60,13 +72,20 @@ extern "C" void WINAPI FixtureEntry() {
     while (*operation && *probe == *operation) { ++operation; ++probe; }
     const bool verify_isolation = *operation == L'\0' &&
         (*probe == L' ' || *probe == L'\t');
+    bool job_close_canary = false;
     if (!verify_isolation) {
         operation = L"--write-staging-marker";
         probe = command;
         while (*operation && *probe == *operation) { ++operation; ++probe; }
-        if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+        if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) {
+            operation = L"--job-close-canary";
+            probe = command;
+            while (*operation && *probe == *operation) { ++operation; ++probe; }
+            if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+            job_close_canary = true;
+        }
     }
-    command = SkipSpaces(probe);
+
 
     wchar_t* canary_path = nullptr;
     if (verify_isolation) {
@@ -364,6 +383,13 @@ extern "C" void WINAPI FixtureEntry() {
     if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
     if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
     if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
+    if (job_close_canary) {
+        const bool marker_ok = WriteLiveJobCloseMarker(marker_path);
+        HeapFree(GetProcessHeap(), 0, marker_path);
+        if (!marker_ok) ExitProcess(4);
+        Sleep(INFINITE);
+        ExitProcess(0);
+    }
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(marker_ok ? 0 : 4);
