@@ -2586,6 +2586,86 @@ void RunBroker() {
                     native_filter_probe(L"scm-native-impersonation-filter",
                         native_impersonation.value);
             }
+            // Probe whether the disabled LocalService token privileges are the
+            // caller-context gate for CreateAppContainerToken. Each test uses a
+            // disposable impersonation-token duplicate; the SCM source token and
+            // production service identity are never modified.
+            auto impersonated_privilege_probe = [&](const wchar_t* privilege_name) -> std::wstring {
+                Handle privilege_token;
+                if (!DuplicateTokenEx(source_token.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_PRIVILEGES,
+                        nullptr, SecurityImpersonation, TokenImpersonation,
+                        &privilege_token.value)) {
+                    return L"privilege-probe-duplicate-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                LUID privilege_luid{};
+                if (!LookupPrivilegeValueW(nullptr, privilege_name, &privilege_luid)) {
+                    return L"privilege-probe-lookup-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                TOKEN_PRIVILEGES requested{};
+                requested.PrivilegeCount = 1;
+                requested.Privileges[0].Luid = privilege_luid;
+                requested.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL adjusted = AdjustTokenPrivileges(privilege_token.value,
+                    FALSE, &requested, 0, nullptr, nullptr);
+                const DWORD adjust_error = GetLastError();
+                bool enabled = false;
+                if (adjusted && adjust_error == ERROR_SUCCESS) {
+                    const auto privileges = TokenBuffer(privilege_token.value, TokenPrivileges);
+                    if (privileges.size() >= sizeof(DWORD)) {
+                        const auto* list = reinterpret_cast<const TOKEN_PRIVILEGES*>(privileges.data());
+                        if (list->PrivilegeCount <=
+                                (privileges.size() - sizeof(DWORD)) / sizeof(LUID_AND_ATTRIBUTES)) {
+                            for (DWORD i = 0; i < list->PrivilegeCount; ++i) {
+                                const auto& item = list->Privileges[i];
+                                if (item.Luid.LowPart == privilege_luid.LowPart &&
+                                    item.Luid.HighPart == privilege_luid.HighPart &&
+                                    (item.Attributes & SE_PRIVILEGE_ENABLED)) {
+                                    enabled = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                std::wstring result = std::wstring(L"privilege-") + privilege_name +
+                    L"-enable=" + (enabled ? L"verified" : L"failed") +
+                    L";adjust-win32=" + std::to_wstring(adjust_error);
+                if (enabled) {
+                    HANDLE appcontainer = nullptr;
+                    BOOL created = FALSE;
+                    DWORD create_error = ERROR_SUCCESS;
+                    if (ImpersonateLoggedOnUser(privilege_token.value)) {
+                        SetLastError(ERROR_SUCCESS);
+                        created = create_appcontainer_token(source_token.value,
+                            &security, &appcontainer);
+                        create_error = created ? ERROR_SUCCESS : GetLastError();
+                        const BOOL reverted = RevertToSelf();
+                        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                        result += L";appcontainer=" +
+                            std::wstring(created ? L"created" : L"failed") +
+                            L";win32=" + std::to_wstring(create_error) +
+                            L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+                            L";revert-win32=" + std::to_wstring(revert_error);
+                        if (!reverted)
+                            throw std::runtime_error("RevertToSelf after privilege probe failed;win32=" +
+                                std::to_string(revert_error));
+                    } else {
+                        result += L";impersonation=failed;win32=" +
+                            std::to_wstring(GetLastError());
+                    }
+                    if (appcontainer) CloseHandle(appcontainer);
+                }
+                return result;
+            };
+            source_probe_result += L";" +
+                impersonated_privilege_probe(L"SeAssignPrimaryTokenPrivilege");
+            source_probe_result += L";" +
+                impersonated_privilege_probe(L"SeIncreaseQuotaPrivilege");
+
             // Record the same-object-handle impersonation test in the
             // consolidated diagnostic line consumed by the workflow output.
             // This duplicates only the handle, not the underlying token object.
