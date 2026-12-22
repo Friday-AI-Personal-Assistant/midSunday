@@ -2097,12 +2097,17 @@ void RunBroker() {
     if (exit_code != 0)
         throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION after_exit_accounting{};
-    Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
-        &after_exit_accounting, sizeof(after_exit_accounting), nullptr),
-        "QueryInformationJobObject(actual worker accounting after exit)");
+    const ULONGLONG accounting_deadline = GetTickCount64() + 2000;
+    do {
+        Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
+            &after_exit_accounting, sizeof(after_exit_accounting), nullptr),
+            "QueryInformationJobObject(actual worker accounting after exit)");
+        if (after_exit_accounting.ActiveProcesses == 0) break;
+        Sleep(10);
+    } while (GetTickCount64() < accounting_deadline);
     if (after_exit_accounting.ActiveProcesses != 0 ||
         after_exit_accounting.TotalProcesses != 1)
-        throw std::runtime_error("actual worker Job Object accounting did not return to zero active processes");
+        throw std::runtime_error("actual worker Job Object accounting did not return to zero active processes within the bounded verification period");
     AppendReport(L"system-broker-worker-job-after-exit=active-processes=0;total-processes=1");
     VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
