@@ -5653,7 +5653,7 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
     // Each child stays suspended: the test is about guaranteed teardown, not
     // execution. An independent observer handle verifies termination after
     // the guard unwinds.
-    for (int stage = 1; stage <= 4; ++stage) {
+    for (int stage = 1; stage <= 5; ++stage) {
         std::wstring command = Quote(executable) + L" --cleanup-guard-child";
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
         mutable_command.push_back(L'\0');
@@ -5712,11 +5712,22 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
                             std::to_string(GetLastError()));
                 }
 
-                if (stage == 4) {
+                if (stage == 4 || stage == 5) {
                     ScopedTokenHandle token;
                     Check(OpenProcessToken(guard.process, TOKEN_QUERY, &token.value),
                         "OpenProcessToken(LowBox cleanup self-test)");
                     (void)TokenTypeValue(token.value);
+                }
+
+                if (stage == 5) {
+                    const DWORD previous_suspend_count = ResumeThread(guard.thread);
+                    if (previous_suspend_count == static_cast<DWORD>(-1))
+                        throw std::runtime_error("ResumeThread(LowBox cleanup self-test) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    const DWORD running_wait = WaitForSingleObject(guard.process, 100);
+                    if (running_wait != WAIT_TIMEOUT)
+                        throw std::runtime_error("LowBox cleanup child did not remain running before injected failure;wait=" +
+                            std::to_string(running_wait) + ";win32=" + std::to_string(GetLastError()));
                 }
 
                 throw std::runtime_error("injected LowBox child cleanup failure;stage=" +
@@ -5750,7 +5761,7 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
                 std::to_string(stage) + ";wait=" + std::to_string(wait) +
                 ";win32=" + std::to_string(GetLastError()));
     }
-    std::wcout << L"lowbox-child-guard-cleanup=verified;stages=after-create,after-job-create,after-job-assign,during-token-inspection\n";
+    std::wcout << L"lowbox-child-guard-cleanup=verified;stages=after-create,after-job-create,after-job-assign,during-token-inspection,after-resume\n";
 }
 
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
@@ -6502,6 +6513,12 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        // A dedicated inert child mode lets the cleanup test verify that the
+        // same guard also stops a child after it has been resumed.
+        if (argc == 2 && std::wstring(argv[1]) == L"--cleanup-guard-child") {
+            Sleep(INFINITE);
+            return 0;
+        }
         if (argc >= 9) {
             // Record argument dispatch before any peer checks. This distinguishes
             // a child command-line parsing problem from a failure inside the probe.
