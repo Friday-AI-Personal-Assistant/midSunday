@@ -2064,6 +2064,21 @@ void RunBroker() {
         "IsProcessInJob(SYSTEM broker AppContainer child)");
     if (!in_job) throw std::runtime_error("AppContainer child is not contained by the broker Job Object");
 
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION actual_job_limits{};
+    Check(QueryInformationJobObject(job.value, JobObjectExtendedLimitInformation,
+        &actual_job_limits, sizeof(actual_job_limits), nullptr),
+        "QueryInformationJobObject(actual worker limits)");
+    if (actual_job_limits.BasicLimitInformation.LimitFlags != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        throw std::runtime_error("actual worker Job Object does not have exactly KILL_ON_JOB_CLOSE with breakaway disabled");
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION before_resume_accounting{};
+    Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
+        &before_resume_accounting, sizeof(before_resume_accounting), nullptr),
+        "QueryInformationJobObject(actual worker accounting before resume)");
+    if (before_resume_accounting.ActiveProcesses != 1 ||
+        before_resume_accounting.TotalProcesses != 1)
+        throw std::runtime_error("actual worker Job Object process accounting is unexpected before resume");
+    AppendReport(L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified");
+
     if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
         throw std::runtime_error("ResumeThread(SYSTEM broker AppContainer child);win32=" +
             std::to_string(GetLastError()));
@@ -2081,6 +2096,14 @@ void RunBroker() {
         "GetExitCodeProcess(SYSTEM broker AppContainer child)");
     if (exit_code != 0)
         throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION after_exit_accounting{};
+    Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
+        &after_exit_accounting, sizeof(after_exit_accounting), nullptr),
+        "QueryInformationJobObject(actual worker accounting after exit)");
+    if (after_exit_accounting.ActiveProcesses != 0 ||
+        after_exit_accounting.TotalProcesses != 1)
+        throw std::runtime_error("actual worker Job Object accounting did not return to zero active processes");
+    AppendReport(L"system-broker-worker-job-after-exit=active-processes=0;total-processes=1");
     VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");

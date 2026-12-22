@@ -6375,6 +6375,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-appcontainer-job-object-canary-cleanup=",
         L"system-broker-staging-path-pin-before-child=",
         L"system-broker-staging-path-pin-after-child=",
+        L"system-broker-worker-job-before-resume=",
+        L"system-broker-worker-job-after-exit=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6507,6 +6509,17 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         job_object_cleanup_record != L"system-broker-appcontainer-job-object-canary-cleanup=verified")
         throw std::runtime_error("named job object canary cleanup record is missing or unsuccessful");
 
+
+    const std::wstring worker_job_before =
+        find_report_line(L"system-broker-worker-job-before-resume=");
+    const std::wstring worker_job_after =
+        find_report_line(L"system-broker-worker-job-after-exit=");
+    if (count_report_lines(L"system-broker-worker-job-before-resume=") != 1 ||
+        worker_job_before != L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified")
+        throw std::runtime_error("actual worker Job Object configuration and pre-resume membership proof is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-worker-job-after-exit=") != 1 ||
+        worker_job_after != L"system-broker-worker-job-after-exit=active-processes=0;total-processes=1")
+        throw std::runtime_error("actual worker Job Object post-exit accounting proof is missing or unsuccessful");
 
     const std::wstring staging_pin_before =
         find_report_line(L"system-broker-staging-path-pin-before-child=");
