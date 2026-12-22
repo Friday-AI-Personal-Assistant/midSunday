@@ -2756,6 +2756,65 @@ void RunBroker() {
             source_probe_result += L";" + system_tcb_caller_probe(false);
             source_probe_result += L";" + system_tcb_caller_probe(true);
 
+            // Test whether the LocalService thread-token impersonation level
+            // is relevant to the API denial. Use a disposable duplicate of the
+            // exact SCM source token at SecurityDelegation, verify its level,
+            // and make only the same AppContainer-token request. The source
+            // token and production service identity remain unchanged.
+            Handle delegation_token;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL delegation_duplicate_created = DuplicateTokenEx(
+                source_token.value, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                SecurityDelegation, TokenImpersonation, &delegation_token.value);
+            const DWORD delegation_duplicate_error = delegation_duplicate_created
+                ? ERROR_SUCCESS : GetLastError();
+            std::wstring delegation_probe_result =
+                L"localservice-delegation-token-duplicate=" +
+                std::wstring(delegation_duplicate_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(delegation_duplicate_error);
+            if (delegation_duplicate_created) {
+                SECURITY_IMPERSONATION_LEVEL actual_level = SecurityAnonymous;
+                DWORD level_bytes = 0;
+                const BOOL level_queried = GetTokenInformation(delegation_token.value,
+                    TokenImpersonationLevel, &actual_level, sizeof(actual_level),
+                    &level_bytes);
+                const DWORD level_error = level_queried ? ERROR_SUCCESS : GetLastError();
+                delegation_probe_result += L";level-query=" +
+                    std::wstring(level_queried && level_bytes == sizeof(actual_level)
+                        ? L"success" : L"failed") +
+                    L";level-win32=" + std::to_wstring(level_error) +
+                    L";level=" + std::to_wstring(static_cast<int>(actual_level));
+                if (level_queried && level_bytes == sizeof(actual_level) &&
+                    actual_level == SecurityDelegation) {
+                    HANDLE delegation_appcontainer = nullptr;
+                    BOOL delegation_created = FALSE;
+                    DWORD delegation_create_error = ERROR_SUCCESS;
+                    if (ImpersonateLoggedOnUser(delegation_token.value)) {
+                        SetLastError(ERROR_SUCCESS);
+                        delegation_created = create_appcontainer_token(
+                            source_token.value, &security, &delegation_appcontainer);
+                        delegation_create_error = delegation_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        const BOOL reverted = RevertToSelf();
+                        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                        delegation_probe_result += L";appcontainer=" +
+                            std::wstring(delegation_created ? L"created" : L"failed") +
+                            L";create-win32=" + std::to_wstring(delegation_create_error) +
+                            L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+                            L";revert-win32=" + std::to_wstring(revert_error);
+                        if (!reverted)
+                            throw std::runtime_error(
+                                "RevertToSelf after LocalService delegation probe failed;win32=" +
+                                std::to_string(revert_error));
+                    } else {
+                        delegation_probe_result += L";impersonation=failed;win32=" +
+                            std::to_wstring(GetLastError());
+                    }
+                    if (delegation_appcontainer) CloseHandle(delegation_appcontainer);
+                }
+            }
+            source_probe_result += L";" + delegation_probe_result;
+
             // Record the same-object-handle impersonation test in the
             // consolidated diagnostic line consumed by the workflow output.
             // This duplicates only the handle, not the underlying token object.
