@@ -90,11 +90,22 @@ extern "C" void WINAPI FixtureEntry() {
         }
         command = SkipSpaces(command);
     }
+    wchar_t* section_name = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &section_name)) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, event_name);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
         if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
         if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
+        if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
@@ -103,6 +114,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
         if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
         if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
+        if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
         ExitProcess(2);
     }
 
@@ -180,8 +192,27 @@ extern "C" void WINAPI FixtureEntry() {
         if (event_modify) CloseHandle(event_modify);
         HeapFree(GetProcessHeap(), 0, event_name);
         if (event_modify_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, section_name);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(event_modify_error == ERROR_SUCCESS ? 18 : 19);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE section_read = OpenFileMappingW(FILE_MAP_READ, FALSE, section_name);
+        const DWORD section_read_error = section_read ? ERROR_SUCCESS : GetLastError();
+        if (section_read) CloseHandle(section_read);
+        if (section_read_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, section_name);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(section_read_error == ERROR_SUCCESS ? 20 : 21);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE section_write = OpenFileMappingW(FILE_MAP_WRITE, FALSE, section_name);
+        const DWORD section_write_error = section_write ? ERROR_SUCCESS : GetLastError();
+        if (section_write) CloseHandle(section_write);
+        HeapFree(GetProcessHeap(), 0, section_name);
+        if (section_write_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(section_write_error == ERROR_SUCCESS ? 22 : 23);
         }
         if (registry_write != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
@@ -189,6 +220,7 @@ extern "C" void WINAPI FixtureEntry() {
         }
     }
 
+    if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(marker_ok ? 0 : 4);
