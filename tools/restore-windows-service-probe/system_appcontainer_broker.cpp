@@ -2772,10 +2772,13 @@ void RunBroker() {
                 L"localservice-delegation-token-duplicate=" +
                 std::wstring(delegation_duplicate_created ? L"created" : L"failed") +
                 L";win32=" + std::to_wstring(delegation_duplicate_error);
+            // Keep the verified delegation-level result in the enclosing
+            // scope so the native LowBox comparison can reuse this exact token.
+            SECURITY_IMPERSONATION_LEVEL actual_level = SecurityAnonymous;
+            DWORD level_bytes = 0;
+            BOOL level_queried = FALSE;
             if (delegation_duplicate_created) {
-                SECURITY_IMPERSONATION_LEVEL actual_level = SecurityAnonymous;
-                DWORD level_bytes = 0;
-                const BOOL level_queried = GetTokenInformation(delegation_token.value,
+                level_queried = GetTokenInformation(delegation_token.value,
                     TokenImpersonationLevel, &actual_level, sizeof(actual_level),
                     &level_bytes);
                 const DWORD level_error = level_queried ? ERROR_SUCCESS : GetLastError();
