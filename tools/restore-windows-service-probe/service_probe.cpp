@@ -1084,6 +1084,61 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     status_text.str() + L";is-appcontainer=" +
                     std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
                     L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
+                // Diagnostic only: NtCreateLowBoxToken has produced a verified
+                // AppContainer token. Try using that token directly with
+                // CreateProcessAsUserW, bypassing CreateAppContainerToken and
+                // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES. This isolates
+                // whether LocalService can create a process from the LowBox
+                // token it can already construct. The child remains suspended
+                // and is terminated immediately after its token is verified.
+                if (query_ok && is_appcontainer) {
+                    const std::wstring lowbox_command =
+                        L"\"" + g_fixture_path + L"\" --write-staging-marker \"" +
+                        g_appcontainer_private_marker + L"\"";
+                    std::vector<wchar_t> lowbox_mutable_command(
+                        lowbox_command.begin(), lowbox_command.end());
+                    lowbox_mutable_command.push_back(L'\0');
+                    STARTUPINFOW lowbox_startup{};
+                    lowbox_startup.cb = sizeof(lowbox_startup);
+                    PROCESS_INFORMATION lowbox_child{};
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL lowbox_created = CreateProcessAsUserW(
+                        lowbox_token, nullptr, lowbox_mutable_command.data(),
+                        nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                        nullptr, g_staging_path.c_str(), &lowbox_startup,
+                        &lowbox_child);
+                    const DWORD lowbox_create_error = lowbox_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    if (lowbox_created) {
+                        HANDLE child_token = nullptr;
+                        BOOL child_token_ok = OpenProcessToken(
+                            lowbox_child.hProcess, TOKEN_QUERY, &child_token);
+                        DWORD child_is_appcontainer = 0;
+                        DWORD child_returned = 0;
+                        if (child_token_ok) {
+                            child_token_ok = GetTokenInformation(
+                                child_token, TokenIsAppContainer, &child_is_appcontainer,
+                                sizeof(child_is_appcontainer), &child_returned);
+                            CloseHandle(child_token);
+                        }
+                        const BOOL terminated = TerminateProcess(
+                            lowbox_child.hProcess, ERROR_PROCESS_ABORTED);
+                        const DWORD wait = WaitForSingleObject(
+                            lowbox_child.hProcess, 5000);
+                        AppendServiceReport(
+                            L"localservice-lowbox-token-createprocessasuser=created;"
+                            L"child-token-verified=" +
+                            std::to_wstring(child_token_ok && child_is_appcontainer ? 1 : 0) +
+                            L";terminate=" + std::to_wstring(terminated ? 1 : 0) +
+                            L";wait=" + std::to_wstring(wait));
+                        CloseHandle(lowbox_child.hThread);
+                        CloseHandle(lowbox_child.hProcess);
+                    } else {
+                        AppendServiceReport(
+                            L"localservice-lowbox-token-createprocessasuser=failed;win32=" +
+                            std::to_wstring(lowbox_create_error));
+                    }
+                }
                 CloseHandle(lowbox_token);
             } else {
                 AppendServiceReport(L"localservice-nt-create-lowbox-token=failed;ntstatus=" +
