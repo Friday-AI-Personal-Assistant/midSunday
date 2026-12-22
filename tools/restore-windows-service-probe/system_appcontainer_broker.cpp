@@ -1905,34 +1905,66 @@ void RunBroker() {
             const std::wstring system_clone_result =
                 restricted_token_probe(L"system-token-clone", own_token.value, nullptr);
 
-            HANDLE duplicated_source_raw = nullptr;
+            // Test the exact SCM token handle before and after token duplication.
+            // The previous diagnostic only tested a DuplicateTokenEx-produced
+            // primary token with TOKEN_ADJUST_GROUPS; these controls isolate
+            // whether that conversion or access mask changes the API outcome.
+            LocalSid write_restricted_sid;
+            Check(ConvertStringSidToSidW(L"S-1-5-33", &write_restricted_sid.value),
+                "ConvertStringSidToSidW(Write Restricted SID)");
+            std::wstring source_probe_result =
+                restricted_token_probe(L"scm-source-direct-clone",
+                    source_token.value, nullptr);
+            source_probe_result += L";" +
+                restricted_token_probe(L"scm-source-direct-disable-write-restricted",
+                    source_token.value, write_restricted_sid.value);
+
+            HANDLE duplicated_primary_raw = nullptr;
             SetLastError(ERROR_SUCCESS);
-            const BOOL duplicated_source = DuplicateTokenEx(source_token.value,
-                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY |
-                    TOKEN_ADJUST_GROUPS,
+            const BOOL duplicated_primary = DuplicateTokenEx(source_token.value,
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
                 nullptr, SecurityImpersonation, TokenPrimary,
-                &duplicated_source_raw);
-            const DWORD duplicate_source_error = duplicated_source
+                &duplicated_primary_raw);
+            const DWORD duplicate_primary_error = duplicated_primary
                 ? ERROR_SUCCESS : GetLastError();
-            std::wstring duplicate_source_result =
-                L"scm-source-duplicate=" +
-                std::wstring(duplicated_source ? L"created" : L"failed") +
-                L";win32=" + std::to_wstring(duplicate_source_error);
-            if (duplicated_source) {
-                Handle duplicated_source_token;
-                duplicated_source_token.value = duplicated_source_raw;
-                duplicate_source_result += L";" +
-                    restricted_token_probe(L"scm-source-duplicate-clone",
-                        duplicated_source_token.value, nullptr);
-                LocalSid write_restricted_sid;
-                Check(ConvertStringSidToSidW(L"S-1-5-33", &write_restricted_sid.value),
-                    "ConvertStringSidToSidW(Write Restricted SID)");
-                duplicate_source_result += L";" +
-                    restricted_token_probe(L"scm-source-duplicate-disable-write-restricted",
-                        duplicated_source_token.value, write_restricted_sid.value);
+            source_probe_result += L";scm-source-primary-duplicate=" +
+                std::wstring(duplicated_primary ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(duplicate_primary_error);
+            if (duplicated_primary) {
+                Handle duplicated_primary_token;
+                duplicated_primary_token.value = duplicated_primary_raw;
+                source_probe_result += L";" +
+                    restricted_token_probe(L"scm-source-primary-clone",
+                        duplicated_primary_token.value, nullptr);
+                source_probe_result += L";" +
+                    restricted_token_probe(L"scm-source-primary-disable-write-restricted",
+                        duplicated_primary_token.value, write_restricted_sid.value);
             }
+
+            HANDLE duplicated_impersonation_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL duplicated_impersonation = DuplicateTokenEx(source_token.value,
+                TOKEN_QUERY | TOKEN_DUPLICATE,
+                nullptr, SecurityImpersonation, TokenImpersonation,
+                &duplicated_impersonation_raw);
+            const DWORD duplicate_impersonation_error = duplicated_impersonation
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";scm-source-impersonation-duplicate=" +
+                std::wstring(duplicated_impersonation ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(duplicate_impersonation_error);
+            if (duplicated_impersonation) {
+                Handle duplicated_impersonation_token;
+                duplicated_impersonation_token.value = duplicated_impersonation_raw;
+                source_probe_result += L";" +
+                    restricted_token_probe(L"scm-source-impersonation-clone",
+                        duplicated_impersonation_token.value, nullptr);
+                source_probe_result += L";" +
+                    restricted_token_probe(L"scm-source-impersonation-disable-write-restricted",
+                        duplicated_impersonation_token.value, write_restricted_sid.value);
+            }
+
             AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=" +
-                system_clone_result + L";" + duplicate_source_result);
+                system_clone_result + L";" + source_probe_result);
 
             Handle lowbox_token;
             HANDLE raw_lowbox_token = nullptr;
