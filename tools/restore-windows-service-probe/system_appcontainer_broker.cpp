@@ -2668,6 +2668,94 @@ void RunBroker() {
             source_probe_result += L";" +
                 impersonated_privilege_probe(L"SeTcbPrivilege");
 
+            // Compare the caller's SeTcbPrivilege state under disposable
+            // LocalSystem impersonation-token copies while keeping the exact
+            // SCM LocalService source token and AppContainer request unchanged.
+            // The broker process token and production service identity are
+            // never modified.
+            auto system_tcb_caller_probe = [&](bool enable_tcb) -> std::wstring {
+                Handle caller_process_token;
+                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                        &caller_process_token.value)) {
+                    return L"system-tcb-caller-open-process-token-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                Handle caller_impersonation_token;
+                if (!DuplicateTokenEx(caller_process_token.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_PRIVILEGES,
+                        nullptr, SecurityImpersonation, TokenImpersonation,
+                        &caller_impersonation_token.value)) {
+                    return L"system-tcb-caller-duplicate-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                LUID tcb_luid{};
+                if (!LookupPrivilegeValueW(nullptr, SE_TCB_NAME, &tcb_luid)) {
+                    return L"system-tcb-caller-lookup-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                TOKEN_PRIVILEGES requested{};
+                requested.PrivilegeCount = 1;
+                requested.Privileges[0].Luid = tcb_luid;
+                requested.Privileges[0].Attributes =
+                    enable_tcb ? SE_PRIVILEGE_ENABLED : 0;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL adjusted = AdjustTokenPrivileges(caller_impersonation_token.value,
+                    FALSE, &requested, 0, nullptr, nullptr);
+                const DWORD adjust_error = GetLastError();
+                if (!adjusted || adjust_error != ERROR_SUCCESS) {
+                    return std::wstring(L"system-tcb-caller-adjust-failed;requested=") +
+                        (enable_tcb ? L"enabled" : L"disabled") +
+                        L";win32=" + std::to_wstring(adjust_error);
+                }
+                bool actual_enabled = false;
+                const auto privilege_buffer = TokenBuffer(caller_impersonation_token.value,
+                    TokenPrivileges);
+                if (privilege_buffer.size() >= sizeof(DWORD)) {
+                    const auto* list = reinterpret_cast<const TOKEN_PRIVILEGES*>(
+                        privilege_buffer.data());
+                    if (list->PrivilegeCount <=
+                            (privilege_buffer.size() - sizeof(DWORD)) /
+                                sizeof(LUID_AND_ATTRIBUTES)) {
+                        for (DWORD i = 0; i < list->PrivilegeCount; ++i) {
+                            const auto& item = list->Privileges[i];
+                            if (item.Luid.LowPart == tcb_luid.LowPart &&
+                                item.Luid.HighPart == tcb_luid.HighPart) {
+                                actual_enabled = (item.Attributes & SE_PRIVILEGE_ENABLED) != 0;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (actual_enabled != enable_tcb) {
+                    return std::wstring(L"system-tcb-caller-state-mismatch;requested=") +
+                        (enable_tcb ? L"enabled" : L"disabled") +
+                        L";actual=" + (actual_enabled ? L"enabled" : L"disabled");
+                }
+                if (!ImpersonateLoggedOnUser(caller_impersonation_token.value)) {
+                    return L"system-tcb-caller-impersonate-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                HANDLE appcontainer = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL created = create_appcontainer_token(source_token.value,
+                    &security, &appcontainer);
+                const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                const BOOL reverted = RevertToSelf();
+                const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                if (appcontainer) CloseHandle(appcontainer);
+                if (!reverted)
+                    throw std::runtime_error("RevertToSelf after SYSTEM TCB caller probe failed;win32=" +
+                        std::to_string(revert_error));
+                return std::wstring(L"system-tcb-caller-requested=") +
+                    (enable_tcb ? L"enabled" : L"disabled") +
+                    L";state-verified=1;appcontainer=" +
+                    (created ? L"created" : L"failed") +
+                    L";create-win32=" + std::to_wstring(create_error) +
+                    L";revert=1;revert-win32=" + std::to_wstring(revert_error);
+            };
+            source_probe_result += L";" + system_tcb_caller_probe(false);
+            source_probe_result += L";" + system_tcb_caller_probe(true);
+
             // Record the same-object-handle impersonation test in the
             // consolidated diagnostic line consumed by the workflow output.
             // This duplicates only the handle, not the underlying token object.
