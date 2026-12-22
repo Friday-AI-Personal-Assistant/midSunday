@@ -5,18 +5,39 @@
 #define _UNICODE
 #include <windows.h>
 
-static bool EqualText(const wchar_t* left, const wchar_t* right) {
-    while (*left && *right) {
-        if (*left != *right) return false;
-        ++left;
-        ++right;
-    }
-    return *left == L'\0' && *right == L'\0';
-}
-
 static const wchar_t* SkipSpaces(const wchar_t* value) {
     while (*value == L' ' || *value == L'\t') ++value;
     return value;
+}
+
+static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
+    const wchar_t* value = *cursor;
+    if (*value != L'"') return false;
+    ++value;
+    const wchar_t* start = value;
+    while (*value && *value != L'"') ++value;
+    if (*value != L'"' || value == start) return false;
+    const SIZE_T length = static_cast<SIZE_T>(value - start);
+    auto* copy = static_cast<wchar_t*>(HeapAlloc(GetProcessHeap(), 0,
+        (length + 1) * sizeof(wchar_t)));
+    if (!copy) return false;
+    for (SIZE_T i = 0; i < length; ++i) copy[i] = start[i];
+    copy[length] = L'\0';
+    *output = copy;
+    *cursor = value + 1;
+    return true;
+}
+
+static bool WriteMarker(const wchar_t* marker_path) {
+    HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (marker == INVALID_HANDLE_VALUE) return false;
+    const char contents[] = "private AppContainer staging";
+    DWORD written = 0;
+    const BOOL write_ok = WriteFile(marker, contents,
+        static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr);
+    const BOOL close_ok = CloseHandle(marker);
+    return write_ok && close_ok && written == sizeof(contents) - 1;
 }
 
 extern "C" void WINAPI FixtureEntry() {
@@ -34,41 +55,52 @@ extern "C" void WINAPI FixtureEntry() {
     }
     command = SkipSpaces(command);
 
-    const wchar_t* operation = L"--write-staging-marker";
+    const wchar_t* operation = L"--verify-appcontainer-isolation";
     const wchar_t* probe = command;
     while (*operation && *probe == *operation) { ++operation; ++probe; }
-    if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+    const bool verify_isolation = *operation == L'\0' &&
+        (*probe == L' ' || *probe == L'\t');
+    if (!verify_isolation) {
+        operation = L"--write-staging-marker";
+        probe = command;
+        while (*operation && *probe == *operation) { ++operation; ++probe; }
+        if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+    }
     command = SkipSpaces(probe);
 
-    if (*command != L'"') ExitProcess(2);
-    ++command;
-    const wchar_t* path = command;
-    while (*command && *command != L'"') ++command;
-    if (*command != L'"' || command == path) ExitProcess(2);
-
-    const DWORD path_length = static_cast<DWORD>(command - path);
-    // Keep the fixture CRT-free without a 32K-wide-character stack buffer:
-    // that allocation triggers the MSVC __chkstk helper, which is intentionally
-    // unavailable when linking with /NODEFAULTLIB. Kernel32 heap APIs are enough.
-    const SIZE_T marker_capacity = static_cast<SIZE_T>(path_length) + 1;
-    auto* marker_path = static_cast<wchar_t*>(
-        HeapAlloc(GetProcessHeap(), 0, marker_capacity * sizeof(wchar_t)));
-    if (!marker_path) ExitProcess(5);
-    for (DWORD i = 0; i < path_length; ++i) marker_path[i] = path[i];
-    marker_path[path_length] = L'\0';
-
-    HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-        FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (marker == INVALID_HANDLE_VALUE) {
+    wchar_t* canary_path = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &canary_path)) ExitProcess(2);
+        command = SkipSpaces(command);
+    }
+    wchar_t* marker_path = nullptr;
+    if (!ReadQuotedPath(&command, &marker_path)) {
+        if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
+        ExitProcess(2);
+    }
+    command = SkipSpaces(command);
+    if (*command != L'\0') {
         HeapFree(GetProcessHeap(), 0, marker_path);
-        ExitProcess(3);
+        if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
+        ExitProcess(2);
     }
 
-    const char contents[] = "private AppContainer staging";
-    DWORD written = 0;
-    const BOOL write_ok = WriteFile(marker, contents,
-        static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr);
-    const BOOL close_ok = CloseHandle(marker);
+    if (verify_isolation) {
+        SetLastError(ERROR_SUCCESS);
+        HANDLE canary = CreateFileW(canary_path, GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const DWORD canary_error = canary == INVALID_HANDLE_VALUE
+            ? GetLastError() : ERROR_SUCCESS;
+        if (canary != INVALID_HANDLE_VALUE) CloseHandle(canary);
+        HeapFree(GetProcessHeap(), 0, canary_path);
+        if (canary_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(canary_error == ERROR_SUCCESS ? 6 : 7);
+        }
+    }
+
+    const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
-    ExitProcess(write_ok && close_ok && written == sizeof(contents) - 1 ? 0 : 4);
+    ExitProcess(marker_ok ? 0 : 4);
 }
