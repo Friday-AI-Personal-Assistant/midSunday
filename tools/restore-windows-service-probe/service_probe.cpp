@@ -6394,7 +6394,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring registry_cleanup_record =
         find_report_line(L"system-broker-appcontainer-registry-canary-cleanup=");
     if (count_report_lines(L"system-broker-localservice-registry-canary-read=") != 1 ||
-        registry_source_record != L"system-broker-localservice-registry-canary-read=allowed;win32=0")
+        registry_source_record != L"system-broker-localservice-registry-canary-read=allowed;value-verified=1;win32=0")
         throw std::runtime_error("registry canary LocalService positive-control record is missing or unsuccessful");
     if (count_report_lines(L"system-broker-appcontainer-registry-canary=") != 1 ||
         registry_child_record != L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5")
