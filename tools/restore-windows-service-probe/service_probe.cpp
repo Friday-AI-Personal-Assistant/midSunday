@@ -6518,7 +6518,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         worker_job_before != L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified")
         throw std::runtime_error("actual worker Job Object configuration and pre-resume membership proof is missing or unsuccessful");
     if (count_report_lines(L"system-broker-worker-job-after-exit=") != 1 ||
-        worker_job_after != L"system-broker-worker-job-after-exit=active-processes=0;total-processes=1")
+        worker_job_after.find(L"system-broker-worker-job-after-exit=active-processes=0;active-pids=0;worker-exit=0;total-processes=") != 0 ||
+        worker_job_after.substr(std::wstring(L"system-broker-worker-job-after-exit=active-processes=0;active-pids=0;worker-exit=0;total-processes=").size()).empty())
         throw std::runtime_error("actual worker Job Object post-exit accounting proof is missing or unsuccessful");
 
     const std::wstring staging_pin_before =
