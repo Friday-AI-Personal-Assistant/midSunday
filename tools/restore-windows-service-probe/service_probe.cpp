@@ -1371,7 +1371,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
             } else {
                 AppendServiceReport(L"localservice-nt-create-lowbox-token=failed;ntstatus=" +
                     status_text.str());
-                if (lowbox_token) CloseHandle(lowbox_token);
             }
         }
         if (lowbox_source_token.value) {
