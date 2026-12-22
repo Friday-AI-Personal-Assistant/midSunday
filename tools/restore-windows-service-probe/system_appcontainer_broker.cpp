@@ -221,6 +221,24 @@ void ReportTokenSnapshot(const wchar_t* label, HANDLE token) {
          << L";privileges:[" << privilege_list.str() << L"]";
     AppendReport(line.str());
 }
+void ReportEffectiveCallerSnapshot(const wchar_t* label) {
+    Handle effective_token;
+    bool thread_token = false;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &effective_token.value)) {
+        thread_token = true;
+    } else {
+        const DWORD error = GetLastError();
+        if (error != ERROR_NO_TOKEN)
+            throw std::runtime_error("OpenThreadToken(effective caller snapshot) failed;win32=" +
+                std::to_string(error));
+        Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &effective_token.value),
+            "OpenProcessToken(effective caller snapshot)");
+    }
+    AppendReport(std::wstring(L"token-snapshot-") + label +
+        (thread_token ? L"-source=thread" : L"-source=process"));
+    ReportTokenSnapshot(label, effective_token.value);
+}
+
 void VerifySourceToken(HANDLE token) {
     if (_wcsicmp(TokenUserSid(token).c_str(), L"S-1-5-19") != 0)
         throw std::runtime_error("duplicated source token user is not LocalService");
@@ -1850,6 +1868,10 @@ void RunBroker() {
             lowbox_token_result = "api-unavailable-win32-" +
                 std::to_string(GetLastError());
         } else {
+            // Snapshot the actual effective caller token in both contexts.
+            // The source token is unchanged; only the caller's thread context
+            // differs between the SYSTEM and LocalService-impersonated calls.
+            ReportEffectiveCallerSnapshot(L"broker-effective-caller-system");
             // Isolate whether CreateAppContainerToken fails because the
             // effective caller is LocalService, rather than because the
             // source-token handle or token contents differ. Keep the broker
@@ -1860,6 +1882,7 @@ void RunBroker() {
                 AppendReport(L"system-broker-create-appcontainer-token-impersonated-localservice=impersonation-failed;win32=" +
                     std::to_wstring(GetLastError()));
             } else {
+                ReportEffectiveCallerSnapshot(L"broker-effective-caller-localservice");
                 SetLastError(ERROR_SUCCESS);
                 const BOOL impersonated_created = create_appcontainer_token(
                     source_token.value, &security, &impersonated_appcontainer_token);
