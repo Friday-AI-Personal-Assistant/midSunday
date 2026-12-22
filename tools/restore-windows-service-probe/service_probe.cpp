@@ -1133,8 +1133,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                     const auto* package_info =
                                         reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(
                                             package_buffer.data());
-                                    child_package_sid_ok = package_info->TokenAppContainerSid &&
-                                        EqualSid(package_info->TokenAppContainerSid,
+                                    child_package_sid_ok = package_info->TokenAppContainer &&
+                                        EqualSid(package_info->TokenAppContainer,
                                             security.AppContainerSid);
                                 }
                             }
