@@ -5650,11 +5650,12 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
 static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executable) {
     // Exercise the same RAII owner used by the LocalService LowBox probe.
-    // The first four children stay suspended to exercise partial setup;
-    // the fifth is resumed to verify teardown of a live child. An independent
-    // observer handle verifies termination after the guard unwinds.
-    for (int stage = 1; stage <= 5; ++stage) {
-        std::wstring command = Quote(executable) + L" --cleanup-guard-child";
+    // Stages 1-4 fail during suspended setup, stage 5 fails with a live
+    // resumed child, and stage 6 fails after the child exits naturally.
+    // An independent observer verifies that every child is stopped.
+    for (int stage = 1; stage <= 6; ++stage) {
+        std::wstring command = Quote(executable) +
+            (stage == 6 ? L" --cleanup-guard-child-exit" : L" --cleanup-guard-child");
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
         mutable_command.push_back(L'\0');
         STARTUPINFOW startup{};
@@ -5719,15 +5720,18 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
                     (void)TokenTypeValue(token.value);
                 }
 
-                if (stage == 5) {
+                if (stage >= 5) {
                     const DWORD previous_suspend_count = ResumeThread(guard.thread);
                     if (previous_suspend_count != 1)
                         throw std::runtime_error("ResumeThread(LowBox cleanup self-test) returned an unexpected suspend count;count=" +
                             std::to_string(previous_suspend_count) + ";win32=" + std::to_string(GetLastError()));
-                    const DWORD running_wait = WaitForSingleObject(guard.process, 100);
-                    if (running_wait != WAIT_TIMEOUT)
+                    const DWORD child_wait = WaitForSingleObject(guard.process, stage == 6 ? 5000 : 100);
+                    if (stage == 5 && child_wait != WAIT_TIMEOUT)
                         throw std::runtime_error("LowBox cleanup child did not remain running before injected failure;wait=" +
-                            std::to_string(running_wait) + ";win32=" + std::to_string(GetLastError()));
+                            std::to_string(child_wait) + ";win32=" + std::to_string(GetLastError()));
+                    if (stage == 6 && child_wait != WAIT_OBJECT_0)
+                        throw std::runtime_error("LowBox cleanup child did not exit naturally before injected failure;wait=" +
+                            std::to_string(child_wait) + ";win32=" + std::to_string(GetLastError()));
                 }
 
                 throw std::runtime_error("injected LowBox child cleanup failure;stage=" +
@@ -5761,7 +5765,7 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
                 std::to_string(stage) + ";wait=" + std::to_string(wait) +
                 ";win32=" + std::to_string(GetLastError()));
     }
-    std::wcout << L"lowbox-child-guard-cleanup=verified;stages=after-create,after-job-create,after-job-assign,during-token-inspection,after-resume\n";
+    std::wcout << L"lowbox-child-guard-cleanup=verified;stages=after-create,after-job-create,after-job-assign,during-token-inspection,after-resume,after-natural-exit\n";
 }
 
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
@@ -6513,10 +6517,14 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
 
 int wmain(int argc, wchar_t** argv) {
     try {
-        // A dedicated inert child mode lets the cleanup test verify that the
-        // same guard also stops a child after it has been resumed.
+        // Dedicated child modes let the cleanup test exercise both a live
+        // resumed process and one that exits naturally before guard teardown.
         if (argc == 2 && std::wstring(argv[1]) == L"--cleanup-guard-child") {
             Sleep(INFINITE);
+            return 0;
+        }
+        if (argc == 2 && std::wstring(argv[1]) == L"--cleanup-guard-child-exit") {
+            Sleep(250);
             return 0;
         }
         if (argc >= 9) {
