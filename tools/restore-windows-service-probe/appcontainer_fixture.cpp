@@ -85,7 +85,7 @@ extern "C" void WINAPI FixtureEntry() {
             job_close_canary = true;
         }
     }
-
+    command = SkipSpaces(probe);
 
     wchar_t* canary_path = nullptr;
     if (verify_isolation) {
