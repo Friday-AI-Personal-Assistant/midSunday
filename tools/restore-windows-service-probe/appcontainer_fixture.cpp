@@ -210,6 +210,7 @@ extern "C" void WINAPI FixtureEntry() {
         const DWORD section_write_error = section_write ? ERROR_SUCCESS : GetLastError();
         if (section_write) CloseHandle(section_write);
         HeapFree(GetProcessHeap(), 0, section_name);
+        section_name = nullptr;
         if (section_write_error != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(section_write_error == ERROR_SUCCESS ? 22 : 23);
