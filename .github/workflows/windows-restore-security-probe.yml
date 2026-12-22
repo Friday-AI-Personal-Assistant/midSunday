@@ -64,6 +64,7 @@ jobs:
           $procmonTrace = Join-Path $env:RUNNER_TEMP "midsunday-restore-procmon.pml"
           $procmonCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-procmon.csv"
           $deniedCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-access-denied.csv"
+          $serviceDeniedCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-access-denied.csv"
           $procmonStarted = $false
           try {
             Invoke-WebRequest -Uri "https://download.sysinternals.com/files/ProcessMonitor.zip" -OutFile $procmonZip
@@ -104,7 +105,22 @@ jobs:
                   $probeNames = @("midsunday-restore-service-probe.exe", "midsunday-restore-system-appcontainer-broker.exe")
                   $probeEvents = @($allEvents | Where-Object { $_."Process Name" -in $probeNames })
                   $probeEventsCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-probe-events.csv"
+                  $serviceDenied = @($probeEvents | Where-Object {
+                    $_."Process Name" -eq "midsunday-restore-service-probe.exe" -and $_.Result -eq "ACCESS DENIED"
+                  })
+                  $brokerDenied = @($probeEvents | Where-Object {
+                    $_."Process Name" -eq "midsunday-restore-system-appcontainer-broker.exe" -and $_.Result -eq "ACCESS DENIED"
+                  })
                   Write-Output "ProcMon Restore probe process event count: $($probeEvents.Count)"
+                  Write-Output "ProcMon LocalService probe ACCESS DENIED event count: $($serviceDenied.Count)"
+                  Write-Output "ProcMon SYSTEM broker ACCESS DENIED event count: $($brokerDenied.Count)"
+                  $serviceDenied |
+                    Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                    Format-Table -Wrap
+                  $brokerDenied |
+                    Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                    Format-Table -Wrap
+                  $serviceDenied | Export-Csv -LiteralPath $serviceDeniedCsv -NoTypeInformation
                   $probeEvents | Where-Object { $_.Operation -match "Process|CreateFile|RegOpenKey" } |
                     Select-Object -First 250 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
                     Format-Table -Wrap
@@ -124,6 +140,7 @@ jobs:
           path: |
             ${{ runner.temp }}/midsunday-restore-procmon.pml
             ${{ runner.temp }}/midsunday-restore-access-denied.csv
+            ${{ runner.temp }}/midsunday-restore-service-access-denied.csv
             ${{ runner.temp }}/midsunday-restore-probe-events.csv
           if-no-files-found: ignore
           retention-days: 2
