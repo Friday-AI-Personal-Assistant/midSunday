@@ -2106,8 +2106,31 @@ void RunBroker() {
         Sleep(10);
     } while (GetTickCount64() < accounting_deadline);
     if (after_exit_accounting.ActiveProcesses != 0 ||
-        after_exit_accounting.TotalProcesses != 1)
-        throw std::runtime_error("actual worker Job Object accounting did not return to zero active processes within the bounded verification period");
+        after_exit_accounting.TotalProcesses != 1) {
+        DWORD process_wait = WaitForSingleObject(child_process.value, 0);
+        DWORD process_exit_code = MAXDWORD;
+        const BOOL exit_code_read = GetExitCodeProcess(child_process.value, &process_exit_code);
+        const DWORD expected_pid = GetProcessId(child_process.value);
+        BYTE process_list_storage[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + sizeof(ULONG_PTR) * 8]{};
+        auto* process_list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(process_list_storage);
+        const BOOL process_list_read = QueryInformationJobObject(job.value, JobObjectBasicProcessIdList,
+            process_list, sizeof(process_list_storage), nullptr);
+        std::string active_pids;
+        if (process_list_read) {
+            for (DWORD index = 0; index < process_list->NumberOfProcessIdsInList; ++index) {
+                if (!active_pids.empty()) active_pids += ",";
+                active_pids += std::to_string(process_list->ProcessIdList[index]);
+            }
+        }
+        throw std::runtime_error("actual worker Job Object accounting mismatch;active=" +
+            std::to_string(after_exit_accounting.ActiveProcesses) +
+            ";total=" + std::to_string(after_exit_accounting.TotalProcesses) +
+            ";expected-pid=" + std::to_string(expected_pid) +
+            ";process-wait=" + std::to_string(process_wait) +
+            ";exit-code=" + (exit_code_read ? std::to_string(process_exit_code) : "unavailable") +
+            ";process-list-read=" + std::to_string(process_list_read ? 1 : 0) +
+            ";listed-pids=" + active_pids);
+    }
     AppendReport(L"system-broker-worker-job-after-exit=active-processes=0;total-processes=1");
     VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
