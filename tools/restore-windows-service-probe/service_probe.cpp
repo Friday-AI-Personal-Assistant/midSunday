@@ -1244,11 +1244,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             GetLastError() == ERROR_FILE_NOT_FOUND;
                         const BOOL child_completed = wait == WAIT_OBJECT_0;
                         BOOL terminated = TRUE;
+                        DWORD termination_wait = WAIT_OBJECT_0;
                         if (!child_completed) {
                             terminated = TerminateProcess(
                                 lowbox_child.hProcess, ERROR_PROCESS_ABORTED);
-                            (void)WaitForSingleObject(lowbox_child.hProcess, 5000);
+                            termination_wait = WaitForSingleObject(lowbox_child.hProcess, 5000);
                         }
+                        const BOOL child_stopped = child_completed ||
+                            (terminated && termination_wait == WAIT_OBJECT_0);
                         AppendServiceReport(
                             L"localservice-lowbox-token-createprocessasuser=created;"
                             L"child-token-verified=" +
@@ -1265,10 +1268,24 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                 exit_code_ok ? child_exit_code : MAXDWORD) +
                             L";marker-verified=" + std::to_wstring(marker_verified ? 1 : 0) +
                             L";marker-cleanup=" + std::to_wstring(lowbox_marker_deleted ? 1 : 0) +
+                            L";job-contained=1" +
+                            L";child-stopped=" + std::to_wstring(child_stopped ? 1 : 0) +
                             L";cleanup-terminate=" + std::to_wstring(terminated ? 1 : 0));
                         CloseHandle(lowbox_child.hThread);
                         CloseHandle(lowbox_child.hProcess);
                         CloseHandle(lowbox_job);
+                        if (previous_suspend_count != 1 || !child_stopped ||
+                            !exit_code_ok || child_exit_code != ERROR_SUCCESS ||
+                            !marker_verified || !lowbox_marker_deleted) {
+                            throw std::runtime_error(
+                                "LocalService LowBox execution proof did not meet all required outcomes;resume-count=" +
+                                std::to_string(previous_suspend_count) +
+                                ";child-stopped=" + std::to_string(child_stopped ? 1 : 0) +
+                                ";exit-code-ok=" + std::to_string(exit_code_ok ? 1 : 0) +
+                                ";exit-code=" + std::to_string(exit_code_ok ? child_exit_code : MAXDWORD) +
+                                ";marker-verified=" + std::to_string(marker_verified ? 1 : 0) +
+                                ";marker-cleanup=" + std::to_string(lowbox_marker_deleted ? 1 : 0));
+                        }
                     } else {
                         AppendServiceReport(
                             L"localservice-lowbox-token-createprocessasuser=failed;win32=" +
@@ -6089,6 +6106,55 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 }
             }
         }
+    }
+
+    // The LocalService LowBox route is an authoritative part of this Windows
+    // security proof, not optional diagnostic output. Require exactly one
+    // successful token-construction record and one complete child-execution
+    // record before the broader service/pipe proof can pass.
+    const auto count_report_lines = [&report](const std::wstring& prefix) {
+        size_t count = 0;
+        std::wistringstream input(report);
+        std::wstring current;
+        while (std::getline(input, current))
+            if (current.rfind(prefix, 0) == 0) ++count;
+        return count;
+    };
+    const auto find_report_line = [&report](const std::wstring& prefix) {
+        std::wistringstream input(report);
+        std::wstring current;
+        while (std::getline(input, current))
+            if (current.rfind(prefix, 0) == 0) return current;
+        return std::wstring();
+    };
+    const std::wstring lowbox_token_record =
+        find_report_line(L"localservice-nt-create-lowbox-token=");
+    const std::wstring lowbox_child_record =
+        find_report_line(L"localservice-lowbox-token-createprocessasuser=");
+    const std::vector<std::wstring> required_lowbox_child_fields = {
+        L"localservice-lowbox-token-createprocessasuser=created",
+        L"child-token-verified=1",
+        L"child-package-sid-verified=1",
+        L"child-user-localservice-verified=1",
+        L"job-contained=1",
+        L"resume=1",
+        L"resume-win32=0",
+        L"wait=0",
+        L"exit-code=0",
+        L"marker-verified=1",
+        L"marker-cleanup=1",
+        L"child-stopped=1"
+    };
+    if (count_report_lines(L"localservice-nt-create-lowbox-token=") != 1 ||
+        lowbox_token_record.find(L"localservice-nt-create-lowbox-token=success;") != 0 ||
+        lowbox_token_record.find(L"is-appcontainer=1") == std::wstring::npos)
+        throw std::runtime_error("mandatory LocalService LowBox token-construction proof is missing or unsuccessful");
+    if (count_report_lines(L"localservice-lowbox-token-createprocessasuser=") != 1)
+        throw std::runtime_error("mandatory LocalService LowBox child-execution proof is missing or duplicated");
+    for (const auto& required : required_lowbox_child_fields) {
+        if (lowbox_child_record.find(required) == std::wstring::npos)
+            throw std::runtime_error("mandatory LocalService LowBox child proof field failed or is missing: " +
+                std::string(required.begin(), required.end()));
     }
 
     const std::wstring expected_service_sid = service_sid;
