@@ -57,6 +57,13 @@ struct LocalSid {
     LocalSid(const LocalSid&) = delete;
     LocalSid& operator=(const LocalSid&) = delete;
 };
+struct LocalDescriptor {
+    PSECURITY_DESCRIPTOR value = nullptr;
+    ~LocalDescriptor() { if (value) LocalFree(value); }
+    LocalDescriptor() = default;
+    LocalDescriptor(const LocalDescriptor&) = delete;
+    LocalDescriptor& operator=(const LocalDescriptor&) = delete;
+};
 struct AttributeList {
     LPPROC_THREAD_ATTRIBUTE_LIST value = nullptr;
     ~AttributeList() {
@@ -2134,7 +2141,7 @@ void RunBroker() {
         std::to_wstring(GetTickCount64()) + L".txt";
     const std::wstring job_close_sddl = L"D:P(A;;FA;;;SY)(A;;FA;;;LS)(A;;FA;;;" +
         g_service_sid + L")(A;;FA;;;" + g_package_sid + L")";
-    ScopedLocalAllocation<PSECURITY_DESCRIPTOR> job_close_descriptor;
+    LocalDescriptor job_close_descriptor;
     Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(job_close_sddl.c_str(),
         SDDL_REVISION_1, &job_close_descriptor.value, nullptr),
         "ConvertStringSecurityDescriptorToSecurityDescriptorW(KILL_ON_JOB_CLOSE marker)");
@@ -2149,7 +2156,9 @@ void RunBroker() {
         "CreateFileW(KILL_ON_JOB_CLOSE marker)");
     Check(CloseHandle(job_close_marker_file.value), "CloseHandle(KILL_ON_JOB_CLOSE marker)");
     job_close_marker_file.value = nullptr;
-    job_close_descriptor.CloseChecked("LocalFree(KILL_ON_JOB_CLOSE marker descriptor)");
+    if (LocalFree(job_close_descriptor.value) != nullptr)
+        throw std::runtime_error("LocalFree(KILL_ON_JOB_CLOSE marker descriptor) failed");
+    job_close_descriptor.value = nullptr;
 
     const std::wstring job_close_command = L"\"" + g_fixture_path +
         L"\" --job-close-canary \"" + job_close_marker + L"\"";
