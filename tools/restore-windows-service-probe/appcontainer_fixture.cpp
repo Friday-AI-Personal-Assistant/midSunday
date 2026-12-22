@@ -115,7 +115,6 @@ extern "C" void WINAPI FixtureEntry() {
         const DWORD canary_write_error = canary_write == INVALID_HANDLE_VALUE
             ? GetLastError() : ERROR_SUCCESS;
         if (canary_write != INVALID_HANDLE_VALUE) CloseHandle(canary_write);
-        HeapFree(GetProcessHeap(), 0, canary_path);
         if (canary_write_error != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, canary_path);
             HeapFree(GetProcessHeap(), 0, registry_path);
