@@ -2129,7 +2129,134 @@ void RunBroker() {
                             L"-appcontainer=" +
                             (appcontainer_created ? L"created" : L"failed") +
                             L";win32=" + std::to_wstring(appcontainer_error);
-                        if (appcontainer_output) CloseHandle(appcontainer_output);
+                        if (appcontainer_output) {
+                            // Only the exact SCM-source clone gets a disposable
+                            // process-launch proof. The duplicate variants remain
+                            // token-creation controls, keeping this one focused.
+                            if (std::wstring(label) ==
+                                    L"scm-source-normalized-restricting-sids-clone") {
+                                const std::wstring marker_path =
+                                    g_marker_path + L".normalized-clone-probe";
+                                SetLastError(ERROR_SUCCESS);
+                                if (!DeleteFileW(marker_path.c_str()) &&
+                                        GetLastError() != ERROR_FILE_NOT_FOUND) {
+                                    CloseHandle(appcontainer_output);
+                                    throw std::runtime_error(
+                                        "could not clear normalized-clone probe marker;win32=" +
+                                        std::to_string(GetLastError()));
+                                }
+
+                                STARTUPINFOW probe_startup{};
+                                probe_startup.cb = sizeof(probe_startup);
+                                probe_startup.lpDesktop =
+                                    const_cast<LPWSTR>(g_desktop_path.c_str());
+                                const std::wstring probe_line =
+                                    L"\"" + g_fixture_path +
+                                    L"\" --write-staging-marker \"" +
+                                    marker_path + L"\" --hold-open";
+                                std::vector<wchar_t> probe_command(
+                                    probe_line.begin(), probe_line.end());
+                                probe_command.push_back(L'\\0');
+                                PROCESS_INFORMATION probe_process{};
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL launched = CreateProcessAsUserW(
+                                    appcontainer_output, g_fixture_path.c_str(),
+                                    probe_command.data(), nullptr, nullptr, FALSE,
+                                    CREATE_SUSPENDED, nullptr, g_staging_root.c_str(),
+                                    &probe_startup, &probe_process);
+                                const DWORD launch_error = launched
+                                    ? ERROR_SUCCESS : GetLastError();
+                                result += L";scm-source-normalized-clone-launch=" +
+                                    std::wstring(launched ? L"created-suspended" : L"failed") +
+                                    L";win32=" + std::to_wstring(launch_error);
+
+                                if (launched) {
+                                    Handle process_handle;
+                                    process_handle.value = probe_process.hProcess;
+                                    Handle thread_handle;
+                                    thread_handle.value = probe_process.hThread;
+                                    try {
+                                        VerifyChildToken(process_handle.value,
+                                            source_token.value, package_sid.value);
+                                        Handle probe_job;
+                                        probe_job.value = CreateJobObjectW(nullptr, nullptr);
+                                        Check(probe_job.value != nullptr,
+                                            "CreateJobObjectW(normalized-clone launch probe)");
+                                        JOBOBJECT_EXTENDED_LIMIT_INFORMATION probe_limits{};
+                                        probe_limits.BasicLimitInformation.LimitFlags =
+                                            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                                        Check(SetInformationJobObject(probe_job.value,
+                                            JobObjectExtendedLimitInformation,
+                                            &probe_limits, sizeof(probe_limits)),
+                                            "SetInformationJobObject(normalized-clone launch probe)");
+                                        Check(AssignProcessToJobObject(probe_job.value,
+                                            process_handle.value),
+                                            "AssignProcessToJobObject(normalized-clone launch probe)");
+                                        BOOL probe_in_job = FALSE;
+                                        Check(IsProcessInJob(process_handle.value,
+                                            probe_job.value, &probe_in_job),
+                                            "IsProcessInJob(normalized-clone launch probe)");
+                                        if (!probe_in_job)
+                                            throw std::runtime_error(
+                                                "normalized-clone child was not assigned to its Job Object");
+                                        if (ResumeThread(thread_handle.value) == static_cast<DWORD>(-1))
+                                            throw std::runtime_error(
+                                                "ResumeThread(normalized-clone launch probe) failed;win32=" +
+                                                std::to_string(GetLastError()));
+                                        const ULONGLONG deadline = GetTickCount64() + 5000;
+                                        bool marker_verified = false;
+                                        do {
+                                            const DWORD attributes =
+                                                GetFileAttributesW(marker_path.c_str());
+                                            if (attributes != INVALID_FILE_ATTRIBUTES) {
+                                                marker_verified = true;
+                                                break;
+                                            }
+                                            if (WaitForSingleObject(process_handle.value, 0) ==
+                                                    WAIT_OBJECT_0)
+                                                break;
+                                            Sleep(25);
+                                        } while (GetTickCount64() < deadline);
+                                        if (!marker_verified)
+                                            throw std::runtime_error(
+                                                "normalized-clone child did not write its staging marker");
+                                        if (WaitForSingleObject(process_handle.value, 0) !=
+                                                WAIT_TIMEOUT)
+                                            throw std::runtime_error(
+                                                "normalized-clone child did not remain alive for Job Object proof");
+                                        Check(CloseHandle(probe_job.value),
+                                            "CloseHandle(normalized-clone launch probe Job Object)");
+                                        probe_job.value = nullptr;
+                                        const DWORD terminated =
+                                            WaitForSingleObject(process_handle.value, 5000);
+                                        DWORD exit_code = STILL_ACTIVE;
+                                        Check(GetExitCodeProcess(process_handle.value,
+                                            &exit_code),
+                                            "GetExitCodeProcess(normalized-clone launch probe)");
+                                        if (terminated != WAIT_OBJECT_0 ||
+                                                exit_code == STILL_ACTIVE)
+                                            throw std::runtime_error(
+                                                "normalized-clone Job Object closure did not terminate worker");
+                                        result += L";scm-source-normalized-clone-launch-proof=marker-verified;job-close-terminated-worker";
+                                        if (!DeleteFileW(marker_path.c_str()))
+                                            throw std::runtime_error(
+                                                "normalized-clone probe marker cleanup failed;win32=" +
+                                                std::to_string(GetLastError()));
+                                    } catch (...) {
+                                        if (process_handle.value &&
+                                                WaitForSingleObject(process_handle.value, 0) ==
+                                                    WAIT_TIMEOUT)
+                                            (void)TerminateProcess(process_handle.value,
+                                                ERROR_PROCESS_ABORTED);
+                                        (void)WaitForSingleObject(process_handle.value, 5000);
+                                        (void)DeleteFileW(marker_path.c_str());
+                                        CloseHandle(appcontainer_output);
+                                        throw;
+                                    }
+                                }
+                            }
+                            CloseHandle(appcontainer_output);
+                        }
                     }
                     return result;
                 };
