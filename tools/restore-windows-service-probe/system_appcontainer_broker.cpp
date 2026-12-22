@@ -1121,6 +1121,112 @@ void CreateAndVerifyWaitableTimerCanary(HANDLE local_service_token, WaitableTime
             ";set-win32=" + std::to_string(set_error) + ";wait=" + std::to_string(wait_result));
     AppendReport(L"system-broker-localservice-waitable-timer-canary=synchronize=verified;modify=verified;set-wait=verified;win32=0");
 }
+
+struct JobObjectCanaryCleanup {
+    std::wstring name;
+    HANDLE handle = nullptr;
+    ~JobObjectCanaryCleanup() { if (handle) CloseHandle(handle); }
+};
+void VerifyJobObjectCanaryDacl(HANDLE job_handle) {
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD status = GetSecurityInfo(job_handle, SE_KERNEL_OBJECT,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
+    if (status != ERROR_SUCCESS || !descriptor)
+        throw std::runtime_error("GetSecurityInfo(job object canary) failed;win32=" + std::to_string(status));
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const BOOL control_ok = GetSecurityDescriptorControl(descriptor, &control, &revision);
+    if (!control_ok || revision != SECURITY_DESCRIPTOR_REVISION ||
+        (control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)) != (SE_DACL_PRESENT | SE_DACL_PROTECTED) ||
+        !dacl || !IsValidAcl(dacl) || dacl->AceCount != 3) {
+        LocalFree(descriptor);
+        throw std::runtime_error("job object canary DACL is absent, unprotected, or not exactly three ACEs");
+    }
+    bool local_service = false, world = false, system = false;
+    for (DWORD i = 0; i < dacl->AceCount; ++i) {
+        void* raw = nullptr;
+        if (!GetAce(dacl, i, &raw) || !raw) {
+            LocalFree(descriptor);
+            throw std::runtime_error("job object canary DACL ACE could not be read");
+        }
+        const auto* header = static_cast<const ACE_HEADER*>(raw);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
+            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + sizeof(DWORD)) {
+            LocalFree(descriptor);
+            throw std::runtime_error("job object canary DACL contains unsupported or inherited ACE");
+        }
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw);
+        PSID sid = const_cast<DWORD*>(&ace->SidStart);
+        if (!IsValidSid(sid) || GetLengthSid(sid) >
+            header->AceSize - offsetof(ACCESS_ALLOWED_ACE, SidStart)) {
+            LocalFree(descriptor);
+            throw std::runtime_error("job object canary DACL contains invalid trustee SID");
+        }
+        const std::wstring trustee = SidText(sid);
+        if (trustee == L"S-1-5-19" && ace->Mask == 0x00000006 && !local_service) local_service = true;
+        else if (trustee == L"S-1-1-0" && ace->Mask == 0x00000006 && !world) world = true;
+        else if (trustee == L"S-1-5-18" && ace->Mask == 0x001F001F && !system) system = true;
+        else {
+            LocalFree(descriptor);
+            throw std::runtime_error("job object canary DACL trustee or access mask mismatch");
+        }
+    }
+    LocalFree(descriptor);
+    if (!local_service || !world || !system)
+        throw std::runtime_error("job object canary DACL is missing an expected trustee");
+}
+void CreateAndVerifyJobObjectCanary(HANDLE local_service_token, JobObjectCanaryCleanup& cleanup) {
+    cleanup.name = L"Global\\midSunday-Restore-JobObjectCanary-" +
+        std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    const std::wstring sddl = L"D:P(A;;0x00000006;;;LS)(A;;0x00000006;;;WD)(A;;0x001F001F;;;SY)";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(job object canary)");
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = descriptor;
+    SetLastError(ERROR_SUCCESS);
+    cleanup.handle = CreateJobObjectW(&attributes, cleanup.name.c_str());
+    const DWORD create_error = GetLastError();
+    LocalFree(descriptor);
+    if (!cleanup.handle)
+        throw std::runtime_error("CreateJobObjectW(job object canary) failed;win32=" + std::to_string(create_error));
+    if (create_error == ERROR_ALREADY_EXISTS)
+        throw std::runtime_error("job object canary unexpectedly reused an existing named object");
+    VerifyJobObjectCanaryDacl(cleanup.handle);
+    if (!ImpersonateLoggedOnUser(local_service_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(job object canary positive control) failed;win32=" +
+            std::to_string(GetLastError()));
+    HANDLE query = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, cleanup.name.c_str());
+    const DWORD query_error = query ? ERROR_SUCCESS : GetLastError();
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL query_ok = query && QueryInformationJobObject(query, JobObjectBasicAccountingInformation,
+        &accounting, sizeof(accounting), nullptr);
+    const DWORD query_call_error = query_ok ? ERROR_SUCCESS : GetLastError();
+    HANDLE set = OpenJobObjectW(JOB_OBJECT_SET_ATTRIBUTES, FALSE, cleanup.name.c_str());
+    const DWORD set_error = set ? ERROR_SUCCESS : GetLastError();
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL set_ok = set && SetInformationJobObject(set, JobObjectExtendedLimitInformation,
+        &limits, sizeof(limits));
+    const DWORD set_call_error = set_ok ? ERROR_SUCCESS : GetLastError();
+    if (query) CloseHandle(query);
+    if (set) CloseHandle(set);
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(job object canary positive control) failed;win32=" +
+            std::to_string(revert_error));
+    if (query_error || !query_ok || set_error || !set_ok)
+        throw std::runtime_error("LocalService job object canary positive control failed;query-open=" +
+            std::to_string(query_error) + ";query-call=" + std::to_string(query_call_error) +
+            ";set-open=" + std::to_string(set_error) + ";set-call=" + std::to_string(set_call_error));
+    AppendReport(L"system-broker-localservice-job-object-canary=query=verified;set-attributes=verified;win32=0");
+}
+
 struct SectionCanaryCleanup {
     std::wstring name;
     HANDLE handle = nullptr;
@@ -1577,12 +1683,14 @@ void RunBroker() {
     CreateAndVerifySemaphoreCanary(local_service_impersonation_token.value, semaphore_canary);
     WaitableTimerCanaryCleanup waitable_timer_canary;
     CreateAndVerifyWaitableTimerCanary(local_service_impersonation_token.value, waitable_timer_canary);
+    JobObjectCanaryCleanup job_object_canary;
+    CreateAndVerifyJobObjectCanary(local_service_impersonation_token.value, job_object_canary);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
         L"\" \"" + registry_canary.path + L"\" \"" + event_canary.name +
         L"\" \"" + section_canary.name + L"\" \"" + mutex_canary.name +
         L"\" \"" + semaphore_canary.name + L"\" \"" + waitable_timer_canary.name +
-        L"\" \"" + g_marker_path + L"\"";
+        L"\" \"" + job_object_canary.name + L"\" \"" + g_marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
     STARTUPINFOEXW startup{};
@@ -1863,6 +1971,7 @@ void RunBroker() {
     AppendReport(L"system-broker-appcontainer-mutex-canary=synchronize-denied,modify-denied;source-localservice-mutex-canary=allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-semaphore-canary=synchronize-denied,modify-denied;source-localservice-semaphore-canary=allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-waitable-timer-canary=synchronize-denied,modify-denied;source-localservice-waitable-timer-canary=allowed;win32=5");
+    AppendReport(L"system-broker-appcontainer-job-object-canary=query-denied,set-attributes-denied;source-localservice-job-object-canary=allowed;win32=5");
     const LSTATUS registry_delete = RegDeleteKeyW(HKEY_LOCAL_MACHINE, registry_canary.path.c_str());
     if (registry_delete != ERROR_SUCCESS)
         throw std::runtime_error("RegDeleteKeyW(registry canary cleanup) failed;win32=" + std::to_string(registry_delete));
@@ -1932,6 +2041,17 @@ void RunBroker() {
         throw std::runtime_error("named waitable timer canary remained after cleanup;win32=" +
             std::to_string(waitable_timer_cleanup_error));
     AppendReport(L"system-broker-appcontainer-waitable-timer-canary-cleanup=verified");
+    if (job_object_canary.handle) {
+        Check(CloseHandle(job_object_canary.handle), "CloseHandle(job object canary cleanup)");
+        job_object_canary.handle = nullptr;
+    }
+    HANDLE job_object_after_close = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, job_object_canary.name.c_str());
+    const DWORD job_object_cleanup_error = job_object_after_close ? ERROR_SUCCESS : GetLastError();
+    if (job_object_after_close) CloseHandle(job_object_after_close);
+    if (job_object_cleanup_error != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("named job object canary remained after cleanup;win32=" +
+            std::to_string(job_object_cleanup_error));
+    AppendReport(L"system-broker-appcontainer-job-object-canary-cleanup=verified");
     Check(DeleteFileW(canary_path.c_str()), "DeleteFileW(AppContainer isolation canary cleanup)");
     SetLastError(ERROR_SUCCESS);
     const DWORD canary_attributes = GetFileAttributesW(canary_path.c_str());

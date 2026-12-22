@@ -136,6 +136,20 @@ extern "C" void WINAPI FixtureEntry() {
         }
         command = SkipSpaces(command);
     }
+    wchar_t* job_object_name = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &job_object_name)) {
+            if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
+            if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
+            if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
+            if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
+            if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
+            if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
+            if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
@@ -145,6 +159,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
         if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
         if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+        if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
@@ -157,6 +172,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
         if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
         if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+        if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
         ExitProcess(2);
     }
 
@@ -292,7 +308,6 @@ extern "C" void WINAPI FixtureEntry() {
         HeapFree(GetProcessHeap(), 0, semaphore_name);
         semaphore_name = nullptr;
         if (semaphore_modify_error != ERROR_ACCESS_DENIED) {
-            HeapFree(GetProcessHeap(), 0, semaphore_name);
             HeapFree(GetProcessHeap(), 0, waitable_timer_name);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(semaphore_modify_error == ERROR_SUCCESS ? 30 : 31);
@@ -319,6 +334,25 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(timer_modify_error == ERROR_SUCCESS ? 34 : 35);
         }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE job_query = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, job_object_name);
+        const DWORD job_query_error = job_query ? ERROR_SUCCESS : GetLastError();
+        if (job_query) CloseHandle(job_query);
+        if (job_query_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, job_object_name);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(job_query_error == ERROR_SUCCESS ? 36 : 37);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE job_set = OpenJobObjectW(JOB_OBJECT_SET_ATTRIBUTES, FALSE, job_object_name);
+        const DWORD job_set_error = job_set ? ERROR_SUCCESS : GetLastError();
+        if (job_set) CloseHandle(job_set);
+        HeapFree(GetProcessHeap(), 0, job_object_name);
+        job_object_name = nullptr;
+        if (job_set_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(job_set_error == ERROR_SUCCESS ? 38 : 39);
+        }
         if (registry_write != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(registry_write == ERROR_SUCCESS ? 14 : 15);
@@ -328,7 +362,8 @@ extern "C" void WINAPI FixtureEntry() {
     if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
     if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
     if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
-        if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+    if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+    if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(marker_ok ? 0 : 4);
