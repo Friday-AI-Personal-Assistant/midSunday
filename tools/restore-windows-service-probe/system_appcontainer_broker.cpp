@@ -775,8 +775,9 @@ void CreateAndVerifyEventCanary(HANDLE local_service_token, EventCanaryCleanup& 
     SECURITY_ATTRIBUTES attributes{};
     attributes.nLength = sizeof(attributes);
     attributes.lpSecurityDescriptor = descriptor;
+    SetLastError(ERROR_SUCCESS);
     cleanup.handle = CreateEventW(&attributes, FALSE, FALSE, cleanup.name.c_str());
-    const DWORD create_error = cleanup.handle ? GetLastError() : GetLastError();
+    const DWORD create_error = GetLastError();
     LocalFree(descriptor);
     if (!cleanup.handle)
         throw std::runtime_error("CreateEventW(event canary) failed;win32=" + std::to_string(create_error));
