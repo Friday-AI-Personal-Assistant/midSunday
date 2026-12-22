@@ -117,7 +117,7 @@ jobs:
           }
           if ($proofExitCode -ne 0) { throw "Restricted Windows Restore security proof failed with exit code $proofExitCode." }
       - name: Upload ProcMon access-denied trace
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-restore-procmon-access-denied

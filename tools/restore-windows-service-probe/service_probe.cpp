@@ -5922,6 +5922,30 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"pipe-same-logon-hostile-process-rejected=yes\n";
     std::wcout << L"pipe-proof=complete\n";
 
+    // Surface the real SCM-created LocalService AppContainer diagnostics on
+    // successful runs too. Previously these lines were only included in the
+    // failure exception, hiding the result of the LowBox-token launch probe.
+    const std::vector<std::wstring> appcontainer_diagnostic_prefixes = {
+        L"localservice-nt-create-lowbox-token=" ,
+        L"localservice-lowbox-token-createprocessasuser=" ,
+        L"localservice-create-appcontainer-token=" ,
+        L"localservice-direct-appcontainer-create=" ,
+        L"localservice-appcontainer-inherited-desktop="
+    };
+    {
+        std::wistringstream diagnostic_lines(report);
+        std::wstring diagnostic_line;
+        while (std::getline(diagnostic_lines, diagnostic_line)) {
+            for (const auto& prefix : appcontainer_diagnostic_prefixes) {
+                if (diagnostic_line.rfind(prefix, 0) == 0) {
+                    std::wcout << L"APPCONTAINER-DIAGNOSTIC: "
+                               << diagnostic_line << L"\\n";
+                    break;
+                }
+            }
+        }
+    }
+
     const std::wstring expected_service_sid = service_sid;
     std::wistringstream lines(report);
     std::wstring line, user;
