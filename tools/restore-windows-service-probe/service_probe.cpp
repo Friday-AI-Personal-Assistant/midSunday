@@ -6352,6 +6352,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"token-snapshot-broker-child-appcontainer=",
         L"system-broker-lowbox-token-launch=",
         L"system-broker-impersonated-localservice-launch=",
+        L"system-broker-localservice-registry-canary-read=",
+        L"system-broker-appcontainer-registry-canary=",
+        L"system-broker-appcontainer-registry-canary-cleanup=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6380,6 +6383,26 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             if (current.rfind(prefix, 0) == 0) return current;
         return std::wstring();
     };
+    // Registry isolation is a separate resource-class proof from the
+    // filesystem canary. Require its positive control, both child denials,
+    // and cleanup record explicitly; do not let the overall broker pass hide
+    // a skipped or incomplete registry check.
+    const std::wstring registry_source_record =
+        find_report_line(L"system-broker-localservice-registry-canary-read=");
+    const std::wstring registry_child_record =
+        find_report_line(L"system-broker-appcontainer-registry-canary=");
+    const std::wstring registry_cleanup_record =
+        find_report_line(L"system-broker-appcontainer-registry-canary-cleanup=");
+    if (count_report_lines(L"system-broker-localservice-registry-canary-read=") != 1 ||
+        registry_source_record != L"system-broker-localservice-registry-canary-read=allowed;win32=0")
+        throw std::runtime_error("registry canary LocalService positive-control record is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-appcontainer-registry-canary=") != 1 ||
+        registry_child_record != L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5")
+        throw std::runtime_error("registry canary AppContainer read/write denial record is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-appcontainer-registry-canary-cleanup=") != 1 ||
+        registry_cleanup_record != L"system-broker-appcontainer-registry-canary-cleanup=verified")
+        throw std::runtime_error("registry canary cleanup record is missing or unsuccessful");
+
     const std::wstring lowbox_source_integrity_record =
         find_report_line(L"localservice-lowbox-source-integrity-rid=");
     if (count_report_lines(L"localservice-lowbox-source-integrity-rid=") != 1 ||
