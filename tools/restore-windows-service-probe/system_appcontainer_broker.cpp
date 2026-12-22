@@ -528,8 +528,84 @@ void VerifyMarker() {
         !std::equal(contents, contents + read, expected))
         throw std::runtime_error("AppContainer marker contents do not match");
 }
+void VerifyIsolationCanaryDacl(const std::wstring& canary_path, PSID package_sid) {
+    DWORD required = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (GetFileSecurityW(canary_path.c_str(), DACL_SECURITY_INFORMATION,
+            nullptr, 0, &required) || GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
+        required == 0)
+        throw std::runtime_error("GetFileSecurityW(isolation canary sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    std::vector<BYTE> descriptor(required);
+    Check(GetFileSecurityW(canary_path.c_str(), DACL_SECURITY_INFORMATION,
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()), required, &required),
+        "GetFileSecurityW(isolation canary)");
+
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    Check(GetSecurityDescriptorDacl(
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+        &present, &dacl, &defaulted), "GetSecurityDescriptorDacl(isolation canary)");
+    if (!present || !dacl || defaulted)
+        throw std::runtime_error("isolation canary DACL is absent or defaulted");
+
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    Check(GetSecurityDescriptorControl(
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+        &control, &revision), "GetSecurityDescriptorControl(isolation canary)");
+    if (!(control & SE_DACL_PROTECTED))
+        throw std::runtime_error("isolation canary DACL is not protected from inheritance");
+
+    ACL_SIZE_INFORMATION acl_info{};
+    Check(GetAclInformation(dacl, &acl_info, sizeof(acl_info), AclSizeInformation),
+        "GetAclInformation(isolation canary)");
+    if (acl_info.AceCount != 3)
+        throw std::runtime_error("isolation canary DACL does not contain exactly three ACEs");
+
+    LocalSid local_service_sid, world_sid, system_sid;
+    Check(ConvertStringSidToSidW(L"S-1-5-19", &local_service_sid.value),
+        "ConvertStringSidToSidW(LocalService canary ACE)");
+    Check(ConvertStringSidToSidW(L"S-1-1-0", &world_sid.value),
+        "ConvertStringSidToSidW(World canary ACE)");
+    Check(ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value),
+        "ConvertStringSidToSidW(LocalSystem canary ACE)");
+    bool saw_local_service = false, saw_world = false, saw_system = false;
+    for (DWORD index = 0; index < acl_info.AceCount; ++index) {
+        void* raw_ace = nullptr;
+        Check(GetAce(dacl, index, &raw_ace), "GetAce(isolation canary)");
+        const auto* header = static_cast<const ACE_HEADER*>(raw_ace);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
+            header->AceFlags != 0 ||
+            header->AceSize < sizeof(ACCESS_ALLOWED_ACE))
+            throw std::runtime_error("isolation canary contains an unexpected or inherited ACE");
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw_ace);
+        PSID trustee = const_cast<DWORD*>(&ace->SidStart);
+        if (EqualSid(trustee, package_sid))
+            throw std::runtime_error("AppContainer package SID is explicitly present in canary DACL");
+        if (EqualSid(trustee, local_service_sid.value)) {
+            if (saw_local_service || ace->Mask != GENERIC_READ)
+                throw std::runtime_error("LocalService canary ACE is duplicated or has unexpected rights");
+            saw_local_service = true;
+        } else if (EqualSid(trustee, world_sid.value)) {
+            if (saw_world || ace->Mask != GENERIC_READ)
+                throw std::runtime_error("World canary ACE is duplicated or has unexpected rights");
+            saw_world = true;
+        } else if (EqualSid(trustee, system_sid.value)) {
+            if (saw_system || ace->Mask != GENERIC_ALL)
+                throw std::runtime_error("LocalSystem canary ACE is duplicated or has unexpected rights");
+            saw_system = true;
+        } else {
+            throw std::runtime_error("isolation canary DACL contains an unapproved trustee SID: " +
+                Utf8(SidText(trustee)));
+        }
+    }
+    if (!saw_local_service || !saw_world || !saw_system)
+        throw std::runtime_error("isolation canary DACL is missing an expected trustee");
+    AppendReport(L"system-broker-canary-dacl=verified;protected=yes;allow-aces=3;localservice=read;world=read;system=full;appcontainer-package-sid=absent;inherited-aces=0");
+}
 void CreateAndVerifyIsolationCanary(HANDLE local_service_impersonation_token,
-        std::wstring& canary_path) {
+        PSID package_sid, std::wstring& canary_path) {
     canary_path = g_staging_root + L"\\broker-isolation-canary.txt";
     Handle canary;
     canary.value = CreateFileW(canary_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
@@ -564,6 +640,7 @@ void CreateAndVerifyIsolationCanary(HANDLE local_service_impersonation_token,
     if (!acl_ok)
         throw std::runtime_error("SetFileSecurityW(isolation canary) failed;win32=" +
             std::to_string(acl_error));
+    VerifyIsolationCanaryDacl(canary_path, package_sid);
 
     if (!ImpersonateLoggedOnUser(local_service_impersonation_token))
         throw std::runtime_error("ImpersonateLoggedOnUser(isolation canary positive control) failed;win32=" +
@@ -794,7 +871,8 @@ void RunBroker() {
 
     VerifyLaunchPaths();
     std::wstring canary_path;
-    CreateAndVerifyIsolationCanary(local_service_impersonation_token.value, canary_path);
+    CreateAndVerifyIsolationCanary(local_service_impersonation_token.value,
+        package_sid.value, canary_path);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
         L"\" \"" + g_marker_path + L"\"";
