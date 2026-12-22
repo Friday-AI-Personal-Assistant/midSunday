@@ -5650,6 +5650,9 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             L"system-broker-profile-folder-localsystem-process=",
             L"system-broker-profile-folder-localservice-thread=",
             L"system-broker-localservice-path-access=",
+            L"system-broker-localservice-canary-read=",
+            L"system-broker-appcontainer-canary=",
+            L"system-broker-appcontainer-canary-cleanup=",
             L"system-broker-localservice-window-station-open=",
             L"system-broker-localservice-desktop-open="}) {
         const size_t marker_position = report.find(marker);
