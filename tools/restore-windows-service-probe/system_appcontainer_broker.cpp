@@ -249,14 +249,47 @@ void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package
         "GetTokenInformation(child TokenIsAppContainer)");
     if (returned != sizeof(is_appcontainer) || is_appcontainer != 1)
         throw std::runtime_error("child token is not an AppContainer");
+
+    const auto integrity_buffer = TokenBuffer(child_token.value, TokenIntegrityLevel);
+    if (integrity_buffer.size() < sizeof(TOKEN_MANDATORY_LABEL))
+        throw std::runtime_error("child integrity label is truncated");
+    const auto* integrity = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity_buffer.data());
+    if (!integrity->Label.Sid || !IsValidSid(integrity->Label.Sid))
+        throw std::runtime_error("child integrity SID is invalid");
+    const UCHAR* integrity_count = GetSidSubAuthorityCount(integrity->Label.Sid);
+    if (!integrity_count || *integrity_count == 0)
+        throw std::runtime_error("child integrity SID has no RID");
+    const DWORD integrity_rid = *GetSidSubAuthority(integrity->Label.Sid, *integrity_count - 1);
+    if (integrity_rid != SECURITY_MANDATORY_LOW_RID)
+        throw std::runtime_error("child AppContainer integrity is not Low;rid=" +
+            std::to_string(integrity_rid));
+
+    DWORD ui_access = 1, virtualization_enabled = 1, has_restrictions = 0;
+    Check(GetTokenInformation(child_token.value, TokenUIAccess, &ui_access,
+        sizeof(ui_access), &returned), "GetTokenInformation(child TokenUIAccess)");
+    if (returned != sizeof(ui_access) || ui_access != 0)
+        throw std::runtime_error("child AppContainer unexpectedly has UIAccess");
+    Check(GetTokenInformation(child_token.value, TokenVirtualizationEnabled,
+        &virtualization_enabled, sizeof(virtualization_enabled), &returned),
+        "GetTokenInformation(child TokenVirtualizationEnabled)");
+    if (returned != sizeof(virtualization_enabled) || virtualization_enabled != 0)
+        throw std::runtime_error("child AppContainer unexpectedly has token virtualization enabled");
+    Check(GetTokenInformation(child_token.value, TokenHasRestrictions,
+        &has_restrictions, sizeof(has_restrictions), &returned),
+        "GetTokenInformation(child TokenHasRestrictions)");
+    if (returned != sizeof(has_restrictions) || has_restrictions == 0)
+        throw std::runtime_error("child AppContainer token is not marked restricted");
+
     const auto app_sid_buffer = TokenBuffer(child_token.value, TokenAppContainerSid);
     if (app_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
         throw std::runtime_error("child AppContainer SID information is truncated");
     const auto* app_info = reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(app_sid_buffer.data());
     if (!EqualSid(app_info->TokenAppContainer, expected_package_sid))
         throw std::runtime_error("child AppContainer SID does not match the expected profile");
-    if (!TokenSidList(child_token.value, TokenCapabilities).empty())
+    const auto capabilities = TokenSidList(child_token.value, TokenCapabilities);
+    if (!capabilities.empty())
         throw std::runtime_error("child AppContainer token unexpectedly has capabilities");
+    AppendReport(L"system-broker-child-sandbox-token=verified;integrity=low;uiaccess=no;virtualization=no;restricted=yes;capabilities=0");
     const auto child_groups = TokenSidList(child_token.value, TokenGroups);
     const auto child_restricted = TokenSidList(child_token.value, TokenRestrictedSids);
     if (!Contains(child_groups, g_service_sid))
