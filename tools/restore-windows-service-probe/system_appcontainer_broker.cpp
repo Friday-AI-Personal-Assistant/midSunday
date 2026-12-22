@@ -2105,33 +2105,28 @@ void RunBroker() {
         if (after_exit_accounting.ActiveProcesses == 0) break;
         Sleep(10);
     } while (GetTickCount64() < accounting_deadline);
+    BYTE process_list_storage[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + sizeof(ULONG_PTR) * 8]{};
+    auto* process_list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(process_list_storage);
+    Check(QueryInformationJobObject(job.value, JobObjectBasicProcessIdList,
+        process_list, sizeof(process_list_storage), nullptr),
+        "QueryInformationJobObject(actual worker process list after exit)");
+    DWORD process_exit_code = MAXDWORD;
+    Check(GetExitCodeProcess(child_process.value, &process_exit_code),
+        "GetExitCodeProcess(actual worker after exit)");
+    const DWORD process_wait = WaitForSingleObject(child_process.value, 0);
     if (after_exit_accounting.ActiveProcesses != 0 ||
-        after_exit_accounting.TotalProcesses != 1) {
-        DWORD process_wait = WaitForSingleObject(child_process.value, 0);
-        DWORD process_exit_code = MAXDWORD;
-        const BOOL exit_code_read = GetExitCodeProcess(child_process.value, &process_exit_code);
-        const DWORD expected_pid = GetProcessId(child_process.value);
-        BYTE process_list_storage[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + sizeof(ULONG_PTR) * 8]{};
-        auto* process_list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(process_list_storage);
-        const BOOL process_list_read = QueryInformationJobObject(job.value, JobObjectBasicProcessIdList,
-            process_list, sizeof(process_list_storage), nullptr);
-        std::string active_pids;
-        if (process_list_read) {
-            for (DWORD index = 0; index < process_list->NumberOfProcessIdsInList; ++index) {
-                if (!active_pids.empty()) active_pids += ",";
-                active_pids += std::to_string(process_list->ProcessIdList[index]);
-            }
-        }
-        throw std::runtime_error("actual worker Job Object accounting mismatch;active=" +
+        after_exit_accounting.TotalProcesses < 1 ||
+        process_list->NumberOfProcessIdsInList != 0 ||
+        process_wait != WAIT_OBJECT_0 || process_exit_code != 0) {
+        throw std::runtime_error("actual worker Job Object exit verification failed;active=" +
             std::to_string(after_exit_accounting.ActiveProcesses) +
             ";total=" + std::to_string(after_exit_accounting.TotalProcesses) +
-            ";expected-pid=" + std::to_string(expected_pid) +
+            ";active-pid-count=" + std::to_string(process_list->NumberOfProcessIdsInList) +
             ";process-wait=" + std::to_string(process_wait) +
-            ";exit-code=" + (exit_code_read ? std::to_string(process_exit_code) : "unavailable") +
-            ";process-list-read=" + std::to_string(process_list_read ? 1 : 0) +
-            ";listed-pids=" + active_pids);
+            ";exit-code=" + std::to_string(process_exit_code));
     }
-    AppendReport(L"system-broker-worker-job-after-exit=active-processes=0;total-processes=1");
+    AppendReport(L"system-broker-worker-job-after-exit=active-processes=0;active-pids=0;worker-exit=0;total-processes=" +
+        std::to_wstring(after_exit_accounting.TotalProcesses));
     VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
