@@ -595,6 +595,27 @@ static std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CL
         throw std::invalid_argument("TokenSidList supports only token groups, restricted SIDs, and capabilities");
     return ParseTokenSidListBuffer(TokenBuffer(token, kind));
 }
+static DWORD TokenIntegrityRid(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenIntegrityLevel);
+    if (buffer.size() < sizeof(TOKEN_MANDATORY_LABEL))
+        throw std::runtime_error("GetTokenInformation(TokenIntegrityLevel) returned a truncated structure");
+    const auto* label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(buffer.data());
+    PSID sid = ValidateTokenBufferSid(buffer, label->Label.Sid,
+        "GetTokenInformation(TokenIntegrityLevel)", sizeof(TOKEN_MANDATORY_LABEL));
+    const UCHAR* count = GetSidSubAuthorityCount(sid);
+    if (!count || *count == 0)
+        throw std::runtime_error("token integrity SID has no subauthority RID");
+    return *GetSidSubAuthority(sid, *count - 1);
+}
+static TOKEN_TYPE TokenTypeValue(HANDLE token) {
+    TOKEN_TYPE type = TokenImpersonation;
+    DWORD returned = 0;
+    Check(GetTokenInformation(token, TokenType, &type, sizeof(type), &returned),
+        "GetTokenInformation(TokenType)");
+    if (returned != sizeof(type))
+        throw std::runtime_error("GetTokenInformation(TokenType) returned an unexpected byte count");
+    return type;
+}
 static std::wstring ReadTokenLogonSid(HANDLE token) {
     const auto buffer = TokenBuffer(token, TokenGroups);
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
@@ -1071,6 +1092,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-nt-create-lowbox-token=source-token-open-failed;access=query+duplicate;win32=" +
                 std::to_wstring(GetLastError()));
         } else {
+            const DWORD source_integrity_rid = TokenIntegrityRid(lowbox_source_token.value);
+            if (source_integrity_rid < SECURITY_MANDATORY_MEDIUM_RID ||
+                TokenTypeValue(lowbox_source_token.value) != TokenPrimary)
+                throw std::runtime_error("LocalService LowBox source token must be a primary token at Medium integrity or higher;integrity-rid=" +
+                    std::to_string(source_integrity_rid));
+            AppendServiceReport(L"localservice-lowbox-source-integrity-rid=" +
+                std::to_wstring(source_integrity_rid) +
+                L";source-integrity-medium-or-higher=1;source-primary-token=1");
             HANDLE lowbox_token = nullptr;
             const NTSTATUS lowbox_status = nt_create_lowbox_token(
                 &lowbox_token, lowbox_source_token.value,
@@ -1152,7 +1181,27 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         DWORD child_returned = 0;
                         BOOL child_package_sid_ok = FALSE;
                         BOOL child_user_sid_ok = FALSE;
+                        BOOL child_primary_token_ok = FALSE;
+                        BOOL child_low_integrity_ok = FALSE;
+                        BOOL child_no_capabilities_ok = FALSE;
+                        BOOL child_restricting_sids_ok = FALSE;
                         if (child_token_ok) {
+                            child_primary_token_ok =
+                                TokenTypeValue(child_token) == TokenPrimary;
+                            child_low_integrity_ok =
+                                TokenIntegrityRid(child_token) == SECURITY_MANDATORY_LOW_RID;
+                            child_no_capabilities_ok =
+                                TokenSidList(child_token, TokenCapabilities).empty();
+                            const auto source_restricted_sids =
+                                TokenSidList(lowbox_source_token.value, TokenRestrictedSids);
+                            const auto child_restricted_sids =
+                                TokenSidList(child_token, TokenRestrictedSids);
+                            child_restricting_sids_ok = std::all_of(
+                                source_restricted_sids.begin(), source_restricted_sids.end(),
+                                [&child_restricted_sids](const std::wstring& sid) {
+                                    return std::find(child_restricted_sids.begin(),
+                                        child_restricted_sids.end(), sid) != child_restricted_sids.end();
+                                });
                             child_token_ok = GetTokenInformation(
                                 child_token, TokenIsAppContainer, &child_is_appcontainer,
                                 sizeof(child_is_appcontainer), &child_returned);
@@ -1194,7 +1243,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             CloseHandle(child_token);
                         }
                         if (!(child_token_ok && child_is_appcontainer == 1 &&
-                                child_package_sid_ok && child_user_sid_ok)) {
+                                child_package_sid_ok && child_user_sid_ok &&
+                                child_primary_token_ok && child_low_integrity_ok &&
+                                child_no_capabilities_ok && child_restricting_sids_ok)) {
                             (void)TerminateProcess(lowbox_child.hProcess, ERROR_INVALID_TOKEN);
                             const DWORD cleanup_wait = WaitForSingleObject(lowbox_child.hProcess, 5000);
                             const DWORD cleanup_error = cleanup_wait == WAIT_OBJECT_0 ? ERROR_SUCCESS : GetLastError();
@@ -1205,6 +1256,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                 std::to_string(child_token_ok && child_is_appcontainer == 1 ? 1 : 0) +
                                 ";package-sid=" + std::to_string(child_package_sid_ok ? 1 : 0) +
                                 ";LocalService-user=" + std::to_string(child_user_sid_ok ? 1 : 0) +
+                                ";primary-token=" + std::to_string(child_primary_token_ok ? 1 : 0) +
+                                ";low-integrity=" + std::to_string(child_low_integrity_ok ? 1 : 0) +
+                                ";no-capabilities=" + std::to_string(child_no_capabilities_ok ? 1 : 0) +
+                                ";restricting-sids-preserved=" + std::to_string(child_restricting_sids_ok ? 1 : 0) +
                                 ";cleanup-wait=" + std::to_string(cleanup_wait) +
                                 ";cleanup-win32=" + std::to_string(cleanup_error));
                         }
@@ -1260,6 +1315,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             std::to_wstring(child_package_sid_ok ? 1 : 0) +
                             L";child-user-localservice-verified=" +
                             std::to_wstring(child_user_sid_ok ? 1 : 0) +
+                            L";child-primary-token-verified=" +
+                            std::to_wstring(child_primary_token_ok ? 1 : 0) +
+                            L";child-low-integrity-verified=" +
+                            std::to_wstring(child_low_integrity_ok ? 1 : 0) +
+                            L";child-no-capabilities-verified=" +
+                            std::to_wstring(child_no_capabilities_ok ? 1 : 0) +
+                            L";child-restricting-sids-preserved=" +
+                            std::to_wstring(child_restricting_sids_ok ? 1 : 0) +
                             L";resume=" + std::to_wstring(
                                 previous_suspend_count == static_cast<DWORD>(-1) ? 0 : 1) +
                             L";resume-win32=" + std::to_wstring(resume_error) +
@@ -6119,6 +6182,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             if (current.rfind(prefix, 0) == 0) return current;
         return std::wstring();
     };
+    const std::wstring lowbox_source_integrity_record =
+        find_report_line(L"localservice-lowbox-source-integrity-rid=");
+    if (count_report_lines(L"localservice-lowbox-source-integrity-rid=") != 1 ||
+        lowbox_source_integrity_record.find(L"source-integrity-medium-or-higher=1") == std::wstring::npos ||
+        lowbox_source_integrity_record.find(L"source-primary-token=1") == std::wstring::npos)
+        throw std::runtime_error("mandatory LocalService LowBox source-token integrity proof is missing or unsuccessful");
     const std::wstring lowbox_token_record =
         find_report_line(L"localservice-nt-create-lowbox-token=");
     const std::wstring lowbox_child_record =
@@ -6128,6 +6197,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"child-token-verified=1",
         L"child-package-sid-verified=1",
         L"child-user-localservice-verified=1",
+        L"child-primary-token-verified=1",
+        L"child-low-integrity-verified=1",
+        L"child-no-capabilities-verified=1",
+        L"child-restricting-sids-preserved=1",
         L"job-contained=1",
         L"resume=1",
         L"resume-win32=0",
