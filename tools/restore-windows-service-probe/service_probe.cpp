@@ -1986,7 +1986,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     } else {
         std::vector<wchar_t> local_service_asuser_command(
             local_service_command.begin(), local_service_command.end());
-        local_service_asuser_command.push_back(L'\\0');
+        local_service_asuser_command.push_back(L'\0');
         STARTUPINFOEXW local_service_asuser_startup{};
         local_service_asuser_startup.StartupInfo.cb =
             sizeof(local_service_asuser_startup);
