@@ -1721,6 +1721,52 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     rpc_control_text.str());
             }
 
+            // Diagnostic: repeat native LowBox construction with the two
+            // Object Manager directory handles that CreateAppContainerToken
+            // normally prepares and captures (package namespace + RPC Control).
+            // The earlier LocalService native-token proof passed zero handles;
+            // this distinguishes token creation from namespace-handle capture.
+            if (precreated_package_directory && precreated_rpc_control_directory &&
+                    nt_create_lowbox_token) {
+                ScopedTokenHandle namespace_source_token;
+                if (!OpenProcessToken(GetCurrentProcess(),
+                        TOKEN_QUERY | TOKEN_DUPLICATE, &namespace_source_token.value)) {
+                    AppendServiceReport(L"localservice-nt-lowbox-with-object-handles=source-open-failed;win32=" +
+                        std::to_wstring(GetLastError()));
+                } else {
+                    HANDLE namespace_handles[2] = {
+                        precreated_package_directory,
+                        precreated_rpc_control_directory
+                    };
+                    ScopedTokenHandle namespace_lowbox_token;
+                    const NTSTATUS namespace_status = nt_create_lowbox_token(
+                        &namespace_lowbox_token.value, namespace_source_token.value,
+                        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                        nullptr, security.AppContainerSid, security.CapabilityCount,
+                        security.Capabilities, 2, namespace_handles);
+                    std::wstringstream namespace_status_text;
+                    namespace_status_text << L"0x" << std::hex << std::uppercase
+                        << static_cast<unsigned long>(namespace_status);
+                    DWORD namespace_is_appcontainer = 0;
+                    DWORD namespace_returned = 0;
+                    const BOOL namespace_query_ok =
+                        namespace_status >= 0 && namespace_lowbox_token.value &&
+                        GetTokenInformation(namespace_lowbox_token.value,
+                            TokenIsAppContainer, &namespace_is_appcontainer,
+                            sizeof(namespace_is_appcontainer), &namespace_returned);
+                    AppendServiceReport(L"localservice-nt-lowbox-with-object-handles=" +
+                        std::wstring(namespace_status >= 0 && namespace_lowbox_token.value
+                            ? L"created" : L"failed") +
+                        L";ntstatus=" + namespace_status_text.str() +
+                        L";is-appcontainer=" +
+                        std::to_wstring(namespace_query_ok && namespace_is_appcontainer ? 1 : 0) +
+                        L";query-win32=" +
+                        std::to_wstring(namespace_query_ok ? ERROR_SUCCESS : GetLastError()));
+                }
+            } else {
+                AppendServiceReport(L"localservice-nt-lowbox-with-object-handles=prerequisite-missing");
+            }
+
             if (precreated_package_directory) {
                 using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
                     HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
