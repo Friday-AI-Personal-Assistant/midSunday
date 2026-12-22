@@ -256,6 +256,26 @@ struct ScopedTokenHandle {
         value = nullptr;
     }
 };
+struct ScopedLowBoxChild {
+    HANDLE process = nullptr;
+    HANDLE thread = nullptr;
+    HANDLE job = nullptr;
+    bool stopped = false;
+    ScopedLowBoxChild() = default;
+    ScopedLowBoxChild(const ScopedLowBoxChild&) = delete;
+    ScopedLowBoxChild& operator=(const ScopedLowBoxChild&) = delete;
+    ~ScopedLowBoxChild() noexcept {
+        // Kill-on-close is the primary fail-safe if inspection throws while
+        // the child is suspended or before the normal completion path.
+        if (job) { CloseHandle(job); job = nullptr; }
+        if (process && !stopped) {
+            (void)TerminateProcess(process, ERROR_PROCESS_ABORTED);
+            if (WaitForSingleObject(process, 5000) == WAIT_OBJECT_0) stopped = true;
+        }
+        if (thread) CloseHandle(thread);
+        if (process) CloseHandle(process);
+    }
+};
 struct ScopedServiceHandle {
     SC_HANDLE value = nullptr;
     ScopedServiceHandle() = default;
@@ -1100,19 +1120,19 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-lowbox-source-integrity-rid=" +
                 std::to_wstring(source_integrity_rid) +
                 L";source-integrity-medium-or-higher=1;source-primary-token=1");
-            HANDLE lowbox_token = nullptr;
+            ScopedTokenHandle lowbox_token;
             const NTSTATUS lowbox_status = nt_create_lowbox_token(
-                &lowbox_token, lowbox_source_token.value,
+                &lowbox_token.value, lowbox_source_token.value,
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
                 nullptr, security.AppContainerSid, security.CapabilityCount,
                 security.Capabilities, 0, nullptr);
             std::wstringstream status_text;
             status_text << L"0x" << std::hex << std::uppercase
                 << static_cast<unsigned long>(lowbox_status);
-            if (lowbox_status >= 0 && lowbox_token) {
+            if (lowbox_status >= 0 && lowbox_token.value) {
                 DWORD is_appcontainer = 0;
                 DWORD returned = 0;
-                const BOOL query_ok = GetTokenInformation(lowbox_token,
+                const BOOL query_ok = GetTokenInformation(lowbox_token.value,
                     TokenIsAppContainer, &is_appcontainer, sizeof(is_appcontainer), &returned);
                 AppendServiceReport(L"localservice-nt-create-lowbox-token=success;ntstatus=" +
                     status_text.str() + L";is-appcontainer=" +
@@ -1130,53 +1150,58 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     STARTUPINFOW lowbox_startup{};
                     lowbox_startup.cb = sizeof(lowbox_startup);
                     PROCESS_INFORMATION lowbox_child{};
+                    ScopedLowBoxChild child_guard;
                     SetLastError(ERROR_SUCCESS);
                     const BOOL lowbox_created = CreateProcessAsUserW(
-                        lowbox_token, nullptr, lowbox_mutable_command.data(),
+                        lowbox_token.value, nullptr, lowbox_mutable_command.data(),
                         nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW,
                         nullptr, g_staging_path.c_str(), &lowbox_startup,
                         &lowbox_child);
                     const DWORD lowbox_create_error = lowbox_created
                         ? ERROR_SUCCESS : GetLastError();
                     if (lowbox_created) {
+                        child_guard.process = child_guard.process;
+                        child_guard.thread = child_guard.thread;
+                        child_guard.process = nullptr;
+                        child_guard.thread = nullptr;
                         // Contain the suspended child before inspecting or
                         // resuming it. Closing this Job Object kills any child
                         // that remains attached on an exceptional path.
-                        HANDLE lowbox_job = CreateJobObjectW(nullptr, nullptr);
-                        if (!lowbox_job) {
+                        child_guard.job = CreateJobObjectW(nullptr, nullptr);
+                        if (!child_guard.job) {
                             const DWORD error = GetLastError();
-                            (void)TerminateProcess(lowbox_child.hProcess, ERROR_PROCESS_ABORTED);
-                            (void)WaitForSingleObject(lowbox_child.hProcess, 5000);
-                            CloseHandle(lowbox_child.hThread);
-                            CloseHandle(lowbox_child.hProcess);
+                            (void)TerminateProcess(child_guard.process, ERROR_PROCESS_ABORTED);
+                            (void)WaitForSingleObject(child_guard.process, 5000);
+                            
+                            
                             throw std::runtime_error("CreateJobObjectW(LocalService LowBox child) failed;win32=" + std::to_string(error));
                         }
-                        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lowbox_job_limits{};
-                        lowbox_job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                        if (!SetInformationJobObject(lowbox_job, JobObjectExtendedLimitInformation,
-                                &lowbox_job_limits, sizeof(lowbox_job_limits)) ||
-                            !AssignProcessToJobObject(lowbox_job, lowbox_child.hProcess)) {
+                        JOBOBJECT_EXTENDED_LIMIT_INFORMATION child_guard.job_limits{};
+                        child_guard.job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                        if (!SetInformationJobObject(child_guard.job, JobObjectExtendedLimitInformation,
+                                &child_guard.job_limits, sizeof(child_guard.job_limits)) ||
+                            !AssignProcessToJobObject(child_guard.job, child_guard.process)) {
                             const DWORD error = GetLastError();
-                            (void)TerminateProcess(lowbox_child.hProcess, ERROR_PROCESS_ABORTED);
-                            (void)WaitForSingleObject(lowbox_child.hProcess, 5000);
-                            CloseHandle(lowbox_job);
-                            CloseHandle(lowbox_child.hThread);
-                            CloseHandle(lowbox_child.hProcess);
+                            (void)TerminateProcess(child_guard.process, ERROR_PROCESS_ABORTED);
+                            (void)WaitForSingleObject(child_guard.process, 5000);
+                            
+                            
+                            
                             throw std::runtime_error("LocalService LowBox child Job Object containment failed;win32=" + std::to_string(error));
                         }
                         BOOL lowbox_child_in_job = FALSE;
-                        if (!IsProcessInJob(lowbox_child.hProcess, lowbox_job, &lowbox_child_in_job) || !lowbox_child_in_job) {
+                        if (!IsProcessInJob(child_guard.process, child_guard.job, &lowbox_child_in_job) || !lowbox_child_in_job) {
                             const DWORD error = GetLastError();
-                            (void)TerminateProcess(lowbox_child.hProcess, ERROR_PROCESS_ABORTED);
-                            (void)WaitForSingleObject(lowbox_child.hProcess, 5000);
-                            CloseHandle(lowbox_job);
-                            CloseHandle(lowbox_child.hThread);
-                            CloseHandle(lowbox_child.hProcess);
+                            (void)TerminateProcess(child_guard.process, ERROR_PROCESS_ABORTED);
+                            (void)WaitForSingleObject(child_guard.process, 5000);
+                            
+                            
+                            
                             throw std::runtime_error("LocalService LowBox child Job Object membership could not be verified;win32=" + std::to_string(error));
                         }
-                        HANDLE child_token = nullptr;
+                        ScopedTokenHandle child_token;
                         BOOL child_token_ok = OpenProcessToken(
-                            lowbox_child.hProcess, TOKEN_QUERY, &child_token);
+                            child_guard.process, TOKEN_QUERY, &child_token.value);
                         DWORD child_is_appcontainer = 0;
                         DWORD child_returned = 0;
                         BOOL child_package_sid_ok = FALSE;
@@ -1187,15 +1212,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         BOOL child_restricting_sids_ok = FALSE;
                         if (child_token_ok) {
                             child_primary_token_ok =
-                                TokenTypeValue(child_token) == TokenPrimary;
+                                TokenTypeValue(child_token.value) == TokenPrimary;
                             child_low_integrity_ok =
-                                TokenIntegrityRid(child_token) == SECURITY_MANDATORY_LOW_RID;
+                                TokenIntegrityRid(child_token.value) == SECURITY_MANDATORY_LOW_RID;
                             child_no_capabilities_ok =
-                                TokenSidList(child_token, TokenCapabilities).empty();
+                                TokenSidList(child_token.value, TokenCapabilities).empty();
                             const auto source_restricted_sids =
                                 TokenSidList(lowbox_source_token.value, TokenRestrictedSids);
                             const auto child_restricted_sids =
-                                TokenSidList(child_token, TokenRestrictedSids);
+                                TokenSidList(child_token.value, TokenRestrictedSids);
                             child_restricting_sids_ok = std::all_of(
                                 source_restricted_sids.begin(), source_restricted_sids.end(),
                                 [&child_restricted_sids](const std::wstring& sid) {
@@ -1203,16 +1228,16 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                         child_restricted_sids.end(), sid) != child_restricted_sids.end();
                                 });
                             child_token_ok = GetTokenInformation(
-                                child_token, TokenIsAppContainer, &child_is_appcontainer,
+                                child_token.value, TokenIsAppContainer, &child_is_appcontainer,
                                 sizeof(child_is_appcontainer), &child_returned);
                             DWORD package_bytes = 0;
                             SetLastError(ERROR_SUCCESS);
-                            GetTokenInformation(child_token, TokenAppContainerSid,
+                            GetTokenInformation(child_token.value, TokenAppContainerSid,
                                 nullptr, 0, &package_bytes);
                             if (GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
                                 package_bytes >= sizeof(TOKEN_APPCONTAINER_INFORMATION)) {
                                 std::vector<BYTE> package_buffer(package_bytes);
-                                if (GetTokenInformation(child_token, TokenAppContainerSid,
+                                if (GetTokenInformation(child_token.value, TokenAppContainerSid,
                                         package_buffer.data(), package_bytes, &package_bytes)) {
                                     const auto* package_info =
                                         reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(
@@ -1224,11 +1249,11 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             }
                             DWORD user_bytes = 0;
                             SetLastError(ERROR_SUCCESS);
-                            GetTokenInformation(child_token, TokenUser, nullptr, 0, &user_bytes);
+                            GetTokenInformation(child_token.value, TokenUser, nullptr, 0, &user_bytes);
                             if (GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
                                 user_bytes >= sizeof(TOKEN_USER)) {
                                 std::vector<BYTE> user_buffer(user_bytes);
-                                if (GetTokenInformation(child_token, TokenUser,
+                                if (GetTokenInformation(child_token.value, TokenUser,
                                         user_buffer.data(), user_bytes, &user_bytes)) {
                                     const auto* user_info =
                                         reinterpret_cast<const TOKEN_USER*>(user_buffer.data());
@@ -1240,18 +1265,17 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                     }
                                 }
                             }
-                            CloseHandle(child_token);
                         }
                         if (!(child_token_ok && child_is_appcontainer == 1 &&
                                 child_package_sid_ok && child_user_sid_ok &&
                                 child_primary_token_ok && child_low_integrity_ok &&
                                 child_no_capabilities_ok && child_restricting_sids_ok)) {
-                            (void)TerminateProcess(lowbox_child.hProcess, ERROR_INVALID_TOKEN);
-                            const DWORD cleanup_wait = WaitForSingleObject(lowbox_child.hProcess, 5000);
+                            (void)TerminateProcess(child_guard.process, ERROR_INVALID_TOKEN);
+                            const DWORD cleanup_wait = WaitForSingleObject(child_guard.process, 5000);
                             const DWORD cleanup_error = cleanup_wait == WAIT_OBJECT_0 ? ERROR_SUCCESS : GetLastError();
-                            CloseHandle(lowbox_child.hThread);
-                            CloseHandle(lowbox_child.hProcess);
-                            CloseHandle(lowbox_job);
+                            
+                            
+                            
                             throw std::runtime_error("LocalService LowBox child token validation failed;child-token=" +
                                 std::to_string(child_token_ok && child_is_appcontainer == 1 ? 1 : 0) +
                                 ";package-sid=" + std::to_string(child_package_sid_ok ? 1 : 0) +
@@ -1263,14 +1287,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                 ";cleanup-wait=" + std::to_string(cleanup_wait) +
                                 ";cleanup-win32=" + std::to_string(cleanup_error));
                         }
-                        const DWORD previous_suspend_count = ResumeThread(lowbox_child.hThread);
+                        const DWORD previous_suspend_count = ResumeThread(child_guard.thread);
                         const DWORD resume_error = previous_suspend_count == static_cast<DWORD>(-1)
                             ? GetLastError() : ERROR_SUCCESS;
                         const DWORD wait = previous_suspend_count == 1
-                            ? WaitForSingleObject(lowbox_child.hProcess, 10000) : WAIT_FAILED;
+                            ? WaitForSingleObject(child_guard.process, 10000) : WAIT_FAILED;
                         DWORD child_exit_code = STILL_ACTIVE;
                         const BOOL exit_code_ok = wait == WAIT_OBJECT_0 &&
-                            GetExitCodeProcess(lowbox_child.hProcess, &child_exit_code);
+                            GetExitCodeProcess(child_guard.process, &child_exit_code);
                         BOOL marker_verified = FALSE;
                         if (exit_code_ok && child_exit_code == ERROR_SUCCESS) {
                             ScopedFileHandle marker;
@@ -1302,11 +1326,12 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         DWORD termination_wait = WAIT_OBJECT_0;
                         if (!child_completed) {
                             terminated = TerminateProcess(
-                                lowbox_child.hProcess, ERROR_PROCESS_ABORTED);
-                            termination_wait = WaitForSingleObject(lowbox_child.hProcess, 5000);
+                                child_guard.process, ERROR_PROCESS_ABORTED);
+                            termination_wait = WaitForSingleObject(child_guard.process, 5000);
                         }
                         const BOOL child_stopped = child_completed ||
                             (terminated && termination_wait == WAIT_OBJECT_0);
+                        child_guard.stopped = child_stopped != FALSE;
                         AppendServiceReport(
                             L"localservice-lowbox-token-createprocessasuser=created;"
                             L"child-token-verified=" +
@@ -1334,9 +1359,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             L";job-contained=1" +
                             L";child-stopped=" + std::to_wstring(child_stopped ? 1 : 0) +
                             L";cleanup-terminate=" + std::to_wstring(terminated ? 1 : 0));
-                        CloseHandle(lowbox_child.hThread);
-                        CloseHandle(lowbox_child.hProcess);
-                        CloseHandle(lowbox_job);
+                        
+                        
+                        
                         if (previous_suspend_count != 1 || !child_stopped ||
                             !exit_code_ok || child_exit_code != ERROR_SUCCESS ||
                             !marker_verified || !lowbox_marker_deleted) {
@@ -1355,7 +1380,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             std::to_wstring(lowbox_create_error));
                     }
                 }
-                CloseHandle(lowbox_token);
             } else {
                 AppendServiceReport(L"localservice-nt-create-lowbox-token=failed;ntstatus=" +
                     status_text.str());
