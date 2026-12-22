@@ -6355,6 +6355,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-localservice-registry-canary-read=",
         L"system-broker-appcontainer-registry-canary=",
         L"system-broker-appcontainer-registry-canary-cleanup=",
+        L"system-broker-localservice-event-canary=",
+        L"system-broker-appcontainer-event-canary=",
+        L"system-broker-appcontainer-event-canary-cleanup=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6402,6 +6405,21 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-appcontainer-registry-canary-cleanup=") != 1 ||
         registry_cleanup_record != L"system-broker-appcontainer-registry-canary-cleanup=verified")
         throw std::runtime_error("registry canary cleanup record is missing or unsuccessful");
+    const std::wstring event_source_record =
+        find_report_line(L"system-broker-localservice-event-canary=");
+    const std::wstring event_child_record =
+        find_report_line(L"system-broker-appcontainer-event-canary=");
+    const std::wstring event_cleanup_record =
+        find_report_line(L"system-broker-appcontainer-event-canary-cleanup=");
+    if (count_report_lines(L"system-broker-localservice-event-canary=") != 1 ||
+        event_source_record != L"system-broker-localservice-event-canary=opened;query-sync=verified;modify=verified;win32=0")
+        throw std::runtime_error("named event canary LocalService positive-control record is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-appcontainer-event-canary=") != 1 ||
+        event_child_record != L"system-broker-appcontainer-event-canary=query-sync-denied,modify-denied;source-localservice-event-canary=allowed;win32=5")
+        throw std::runtime_error("named event canary AppContainer denial record is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-appcontainer-event-canary-cleanup=") != 1 ||
+        event_cleanup_record != L"system-broker-appcontainer-event-canary-cleanup=verified")
+        throw std::runtime_error("named event canary cleanup record is missing or unsuccessful");
 
     const std::wstring lowbox_source_integrity_record =
         find_report_line(L"localservice-lowbox-source-integrity-rid=");
