@@ -571,6 +571,8 @@ void VerifyIsolationCanaryDacl(const std::wstring& canary_path, PSID package_sid
     Check(ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value),
         "ConvertStringSidToSidW(LocalSystem canary ACE)");
     bool saw_local_service = false, saw_world = false, saw_system = false;
+    const GENERIC_MAPPING file_mapping{
+        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
     for (DWORD index = 0; index < acl_info.AceCount; ++index) {
         void* raw_ace = nullptr;
         Check(GetAce(dacl, index, &raw_ace), "GetAce(isolation canary)");
@@ -583,17 +585,28 @@ void VerifyIsolationCanaryDacl(const std::wstring& canary_path, PSID package_sid
         PSID trustee = const_cast<DWORD*>(&ace->SidStart);
         if (EqualSid(trustee, package_sid))
             throw std::runtime_error("AppContainer package SID is explicitly present in canary DACL");
+        DWORD normalized_mask = ace->Mask;
+        MapGenericMask(&normalized_mask, const_cast<PGENERIC_MAPPING>(&file_mapping));
         if (EqualSid(trustee, local_service_sid.value)) {
-            if (saw_local_service || ace->Mask != GENERIC_READ)
-                throw std::runtime_error("LocalService canary ACE is duplicated or has unexpected rights");
+            if (saw_local_service)
+                throw std::runtime_error("isolation canary DACL contains duplicate LocalService ACEs");
+            if (normalized_mask != FILE_GENERIC_READ)
+                throw std::runtime_error("LocalService canary ACE rights mismatch;mask=" +
+                    std::to_string(ace->Mask) + ";normalized=" + std::to_string(normalized_mask));
             saw_local_service = true;
         } else if (EqualSid(trustee, world_sid.value)) {
-            if (saw_world || ace->Mask != GENERIC_READ)
-                throw std::runtime_error("World canary ACE is duplicated or has unexpected rights");
+            if (saw_world)
+                throw std::runtime_error("isolation canary DACL contains duplicate World ACEs");
+            if (normalized_mask != FILE_GENERIC_READ)
+                throw std::runtime_error("World canary ACE rights mismatch;mask=" +
+                    std::to_string(ace->Mask) + ";normalized=" + std::to_string(normalized_mask));
             saw_world = true;
         } else if (EqualSid(trustee, system_sid.value)) {
-            if (saw_system || ace->Mask != GENERIC_ALL)
-                throw std::runtime_error("LocalSystem canary ACE is duplicated or has unexpected rights");
+            if (saw_system)
+                throw std::runtime_error("isolation canary DACL contains duplicate LocalSystem ACEs");
+            if (normalized_mask != FILE_ALL_ACCESS)
+                throw std::runtime_error("LocalSystem canary ACE rights mismatch;mask=" +
+                    std::to_string(ace->Mask) + ";normalized=" + std::to_string(normalized_mask));
             saw_system = true;
         } else {
             throw std::runtime_error("isolation canary DACL contains an unapproved trustee SID: " +
