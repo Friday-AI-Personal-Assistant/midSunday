@@ -796,6 +796,16 @@ void CreateAndVerifyRegistryIsolationCanary(HANDLE local_service_impersonation_t
         throw std::runtime_error("registry canary unexpectedly reused an existing key");
     }
     VerifyRegistryCanaryDacl(created_key, package_sid);
+    constexpr wchar_t registry_value_name[] = L"IsolationProof";
+    constexpr wchar_t registry_value_data[] = L"midSunday-registry-canary";
+    const DWORD registry_value_bytes = static_cast<DWORD>(sizeof(registry_value_data));
+    const LSTATUS value_write_status = RegSetValueExW(created_key,
+        registry_value_name, 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(registry_value_data),
+        registry_value_bytes);
+    if (value_write_status != ERROR_SUCCESS)
+        throw std::runtime_error("RegSetValueExW(registry canary proof value) failed;win32=" +
+            std::to_string(value_write_status));
     const LSTATUS close_status = RegCloseKey(created_key);
     if (close_status != ERROR_SUCCESS)
         throw std::runtime_error("RegCloseKey(registry canary) failed;win32=" + std::to_string(close_status));
@@ -803,17 +813,30 @@ void CreateAndVerifyRegistryIsolationCanary(HANDLE local_service_impersonation_t
         throw std::runtime_error("ImpersonateLoggedOnUser(registry canary positive control) failed;win32=" +
             std::to_string(GetLastError()));
     HKEY positive = nullptr;
-    const LSTATUS open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, cleanup.path.c_str(), 0, KEY_QUERY_VALUE, &positive);
+    const LSTATUS open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+        cleanup.path.c_str(), 0, KEY_QUERY_VALUE, &positive);
+    DWORD value_type = 0;
+    wchar_t value_data[64]{};
+    DWORD value_bytes = sizeof(value_data);
+    const LSTATUS value_read_status = open_status == ERROR_SUCCESS
+        ? RegQueryValueExW(positive, L"IsolationProof", nullptr, &value_type,
+            reinterpret_cast<BYTE*>(value_data), &value_bytes)
+        : open_status;
     if (positive) RegCloseKey(positive);
     const BOOL reverted = RevertToSelf();
     const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
     if (!reverted)
         throw std::runtime_error("RevertToSelf(registry canary positive control) failed;win32=" + std::to_string(revert_error));
+    const bool value_verified = value_read_status == ERROR_SUCCESS &&
+        value_type == REG_SZ && value_bytes == sizeof(L"midSunday-registry-canary") &&
+        std::wstring(value_data) == L"midSunday-registry-canary";
     AppendReport(L"system-broker-localservice-registry-canary-read=" +
-        std::wstring(open_status == ERROR_SUCCESS ? L"allowed" : L"denied") + L";win32=" + std::to_wstring(open_status));
-    if (open_status != ERROR_SUCCESS)
-        throw std::runtime_error("exact LocalService source token could not read registry canary;win32=" +
-            std::to_string(open_status));
+        std::wstring(open_status == ERROR_SUCCESS ? L"allowed" : L"denied") +
+        L";value-verified=" + (value_verified ? L"1" : L"0") +
+        L";win32=" + std::to_wstring(value_read_status));
+    if (open_status != ERROR_SUCCESS || !value_verified)
+        throw std::runtime_error("exact LocalService source token could not read and verify registry canary value;win32=" +
+            std::to_string(value_read_status));
 }
 void VerifyBrokerDesktopAccess(HANDLE local_service_impersonation_token) {
     const size_t separator = g_desktop_path.find_last_of(L'\\');
