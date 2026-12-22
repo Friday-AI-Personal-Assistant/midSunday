@@ -528,6 +528,65 @@ void VerifyMarker() {
         !std::equal(contents, contents + read, expected))
         throw std::runtime_error("AppContainer marker contents do not match");
 }
+void CreateAndVerifyIsolationCanary(HANDLE local_service_impersonation_token,
+        std::wstring& canary_path) {
+    canary_path = g_staging_root + L"\\broker-isolation-canary.txt";
+    Handle canary;
+    canary.value = CreateFileW(canary_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(canary.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(AppContainer isolation canary creation)");
+    const char contents[] = "LocalService-only positive control";
+    DWORD written = 0;
+    Check(WriteFile(canary.value, contents,
+        static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr),
+        "WriteFile(AppContainer isolation canary)");
+    if (written != sizeof(contents) - 1)
+        throw std::runtime_error("AppContainer isolation canary was partially written");
+    Check(CloseHandle(canary.value), "CloseHandle(AppContainer isolation canary)");
+    canary.value = nullptr;
+
+    // LocalService is granted the ordinary access check; World is also present
+    // in the SCM token's restricting SID list, satisfying its second check.
+    // The AppContainer package SID is deliberately absent, so the LowBox
+    // child's additional package access check must deny this otherwise-readable
+    // resource. This DACL applies only to this disposable canary file.
+    const std::wstring sddl = L"D:P(A;;GR;;;LS)(A;;GR;;;WD)(A;;GA;;;SY)";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(isolation canary)");
+    const BOOL acl_ok = SetFileSecurityW(canary_path.c_str(),
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        descriptor);
+    const DWORD acl_error = acl_ok ? ERROR_SUCCESS : GetLastError();
+    LocalFree(descriptor);
+    if (!acl_ok)
+        throw std::runtime_error("SetFileSecurityW(isolation canary) failed;win32=" +
+            std::to_string(acl_error));
+
+    if (!ImpersonateLoggedOnUser(local_service_impersonation_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(isolation canary positive control) failed;win32=" +
+            std::to_string(GetLastError()));
+    SetLastError(ERROR_SUCCESS);
+    HANDLE positive = CreateFileW(canary_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const DWORD open_error = positive == INVALID_HANDLE_VALUE
+        ? GetLastError() : ERROR_SUCCESS;
+    if (positive != INVALID_HANDLE_VALUE) CloseHandle(positive);
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(isolation canary positive control) failed;win32=" +
+            std::to_string(revert_error));
+    AppendReport(L"system-broker-localservice-canary-read=" +
+        std::wstring(open_error == ERROR_SUCCESS ? L"allowed" : L"denied") +
+        L";win32=" + std::to_wstring(open_error));
+    if (open_error != ERROR_SUCCESS)
+        throw std::runtime_error("exact LocalService source token could not read its positive-control canary;win32=" +
+            std::to_string(open_error));
+}
 void VerifyBrokerDesktopAccess(HANDLE local_service_impersonation_token) {
     const size_t separator = g_desktop_path.find_last_of(L'\\');
     if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
@@ -734,8 +793,11 @@ void RunBroker() {
         "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
     VerifyLaunchPaths();
+    std::wstring canary_path;
+    CreateAndVerifyIsolationCanary(local_service_impersonation_token.value, canary_path);
     const std::wstring command = L"\"" + g_fixture_path +
-        L"\" --write-staging-marker \"" + g_marker_path + L"\"";
+        L"\" --verify-appcontainer-isolation \"" + canary_path +
+        L"\" \"" + g_marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
     STARTUPINFOEXW startup{};
@@ -1009,7 +1071,18 @@ void RunBroker() {
     if (exit_code != 0)
         throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
     VerifyMarker();
-    AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;staging-marker=verified");
+    AppendReport(L"system-broker-appcontainer-canary=denied;source-localservice-canary=allowed;win32=5");
+    Check(DeleteFileW(canary_path.c_str()), "DeleteFileW(AppContainer isolation canary cleanup)");
+    SetLastError(ERROR_SUCCESS);
+    const DWORD canary_attributes = GetFileAttributesW(canary_path.c_str());
+    const DWORD canary_attributes_error = canary_attributes == INVALID_FILE_ATTRIBUTES
+        ? GetLastError() : ERROR_SUCCESS;
+    if (canary_attributes != INVALID_FILE_ATTRIBUTES ||
+        canary_attributes_error != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("AppContainer isolation canary remained after cleanup;win32=" +
+            std::to_string(canary_attributes_error));
+    AppendReport(L"system-broker-appcontainer-canary-cleanup=verified");
+    AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-denied;staging-marker=verified");
 }
 
 void WINAPI ServiceMain(DWORD, LPWSTR*) {
