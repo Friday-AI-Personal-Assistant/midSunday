@@ -1919,6 +1919,9 @@ void RunBroker() {
                 restricted_token_probe(L"scm-source-direct-disable-write-restricted",
                     source_token.value, write_restricted_sid.value);
 
+            // Compare restricted-token creation using minimally requested
+            // versus all-access duplicate handles. This isolates handle rights
+            // without changing the SCM source token or production behavior.
             HANDLE duplicated_primary_raw = nullptr;
             SetLastError(ERROR_SUCCESS);
             const BOOL duplicated_primary = DuplicateTokenEx(source_token.value,
@@ -1939,6 +1942,27 @@ void RunBroker() {
                 source_probe_result += L";" +
                     restricted_token_probe(L"scm-source-primary-disable-write-restricted",
                         duplicated_primary_token.value, write_restricted_sid.value);
+            }
+
+            HANDLE all_access_primary_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL all_access_primary = DuplicateTokenEx(source_token.value,
+                TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary,
+                &all_access_primary_raw);
+            const DWORD all_access_primary_error = all_access_primary
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";scm-source-primary-all-access-duplicate=" +
+                std::wstring(all_access_primary ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(all_access_primary_error);
+            if (all_access_primary) {
+                Handle all_access_primary_token;
+                all_access_primary_token.value = all_access_primary_raw;
+                source_probe_result += L";" +
+                    restricted_token_probe(L"scm-source-primary-all-access-clone",
+                        all_access_primary_token.value, nullptr);
+                source_probe_result += L";" +
+                    restricted_token_probe(L"scm-source-primary-all-access-disable-write-restricted",
+                        all_access_primary_token.value, write_restricted_sid.value);
             }
 
             HANDLE duplicated_impersonation_raw = nullptr;
