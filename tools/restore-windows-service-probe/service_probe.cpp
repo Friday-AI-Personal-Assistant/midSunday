@@ -6367,6 +6367,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-localservice-semaphore-canary=",
         L"system-broker-appcontainer-semaphore-canary=",
         L"system-broker-appcontainer-semaphore-canary-cleanup=",
+        L"system-broker-localservice-waitable-timer-canary=",
+        L"system-broker-appcontainer-waitable-timer-canary=",
+        L"system-broker-appcontainer-waitable-timer-canary-cleanup=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6472,6 +6475,19 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-appcontainer-semaphore-canary-cleanup=") != 1 ||
         semaphore_cleanup_record != L"system-broker-appcontainer-semaphore-canary-cleanup=verified")
         throw std::runtime_error("named semaphore canary cleanup record is missing or unsuccessful");
+
+    const std::wstring waitable_timer_source_record = find_report_line(L"system-broker-localservice-waitable-timer-canary=");
+    const std::wstring waitable_timer_child_record = find_report_line(L"system-broker-appcontainer-waitable-timer-canary=");
+    const std::wstring waitable_timer_cleanup_record = find_report_line(L"system-broker-appcontainer-waitable-timer-canary-cleanup=");
+    if (count_report_lines(L"system-broker-localservice-waitable-timer-canary=") != 1 ||
+        waitable_timer_source_record != L"system-broker-localservice-waitable-timer-canary=synchronize=verified;modify=verified;set-wait=verified;win32=0")
+        throw std::runtime_error("named waitable timer canary LocalService positive-control record is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-appcontainer-waitable-timer-canary=") != 1 ||
+        waitable_timer_child_record != L"system-broker-appcontainer-waitable-timer-canary=synchronize-denied,modify-denied;source-localservice-waitable-timer-canary=allowed;win32=5")
+        throw std::runtime_error("named waitable timer canary AppContainer denial record is missing or unsuccessful");
+    if (count_report_lines(L"system-broker-appcontainer-waitable-timer-canary-cleanup=") != 1 ||
+        waitable_timer_cleanup_record != L"system-broker-appcontainer-waitable-timer-canary-cleanup=verified")
+        throw std::runtime_error("named waitable timer canary cleanup record is missing or unsuccessful");
 
     const std::wstring lowbox_source_integrity_record =
         find_report_line(L"localservice-lowbox-source-integrity-rid=");

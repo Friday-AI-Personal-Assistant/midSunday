@@ -123,6 +123,19 @@ extern "C" void WINAPI FixtureEntry() {
         }
         command = SkipSpaces(command);
     }
+    wchar_t* waitable_timer_name = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &waitable_timer_name)) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, event_name);
+            HeapFree(GetProcessHeap(), 0, section_name);
+            HeapFree(GetProcessHeap(), 0, mutex_name);
+            HeapFree(GetProcessHeap(), 0, semaphore_name);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
@@ -131,6 +144,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
         if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
         if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
+        if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
@@ -142,6 +156,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
         if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
         if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
+        if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
         ExitProcess(2);
     }
 
@@ -277,8 +292,32 @@ extern "C" void WINAPI FixtureEntry() {
         HeapFree(GetProcessHeap(), 0, semaphore_name);
         semaphore_name = nullptr;
         if (semaphore_modify_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, semaphore_name);
+            HeapFree(GetProcessHeap(), 0, waitable_timer_name);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(semaphore_modify_error == ERROR_SUCCESS ? 30 : 31);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE timer_sync = OpenWaitableTimerW(SYNCHRONIZE, FALSE, waitable_timer_name);
+        const DWORD timer_sync_error = timer_sync ? ERROR_SUCCESS : GetLastError();
+        if (timer_sync) CloseHandle(timer_sync);
+        if (timer_sync_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, semaphore_name);
+            HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(timer_sync_error == ERROR_SUCCESS ? 32 : 33);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE timer_modify = OpenWaitableTimerW(TIMER_MODIFY_STATE, FALSE, waitable_timer_name);
+        const DWORD timer_modify_error = timer_modify ? ERROR_SUCCESS : GetLastError();
+        if (timer_modify) CloseHandle(timer_modify);
+        HeapFree(GetProcessHeap(), 0, semaphore_name);
+        semaphore_name = nullptr;
+        HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+        waitable_timer_name = nullptr;
+        if (timer_modify_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(timer_modify_error == ERROR_SUCCESS ? 34 : 35);
         }
         if (registry_write != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
@@ -289,6 +328,7 @@ extern "C" void WINAPI FixtureEntry() {
     if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
     if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
     if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
+        if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(marker_ok ? 0 : 4);
