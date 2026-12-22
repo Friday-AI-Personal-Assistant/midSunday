@@ -2586,6 +2586,47 @@ void RunBroker() {
                     native_filter_probe(L"scm-native-impersonation-filter",
                         native_impersonation.value);
             }
+            // Record the same-object-handle impersonation test in the
+            // consolidated diagnostic line consumed by the workflow output.
+            // This duplicates only the handle, not the underlying token object.
+            HANDLE observable_same_object_handle = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL observable_same_object_duplicated = DuplicateHandle(
+                GetCurrentProcess(), source_token.value, GetCurrentProcess(),
+                &observable_same_object_handle, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            const DWORD observable_duplicate_error = observable_same_object_duplicated
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";same-object-handle-duplicate=" +
+                std::wstring(observable_same_object_duplicated ? L"success" : L"failed") +
+                L";win32=" + std::to_wstring(observable_duplicate_error);
+            if (observable_same_object_duplicated) {
+                HANDLE observable_appcontainer = nullptr;
+                BOOL observable_created = FALSE;
+                DWORD observable_create_error = ERROR_SUCCESS;
+                if (ImpersonateLoggedOnUser(local_service_impersonation_token.value)) {
+                    SetLastError(ERROR_SUCCESS);
+                    observable_created = create_appcontainer_token(
+                        observable_same_object_handle, &security, &observable_appcontainer);
+                    observable_create_error = observable_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL observable_reverted = RevertToSelf();
+                    const DWORD observable_revert_error = observable_reverted
+                        ? ERROR_SUCCESS : GetLastError();
+                    source_probe_result += L";same-object-appcontainer-under-localservice=" +
+                        std::wstring(observable_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(observable_create_error) +
+                        L";revert=" + std::to_wstring(observable_reverted ? 1 : 0) +
+                        L";revert-win32=" + std::to_wstring(observable_revert_error);
+                    if (!observable_reverted)
+                        throw std::runtime_error(
+                            "RevertToSelf after observable same-object test failed;win32=" +
+                            std::to_string(observable_revert_error));
+                } else {
+                    source_probe_result += L";same-object-impersonation=failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                if (observable_appcontainer) CloseHandle(observable_appcontainer);
+                CloseHandle(observable_same_object_handle);
+            }
             AppendReport(L"system-broker-native-token-filter-diagnostic=" + source_probe_result);
             AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=" +
                 system_clone_result + L";" + source_probe_result);
