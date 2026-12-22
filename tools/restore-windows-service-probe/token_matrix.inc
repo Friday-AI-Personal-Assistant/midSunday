@@ -759,6 +759,7 @@ struct CaseSpec {
     std::wstring recipe;
     bool direct = false;          // CreateProcessW from the service's own token
     bool duplicate_only = false;  // DuplicateTokenEx primary copy
+    bool disable_group_after_duplicate = false; // Duplicate then disable one normal group
     bool restricted_api = false;  // CreateRestrictedToken
     bool write_restricted = false;
     std::vector<std::wstring> disable_sids;
@@ -852,7 +853,9 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         }
         const DWORD api_flags = spec.write_restricted ? WRITE_RESTRICTED : 0;
         std::wstring api_text;
-        if (spec.duplicate_only)
+        if (spec.disable_group_after_duplicate)
+            api_text = L"DuplicateTokenEx(TOKEN_ADJUST_GROUPS)+AdjustTokenGroups(disable S-1-5-33)";
+        else if (spec.duplicate_only)
             api_text = L"DuplicateTokenEx(MAXIMUM_ALLOWED,SecurityImpersonation,TokenPrimary)";
         else
             api_text = L"CreateRestrictedToken(flags=0x" + Hex(api_flags) +
@@ -864,12 +867,34 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         ReportText(L"mx.case[" + label + L"].stageT.restricting-list-requested=" + (requested.empty() ? std::wstring(L"none") : requested));
         BOOL ok = FALSE;
         SetLastError(ERROR_SUCCESS);
-        if (spec.duplicate_only)
+        if (spec.disable_group_after_duplicate) {
+            const DWORD access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_GROUPS;
+            ok = DuplicateTokenEx(source, access, nullptr, SecurityImpersonation, TokenPrimary, &derived);
+            if (ok) {
+                struct OneGroupState { DWORD GroupCount; SID_AND_ATTRIBUTES Groups[1]; } state{};
+                state.GroupCount = 1;
+                state.Groups[0].Sid = reinterpret_cast<PSID>(disabled_sid_storage[0].data());
+                state.Groups[0].Attributes = 0; // disable only the normal group; keep the restricting SID list intact
+                SetLastError(ERROR_SUCCESS);
+                const BOOL adjusted = AdjustTokenGroups(derived, FALSE,
+                    reinterpret_cast<PTOKEN_GROUPS>(&state), sizeof(state), nullptr, nullptr);
+                const DWORD adjust_gle = adjusted ? ERROR_SUCCESS : GetLastError();
+                ReportText(L"mx.case[" + label + L"].stageT.adjust-groups=" +
+                    std::wstring(adjusted ? L"success" : L"failed") + L";gle=" + std::to_wstring(adjust_gle));
+                if (!adjusted) {
+                    CloseHandle(derived);
+                    derived = nullptr;
+                    ok = FALSE;
+                    SetLastError(adjust_gle);
+                }
+            }
+        } else if (spec.duplicate_only) {
             ok = DuplicateTokenEx(source, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &derived);
-        else
+        } else {
             ok = CreateRestrictedToken(source, api_flags,
                 static_cast<DWORD>(disabled_groups.size()), disabled_groups.empty() ? nullptr : disabled_groups.data(),
                 0, nullptr, static_cast<DWORD>(sids.size()), sids.empty() ? nullptr : sids.data(), &derived);
+        }
         const DWORD gle = ok ? ERROR_SUCCESS : GetLastError();
         r.t_text = ok ? L"T-OK " + api_text : L"T-FAIL " + api_text + L" gle=" + std::to_wstring(gle);
         ReportText(L"mx.case[" + label + L"].stageT.result=" + std::wstring(ok ? L"ok" : L"failed") + L";gle=" + std::to_wstring(gle));
@@ -1079,9 +1104,14 @@ static void RunPhase(wchar_t phase) {
         // preserves the SCM token's existing restricting SIDs in this derivative.
         CaseSpec& write_restricted_group = add(
             L"R-disable-writerestricted-group", sim,
-            L"derived from the SCM-created restricted token; disable S-1-5-33 as a normal group; no new restricting SIDs requested");
+            L"CreateRestrictedToken attempt to disable S-1-5-33 as a normal group; no new restricting SIDs requested");
         write_restricted_group.restricted_api = true;
         write_restricted_group.disable_sids = {L"S-1-5-33"};
+        CaseSpec& adjusted_write_restricted_group = add(
+            L"R-adjust-writerestricted-group", sim,
+            L"Duplicate the exact SCM token, disable S-1-5-33 only as a normal group with AdjustTokenGroups, retain all restricting SIDs, then CreateProcessAsUserW");
+        adjusted_write_restricted_group.disable_group_after_duplicate = true;
+        adjusted_write_restricted_group.disable_sids = {L"S-1-5-33"};
     }
 
     for (const auto& spec : specs) {
