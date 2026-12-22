@@ -1881,6 +1881,74 @@ void RunBroker() {
                         std::to_string(impersonation_revert_error));
             }
 
+            // Test whether the ordinary mandatory Write Restricted SID
+            // group is the compatibility boundary. Create a disposable
+            // derivative; never modify the SCM token. The SID must remain
+            // present in the restricting-SID list after disabling its
+            // ordinary-group membership.
+            LocalSid write_restricted_sid;
+            Check(ConvertStringSidToSidW(L"S-1-5-33", &write_restricted_sid.value),
+                "ConvertStringSidToSidW(Write Restricted SID)");
+            SID_AND_ATTRIBUTES sid_to_disable{};
+            sid_to_disable.Sid = write_restricted_sid.value;
+            HANDLE raw_write_restricted_variant = nullptr;
+            if (!CreateRestrictedToken(source_token.value, 0, 1, &sid_to_disable,
+                    0, nullptr, 0, nullptr, &raw_write_restricted_variant)) {
+                AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=derived-token-failed;win32=" +
+                    std::to_wstring(GetLastError()));
+            } else {
+                Handle write_restricted_variant;
+                write_restricted_variant.value = raw_write_restricted_variant;
+                ReportTokenSnapshot(L"broker-source-write-restricted-disabled",
+                    write_restricted_variant.value);
+                const auto derived_groups = TokenBuffer(write_restricted_variant.value,
+                    TokenGroups);
+                const auto* derived_group_list =
+                    reinterpret_cast<const TOKEN_GROUPS*>(derived_groups.data());
+                const bool group_buffer_valid =
+                    derived_groups.size() >= offsetof(TOKEN_GROUPS, Groups) &&
+                    derived_group_list->GroupCount <=
+                        (derived_groups.size() - offsetof(TOKEN_GROUPS, Groups)) /
+                            sizeof(SID_AND_ATTRIBUTES);
+                bool ordinary_sid_deny_only = false;
+                if (group_buffer_valid) {
+                    for (DWORD i = 0; i < derived_group_list->GroupCount; ++i) {
+                        const auto& entry = derived_group_list->Groups[i];
+                        if (EqualSid(entry.Sid, write_restricted_sid.value)) {
+                            ordinary_sid_deny_only =
+                                (entry.Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0;
+                            break;
+                        }
+                    }
+                }
+                const auto derived_restricted = TokenSidList(
+                    write_restricted_variant.value, TokenRestrictedSids);
+                const bool restricting_sid_retained =
+                    Contains(derived_restricted, L"S-1-5-33");
+                if (!group_buffer_valid || !ordinary_sid_deny_only ||
+                    !restricting_sid_retained) {
+                    AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=token-shape-unexpected;groups-valid=" +
+                        std::to_wstring(group_buffer_valid ? 1 : 0) +
+                        L";ordinary-deny-only=" + std::to_wstring(ordinary_sid_deny_only ? 1 : 0) +
+                        L";restricting-sid-retained=" +
+                        std::to_wstring(restricting_sid_retained ? 1 : 0));
+                } else {
+                    HANDLE derived_appcontainer_token = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL derived_created = create_appcontainer_token(
+                        write_restricted_variant.value, &security,
+                        &derived_appcontainer_token);
+                    const DWORD derived_create_error = derived_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=" +
+                        std::wstring(derived_created ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(derived_create_error) +
+                        L";ordinary-deny-only=1;restricting-sid-retained=1");
+                    if (derived_appcontainer_token)
+                        CloseHandle(derived_appcontainer_token);
+                }
+            }
+
             Handle lowbox_token;
             HANDLE raw_lowbox_token = nullptr;
             if (!create_appcontainer_token(source_token.value, &security,
