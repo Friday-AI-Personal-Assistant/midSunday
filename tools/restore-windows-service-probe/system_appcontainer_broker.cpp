@@ -1935,13 +1935,20 @@ void RunBroker() {
                     std::wstring result = std::wstring(label) + L"=" +
                         (created ? L"created" : L"failed") +
                         L";win32=" + std::to_wstring(error);
-                    // Launch only from the primary-duplicate direct AppContainer
-                    // token; retain the impersonation duplicate as a creation control.
-                    if (created && std::wstring(label) == L"scm-source-primary-direct-appcontainer") {
+                    // Exercise process creation from both token-duplicate forms.
+                    // The output AppContainer token must work independently of
+                    // whether its source was a primary or impersonation duplicate.
+                    const bool primary_duplicate =
+                        std::wstring(label) == L"scm-source-primary-direct-appcontainer";
+                    const bool impersonation_duplicate =
+                        std::wstring(label) == L"scm-source-impersonation-direct-appcontainer";
+                    if (created && (primary_duplicate || impersonation_duplicate)) {
+                        const std::wstring route = primary_duplicate
+                            ? L"primary-duplicate" : L"impersonation-duplicate";
                         Handle appcontainer;
                         appcontainer.value = output;
                         output = nullptr;
-                        const std::wstring marker = g_marker_path + L".primary-duplicate-probe";
+                        const std::wstring marker = g_marker_path + L"." + route + L"-probe";
                         (void)DeleteFileW(marker.c_str());
                         const std::wstring line = L"\"" + g_fixture_path +
                             L"\" --write-staging-marker \"" + marker + L"\" --hold-open";
@@ -1956,30 +1963,30 @@ void RunBroker() {
                             g_fixture_path.c_str(), command.data(), nullptr, nullptr, FALSE,
                             CREATE_SUSPENDED, nullptr, g_staging_root.c_str(), &startup, &pi);
                         const DWORD launch_error = launched ? ERROR_SUCCESS : GetLastError();
-                        result += L";primary-duplicate-launch=" +
+                        result += L";" + route + L"-launch=" +
                             std::wstring(launched ? L"created-suspended" : L"failed") +
                             L";win32=" + std::to_wstring(launch_error);
                         if (!launched) throw std::runtime_error(
-                            "primary duplicate AppContainer launch failed;win32=" +
+                            Utf8(route) + " AppContainer launch failed;win32=" +
                             std::to_string(launch_error));
                         Handle process; process.value = pi.hProcess;
                         Handle thread; thread.value = pi.hThread;
                         try {
                             VerifyChildToken(process.value, source_token.value, package_sid.value);
                             Handle job; job.value = CreateJobObjectW(nullptr, nullptr);
-                            Check(job.value != nullptr, "CreateJobObjectW(primary duplicate probe)");
+                            Check(job.value != nullptr, "CreateJobObjectW(duplicate probe)");
                             JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
                             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                             Check(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation,
-                                &limits, sizeof(limits)), "SetInformationJobObject(primary duplicate probe)");
+                                &limits, sizeof(limits)), "SetInformationJobObject(duplicate probe)");
                             Check(AssignProcessToJobObject(job.value, process.value),
-                                "AssignProcessToJobObject(primary duplicate probe)");
+                                "AssignProcessToJobObject(duplicate probe)");
                             BOOL in_job = FALSE;
                             Check(IsProcessInJob(process.value, job.value, &in_job),
-                                "IsProcessInJob(primary duplicate probe)");
-                            if (!in_job) throw std::runtime_error("primary duplicate worker escaped Job Object");
+                                "IsProcessInJob(duplicate probe)");
+                            if (!in_job) throw std::runtime_error("duplicate worker escaped Job Object");
                             if (ResumeThread(thread.value) == static_cast<DWORD>(-1))
-                                throw std::runtime_error("ResumeThread(primary duplicate probe) failed");
+                                throw std::runtime_error("ResumeThread(duplicate probe) failed");
                             const ULONGLONG deadline = GetTickCount64() + 5000;
                             bool marker_ok = false;
                             do {
@@ -1989,21 +1996,21 @@ void RunBroker() {
                                 if (WaitForSingleObject(process.value, 0) == WAIT_OBJECT_0) break;
                                 Sleep(25);
                             } while (GetTickCount64() < deadline);
-                            if (!marker_ok) throw std::runtime_error("primary duplicate worker marker missing");
+                            if (!marker_ok) throw std::runtime_error("duplicate worker marker missing");
                             if (WaitForSingleObject(process.value, 0) != WAIT_TIMEOUT)
-                                throw std::runtime_error("primary duplicate worker exited before job close");
-                            Check(CloseHandle(job.value), "CloseHandle(primary duplicate Job Object)");
+                                throw std::runtime_error("duplicate worker exited before job close");
+                            Check(CloseHandle(job.value), "CloseHandle(duplicate Job Object)");
                             job.value = nullptr;
                             if (WaitForSingleObject(process.value, 5000) != WAIT_OBJECT_0)
-                                throw std::runtime_error("primary duplicate worker survived Job Object close");
+                                throw std::runtime_error("duplicate worker survived Job Object close");
                             DWORD exit_code = STILL_ACTIVE;
                             Check(GetExitCodeProcess(process.value, &exit_code),
-                                "GetExitCodeProcess(primary duplicate worker)");
+                                "GetExitCodeProcess(duplicate worker)");
                             if (exit_code == STILL_ACTIVE)
-                                throw std::runtime_error("primary duplicate worker still active after job close");
-                            result += L";primary-duplicate-launch-proof=child-token-verified;marker-verified;job-close-terminated-worker";
+                                throw std::runtime_error("duplicate worker still active after job close");
+                            result += L";" + route + L"-launch-proof=child-token-verified;marker-verified;job-close-terminated-worker";
                             if (!DeleteFileW(marker.c_str()))
-                                throw std::runtime_error("primary duplicate marker cleanup failed");
+                                throw std::runtime_error("duplicate marker cleanup failed");
                         } catch (...) {
                             if (process.value && WaitForSingleObject(process.value, 0) == WAIT_TIMEOUT)
                                 (void)TerminateProcess(process.value, ERROR_PROCESS_ABORTED);
