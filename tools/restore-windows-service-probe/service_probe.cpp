@@ -6112,14 +6112,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // security proof, not optional diagnostic output. Require exactly one
     // successful token-construction record and one complete child-execution
     // record before the broader service/pipe proof can pass.
-    const auto count_report_lines = [&report](const std::wstring& prefix) {
-        size_t count = 0;
-        std::wistringstream input(report);
-        std::wstring current;
-        while (std::getline(input, current))
-            if (current.rfind(prefix, 0) == 0) ++count;
-        return count;
-    };
     const auto find_report_line = [&report](const std::wstring& prefix) {
         std::wistringstream input(report);
         std::wstring current;
