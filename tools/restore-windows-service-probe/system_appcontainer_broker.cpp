@@ -1919,6 +1919,38 @@ void RunBroker() {
                 restricted_token_probe(L"scm-source-direct-disable-write-restricted",
                     source_token.value, write_restricted_sid.value);
 
+            // Duplicate only the HANDLE, not the token object. This preserves
+            // the exact SCM token object and its granted access mask, isolating
+            // handle identity from DuplicateTokenEx token-object duplication.
+            HANDLE same_token_handle_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL same_token_handle_created = DuplicateHandle(
+                GetCurrentProcess(), source_token.value, GetCurrentProcess(),
+                &same_token_handle_raw, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            const DWORD same_token_handle_error = same_token_handle_created
+                ? ERROR_SUCCESS : GetLastError();
+            std::wstring same_token_handle_result =
+                L"scm-source-same-object-handle=" +
+                std::wstring(same_token_handle_created ? L"duplicated" : L"failed") +
+                L";win32=" + std::to_wstring(same_token_handle_error);
+            if (same_token_handle_created) {
+                HANDLE same_token_appcontainer = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL same_token_appcontainer_created =
+                    create_appcontainer_token(same_token_handle_raw, &security,
+                        &same_token_appcontainer);
+                const DWORD same_token_appcontainer_error =
+                    same_token_appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                same_token_handle_result +=
+                    L";same-object-appcontainer=" +
+                    std::wstring(same_token_appcontainer_created ? L"created" : L"failed") +
+                    L";win32=" + std::to_wstring(same_token_appcontainer_error);
+                if (same_token_appcontainer)
+                    CloseHandle(same_token_appcontainer);
+                CloseHandle(same_token_handle_raw);
+            }
+            source_probe_result += L";" + same_token_handle_result;
+
             // Compare restricted-token creation using minimally requested
             // versus all-access duplicate handles. This isolates handle rights
             // without changing the SCM source token or production behavior.
