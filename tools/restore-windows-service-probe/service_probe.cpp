@@ -49,6 +49,7 @@ static int TokenMatrixOrchestrator(const std::wstring& fixture);
 static int TokenMatrixParseMode(const std::wstring& argument);
 static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
+static std::wstring g_appcontainer_lowbox_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 
 // These helpers are defined later in the translation unit but are used by the
@@ -1027,6 +1028,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
 
     g_appcontainer_private_root = g_staging_path + L"\\\\appcontainer-private";
     g_appcontainer_private_marker = g_appcontainer_private_root + L"\\\\worker-marker.bin";
+    // Keep the LocalService LowBox execution proof separate from the later
+    // SYSTEM-broker proof, which deliberately uses worker-marker.bin.
+    g_appcontainer_lowbox_marker = g_appcontainer_private_root + L"\\\\localservice-lowbox-marker.bin";
     const std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;LS)(A;OICI;FA;;;" + service_sid +
         L")(A;OICI;FA;;;" + package_sid_text + L")(A;OICI;FA;;;SY)S:(ML;OICI;NW;;;LW)";
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
@@ -1094,7 +1098,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 if (query_ok && is_appcontainer) {
                     const std::wstring lowbox_command =
                         L"\"" + g_fixture_path + L"\" --write-staging-marker \"" +
-                        g_appcontainer_private_marker + L"\"";
+                        g_appcontainer_lowbox_marker + L"\"";
                     std::vector<wchar_t> lowbox_mutable_command(
                         lowbox_command.begin(), lowbox_command.end());
                     lowbox_mutable_command.push_back(L'\0');
@@ -1169,7 +1173,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         BOOL marker_verified = FALSE;
                         if (exit_code_ok && child_exit_code == ERROR_SUCCESS) {
                             ScopedFileHandle marker;
-                            marker.value = CreateFileW(g_appcontainer_private_marker.c_str(),
+                            marker.value = CreateFileW(g_appcontainer_lowbox_marker.c_str(),
                                 GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
                             if (marker.value != INVALID_HANDLE_VALUE) {
@@ -1189,6 +1193,9 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                 }
                             }
                         }
+                        const BOOL lowbox_marker_deleted =
+                            DeleteFileW(g_appcontainer_lowbox_marker.c_str()) ||
+                            GetLastError() == ERROR_FILE_NOT_FOUND;
                         const BOOL child_completed = wait == WAIT_OBJECT_0;
                         BOOL terminated = TRUE;
                         if (!child_completed) {
@@ -1211,6 +1218,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             L";exit-code=" + std::to_wstring(
                                 exit_code_ok ? child_exit_code : MAXDWORD) +
                             L";marker-verified=" + std::to_wstring(marker_verified ? 1 : 0) +
+                            L";marker-cleanup=" + std::to_wstring(lowbox_marker_deleted ? 1 : 0) +
                             L";cleanup-terminate=" + std::to_wstring(terminated ? 1 : 0));
                         CloseHandle(lowbox_child.hThread);
                         CloseHandle(lowbox_child.hProcess);
@@ -3601,6 +3609,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         RunLocalServiceAppContainerStagingProbe();
         RunPipeServer();
         g_stop_event.Wait(60000);
+        if (!g_appcontainer_lowbox_marker.empty() &&
+            !DeleteFileW(g_appcontainer_lowbox_marker.c_str()) &&
+            GetLastError() != ERROR_FILE_NOT_FOUND)
+            throw std::runtime_error("service could not delete LocalService LowBox diagnostic marker");
         if (!g_appcontainer_private_marker.empty() && !DeleteFileW(g_appcontainer_private_marker.c_str()))
             throw std::runtime_error("service could not delete AppContainer worker marker");
         if (!g_appcontainer_private_root.empty() && !RemoveDirectoryW(g_appcontainer_private_root.c_str()))
@@ -3615,6 +3627,11 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
     } catch (const std::exception& error) {
         // A failed launch must not strand a protected directory that only the
         // LocalService owner can remove. Clean it here before reporting failure.
+        if (!g_appcontainer_lowbox_marker.empty()) {
+            SetLastError(ERROR_SUCCESS);
+            if (!DeleteFileW(g_appcontainer_lowbox_marker.c_str()) &&
+                GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {}
+        }
         if (!g_appcontainer_private_marker.empty()) {
             SetLastError(ERROR_SUCCESS);
             if (!DeleteFileW(g_appcontainer_private_marker.c_str()) &&
