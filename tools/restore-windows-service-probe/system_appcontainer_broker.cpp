@@ -787,7 +787,7 @@ void CreateAndVerifyEventCanary(HANDLE local_service_token, EventCanaryCleanup& 
     if (!ImpersonateLoggedOnUser(local_service_token))
         throw std::runtime_error("ImpersonateLoggedOnUser(event canary positive control) failed;win32=" +
             std::to_string(GetLastError()));
-    HANDLE query = OpenEventW(EVENT_QUERY_STATE | SYNCHRONIZE, FALSE, cleanup.name.c_str());
+    HANDLE query = OpenEventW(0x0001 | SYNCHRONIZE, FALSE, cleanup.name.c_str());
     const DWORD query_error = query ? ERROR_SUCCESS : GetLastError();
     const DWORD wait_result = query ? WaitForSingleObject(query, 0) : WAIT_FAILED;
     if (query) CloseHandle(query);
@@ -1451,7 +1451,7 @@ void RunBroker() {
         event_canary.handle = nullptr;
     }
     SetLastError(ERROR_SUCCESS);
-    HANDLE event_after_close = OpenEventW(EVENT_QUERY_STATE, FALSE, event_canary.name.c_str());
+    HANDLE event_after_close = OpenEventW(0x0001, FALSE, event_canary.name.c_str());
     const DWORD event_cleanup_error = event_after_close ? ERROR_SUCCESS : GetLastError();
     if (event_after_close) CloseHandle(event_after_close);
     if (event_cleanup_error != ERROR_FILE_NOT_FOUND)
