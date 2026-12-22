@@ -2665,6 +2665,8 @@ void RunBroker() {
                 impersonated_privilege_probe(L"SeAssignPrimaryTokenPrivilege");
             source_probe_result += L";" +
                 impersonated_privilege_probe(L"SeIncreaseQuotaPrivilege");
+            source_probe_result += L";" +
+                impersonated_privilege_probe(L"SeTcbPrivilege");
 
             // Record the same-object-handle impersonation test in the
             // consolidated diagnostic line consumed by the workflow output.
