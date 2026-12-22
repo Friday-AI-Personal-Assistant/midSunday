@@ -166,7 +166,7 @@ extern "C" void WINAPI FixtureEntry() {
         FreeLibrary(advapi);
         HeapFree(GetProcessHeap(), 0, registry_path);
         SetLastError(ERROR_SUCCESS);
-        HANDLE event_query = OpenEventW(EVENT_QUERY_STATE | SYNCHRONIZE, FALSE, event_name);
+        HANDLE event_query = OpenEventW(0x0001 | SYNCHRONIZE, FALSE, event_name);
         const DWORD event_query_error = event_query ? ERROR_SUCCESS : GetLastError();
         if (event_query) CloseHandle(event_query);
         if (event_query_error != ERROR_ACCESS_DENIED) {
@@ -175,7 +175,7 @@ extern "C" void WINAPI FixtureEntry() {
             ExitProcess(event_query_error == ERROR_SUCCESS ? 16 : 17);
         }
         SetLastError(ERROR_SUCCESS);
-        HANDLE event_modify = OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name);
+        HANDLE event_modify = OpenEventW(0x0002, FALSE, event_name);
         const DWORD event_modify_error = event_modify ? ERROR_SUCCESS : GetLastError();
         if (event_modify) CloseHandle(event_modify);
         HeapFree(GetProcessHeap(), 0, event_name);
