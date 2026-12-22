@@ -116,10 +116,10 @@ jobs:
                   Write-Output "ProcMon SYSTEM broker ACCESS DENIED event count: $($brokerDenied.Count)"
                   $serviceDenied |
                     Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
-                    Format-Table -Wrap
+                    ConvertTo-Json -Depth 4 -Compress
                   $brokerDenied |
                     Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
-                    Format-Table -Wrap
+                    ConvertTo-Json -Depth 4 -Compress
                   $serviceDenied | Export-Csv -LiteralPath $serviceDeniedCsv -NoTypeInformation
                   $probeEvents | Where-Object { $_.Operation -match "Process|CreateFile|RegOpenKey" } |
                     Select-Object -First 250 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
@@ -133,7 +133,7 @@ jobs:
           }
           if ($proofExitCode -ne 0) { throw "Restricted Windows Restore security proof failed with exit code $proofExitCode." }
       - name: Upload ProcMon access-denied trace
-        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-restore-procmon-access-denied
