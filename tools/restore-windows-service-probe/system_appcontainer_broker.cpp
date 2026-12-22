@@ -707,6 +707,114 @@ void CreateAndVerifyIsolationCanary(HANDLE local_service_impersonation_token,
         throw std::runtime_error("exact LocalService source token could not read its positive-control canary;win32=" +
             std::to_string(open_error));
 }
+struct RegistryCanaryCleanup {
+    std::wstring path;
+    bool created = false;
+    ~RegistryCanaryCleanup() {
+        if (created) (void)RegDeleteKeyW(HKEY_LOCAL_MACHINE, path.c_str());
+    }
+};
+void VerifyRegistryCanaryDacl(HKEY key, PSID package_sid) {
+    DWORD needed = 0;
+    LSTATUS status = RegGetKeySecurity(key, DACL_SECURITY_INFORMATION, nullptr, &needed);
+    if (status != ERROR_INSUFFICIENT_BUFFER || needed == 0)
+        throw std::runtime_error("registry canary DACL sizing failed;win32=" + std::to_string(status));
+    std::vector<BYTE> descriptor(needed);
+    status = RegGetKeySecurity(key, DACL_SECURITY_INFORMATION,
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()), &needed);
+    if (status != ERROR_SUCCESS)
+        throw std::runtime_error("registry canary DACL query failed;win32=" + std::to_string(status));
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    if (!GetSecurityDescriptorControl(reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()), &control, &revision) ||
+        revision != SECURITY_DESCRIPTOR_REVISION ||
+        (control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)) != (SE_DACL_PRESENT | SE_DACL_PROTECTED))
+        throw std::runtime_error("registry canary DACL is not present and protected");
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    if (!GetSecurityDescriptorDacl(reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+            &present, &dacl, &defaulted) || !present || !dacl || !IsValidAcl(dacl) || dacl->AceCount != 3)
+        throw std::runtime_error("registry canary DACL must contain exactly three valid ACEs");
+    LocalSid local_service, world, system;
+    Check(ConvertStringSidToSidW(L"S-1-5-19", &local_service.value), "ConvertStringSidToSidW(registry LocalService)");
+    Check(ConvertStringSidToSidW(L"S-1-1-0", &world.value), "ConvertStringSidToSidW(registry World)");
+    Check(ConvertStringSidToSidW(L"S-1-5-18", &system.value), "ConvertStringSidToSidW(registry LocalSystem)");
+    GENERIC_MAPPING mapping{KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS};
+    bool saw_local_service = false, saw_world = false, saw_system = false;
+    for (DWORD i = 0; i < dacl->AceCount; ++i) {
+        void* raw = nullptr;
+        if (!GetAce(dacl, i, &raw) || !raw) throw std::runtime_error("registry canary DACL ACE could not be read");
+        const auto* header = static_cast<const ACE_HEADER*>(raw);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
+            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + sizeof(DWORD))
+            throw std::runtime_error("registry canary contains an unsupported or inherited ACE");
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw);
+        PSID trustee = const_cast<DWORD*>(&ace->SidStart);
+        if (!IsValidSid(trustee) ||
+            GetLengthSid(trustee) > header->AceSize - offsetof(ACCESS_ALLOWED_ACE, SidStart))
+            throw std::runtime_error("registry canary ACE contains an invalid SID");
+        ACCESS_MASK mask = ace->Mask;
+        MapGenericMask(&mask, &mapping);
+        if (EqualSid(trustee, local_service.value)) {
+            if (saw_local_service || mask != KEY_READ) throw std::runtime_error("registry canary LocalService ACE rights mismatch");
+            saw_local_service = true;
+        } else if (EqualSid(trustee, world.value)) {
+            if (saw_world || mask != KEY_READ) throw std::runtime_error("registry canary World ACE rights mismatch");
+            saw_world = true;
+        } else if (EqualSid(trustee, system.value)) {
+            if (saw_system || mask != KEY_ALL_ACCESS) throw std::runtime_error("registry canary LocalSystem ACE rights mismatch");
+            saw_system = true;
+        } else {
+            throw std::runtime_error("registry canary DACL contains an unapproved trustee, including any AppContainer package SID");
+        }
+    }
+    if (!saw_local_service || !saw_world || !saw_system)
+        throw std::runtime_error("registry canary DACL is missing an expected trustee");
+    (void)package_sid;
+}
+void CreateAndVerifyRegistryIsolationCanary(HANDLE local_service_impersonation_token,
+        PSID package_sid, RegistryCanaryCleanup& cleanup) {
+    cleanup.path = L"SOFTWARE\\midSunday-Restore-RegistryCanary-" +
+        std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    const std::wstring sddl = L"D:P(A;;KR;;;LS)(A;;KR;;;WD)(A;;KA;;;SY)";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(registry canary)");
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = descriptor;
+    HKEY created_key = nullptr;
+    DWORD disposition = 0;
+    const LSTATUS create_status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, cleanup.path.c_str(), 0, nullptr,
+        REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &attributes, &created_key, &disposition);
+    LocalFree(descriptor);
+    if (create_status != ERROR_SUCCESS)
+        throw std::runtime_error("RegCreateKeyExW(registry canary) failed;win32=" + std::to_string(create_status));
+    cleanup.created = true;
+    if (disposition != REG_CREATED_NEW_KEY) {
+        RegCloseKey(created_key);
+        throw std::runtime_error("registry canary unexpectedly reused an existing key");
+    }
+    VerifyRegistryCanaryDacl(created_key, package_sid);
+    const LSTATUS close_status = RegCloseKey(created_key);
+    if (close_status != ERROR_SUCCESS)
+        throw std::runtime_error("RegCloseKey(registry canary) failed;win32=" + std::to_string(close_status));
+    if (!ImpersonateLoggedOnUser(local_service_impersonation_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(registry canary positive control) failed;win32=" +
+            std::to_string(GetLastError()));
+    HKEY positive = nullptr;
+    const LSTATUS open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, cleanup.path.c_str(), 0, KEY_QUERY_VALUE, &positive);
+    if (positive) RegCloseKey(positive);
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(registry canary positive control) failed;win32=" + std::to_string(revert_error));
+    AppendReport(L"system-broker-localservice-registry-canary-read=" +
+        std::wstring(open_status == ERROR_SUCCESS ? L"allowed" : L"denied") + L";win32=" + std::to_wstring(open_status));
+    if (open_status != ERROR_SUCCESS)
+        throw std::runtime_error("exact LocalService source token could not read registry canary;win32=" +
+            std::to_string(open_status));
+}
 void VerifyBrokerDesktopAccess(HANDLE local_service_impersonation_token) {
     const size_t separator = g_desktop_path.find_last_of(L'\\');
     if (separator == std::wstring::npos || separator == 0 || separator + 1 >= g_desktop_path.size())
@@ -916,9 +1024,12 @@ void RunBroker() {
     std::wstring canary_path;
     CreateAndVerifyIsolationCanary(local_service_impersonation_token.value,
         package_sid.value, canary_path);
+    RegistryCanaryCleanup registry_canary;
+    CreateAndVerifyRegistryIsolationCanary(local_service_impersonation_token.value,
+        package_sid.value, registry_canary);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
-        L"\" \"" + g_marker_path + L"\"";
+        L"\" \"" + registry_canary.path + L"\" \"" + g_marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
     STARTUPINFOEXW startup{};
@@ -1193,6 +1304,17 @@ void RunBroker() {
         throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
     VerifyMarker();
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
+    AppendReport(L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5");
+    const LSTATUS registry_delete = RegDeleteKeyW(HKEY_LOCAL_MACHINE, registry_canary.path.c_str());
+    if (registry_delete != ERROR_SUCCESS)
+        throw std::runtime_error("RegDeleteKeyW(registry canary cleanup) failed;win32=" + std::to_string(registry_delete));
+    registry_canary.created = false;
+    HKEY registry_check = nullptr;
+    const LSTATUS registry_check_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, registry_canary.path.c_str(), 0, KEY_READ, &registry_check);
+    if (registry_check) RegCloseKey(registry_check);
+    if (registry_check_status != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("registry canary remained after cleanup;win32=" + std::to_string(registry_check_status));
+    AppendReport(L"system-broker-appcontainer-registry-canary-cleanup=verified");
     Check(DeleteFileW(canary_path.c_str()), "DeleteFileW(AppContainer isolation canary cleanup)");
     SetLastError(ERROR_SUCCESS);
     const DWORD canary_attributes = GetFileAttributesW(canary_path.c_str());

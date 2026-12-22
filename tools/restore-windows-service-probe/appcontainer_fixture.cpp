@@ -73,9 +73,18 @@ extern "C" void WINAPI FixtureEntry() {
         if (!ReadQuotedPath(&command, &canary_path)) ExitProcess(2);
         command = SkipSpaces(command);
     }
+    wchar_t* registry_path = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &registry_path)) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
+        if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
@@ -108,8 +117,46 @@ extern "C" void WINAPI FixtureEntry() {
         if (canary_write != INVALID_HANDLE_VALUE) CloseHandle(canary_write);
         HeapFree(GetProcessHeap(), 0, canary_path);
         if (canary_write_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            HeapFree(GetProcessHeap(), 0, registry_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(canary_write_error == ERROR_SUCCESS ? 8 : 9);
+        }
+        HeapFree(GetProcessHeap(), 0, canary_path);
+
+        HMODULE advapi = LoadLibraryW(L"advapi32.dll");
+        if (!advapi) {
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(10);
+        }
+        using RegOpenKeyExFunction = LSTATUS (WINAPI *)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
+        using RegCloseKeyFunction = LSTATUS (WINAPI *)(HKEY);
+        auto reg_open = reinterpret_cast<RegOpenKeyExFunction>(GetProcAddress(advapi, "RegOpenKeyExW"));
+        auto reg_close = reinterpret_cast<RegCloseKeyFunction>(GetProcAddress(advapi, "RegCloseKey"));
+        if (!reg_open || !reg_close) {
+            FreeLibrary(advapi);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(11);
+        }
+        HKEY registry_key = nullptr;
+        const LSTATUS registry_read = reg_open(HKEY_LOCAL_MACHINE, registry_path, 0, KEY_QUERY_VALUE, &registry_key);
+        if (registry_key) (void)reg_close(registry_key);
+        if (registry_read != ERROR_ACCESS_DENIED) {
+            FreeLibrary(advapi);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(registry_read == ERROR_SUCCESS ? 12 : 13);
+        }
+        registry_key = nullptr;
+        const LSTATUS registry_write = reg_open(HKEY_LOCAL_MACHINE, registry_path, 0, KEY_SET_VALUE, &registry_key);
+        if (registry_key) (void)reg_close(registry_key);
+        FreeLibrary(advapi);
+        HeapFree(GetProcessHeap(), 0, registry_path);
+        if (registry_write != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(registry_write == ERROR_SUCCESS ? 14 : 15);
         }
     }
 
