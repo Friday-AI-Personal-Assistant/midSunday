@@ -100,12 +100,24 @@ extern "C" void WINAPI FixtureEntry() {
         }
         command = SkipSpaces(command);
     }
+    wchar_t* mutex_name = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &mutex_name)) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, event_name);
+            HeapFree(GetProcessHeap(), 0, section_name);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
         if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
         if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
         if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
+        if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
@@ -115,6 +127,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
         if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
         if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
+        if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
         ExitProcess(2);
     }
 
@@ -215,6 +228,25 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(section_write_error == ERROR_SUCCESS ? 22 : 23);
         }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE mutex_sync = OpenMutexW(SYNCHRONIZE, FALSE, mutex_name);
+        const DWORD mutex_sync_error = mutex_sync ? ERROR_SUCCESS : GetLastError();
+        if (mutex_sync) CloseHandle(mutex_sync);
+        if (mutex_sync_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, mutex_name);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(mutex_sync_error == ERROR_SUCCESS ? 24 : 25);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE mutex_modify = OpenMutexW(MUTEX_MODIFY_STATE, FALSE, mutex_name);
+        const DWORD mutex_modify_error = mutex_modify ? ERROR_SUCCESS : GetLastError();
+        if (mutex_modify) CloseHandle(mutex_modify);
+        HeapFree(GetProcessHeap(), 0, mutex_name);
+        mutex_name = nullptr;
+        if (mutex_modify_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(mutex_modify_error == ERROR_SUCCESS ? 26 : 27);
+        }
         if (registry_write != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(registry_write == ERROR_SUCCESS ? 14 : 15);
@@ -222,6 +254,7 @@ extern "C" void WINAPI FixtureEntry() {
     }
 
     if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
+    if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(marker_ok ? 0 : 4);
