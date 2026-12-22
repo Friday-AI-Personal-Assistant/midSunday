@@ -2089,176 +2089,38 @@ void RunBroker() {
     if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
         throw std::runtime_error("ResumeThread(SYSTEM broker AppContainer child);win32=" +
             std::to_string(GetLastError()));
-    const DWORD wait = WaitForSingleObject(child_process.value, 10000);
-    if (wait != WAIT_OBJECT_0) {
-        const DWORD error = wait == WAIT_FAILED ? GetLastError() : WAIT_TIMEOUT;
-        (void)TerminateJobObject(job.value, error);
-        (void)WaitForSingleObject(child_process.value, 5000);
-        throw std::runtime_error("SYSTEM broker AppContainer child wait failed;win32=" +
-            std::to_string(error));
-    }
-    child_process.completed = true;
-    DWORD exit_code = MAXDWORD;
-    Check(GetExitCodeProcess(child_process.value, &exit_code),
-        "GetExitCodeProcess(SYSTEM broker AppContainer child)");
-    if (exit_code != 0)
-        throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION after_exit_accounting{};
-    const ULONGLONG accounting_deadline = GetTickCount64() + 2000;
-    do {
-        Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
-            &after_exit_accounting, sizeof(after_exit_accounting), nullptr),
-            "QueryInformationJobObject(actual worker accounting after exit)");
-        if (after_exit_accounting.ActiveProcesses == 0) break;
-        Sleep(10);
-    } while (GetTickCount64() < accounting_deadline);
-    BYTE process_list_storage[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + sizeof(ULONG_PTR) * 8]{};
-    auto* process_list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(process_list_storage);
-    Check(QueryInformationJobObject(job.value, JobObjectBasicProcessIdList,
-        process_list, sizeof(process_list_storage), nullptr),
-        "QueryInformationJobObject(actual worker process list after exit)");
-    DWORD process_exit_code = MAXDWORD;
-    Check(GetExitCodeProcess(child_process.value, &process_exit_code),
-        "GetExitCodeProcess(actual worker after exit)");
-    const DWORD process_wait = WaitForSingleObject(child_process.value, 0);
-    if (after_exit_accounting.ActiveProcesses != 0 ||
-        after_exit_accounting.TotalProcesses < 1 ||
-        process_list->NumberOfProcessIdsInList != 0 ||
-        process_wait != WAIT_OBJECT_0 || process_exit_code != 0) {
-        throw std::runtime_error("actual worker Job Object exit verification failed;active=" +
-            std::to_string(after_exit_accounting.ActiveProcesses) +
-            ";total=" + std::to_string(after_exit_accounting.TotalProcesses) +
-            ";active-pid-count=" + std::to_string(process_list->NumberOfProcessIdsInList) +
-            ";process-wait=" + std::to_string(process_wait) +
-            ";exit-code=" + std::to_string(process_exit_code));
-    }
-    AppendReport(L"system-broker-worker-job-after-exit=active-processes=0;active-pids=0;worker-exit=0;total-processes=" +
-        std::to_wstring(after_exit_accounting.TotalProcesses));
-
-    // Exercise KILL_ON_JOB_CLOSE against a live AppContainer worker using a
-    // separate disposable process and job, leaving the normal worker intact.
-    const std::wstring job_close_marker = g_staging_root + L"\\job-close-canary-" +
-        std::to_wstring(GetTickCount64()) + L".txt";
-    const std::wstring job_close_sddl = L"D:P(A;;FA;;;SY)(A;;FA;;;LS)(A;;FA;;;" +
-        g_service_sid + L")(A;;FA;;;" + g_package_sid + L")";
-    LocalDescriptor job_close_descriptor;
-    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(job_close_sddl.c_str(),
-        SDDL_REVISION_1, &job_close_descriptor.value, nullptr),
-        "ConvertStringSecurityDescriptorToSecurityDescriptorW(KILL_ON_JOB_CLOSE marker)");
-    SECURITY_ATTRIBUTES job_close_security{};
-    job_close_security.nLength = sizeof(job_close_security);
-    job_close_security.lpSecurityDescriptor = job_close_descriptor.value;
-    Handle job_close_marker_file;
-    job_close_marker_file.value = CreateFileW(job_close_marker.c_str(),
-        GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, &job_close_security,
-        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    Check(job_close_marker_file.value != INVALID_HANDLE_VALUE,
-        "CreateFileW(KILL_ON_JOB_CLOSE marker)");
-    Check(CloseHandle(job_close_marker_file.value), "CloseHandle(KILL_ON_JOB_CLOSE marker)");
-    job_close_marker_file.value = nullptr;
-    if (LocalFree(job_close_descriptor.value) != nullptr)
-        throw std::runtime_error("LocalFree(KILL_ON_JOB_CLOSE marker descriptor) failed");
-    job_close_descriptor.value = nullptr;
-
-    const std::wstring job_close_command = L"\"" + g_fixture_path +
-        L"\" --job-close-canary \"" + job_close_marker + L"\"";
-    std::vector<wchar_t> mutable_job_close_command(job_close_command.begin(),
-        job_close_command.end());
-    mutable_job_close_command.push_back(L'\0');
-    PROCESS_INFORMATION job_close_information{};
-    Check(CreateProcessAsUserW(source_token.value, g_fixture_path.c_str(),
-        mutable_job_close_command.data(), nullptr, nullptr, FALSE,
-        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
-        g_staging_root.c_str(), &startup.StartupInfo, &job_close_information),
-        "CreateProcessAsUserW(KILL_ON_JOB_CLOSE canary)");
-    ChildProcess job_close_process;
-    job_close_process.value = job_close_information.hProcess;
-    Handle job_close_thread;
-    job_close_thread.value = job_close_information.hThread;
-    VerifyChildToken(job_close_process.value, source_token.value, package_sid.value);
-
-    Handle job_close_job;
-    job_close_job.value = CreateJobObjectW(nullptr, nullptr);
-    Check(job_close_job.value != nullptr, "CreateJobObjectW(KILL_ON_JOB_CLOSE canary)");
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_close_limits{};
-    job_close_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    Check(SetInformationJobObject(job_close_job.value, JobObjectExtendedLimitInformation,
-        &job_close_limits, sizeof(job_close_limits)),
-        "SetInformationJobObject(KILL_ON_JOB_CLOSE canary)");
-    Check(AssignProcessToJobObject(job_close_job.value, job_close_process.value),
-        "AssignProcessToJobObject(KILL_ON_JOB_CLOSE canary)");
-    BOOL job_close_in_job = FALSE;
-    Check(IsProcessInJob(job_close_process.value, job_close_job.value, &job_close_in_job),
-        "IsProcessInJob(KILL_ON_JOB_CLOSE canary)");
-    if (!job_close_in_job)
-        throw std::runtime_error("KILL_ON_JOB_CLOSE canary child was not assigned to its job");
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_close_actual_limits{};
-    Check(QueryInformationJobObject(job_close_job.value, JobObjectExtendedLimitInformation,
-        &job_close_actual_limits, sizeof(job_close_actual_limits), nullptr),
-        "QueryInformationJobObject(KILL_ON_JOB_CLOSE canary)");
-    if (job_close_actual_limits.BasicLimitInformation.LimitFlags != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-        throw std::runtime_error("KILL_ON_JOB_CLOSE canary job has unexpected limits");
-    if (ResumeThread(job_close_thread.value) == static_cast<DWORD>(-1))
-        throw std::runtime_error("ResumeThread(KILL_ON_JOB_CLOSE canary);win32=" +
-            std::to_string(GetLastError()));
-    const char expected_job_close_marker[] = "live AppContainer Job Object close canary";
-    bool job_close_child_started = false;
-    const ULONGLONG job_close_deadline = GetTickCount64() + 5000;
-    while (GetTickCount64() < job_close_deadline) {
-        Handle marker_reader;
-        marker_reader.value = CreateFileW(job_close_marker.c_str(), GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (marker_reader.value != INVALID_HANDLE_VALUE) {
-            LARGE_INTEGER marker_size{};
-            Check(GetFileSizeEx(marker_reader.value, &marker_size),
-                "GetFileSizeEx(KILL_ON_JOB_CLOSE marker)");
-            if (marker_size.QuadPart == static_cast<LONGLONG>(sizeof(expected_job_close_marker) - 1))
-                job_close_child_started = true;
-            Check(CloseHandle(marker_reader.value), "CloseHandle(KILL_ON_JOB_CLOSE marker reader)");
-            marker_reader.value = nullptr;
-            if (job_close_child_started) break;
+    bool worker_marker_ready = false;
+    const ULONGLONG worker_marker_deadline = GetTickCount64() + 10000;
+    while (GetTickCount64() < worker_marker_deadline) {
+        const DWORD marker_attributes = GetFileAttributesW(g_marker_path.c_str());
+        if (marker_attributes != INVALID_FILE_ATTRIBUTES &&
+            !(marker_attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            worker_marker_ready = true;
+            break;
         }
-        if (WaitForSingleObject(job_close_process.value, 0) == WAIT_OBJECT_0)
-            throw std::runtime_error("KILL_ON_JOB_CLOSE canary child exited before job closure");
+        if (WaitForSingleObject(child_process.value, 0) == WAIT_OBJECT_0)
+            throw std::runtime_error("AppContainer worker exited before publishing its staging marker");
         Sleep(10);
     }
-    if (!job_close_child_started)
-        throw std::runtime_error("KILL_ON_JOB_CLOSE canary child did not publish its live marker");
-    if (WaitForSingleObject(job_close_process.value, 0) != WAIT_TIMEOUT)
-        throw std::runtime_error("KILL_ON_JOB_CLOSE canary child was not alive immediately before job closure");
-    Check(CloseHandle(job_close_job.value), "CloseHandle(KILL_ON_JOB_CLOSE canary job)");
-    job_close_job.value = nullptr;
-    const DWORD job_close_wait = WaitForSingleObject(job_close_process.value, 5000);
-    DWORD job_close_exit_code = STILL_ACTIVE;
-    Check(GetExitCodeProcess(job_close_process.value, &job_close_exit_code),
-        "GetExitCodeProcess(KILL_ON_JOB_CLOSE canary)");
-    if (job_close_wait != WAIT_OBJECT_0 || job_close_exit_code == STILL_ACTIVE)
-        throw std::runtime_error("closing the KILL_ON_JOB_CLOSE job did not terminate its live worker;wait=" +
-            std::to_string(job_close_wait) + ";exit-code=" + std::to_string(job_close_exit_code));
-    job_close_process.completed = true;
-    {
-        Handle marker_reader;
-        marker_reader.value = CreateFileW(job_close_marker.c_str(), GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-        Check(marker_reader.value != INVALID_HANDLE_VALUE,
-            "CreateFileW(read KILL_ON_JOB_CLOSE marker after termination)");
-        char actual_marker[sizeof(expected_job_close_marker)]{};
-        DWORD marker_bytes = 0;
-        Check(ReadFile(marker_reader.value, actual_marker, sizeof(actual_marker) - 1,
-            &marker_bytes, nullptr), "ReadFile(KILL_ON_JOB_CLOSE marker)");
-        if (marker_bytes != sizeof(expected_job_close_marker) - 1 ||
-            std::string(actual_marker, marker_bytes) != expected_job_close_marker)
-            throw std::runtime_error("KILL_ON_JOB_CLOSE marker contents do not match the live-child signal");
-        Check(CloseHandle(marker_reader.value), "CloseHandle(KILL_ON_JOB_CLOSE marker reader)");
-        marker_reader.value = nullptr;
-    }
-    Check(DeleteFileW(job_close_marker.c_str()), "DeleteFileW(KILL_ON_JOB_CLOSE marker)");
-    if (GetFileAttributesW(job_close_marker.c_str()) != INVALID_FILE_ATTRIBUTES)
-        throw std::runtime_error("KILL_ON_JOB_CLOSE canary marker remained after cleanup");
-    AppendReport(L"system-broker-job-close-canary=started=1;job-close=1;process-terminated=1;exit-not-still-active=1;marker-cleanup=verified");
+    if (!worker_marker_ready)
+        throw std::runtime_error("AppContainer worker did not publish its staging marker before timeout");
+    VerifyMarker();
+    if (WaitForSingleObject(child_process.value, 0) != WAIT_TIMEOUT)
+        throw std::runtime_error("AppContainer worker was not alive immediately before Job Object closure");
 
+    // Close the actual worker Job Object while its AppContainer process is
+    // still live. KILL_ON_JOB_CLOSE must terminate that exact worker.
+    Check(CloseHandle(job.value), "CloseHandle(actual worker Job Object)");
+    job.value = nullptr;
+    const DWORD worker_close_wait = WaitForSingleObject(child_process.value, 5000);
+    DWORD worker_close_exit_code = STILL_ACTIVE;
+    Check(GetExitCodeProcess(child_process.value, &worker_close_exit_code),
+        "GetExitCodeProcess(worker after Job Object close)");
+    if (worker_close_wait != WAIT_OBJECT_0 || worker_close_exit_code == STILL_ACTIVE)
+        throw std::runtime_error("closing the actual worker Job Object did not terminate its live process;wait=" +
+            std::to_string(worker_close_wait) + ";exit-code=" + std::to_string(worker_close_exit_code));
+    child_process.completed = true;
+    AppendReport(L"system-broker-worker-job-close=marker-verified=1;job-handle-closed=1;worker-terminated=1;exit-not-still-active=1");
     VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");

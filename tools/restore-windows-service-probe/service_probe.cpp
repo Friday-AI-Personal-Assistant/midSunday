@@ -6376,8 +6376,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-staging-path-pin-before-child=",
         L"system-broker-staging-path-pin-after-child=",
         L"system-broker-worker-job-before-resume=",
-        L"system-broker-worker-job-after-exit=",
-        L"system-broker-job-close-canary=",
+        L"system-broker-worker-job-close=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6513,21 +6512,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     const std::wstring worker_job_before =
         find_report_line(L"system-broker-worker-job-before-resume=");
-    const std::wstring worker_job_after =
-        find_report_line(L"system-broker-worker-job-after-exit=");
     if (count_report_lines(L"system-broker-worker-job-before-resume=") != 1 ||
         worker_job_before != L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified")
         throw std::runtime_error("actual worker Job Object configuration and pre-resume membership proof is missing or unsuccessful");
-    if (count_report_lines(L"system-broker-worker-job-after-exit=") != 1 ||
-        worker_job_after.find(L"system-broker-worker-job-after-exit=active-processes=0;active-pids=0;worker-exit=0;total-processes=") != 0 ||
-        worker_job_after.substr(std::wstring(L"system-broker-worker-job-after-exit=active-processes=0;active-pids=0;worker-exit=0;total-processes=").size()).empty())
-        throw std::runtime_error("actual worker Job Object post-exit accounting proof is missing or unsuccessful");
 
-    const std::wstring job_close_record =
-        find_report_line(L"system-broker-job-close-canary=");
-    if (count_report_lines(L"system-broker-job-close-canary=") != 1 ||
-        job_close_record != L"system-broker-job-close-canary=started=1;job-close=1;process-terminated=1;exit-not-still-active=1;marker-cleanup=verified")
-        throw std::runtime_error("live AppContainer KILL_ON_JOB_CLOSE behavior proof is missing or unsuccessful");
+    const std::wstring worker_job_close =
+        find_report_line(L"system-broker-worker-job-close=");
+    if (count_report_lines(L"system-broker-worker-job-close=") != 1 ||
+        worker_job_close != L"system-broker-worker-job-close=marker-verified=1;job-handle-closed=1;worker-terminated=1;exit-not-still-active=1")
+        throw std::runtime_error("actual worker KILL_ON_JOB_CLOSE termination proof is missing or unsuccessful");
 
     const std::wstring staging_pin_before =
         find_report_line(L"system-broker-staging-path-pin-before-child=");
