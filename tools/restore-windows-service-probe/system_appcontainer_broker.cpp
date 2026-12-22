@@ -1815,7 +1815,7 @@ void RunBroker() {
         L"\" \"" + registry_canary.path + L"\" \"" + event_canary.name +
         L"\" \"" + section_canary.name + L"\" \"" + mutex_canary.name +
         L"\" \"" + semaphore_canary.name + L"\" \"" + waitable_timer_canary.name +
-        L"\" \"" + job_object_canary.name + L"\" \"" + g_marker_path + L"\"";
+        L"\" \"" + job_object_canary.name + L"\" \"" + g_marker_path + L"\" --hold-open";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
     STARTUPINFOEXW startup{};

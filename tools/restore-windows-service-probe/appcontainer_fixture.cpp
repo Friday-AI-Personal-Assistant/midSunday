@@ -164,17 +164,27 @@ extern "C" void WINAPI FixtureEntry() {
         ExitProcess(2);
     }
     command = SkipSpaces(command);
+    bool hold_open_for_job_close = false;
     if (*command != L'\0') {
-        HeapFree(GetProcessHeap(), 0, marker_path);
-        if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
-        if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
-        if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
-        if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
-        if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
-        if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
-        if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
-        if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
-        ExitProcess(2);
+        const wchar_t* hold_option = L"--hold-open";
+        const wchar_t* option_probe = command;
+        while (*hold_option && *option_probe == *hold_option) {
+            ++hold_option;
+            ++option_probe;
+        }
+        if (*hold_option != L'\0' || *option_probe != L'\0') {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
+            if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
+            if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
+            if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
+            if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
+            if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
+            if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
+            if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
+            ExitProcess(2);
+        }
+        hold_open_for_job_close = true;
     }
 
     if (verify_isolation) {
@@ -368,8 +378,9 @@ extern "C" void WINAPI FixtureEntry() {
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     if (!marker_ok) ExitProcess(4);
-    // The broker closes the actual worker Job Object after verifying this
-    // marker; remain alive so KILL_ON_JOB_CLOSE is tested on this process.
-    Sleep(INFINITE);
+    // Only the broker's actual worker receives --hold-open. Other fixture
+    // callers (including the LocalService LowBox and diagnostic matrix) must
+    // finish normally after publishing their marker.
+    if (hold_open_for_job_close) Sleep(INFINITE);
     ExitProcess(0);
 }
