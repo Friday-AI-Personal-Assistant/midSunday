@@ -811,6 +811,110 @@ void CreateAndVerifyEventCanary(HANDLE local_service_token, EventCanaryCleanup& 
             ";modify-win32=" + std::to_string(modify_error));
     AppendReport(L"system-broker-localservice-event-canary=opened;query-sync=verified;modify=verified;win32=0");
 }
+
+struct SectionCanaryCleanup {
+    std::wstring name;
+    HANDLE handle = nullptr;
+    ~SectionCanaryCleanup() { if (handle) CloseHandle(handle); }
+};
+void VerifySectionCanaryDacl(HANDLE section_handle) {
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD status = GetSecurityInfo(section_handle, SE_KERNEL_OBJECT,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
+    if (status != ERROR_SUCCESS || !descriptor)
+        throw std::runtime_error("GetSecurityInfo(section canary) failed;win32=" + std::to_string(status));
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const BOOL control_ok = GetSecurityDescriptorControl(descriptor, &control, &revision);
+    if (!control_ok || revision != SECURITY_DESCRIPTOR_REVISION ||
+        (control & (SE_DACL_PRESENT | SE_DACL_PROTECTED)) != (SE_DACL_PRESENT | SE_DACL_PROTECTED) ||
+        !dacl || !IsValidAcl(dacl) || dacl->AceCount != 3) {
+        LocalFree(descriptor);
+        throw std::runtime_error("section canary DACL is absent, unprotected, or not exactly three ACEs");
+    }
+    bool local_service = false, world = false, system = false;
+    for (DWORD i = 0; i < dacl->AceCount; ++i) {
+        void* raw = nullptr;
+        if (!GetAce(dacl, i, &raw) || !raw) {
+            LocalFree(descriptor);
+            throw std::runtime_error("section canary DACL ACE could not be read");
+        }
+        const auto* header = static_cast<const ACE_HEADER*>(raw);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0 ||
+            header->AceSize < offsetof(ACCESS_ALLOWED_ACE, SidStart) + sizeof(DWORD)) {
+            LocalFree(descriptor);
+            throw std::runtime_error("section canary DACL contains unsupported or inherited ACE");
+        }
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw);
+        PSID sid = const_cast<DWORD*>(&ace->SidStart);
+        if (!IsValidSid(sid) ||
+            GetLengthSid(sid) > header->AceSize - offsetof(ACCESS_ALLOWED_ACE, SidStart)) {
+            LocalFree(descriptor);
+            throw std::runtime_error("section canary DACL contains invalid trustee SID");
+        }
+        const std::wstring trustee = SidText(sid);
+        if (trustee == L"S-1-5-19" && ace->Mask == 0x00000007 && !local_service)
+            local_service = true;
+        else if (trustee == L"S-1-1-0" && ace->Mask == 0x00000007 && !world)
+            world = true;
+        else if (trustee == L"S-1-5-18" && ace->Mask == 0x001F001F && !system)
+            system = true;
+        else {
+            LocalFree(descriptor);
+            throw std::runtime_error("section canary DACL trustee or access mask mismatch");
+        }
+    }
+    LocalFree(descriptor);
+    if (!local_service || !world || !system)
+        throw std::runtime_error("section canary DACL is missing an expected trustee");
+}
+void CreateAndVerifySectionCanary(HANDLE local_service_token, SectionCanaryCleanup& cleanup) {
+    cleanup.name = L"Global\\midSunday-Restore-SectionCanary-" +
+        std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    const std::wstring sddl = L"D:P(A;;0x00000007;;;LS)(A;;0x00000007;;;WD)(A;;0x001F001F;;;SY)";
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(section canary)");
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = descriptor;
+    SetLastError(ERROR_SUCCESS);
+    cleanup.handle = CreateFileMappingW(INVALID_HANDLE_VALUE, &attributes,
+        PAGE_READWRITE, 0, 4096, cleanup.name.c_str());
+    const DWORD create_error = GetLastError();
+    LocalFree(descriptor);
+    if (!cleanup.handle)
+        throw std::runtime_error("CreateFileMappingW(section canary) failed;win32=" + std::to_string(create_error));
+    if (create_error == ERROR_ALREADY_EXISTS)
+        throw std::runtime_error("section canary unexpectedly reused an existing named object");
+    VerifySectionCanaryDacl(cleanup.handle);
+    if (!ImpersonateLoggedOnUser(local_service_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(section canary positive control) failed;win32=" +
+            std::to_string(GetLastError()));
+    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, cleanup.name.c_str());
+    const DWORD open_error = mapping ? ERROR_SUCCESS : GetLastError();
+    BYTE* view = mapping ? static_cast<BYTE*>(MapViewOfFile(mapping,
+        FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 1)) : nullptr;
+    const DWORD map_error = view ? ERROR_SUCCESS : GetLastError();
+    bool value_verified = false;
+    if (view) {
+        view[0] = 0x5A;
+        value_verified = view[0] == 0x5A;
+        UnmapViewOfFile(view);
+    }
+    if (mapping) CloseHandle(mapping);
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(section canary positive control) failed;win32=" +
+            std::to_string(revert_error));
+    if (open_error != ERROR_SUCCESS || map_error != ERROR_SUCCESS || !value_verified)
+        throw std::runtime_error("LocalService section canary positive control failed;open-win32=" +
+            std::to_string(open_error) + ";map-win32=" + std::to_string(map_error));
+    AppendReport(L"system-broker-localservice-section-canary=opened;map-read-write=verified;value-verified=1;win32=0");
+}
 struct RegistryCanaryCleanup {
     std::wstring path;
     bool created = false;
@@ -1156,10 +1260,12 @@ void RunBroker() {
         package_sid.value, registry_canary);
     EventCanaryCleanup event_canary;
     CreateAndVerifyEventCanary(local_service_impersonation_token.value, event_canary);
+    SectionCanaryCleanup section_canary;
+    CreateAndVerifySectionCanary(local_service_impersonation_token.value, section_canary);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
         L"\" \"" + registry_canary.path + L"\" \"" + event_canary.name +
-        L"\" \"" + g_marker_path + L"\"";
+        L"\" \"" + section_canary.name + L"\" \"" + g_marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
     STARTUPINFOEXW startup{};
@@ -1436,6 +1542,7 @@ void RunBroker() {
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-event-canary=query-sync-denied,modify-denied;source-localservice-event-canary=allowed;win32=5");
+    AppendReport(L"system-broker-appcontainer-section-canary=map-read-denied,map-write-denied;source-localservice-section-canary=allowed;win32=5");
     const LSTATUS registry_delete = RegDeleteKeyW(HKEY_LOCAL_MACHINE, registry_canary.path.c_str());
     if (registry_delete != ERROR_SUCCESS)
         throw std::runtime_error("RegDeleteKeyW(registry canary cleanup) failed;win32=" + std::to_string(registry_delete));
@@ -1458,6 +1565,18 @@ void RunBroker() {
         throw std::runtime_error("named event canary remained after cleanup;win32=" +
             std::to_string(event_cleanup_error));
     AppendReport(L"system-broker-appcontainer-event-canary-cleanup=verified");
+    if (section_canary.handle) {
+        Check(CloseHandle(section_canary.handle), "CloseHandle(section canary cleanup)");
+        section_canary.handle = nullptr;
+    }
+    SetLastError(ERROR_SUCCESS);
+    HANDLE section_after_close = OpenFileMappingW(FILE_MAP_READ, FALSE, section_canary.name.c_str());
+    const DWORD section_cleanup_error = section_after_close ? ERROR_SUCCESS : GetLastError();
+    if (section_after_close) CloseHandle(section_after_close);
+    if (section_cleanup_error != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("named section canary remained after cleanup;win32=" +
+            std::to_string(section_cleanup_error));
+    AppendReport(L"system-broker-appcontainer-section-canary-cleanup=verified");
     Check(DeleteFileW(canary_path.c_str()), "DeleteFileW(AppContainer isolation canary cleanup)");
     SetLastError(ERROR_SUCCESS);
     const DWORD canary_attributes = GetFileAttributesW(canary_path.c_str());
