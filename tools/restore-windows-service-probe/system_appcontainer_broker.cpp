@@ -2044,13 +2044,57 @@ void RunBroker() {
                     return std::wstring(label) + L"=restriction-query-failed;win32=" +
                         std::to_wstring(GetLastError());
                 }
+                const size_t group_count =
+                    TokenSidList(input, TokenGroups).size();
+                const size_t restricted_sid_count =
+                    TokenSidList(input, TokenRestrictedSids).size();
                 return std::wstring(label) + L";type=" +
                     (type == TokenPrimary ? L"primary" : L"impersonation") +
                     L";session=" + std::to_wstring(session_id) +
                     L";is-restricted=" + (is_restricted ? L"1" : L"0") +
+                    L";groups-count=" + std::to_wstring(group_count) +
+                    L";restricted-sids-count=" + std::to_wstring(restricted_sid_count) +
                     L";groups-buffer-bytes=" + std::to_wstring(group_bytes) +
                     L";restricted-sids-buffer-bytes=" + std::to_wstring(restricted_bytes);
             };
+
+            // Control: derive a restricted token from SYSTEM using the exact
+            // restricting-SID list on the SCM LocalService source token. This
+            // isolates whether the presence of that restricting list alone is
+            // enough to make a no-op NtFilterToken request fail.
+            const auto source_restricted_buffer =
+                TokenBuffer(source_token.value, TokenRestrictedSids);
+            if (source_restricted_buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+                throw std::runtime_error("SCM restricting-SID buffer is truncated for SYSTEM control");
+            const auto* source_restricted_groups =
+                reinterpret_cast<const TOKEN_GROUPS*>(source_restricted_buffer.data());
+            if (source_restricted_groups->GroupCount >
+                (source_restricted_buffer.size() - offsetof(TOKEN_GROUPS, Groups)) /
+                    sizeof(SID_AND_ATTRIBUTES))
+                throw std::runtime_error("SCM restricting-SID count exceeds its buffer for SYSTEM control");
+            HANDLE restricted_system_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL restricted_system_created = CreateRestrictedToken(
+                own_token.value, 0, 0, nullptr, 0, nullptr,
+                source_restricted_groups->GroupCount,
+                const_cast<SID_AND_ATTRIBUTES*>(source_restricted_groups->Groups),
+                &restricted_system_raw);
+            const DWORD restricted_system_error = restricted_system_created
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";system-source-restricting-sids-clone=" +
+                std::wstring(restricted_system_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(restricted_system_error);
+            if (restricted_system_created) {
+                Handle restricted_system;
+                restricted_system.value = restricted_system_raw;
+                source_probe_result += L";" +
+                    token_shape_probe(L"system-source-restricting-sids-shape",
+                        restricted_system.value);
+                source_probe_result += L";" +
+                    native_filter_probe(L"system-source-restricting-sids-filter",
+                        restricted_system.value);
+            }
+
             source_probe_result += L";" +
                 token_shape_probe(L"scm-source-token-shape", source_token.value);
             source_probe_result += L";" +
