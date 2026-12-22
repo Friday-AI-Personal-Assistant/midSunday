@@ -1192,7 +1192,7 @@ void RunBroker() {
     if (exit_code != 0)
         throw std::runtime_error("SYSTEM broker AppContainer fixture exit code=" + std::to_string(exit_code));
     VerifyMarker();
-    AppendReport(L"system-broker-appcontainer-canary=denied;source-localservice-canary=allowed;win32=5");
+    AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
     Check(DeleteFileW(canary_path.c_str()), "DeleteFileW(AppContainer isolation canary cleanup)");
     SetLastError(ERROR_SUCCESS);
     const DWORD canary_attributes = GetFileAttributesW(canary_path.c_str());
@@ -1203,7 +1203,7 @@ void RunBroker() {
         throw std::runtime_error("AppContainer isolation canary remained after cleanup;win32=" +
             std::to_string(canary_attributes_error));
     AppendReport(L"system-broker-appcontainer-canary-cleanup=verified");
-    AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-denied;staging-marker=verified");
+    AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-read-write-denied;staging-marker=verified");
 }
 
 void WINAPI ServiceMain(DWORD, LPWSTR*) {
