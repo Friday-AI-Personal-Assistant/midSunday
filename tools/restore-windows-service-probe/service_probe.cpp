@@ -6471,7 +6471,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("named semaphore canary AppContainer denial record is missing or unsuccessful");
     if (count_report_lines(L"system-broker-appcontainer-semaphore-canary-cleanup=") != 1 ||
         semaphore_cleanup_record != L"system-broker-appcontainer-semaphore-canary-cleanup=verified")
-        throw new std::runtime_error("named semaphore canary cleanup record is missing or unsuccessful");
+        throw std::runtime_error("named semaphore canary cleanup record is missing or unsuccessful");
 
     const std::wstring lowbox_source_integrity_record =
         find_report_line(L"localservice-lowbox-source-integrity-rid=");
