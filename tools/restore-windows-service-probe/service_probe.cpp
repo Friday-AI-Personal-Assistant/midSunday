@@ -6510,6 +6510,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::vector<std::wstring> appcontainer_diagnostic_prefixes = {
         L"localservice-nt-create-lowbox-token=" ,
         L"localservice-nt-lowbox-with-object-handles=",
+        L"localservice-appcontainer-object-handle-package-directory=",
+        L"localservice-appcontainer-object-handle-rpc-control-directory=",
         L"localservice-create-appcontainer-token-after-object-precreate=",
         L"localservice-lowbox-token-createprocessasuser=" ,
         L"localservice-create-appcontainer-token=" ,
