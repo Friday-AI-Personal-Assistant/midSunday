@@ -2899,19 +2899,97 @@ void RunBroker() {
                             native_process_handle.value = native_process.hProcess;
                             Handle native_thread_handle;
                             native_thread_handle.value = native_process.hThread;
+                            Handle native_job;
                             try {
                                 VerifyChildToken(native_process_handle.value,
                                     source_token.value, package_sid.value);
-                                Check(TerminateProcess(native_process_handle.value,
-                                    ERROR_PROCESS_ABORTED),
-                                    "TerminateProcess(native LowBox launch probe)");
-                                const DWORD native_terminated = WaitForSingleObject(
-                                    native_process_handle.value, 5000);
-                                if (native_terminated != WAIT_OBJECT_0)
+                                native_job.value = CreateJobObjectW(nullptr, nullptr);
+                                Check(native_job.value != nullptr,
+                                    "CreateJobObjectW(native delegation LowBox probe)");
+                                JOBOBJECT_EXTENDED_LIMIT_INFORMATION native_limits{};
+                                native_limits.BasicLimitInformation.LimitFlags =
+                                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                                Check(SetInformationJobObject(native_job.value,
+                                    JobObjectExtendedLimitInformation, &native_limits,
+                                    sizeof(native_limits)),
+                                    "SetInformationJobObject(native delegation LowBox probe)");
+                                Check(AssignProcessToJobObject(native_job.value,
+                                    native_process_handle.value),
+                                    "AssignProcessToJobObject(native delegation LowBox probe)");
+                                BOOL native_in_job = FALSE;
+                                Check(IsProcessInJob(native_process_handle.value,
+                                    native_job.value, &native_in_job),
+                                    "IsProcessInJob(native delegation LowBox probe)");
+                                if (!native_in_job)
                                     throw std::runtime_error(
-                                        "native LowBox launch probe did not terminate while suspended");
+                                        "native delegation LowBox child is not in its Job Object");
+                                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION native_accounting{};
+                                Check(QueryInformationJobObject(native_job.value,
+                                    JobObjectBasicAccountingInformation, &native_accounting,
+                                    sizeof(native_accounting), nullptr),
+                                    "QueryInformationJobObject(native delegation LowBox probe)");
+                                if (native_accounting.ActiveProcesses != 1 ||
+                                    native_accounting.TotalProcesses != 1)
+                                    throw std::runtime_error(
+                                        "native delegation LowBox Job Object accounting mismatch");
                                 native_delegation_result +=
-                                    L";child-token=verified;terminated-before-resume=1";
+                                    L";child-token=verified;job-assigned-before-resume=1";
+                                if (ResumeThread(native_thread_handle.value) ==
+                                    static_cast<DWORD>(-1))
+                                    throw std::runtime_error(
+                                        "ResumeThread(native delegation LowBox probe) failed;win32=" +
+                                        std::to_string(GetLastError()));
+                                bool native_marker_ready = false;
+                                const ULONGLONG native_marker_deadline =
+                                    GetTickCount64() + 10000;
+                                while (GetTickCount64() < native_marker_deadline) {
+                                    const DWORD marker_attributes =
+                                        GetFileAttributesW(g_marker_path.c_str());
+                                    if (marker_attributes != INVALID_FILE_ATTRIBUTES &&
+                                        !(marker_attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                                        native_marker_ready = true;
+                                        break;
+                                    }
+                                    if (WaitForSingleObject(
+                                            native_process_handle.value, 0) == WAIT_OBJECT_0)
+                                        throw std::runtime_error(
+                                            "native delegation LowBox worker exited before marker");
+                                    Sleep(10);
+                                }
+                                if (!native_marker_ready)
+                                    throw std::runtime_error(
+                                        "native delegation LowBox worker marker timed out");
+                                VerifyMarker();
+                                if (WaitForSingleObject(native_process_handle.value, 0) !=
+                                    WAIT_TIMEOUT)
+                                    throw std::runtime_error(
+                                        "native delegation LowBox worker was not alive before job close");
+                                Check(CloseHandle(native_job.value),
+                                    "CloseHandle(native delegation LowBox Job Object)");
+                                native_job.value = nullptr;
+                                const DWORD native_job_wait = WaitForSingleObject(
+                                    native_process_handle.value, 5000);
+                                DWORD native_exit_code = STILL_ACTIVE;
+                                Check(GetExitCodeProcess(native_process_handle.value,
+                                    &native_exit_code),
+                                    "GetExitCodeProcess(native delegation LowBox worker)");
+                                if (native_job_wait != WAIT_OBJECT_0 ||
+                                    native_exit_code == STILL_ACTIVE)
+                                    throw std::runtime_error(
+                                        "native delegation LowBox Job Object did not terminate worker");
+                                if (!DeleteFileW(g_marker_path.c_str()))
+                                    throw std::runtime_error(
+                                        "DeleteFileW(native delegation LowBox marker) failed;win32=" +
+                                        std::to_string(GetLastError()));
+                                SetLastError(ERROR_SUCCESS);
+                                const DWORD marker_after_cleanup =
+                                    GetFileAttributesW(g_marker_path.c_str());
+                                if (marker_after_cleanup != INVALID_FILE_ATTRIBUTES ||
+                                    GetLastError() != ERROR_FILE_NOT_FOUND)
+                                    throw std::runtime_error(
+                                        "native delegation LowBox marker cleanup was not verified");
+                                native_delegation_result +=
+                                    L";marker=verified;job-close-terminated-worker=1;marker-cleanup=verified";
                             } catch (...) {
                                 if (WaitForSingleObject(native_process_handle.value, 0) ==
                                         WAIT_TIMEOUT) {
