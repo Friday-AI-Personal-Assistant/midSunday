@@ -1987,6 +1987,35 @@ void RunBroker() {
                         duplicated_impersonation_token.value, write_restricted_sid.value);
             }
 
+            // Compare the Win32 CreateRestrictedToken wrapper with its native
+            // NtFilterToken counterpart using the same SCM source and SYSTEM control.
+            // These calls request an unchanged token (no filters) and only inspect
+            // whether the native filtering entry point accepts each source token.
+            using NtFilterTokenFunction = LONG (NTAPI *)(HANDLE, ULONG,
+                PTOKEN_GROUPS, PTOKEN_PRIVILEGES, PTOKEN_GROUPS, PHANDLE);
+            HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+            auto nt_filter_token = ntdll
+                ? reinterpret_cast<NtFilterTokenFunction>(
+                    GetProcAddress(ntdll, "NtFilterToken"))
+                : nullptr;
+            auto native_filter_probe = [&](const wchar_t* label, HANDLE input) -> std::wstring {
+                if (!nt_filter_token)
+                    return std::wstring(label) + L"=unavailable";
+                HANDLE output = nullptr;
+                const LONG status = nt_filter_token(input, 0, nullptr, nullptr, nullptr, &output);
+                const bool succeeded = status >= 0 && output != nullptr;
+                std::wstringstream result;
+                result << label << L"=" << (succeeded ? L"created" : L"failed")
+                       << L";ntstatus=0x" << std::hex
+                       << static_cast<unsigned long>(status) << std::dec;
+                if (output) CloseHandle(output);
+                return result.str();
+            };
+            source_probe_result += L";" +
+                native_filter_probe(L"scm-source-native-filter", source_token.value);
+            source_probe_result += L";" +
+                native_filter_probe(L"system-token-native-filter", own_token.value);
+            AppendReport(L"system-broker-native-token-filter-diagnostic=" + source_probe_result);
             AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=" +
                 system_clone_result + L";" + source_probe_result);
 
