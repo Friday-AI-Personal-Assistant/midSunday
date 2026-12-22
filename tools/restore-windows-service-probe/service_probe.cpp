@@ -1160,10 +1160,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     const DWORD lowbox_create_error = lowbox_created
                         ? ERROR_SUCCESS : GetLastError();
                     if (lowbox_created) {
-                        child_guard.process = child_guard.process;
-                        child_guard.thread = child_guard.thread;
-                        child_guard.process = nullptr;
-                        child_guard.thread = nullptr;
+                        child_guard.process = lowbox_child.hProcess;
+                        child_guard.thread = lowbox_child.hThread;
+                        lowbox_child.hProcess = nullptr;
+                        lowbox_child.hThread = nullptr;
                         // Contain the suspended child before inspecting or
                         // resuming it. Closing this Job Object kills any child
                         // that remains attached on an exceptional path.
@@ -1176,17 +1176,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             
                             throw std::runtime_error("CreateJobObjectW(LocalService LowBox child) failed;win32=" + std::to_string(error));
                         }
-                        JOBOBJECT_EXTENDED_LIMIT_INFORMATION child_guard.job_limits{};
-                        child_guard.job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lowbox_job_limits{};
+                        lowbox_job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                         if (!SetInformationJobObject(child_guard.job, JobObjectExtendedLimitInformation,
-                                &child_guard.job_limits, sizeof(child_guard.job_limits)) ||
+                                &lowbox_job_limits, sizeof(lowbox_job_limits)) ||
                             !AssignProcessToJobObject(child_guard.job, child_guard.process)) {
                             const DWORD error = GetLastError();
                             (void)TerminateProcess(child_guard.process, ERROR_PROCESS_ABORTED);
                             (void)WaitForSingleObject(child_guard.process, 5000);
-                            
-                            
-                            
                             throw std::runtime_error("LocalService LowBox child Job Object containment failed;win32=" + std::to_string(error));
                         }
                         BOOL lowbox_child_in_job = FALSE;
@@ -1194,9 +1191,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             const DWORD error = GetLastError();
                             (void)TerminateProcess(child_guard.process, ERROR_PROCESS_ABORTED);
                             (void)WaitForSingleObject(child_guard.process, 5000);
-                            
-                            
-                            
                             throw std::runtime_error("LocalService LowBox child Job Object membership could not be verified;win32=" + std::to_string(error));
                         }
                         ScopedTokenHandle child_token;
@@ -1273,9 +1267,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             (void)TerminateProcess(child_guard.process, ERROR_INVALID_TOKEN);
                             const DWORD cleanup_wait = WaitForSingleObject(child_guard.process, 5000);
                             const DWORD cleanup_error = cleanup_wait == WAIT_OBJECT_0 ? ERROR_SUCCESS : GetLastError();
-                            
-                            
-                            
                             throw std::runtime_error("LocalService LowBox child token validation failed;child-token=" +
                                 std::to_string(child_token_ok && child_is_appcontainer == 1 ? 1 : 0) +
                                 ";package-sid=" + std::to_string(child_package_sid_ok ? 1 : 0) +
@@ -1359,9 +1350,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
                             L";job-contained=1" +
                             L";child-stopped=" + std::to_wstring(child_stopped ? 1 : 0) +
                             L";cleanup-terminate=" + std::to_wstring(terminated ? 1 : 0));
-                        
-                        
-                        
                         if (previous_suspend_count != 1 || !child_stopped ||
                             !exit_code_ok || child_exit_code != ERROR_SUCCESS ||
                             !marker_verified || !lowbox_marker_deleted) {
