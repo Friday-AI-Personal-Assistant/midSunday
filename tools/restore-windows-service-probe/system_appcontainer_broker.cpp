@@ -1881,6 +1881,57 @@ void RunBroker() {
                         std::to_string(impersonation_revert_error));
             }
 
+            // Repeat the impersonated caller-context test with a duplicate
+            // handle to the exact same SCM token object. The previous test
+            // used the original broker handle; #195 proved that a same-access
+            // DuplicateHandle can successfully feed CreateAppContainerToken
+            // when the broker is running as SYSTEM. This isolates whether that
+            // handle duplication also changes the result under LocalService
+            // impersonation, without creating a new token object.
+            HANDLE impersonated_same_object_handle = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL impersonated_same_object_duplicated = DuplicateHandle(
+                GetCurrentProcess(), source_token.value, GetCurrentProcess(),
+                &impersonated_same_object_handle, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            const DWORD impersonated_same_object_duplicate_error =
+                impersonated_same_object_duplicated ? ERROR_SUCCESS : GetLastError();
+            std::wstring impersonated_same_object_result =
+                L"system-broker-impersonated-same-object-handle=" +
+                std::wstring(impersonated_same_object_duplicated ? L"duplicated" : L"failed") +
+                L";win32=" + std::to_wstring(impersonated_same_object_duplicate_error);
+            if (impersonated_same_object_duplicated) {
+                HANDLE impersonated_same_object_appcontainer = nullptr;
+                BOOL impersonated_same_object_created = FALSE;
+                DWORD impersonated_same_object_create_error = ERROR_SUCCESS;
+                if (ImpersonateLoggedOnUser(local_service_impersonation_token.value)) {
+                    SetLastError(ERROR_SUCCESS);
+                    impersonated_same_object_created = create_appcontainer_token(
+                        impersonated_same_object_handle, &security,
+                        &impersonated_same_object_appcontainer);
+                    impersonated_same_object_create_error = impersonated_same_object_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    impersonated_same_object_result +=
+                        L";same-object-appcontainer-under-localservice=" +
+                        std::wstring(impersonated_same_object_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(impersonated_same_object_create_error) +
+                        L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+                        L";revert-win32=" + std::to_wstring(revert_error);
+                    if (!reverted)
+                        throw std::runtime_error(
+                            "RevertToSelf after same-object AppContainer diagnostic failed;win32=" +
+                            std::to_string(revert_error));
+                } else {
+                    impersonated_same_object_result +=
+                        L";impersonation=failed;win32=" + std::to_wstring(GetLastError());
+                }
+                if (impersonated_same_object_appcontainer)
+                    CloseHandle(impersonated_same_object_appcontainer);
+                CloseHandle(impersonated_same_object_handle);
+            }
+            AppendReport(L"system-broker-" + impersonated_same_object_result);
+
             // Isolate whether ERROR_INVALID_PARAMETER comes from the API
             // call itself or from the SCM-created restricted source token.
             // All tokens below are disposable diagnostic derivatives.
