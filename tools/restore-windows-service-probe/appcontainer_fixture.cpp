@@ -111,6 +111,18 @@ extern "C" void WINAPI FixtureEntry() {
         }
         command = SkipSpaces(command);
     }
+    wchar_t* semaphore_name = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &semaphore_name)) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            HeapFree(GetProcessHeap(), 0, event_name);
+            HeapFree(GetProcessHeap(), 0, section_name);
+            HeapFree(GetProcessHeap(), 0, mutex_name);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
@@ -118,6 +130,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
         if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
         if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
+        if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
@@ -128,6 +141,7 @@ extern "C" void WINAPI FixtureEntry() {
         if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
         if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
         if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
+        if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
         ExitProcess(2);
     }
 
@@ -247,6 +261,25 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(mutex_modify_error == ERROR_SUCCESS ? 26 : 27);
         }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE semaphore_sync = OpenSemaphoreW(SYNCHRONIZE, FALSE, semaphore_name);
+        const DWORD semaphore_sync_error = semaphore_sync ? ERROR_SUCCESS : GetLastError();
+        if (semaphore_sync) CloseHandle(semaphore_sync);
+        if (semaphore_sync_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, semaphore_name);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(semaphore_sync_error == ERROR_SUCCESS ? 28 : 29);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE semaphore_modify = OpenSemaphoreW(SEMAPHORE_MODIFY_STATE, FALSE, semaphore_name);
+        const DWORD semaphore_modify_error = semaphore_modify ? ERROR_SUCCESS : GetLastError();
+        if (semaphore_modify) CloseHandle(semaphore_modify);
+        HeapFree(GetProcessHeap(), 0, semaphore_name);
+        semaphore_name = nullptr;
+        if (semaphore_modify_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(semaphore_modify_error == ERROR_SUCCESS ? 30 : 31);
+        }
         if (registry_write != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(registry_write == ERROR_SUCCESS ? 14 : 15);
@@ -255,6 +288,7 @@ extern "C" void WINAPI FixtureEntry() {
 
     if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
     if (mutex_name) HeapFree(GetProcessHeap(), 0, mutex_name);
+    if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
     const bool marker_ok = WriteMarker(marker_path);
     HeapFree(GetProcessHeap(), 0, marker_path);
     ExitProcess(marker_ok ? 0 : 4);
