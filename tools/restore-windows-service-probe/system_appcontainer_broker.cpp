@@ -2072,27 +2072,66 @@ void RunBroker() {
                 (source_restricted_buffer.size() - offsetof(TOKEN_GROUPS, Groups)) /
                     sizeof(SID_AND_ATTRIBUTES))
                 throw std::runtime_error("SCM restricting-SID count exceeds its buffer for SYSTEM control");
+            // CreateRestrictedToken requires every SidsToRestrict Attributes
+            // field to be zero. TokenRestrictedSids reports access-check
+            // attributes (normally SE_GROUP_ENABLED), so copy only the SID
+            // pointers and explicitly normalize the input structures.
+            std::vector<SID_AND_ATTRIBUTES> normalized_restricting_sids;
+            normalized_restricting_sids.reserve(source_restricted_groups->GroupCount);
+            for (DWORD i = 0; i < source_restricted_groups->GroupCount; ++i) {
+                SID_AND_ATTRIBUTES entry{};
+                entry.Sid = source_restricted_groups->Groups[i].Sid;
+                entry.Attributes = 0;
+                normalized_restricting_sids.push_back(entry);
+            }
+            const bool normalized_attributes_zero = std::all_of(
+                normalized_restricting_sids.begin(), normalized_restricting_sids.end(),
+                [](const SID_AND_ATTRIBUTES& entry) { return entry.Attributes == 0; });
+            if (!normalized_attributes_zero)
+                throw std::runtime_error("normalized restricting-SID attributes are not zero");
+
             HANDLE restricted_system_raw = nullptr;
             SetLastError(ERROR_SUCCESS);
             const BOOL restricted_system_created = CreateRestrictedToken(
                 own_token.value, 0, 0, nullptr, 0, nullptr,
-                source_restricted_groups->GroupCount,
-                const_cast<SID_AND_ATTRIBUTES*>(source_restricted_groups->Groups),
+                static_cast<DWORD>(normalized_restricting_sids.size()),
+                normalized_restricting_sids.empty() ? nullptr : normalized_restricting_sids.data(),
                 &restricted_system_raw);
             const DWORD restricted_system_error = restricted_system_created
                 ? ERROR_SUCCESS : GetLastError();
-            source_probe_result += L";system-source-restricting-sids-clone=" +
+            source_probe_result += L";system-source-restricting-sids-normalized-clone=" +
                 std::wstring(restricted_system_created ? L"created" : L"failed") +
+                L";count=" + std::to_wstring(normalized_restricting_sids.size()) +
+                L";attributes-zero=" + (normalized_attributes_zero ? L"1" : L"0") +
                 L";win32=" + std::to_wstring(restricted_system_error);
             if (restricted_system_created) {
                 Handle restricted_system;
                 restricted_system.value = restricted_system_raw;
                 source_probe_result += L";" +
-                    token_shape_probe(L"system-source-restricting-sids-shape",
+                    token_shape_probe(L"system-source-restricting-sids-normalized-shape",
                         restricted_system.value);
-                source_probe_result += L";" +
-                    native_filter_probe(L"system-source-restricting-sids-filter",
-                        restricted_system.value);
+
+                HANDLE restricted_system_impersonation_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL restricted_system_impersonation_created = DuplicateTokenEx(
+                    restricted_system.value, TOKEN_QUERY | TOKEN_DUPLICATE, nullptr,
+                    SecurityImpersonation, TokenImpersonation,
+                    &restricted_system_impersonation_raw);
+                const DWORD impersonation_error = restricted_system_impersonation_created
+                    ? ERROR_SUCCESS : GetLastError();
+                source_probe_result += L";system-source-restricting-sids-normalized-impersonation=" +
+                    std::wstring(restricted_system_impersonation_created ? L"created" : L"failed") +
+                    L";win32=" + std::to_wstring(impersonation_error);
+                if (restricted_system_impersonation_created) {
+                    Handle restricted_system_impersonation;
+                    restricted_system_impersonation.value = restricted_system_impersonation_raw;
+                    source_probe_result += L";" +
+                        token_shape_probe(L"system-source-restricting-sids-normalized-impersonation-shape",
+                            restricted_system_impersonation.value);
+                    source_probe_result += L";" +
+                        native_filter_probe(L"system-source-restricting-sids-normalized-impersonation-filter",
+                            restricted_system_impersonation.value);
+                }
             }
 
             source_probe_result += L";" +
