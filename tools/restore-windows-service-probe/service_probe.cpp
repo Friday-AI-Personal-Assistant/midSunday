@@ -5650,9 +5650,9 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
 static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executable) {
     // Exercise the same RAII owner used by the LocalService LowBox probe.
-    // Each child stays suspended: the test is about guaranteed teardown, not
-    // execution. An independent observer handle verifies termination after
-    // the guard unwinds.
+    // The first four children stay suspended to exercise partial setup;
+    // the fifth is resumed to verify teardown of a live child. An independent
+    // observer handle verifies termination after the guard unwinds.
     for (int stage = 1; stage <= 5; ++stage) {
         std::wstring command = Quote(executable) + L" --cleanup-guard-child";
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
@@ -5721,9 +5721,9 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
 
                 if (stage == 5) {
                     const DWORD previous_suspend_count = ResumeThread(guard.thread);
-                    if (previous_suspend_count == static_cast<DWORD>(-1))
-                        throw std::runtime_error("ResumeThread(LowBox cleanup self-test) failed;win32=" +
-                            std::to_string(GetLastError()));
+                    if (previous_suspend_count != 1)
+                        throw std::runtime_error("ResumeThread(LowBox cleanup self-test) returned an unexpected suspend count;count=" +
+                            std::to_string(previous_suspend_count) + ";win32=" + std::to_string(GetLastError()));
                     const DWORD running_wait = WaitForSingleObject(guard.process, 100);
                     if (running_wait != WAIT_TIMEOUT)
                         throw std::runtime_error("LowBox cleanup child did not remain running before injected failure;wait=" +
