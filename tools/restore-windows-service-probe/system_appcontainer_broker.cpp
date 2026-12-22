@@ -2015,6 +2015,86 @@ void RunBroker() {
                 native_filter_probe(L"scm-source-native-filter", source_token.value);
             source_probe_result += L";" +
                 native_filter_probe(L"system-token-native-filter", own_token.value);
+
+            // Compare native filtering against primary and impersonation duplicates
+            // of the exact SCM token. Record basic token metadata alongside each
+            // result so a token-type or restriction-state difference is visible.
+            auto token_shape_probe = [&](const wchar_t* label, HANDLE input) -> std::wstring {
+                TOKEN_TYPE type = TokenPrimary;
+                DWORD returned = 0;
+                if (!GetTokenInformation(input, TokenType, &type, sizeof(type), &returned) ||
+                    returned != sizeof(type)) {
+                    return std::wstring(label) + L"=type-query-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                DWORD session_id = 0;
+                if (!GetTokenInformation(input, TokenSessionId, &session_id,
+                        sizeof(session_id), &returned) || returned != sizeof(session_id)) {
+                    return std::wstring(label) + L"=session-query-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                DWORD group_bytes = 0;
+                (void)GetTokenInformation(input, TokenGroups, nullptr, 0, &group_bytes);
+                DWORD restricted_bytes = 0;
+                (void)GetTokenInformation(input, TokenRestrictedSids, nullptr, 0,
+                    &restricted_bytes);
+                BOOL is_restricted = FALSE;
+                if (!GetTokenInformation(input, TokenIsRestricted, &is_restricted,
+                        sizeof(is_restricted), &returned) || returned != sizeof(is_restricted)) {
+                    return std::wstring(label) + L"=restriction-query-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                return std::wstring(label) + L";type=" +
+                    (type == TokenPrimary ? L"primary" : L"impersonation") +
+                    L";session=" + std::to_wstring(session_id) +
+                    L";is-restricted=" + (is_restricted ? L"1" : L"0") +
+                    L";groups-buffer-bytes=" + std::to_wstring(group_bytes) +
+                    L";restricted-sids-buffer-bytes=" + std::to_wstring(restricted_bytes);
+            };
+            source_probe_result += L";" +
+                token_shape_probe(L"scm-source-token-shape", source_token.value);
+            source_probe_result += L";" +
+                token_shape_probe(L"system-token-shape", own_token.value);
+
+            HANDLE native_primary_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL native_primary_created = DuplicateTokenEx(source_token.value,
+                TOKEN_QUERY | TOKEN_DUPLICATE, nullptr, SecurityImpersonation,
+                TokenPrimary, &native_primary_raw);
+            const DWORD native_primary_error = native_primary_created
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";scm-native-primary-duplicate=" +
+                std::wstring(native_primary_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(native_primary_error);
+            if (native_primary_created) {
+                Handle native_primary;
+                native_primary.value = native_primary_raw;
+                source_probe_result += L";" +
+                    token_shape_probe(L"scm-native-primary-shape", native_primary.value);
+                source_probe_result += L";" +
+                    native_filter_probe(L"scm-native-primary-filter", native_primary.value);
+            }
+
+            HANDLE native_impersonation_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL native_impersonation_created = DuplicateTokenEx(source_token.value,
+                TOKEN_QUERY | TOKEN_DUPLICATE, nullptr, SecurityImpersonation,
+                TokenImpersonation, &native_impersonation_raw);
+            const DWORD native_impersonation_error = native_impersonation_created
+                ? ERROR_SUCCESS : GetLastError();
+            source_probe_result += L";scm-native-impersonation-duplicate=" +
+                std::wstring(native_impersonation_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(native_impersonation_error);
+            if (native_impersonation_created) {
+                Handle native_impersonation;
+                native_impersonation.value = native_impersonation_raw;
+                source_probe_result += L";" +
+                    token_shape_probe(L"scm-native-impersonation-shape",
+                        native_impersonation.value);
+                source_probe_result += L";" +
+                    native_filter_probe(L"scm-native-impersonation-filter",
+                        native_impersonation.value);
+            }
             AppendReport(L"system-broker-native-token-filter-diagnostic=" + source_probe_result);
             AppendReport(L"system-broker-create-appcontainer-token-write-restricted-disabled=" +
                 system_clone_result + L";" + source_probe_result);
