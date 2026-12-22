@@ -81,16 +81,28 @@ extern "C" void WINAPI FixtureEntry() {
         }
         command = SkipSpaces(command);
     }
+    wchar_t* event_name = nullptr;
+    if (verify_isolation) {
+        if (!ReadQuotedPath(&command, &event_name)) {
+            HeapFree(GetProcessHeap(), 0, canary_path);
+            HeapFree(GetProcessHeap(), 0, registry_path);
+            ExitProcess(2);
+        }
+        command = SkipSpaces(command);
+    }
     wchar_t* marker_path = nullptr;
     if (!ReadQuotedPath(&command, &marker_path)) {
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
         if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
+        if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
         ExitProcess(2);
     }
     command = SkipSpaces(command);
     if (*command != L'\0') {
         HeapFree(GetProcessHeap(), 0, marker_path);
         if (canary_path) HeapFree(GetProcessHeap(), 0, canary_path);
+        if (registry_path) HeapFree(GetProcessHeap(), 0, registry_path);
+        if (event_name) HeapFree(GetProcessHeap(), 0, event_name);
         ExitProcess(2);
     }
 
@@ -153,6 +165,24 @@ extern "C" void WINAPI FixtureEntry() {
         if (registry_key) (void)reg_close(registry_key);
         FreeLibrary(advapi);
         HeapFree(GetProcessHeap(), 0, registry_path);
+        SetLastError(ERROR_SUCCESS);
+        HANDLE event_query = OpenEventW(EVENT_QUERY_STATE | SYNCHRONIZE, FALSE, event_name);
+        const DWORD event_query_error = event_query ? ERROR_SUCCESS : GetLastError();
+        if (event_query) CloseHandle(event_query);
+        if (event_query_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, event_name);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(event_query_error == ERROR_SUCCESS ? 16 : 17);
+        }
+        SetLastError(ERROR_SUCCESS);
+        HANDLE event_modify = OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name);
+        const DWORD event_modify_error = event_modify ? ERROR_SUCCESS : GetLastError();
+        if (event_modify) CloseHandle(event_modify);
+        HeapFree(GetProcessHeap(), 0, event_name);
+        if (event_modify_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(event_modify_error == ERROR_SUCCESS ? 18 : 19);
+        }
         if (registry_write != ERROR_ACCESS_DENIED) {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(registry_write == ERROR_SUCCESS ? 14 : 15);
