@@ -1850,6 +1850,37 @@ void RunBroker() {
             lowbox_token_result = "api-unavailable-win32-" +
                 std::to_string(GetLastError());
         } else {
+            // Isolate whether CreateAppContainerToken fails because the
+            // effective caller is LocalService, rather than because the
+            // source-token handle or token contents differ. Keep the broker
+            // process as SYSTEM and impersonate the exact LocalService token
+            // only for this diagnostic API call.
+            HANDLE impersonated_appcontainer_token = nullptr;
+            if (!ImpersonateLoggedOnUser(local_service_impersonation_token.value)) {
+                AppendReport(L"system-broker-create-appcontainer-token-impersonated-localservice=impersonation-failed;win32=" +
+                    std::to_wstring(GetLastError()));
+            } else {
+                SetLastError(ERROR_SUCCESS);
+                const BOOL impersonated_created = create_appcontainer_token(
+                    source_token.value, &security, &impersonated_appcontainer_token);
+                const DWORD impersonated_create_error = impersonated_created
+                    ? ERROR_SUCCESS : GetLastError();
+                const BOOL impersonation_reverted = RevertToSelf();
+                const DWORD impersonation_revert_error = impersonation_reverted
+                    ? ERROR_SUCCESS : GetLastError();
+                AppendReport(L"system-broker-create-appcontainer-token-impersonated-localservice=" +
+                    std::wstring(impersonated_created ? L"success" : L"failed") +
+                    L";win32=" + std::to_wstring(impersonated_create_error) +
+                    L";revert=" + std::to_wstring(impersonation_reverted ? 1 : 0) +
+                    L";revert-win32=" + std::to_wstring(impersonation_revert_error));
+                if (impersonated_appcontainer_token)
+                    CloseHandle(impersonated_appcontainer_token);
+                if (!impersonation_reverted)
+                    throw std::runtime_error(
+                        "RevertToSelf after impersonated CreateAppContainerToken diagnostic failed;win32=" +
+                        std::to_string(impersonation_revert_error));
+            }
+
             Handle lowbox_token;
             HANDLE raw_lowbox_token = nullptr;
             if (!create_appcontainer_token(source_token.value, &security,
