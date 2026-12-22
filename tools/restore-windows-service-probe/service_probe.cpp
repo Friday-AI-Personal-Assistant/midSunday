@@ -1721,6 +1721,81 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     rpc_control_text.str());
             }
 
+            // Inspect the exact Object Manager handles passed to NtCreateLowBoxToken.
+            // This is diagnostic-only: it records object names/types and granted
+            // access without changing either handle or its security descriptor.
+            using NtQueryObjectFunction = NTSTATUS (NTAPI*)(
+                HANDLE, ULONG, PVOID, ULONG, PULONG);
+            struct ObjectBasicInformationProbe {
+                ULONG Attributes;
+                ACCESS_MASK GrantedAccess;
+                ULONG HandleCount;
+                ULONG PointerCount;
+                ULONG PagedPoolCharge;
+                ULONG NonPagedPoolCharge;
+                ULONG Reserved[3];
+                ULONG NameInfoSize;
+                ULONG TypeInfoSize;
+                ULONG SecurityDescriptorSize;
+                LARGE_INTEGER CreationTime;
+            };
+            struct ObjectNameInformationProbe { UNICODE_STRING Name; };
+            HMODULE query_object_ntdll = GetModuleHandleW(L"ntdll.dll");
+            auto nt_query_object = query_object_ntdll
+                ? reinterpret_cast<NtQueryObjectFunction>(
+                    GetProcAddress(query_object_ntdll, "NtQueryObject"))
+                : nullptr;
+            auto report_object_handle = [&](const wchar_t* label, HANDLE handle) {
+                if (!nt_query_object || !handle) {
+                    AppendServiceReport(L"localservice-appcontainer-object-handle-" +
+                        std::wstring(label) + L"=query-unavailable");
+                    return;
+                }
+                ObjectBasicInformationProbe basic{};
+                ULONG returned = 0;
+                const NTSTATUS basic_status = nt_query_object(
+                    handle, 0, &basic, sizeof(basic), &returned);
+                std::wstringstream basic_text;
+                basic_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(basic_status);
+                std::wstring name = L"unavailable";
+                std::wstring type = L"unavailable";
+                std::vector<BYTE> name_buffer(4096);
+                const NTSTATUS name_status = nt_query_object(
+                    handle, 1, name_buffer.data(),
+                    static_cast<ULONG>(name_buffer.size()), &returned);
+                if (name_status >= 0) {
+                    const auto* info = reinterpret_cast<const ObjectNameInformationProbe*>(
+                        name_buffer.data());
+                    if (info->Name.Buffer && info->Name.Length)
+                        name.assign(info->Name.Buffer,
+                            info->Name.Length / sizeof(wchar_t));
+                }
+                std::vector<BYTE> type_buffer(4096);
+                const NTSTATUS type_status = nt_query_object(
+                    handle, 2, type_buffer.data(),
+                    static_cast<ULONG>(type_buffer.size()), &returned);
+                if (type_status >= 0) {
+                    const auto* info = reinterpret_cast<const ObjectNameInformationProbe*>(
+                        type_buffer.data());
+                    if (info->Name.Buffer && info->Name.Length)
+                        type.assign(info->Name.Buffer,
+                            info->Name.Length / sizeof(wchar_t));
+                }
+                std::wstringstream line;
+                line << L"localservice-appcontainer-object-handle-" << label
+                    << L"=basic-ntstatus=" << basic_text.str()
+                    << L";granted-access=0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(basic.GrantedAccess)
+                    << L";name-ntstatus=0x" << static_cast<unsigned long>(name_status)
+                    << L";name=" << name
+                    << L";type-ntstatus=0x" << static_cast<unsigned long>(type_status)
+                    << L";type=" << type;
+                AppendServiceReport(line.str());
+            };
+            report_object_handle(L"package-directory", precreated_package_directory);
+            report_object_handle(L"rpc-control-directory", precreated_rpc_control_directory);
+
             // Diagnostic: repeat native LowBox construction with the two
             // Object Manager directory handles that CreateAppContainerToken
             // normally prepares and captures (package namespace + RPC Control).
