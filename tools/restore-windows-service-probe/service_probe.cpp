@@ -1405,6 +1405,50 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
                     L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
                 if (appcontainer_token) CloseHandle(appcontainer_token);
+
+                // The SYSTEM broker opens the exact source token with
+                // TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY before
+                // calling this helper. Repeat the same helper call from the
+                // LocalService process with progressively broader source-handle
+                // rights. This isolates a possible source-token handle-access
+                // requirement from the caller's security context.
+                auto probe_appcontainer_source_access = [&](const wchar_t* label,
+                        DWORD desired_access) {
+                    ScopedTokenHandle candidate_source;
+                    SetLastError(ERROR_SUCCESS);
+                    if (!OpenProcessToken(GetCurrentProcess(), desired_access,
+                            &candidate_source.value)) {
+                        AppendServiceReport(L"localservice-create-appcontainer-token-" +
+                            std::wstring(label) + L"=source-open-failed;win32=" +
+                            std::to_wstring(GetLastError()));
+                        return;
+                    }
+                    HANDLE candidate_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL candidate_created = create_appcontainer_token(
+                        candidate_source.value, &security, &candidate_raw);
+                    const DWORD candidate_error = candidate_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    ScopedTokenHandle candidate_appcontainer;
+                    candidate_appcontainer.value = candidate_raw;
+                    DWORD candidate_is_appcontainer = 0;
+                    DWORD candidate_returned = 0;
+                    const BOOL candidate_query_ok = candidate_created &&
+                        candidate_raw && GetTokenInformation(candidate_raw,
+                            TokenIsAppContainer, &candidate_is_appcontainer,
+                            sizeof(candidate_is_appcontainer), &candidate_returned);
+                    AppendServiceReport(L"localservice-create-appcontainer-token-" +
+                        std::wstring(label) + L"=" +
+                        std::wstring(candidate_created ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(candidate_error) +
+                        L";is-appcontainer=" +
+                        std::to_wstring(candidate_query_ok && candidate_is_appcontainer ? 1 : 0) +
+                        L";query-win32=" +
+                        std::to_wstring(candidate_query_ok ? ERROR_SUCCESS : GetLastError()));
+                };
+                probe_appcontainer_source_access(L"assign-primary-handle",
+                    TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY);
+                probe_appcontainer_source_access(L"all-access-handle", TOKEN_ALL_ACCESS);
             }
         }
     }
