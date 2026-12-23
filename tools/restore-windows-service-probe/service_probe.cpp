@@ -6636,6 +6636,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-source-token-validation=",
         L"system-broker-source-process-token-binding=",
         L"system-broker-scm-source-service-validation=",
+        L"system-broker-startup-argument-validation=",
         L"system-broker-actual-profile-dacl-accesscheck=",
         L"system-broker-appcontainer-job-object-canary=",
         L"system-broker-appcontainer-job-object-canary-cleanup=",
