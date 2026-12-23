@@ -3429,7 +3429,41 @@ static void ConnectToSystemBrokerPipe() {
         &ping_written, nullptr), "WriteFile(Rust Ping frame to authenticated SYSTEM broker)");
     if (ping_written != ping_frame_bytes)
         throw std::runtime_error("Rust Ping frame was partially written to SYSTEM broker");
-    AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36");
+    DWORD response_mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
+    Check(SetNamedPipeHandleState(pipe.value, &response_mode, nullptr, nullptr),
+        "SetNamedPipeHandleState(nonblocking broker response)");
+    BYTE broker_response[100]{};
+    DWORD broker_response_bytes = 0;
+    bool broker_response_received = false;
+    const ULONGLONG response_deadline = GetTickCount64() + 10000;
+    while (GetTickCount64() < response_deadline) {
+        broker_response_bytes = 0;
+        if (ReadFile(pipe.value, broker_response, sizeof(broker_response),
+                &broker_response_bytes, nullptr)) {
+            if (broker_response_bytes == 0)
+                throw std::runtime_error("SYSTEM broker returned an empty protocol response");
+            broker_response_received = true;
+            break;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_NO_DATA) {
+            Sleep(10);
+            continue;
+        }
+        if (error == ERROR_MORE_DATA)
+            throw std::runtime_error("SYSTEM broker response exceeded the 100-byte frame bound");
+        throw std::runtime_error("ReadFile(SYSTEM broker correlated response) failed;win32=" +
+            std::to_string(error));
+    }
+    if (!broker_response_received)
+        throw std::runtime_error("SYSTEM broker correlated response timed out");
+    const int32_t response_status = midsunday_restore_client_accept_response(
+        native_client, broker_response, broker_response_bytes);
+    if (response_status != midsunday_restore_bridge_status_ok())
+        throw std::runtime_error("Rust broker client rejected the correlated Worker response;status=" +
+            std::to_string(response_status));
+    AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36;response-accepted=1;response-bytes=" +
+        std::to_wstring(broker_response_bytes));
 }
 
 
@@ -6845,6 +6879,24 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
         std::stoul(rust_transport_record.substr(rust_transport_prefix.size())) == 0)
         throw std::runtime_error("SYSTEM broker did not accept exactly one Rust-generated Ping frame and produce a bounded Worker request");
+    const std::wstring worker_launch_record =
+        find_report_line(L"system-broker-worker-native-launch=");
+    if (count_report_lines(L"system-broker-worker-native-launch=") != 1 ||
+        worker_launch_record != L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1")
+        throw std::runtime_error("Rust Worker was not created suspended with an explicit three-handle list and verified Job Object containment");
+    const std::wstring worker_stdio_record =
+        find_report_line(L"system-broker-worker-stdio=");
+    const std::wstring worker_stdio_prefix =
+        L"system-broker-worker-stdio=accepted;request-bytes=";
+    if (count_report_lines(L"system-broker-worker-stdio=") != 1 ||
+        worker_stdio_record.rfind(worker_stdio_prefix, 0) != 0 ||
+        worker_stdio_record.find(L";response-bytes=") == std::wstring::npos ||
+        worker_stdio_record.find(L";exit-code=0") == std::wstring::npos)
+        throw std::runtime_error("AppContainer Rust Worker did not complete its bounded stdio exchange successfully");
+    if (count_report_lines(L"system-broker-worker-response=validated;") != 1 ||
+        count_report_lines(L"system-broker-pipe-response=sent;") != 1 ||
+        count_report_lines(L"system-broker-worker-cleanup=") != 1)
+        throw std::runtime_error("SYSTEM broker did not validate, return, and clean up the AppContainer Worker response exactly once");
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
     // and cleanup record explicitly; do not let the overall broker pass hide

@@ -2153,7 +2153,202 @@ DWORD VerifyScmSourceService() {
 
 
 
-void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid) {
+
+std::vector<BYTE> RunAppContainerWorker(
+    HANDLE source_token, PSID package_sid,
+    const SECURITY_CAPABILITIES& security,
+    const BYTE* worker_request, size_t worker_request_bytes) {
+    constexpr size_t worker_message_limit = 4 * 1024;
+    if (!worker_request || worker_request_bytes == 0 || worker_request_bytes > 256)
+        throw std::runtime_error("AppContainer Worker request is outside its native transport bound");
+
+    SECURITY_ATTRIBUTES inheritable{};
+    inheritable.nLength = sizeof(inheritable);
+    inheritable.bInheritHandle = TRUE;
+    Handle child_stdin_read, parent_stdin_write;
+    Handle parent_stdout_read, child_stdout_write;
+    Check(CreatePipe(&child_stdin_read.value, &parent_stdin_write.value,
+        &inheritable, 0), "CreatePipe(AppContainer Worker stdin)");
+    Check(CreatePipe(&parent_stdout_read.value, &child_stdout_write.value,
+        &inheritable, 0), "CreatePipe(AppContainer Worker stdout)");
+    Check(SetHandleInformation(parent_stdin_write.value, HANDLE_FLAG_INHERIT, 0),
+        "SetHandleInformation(parent Worker stdin)");
+    Check(SetHandleInformation(parent_stdout_read.value, HANDLE_FLAG_INHERIT, 0),
+        "SetHandleInformation(parent Worker stdout)");
+
+    Handle child_stderr;
+    child_stderr.value = CreateFileW(L"NUL", GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(child_stderr.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(AppContainer Worker stderr NUL)");
+
+    SIZE_T attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (InitializeProcThreadAttributeList(nullptr, 2, 0, &attribute_bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
+        throw std::runtime_error("InitializeProcThreadAttributeList(Worker sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    AttributeList worker_attributes;
+    worker_attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        HeapAlloc(GetProcessHeap(), 0, attribute_bytes));
+    if (!worker_attributes.value)
+        throw std::runtime_error("HeapAlloc(Worker process attributes) failed");
+    Check(InitializeProcThreadAttributeList(worker_attributes.value, 2, 0,
+        &attribute_bytes), "InitializeProcThreadAttributeList(Worker)");
+    Check(UpdateProcThreadAttribute(worker_attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        const_cast<SECURITY_CAPABILITIES*>(&security), sizeof(security),
+        nullptr, nullptr), "UpdateProcThreadAttribute(Worker SECURITY_CAPABILITIES)");
+    HANDLE inherited_handles[] = {
+        child_stdin_read.value, child_stdout_write.value, child_stderr.value
+    };
+    Check(UpdateProcThreadAttribute(worker_attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
+        sizeof(inherited_handles), nullptr, nullptr),
+        "UpdateProcThreadAttribute(Worker explicit handle list)");
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = child_stdin_read.value;
+    startup.StartupInfo.hStdOutput = child_stdout_write.value;
+    startup.StartupInfo.hStdError = child_stderr.value;
+    startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
+    startup.lpAttributeList = worker_attributes.value;
+    const std::wstring command = L"\"" + g_worker_path + L"\"";
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+
+    PROCESS_INFORMATION information{};
+    if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
+            mutable_command.data(), nullptr, nullptr, TRUE,
+            CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+            g_staging_root.c_str(), &startup.StartupInfo, &information)) {
+        throw std::runtime_error("CreateProcessAsUserW(restricted AppContainer Rust Worker) failed;win32=" +
+            std::to_string(GetLastError()));
+    }
+    ChildProcess worker_process;
+    worker_process.value = information.hProcess;
+    Handle worker_thread;
+    worker_thread.value = information.hThread;
+
+    Check(CloseHandle(child_stdin_read.value), "CloseHandle(parent copy of Worker stdin read)");
+    child_stdin_read.value = nullptr;
+    Check(CloseHandle(child_stdout_write.value), "CloseHandle(parent copy of Worker stdout write)");
+    child_stdout_write.value = nullptr;
+    Check(CloseHandle(child_stderr.value), "CloseHandle(parent copy of Worker stderr)");
+    child_stderr.value = nullptr;
+
+    VerifyChildToken(worker_process.value, source_token, package_sid);
+    Handle worker_job;
+    worker_job.value = CreateJobObjectW(nullptr, nullptr);
+    Check(worker_job.value != nullptr, "CreateJobObjectW(Rust AppContainer Worker)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_limits{};
+    job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(worker_job.value, JobObjectExtendedLimitInformation,
+        &job_limits, sizeof(job_limits)),
+        "SetInformationJobObject(Rust AppContainer Worker)");
+    Check(AssignProcessToJobObject(worker_job.value, worker_process.value),
+        "AssignProcessToJobObject(Rust AppContainer Worker)");
+    BOOL in_job = FALSE;
+    Check(IsProcessInJob(worker_process.value, worker_job.value, &in_job),
+        "IsProcessInJob(Rust AppContainer Worker)");
+    if (!in_job)
+        throw std::runtime_error("Rust AppContainer Worker was not contained before resume");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION actual_limits{};
+    Check(QueryInformationJobObject(worker_job.value, JobObjectExtendedLimitInformation,
+        &actual_limits, sizeof(actual_limits), nullptr),
+        "QueryInformationJobObject(Rust AppContainer Worker)");
+    if (actual_limits.BasicLimitInformation.LimitFlags != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        throw std::runtime_error("Rust AppContainer Worker Job Object does not enforce kill-on-close");
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION before_resume{};
+    Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
+        &before_resume, sizeof(before_resume), nullptr),
+        "QueryInformationJobObject(Rust AppContainer Worker before resume)");
+    if (before_resume.ActiveProcesses != 1 || before_resume.TotalProcesses != 1)
+        throw std::runtime_error("Rust AppContainer Worker Job Object membership is not exactly one process");
+    AppendReport(L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1");
+    if (ResumeThread(worker_thread.value) == static_cast<DWORD>(-1))
+        throw std::runtime_error("ResumeThread(Rust AppContainer Worker) failed;win32=" +
+            std::to_string(GetLastError()));
+
+    DWORD request_written = 0;
+    Check(WriteFile(parent_stdin_write.value, worker_request,
+        static_cast<DWORD>(worker_request_bytes), &request_written, nullptr),
+        "WriteFile(Rust Worker protocol request)");
+    if (request_written != worker_request_bytes)
+        throw std::runtime_error("Rust Worker protocol request was partially written");
+    Check(CloseHandle(parent_stdin_write.value), "CloseHandle(Rust Worker stdin EOF)");
+    parent_stdin_write.value = nullptr;
+
+    std::vector<BYTE> worker_response;
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    for (;;) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(parent_stdout_read.value, nullptr, 0, nullptr,
+                &available, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                break;
+            throw std::runtime_error("PeekNamedPipe(Rust Worker stdout) failed;win32=" +
+                std::to_string(error));
+        }
+        if (available != 0) {
+            if (worker_response.size() + available > worker_message_limit)
+                throw std::runtime_error("Rust Worker stdout exceeded the 4096-byte response bound");
+            BYTE chunk[512]{};
+            const DWORD requested = (std::min)(available,
+                static_cast<DWORD>(sizeof(chunk)));
+            DWORD received = 0;
+            Check(ReadFile(parent_stdout_read.value, chunk, requested, &received, nullptr),
+                "ReadFile(Rust Worker stdout)");
+            if (received == 0)
+                throw std::runtime_error("Rust Worker stdout returned an empty read before process completion");
+            worker_response.insert(worker_response.end(), chunk, chunk + received);
+            continue;
+        }
+        const DWORD process_state = WaitForSingleObject(worker_process.value, 0);
+        if (process_state == WAIT_OBJECT_0)
+            break;
+        if (process_state != WAIT_TIMEOUT)
+            throw std::runtime_error("WaitForSingleObject(Rust Worker) failed;win32=" +
+                std::to_string(GetLastError()));
+        if (GetTickCount64() >= deadline)
+            throw std::runtime_error("Rust AppContainer Worker exceeded its five-second execution deadline");
+        Sleep(10);
+    }
+
+    if (WaitForSingleObject(worker_process.value, 5000) != WAIT_OBJECT_0)
+        throw std::runtime_error("Rust AppContainer Worker did not exit after its bounded response");
+    DWORD worker_exit_code = STILL_ACTIVE;
+    Check(GetExitCodeProcess(worker_process.value, &worker_exit_code),
+        "GetExitCodeProcess(Rust AppContainer Worker)");
+    if (worker_exit_code != 0)
+        throw std::runtime_error("Rust AppContainer Worker exited unsuccessfully;exit=" +
+            std::to_string(worker_exit_code));
+    if (worker_response.empty() || worker_response.size() > worker_message_limit)
+        throw std::runtime_error("Rust AppContainer Worker returned an empty or oversized response");
+
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION after_exit{};
+    Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
+        &after_exit, sizeof(after_exit), nullptr),
+        "QueryInformationJobObject(Rust AppContainer Worker after exit)");
+    if (after_exit.ActiveProcesses != 0 || after_exit.TotalProcesses != 1)
+        throw std::runtime_error("Rust AppContainer Worker Job Object accounting did not show one completed child");
+    Check(CloseHandle(worker_job.value), "CloseHandle(Rust AppContainer Worker Job Object)");
+    worker_job.value = nullptr;
+    worker_process.completed = true;
+    AppendReport(L"system-broker-worker-stdio=accepted;request-bytes=" +
+        std::to_wstring(worker_request_bytes) + L";response-bytes=" +
+        std::to_wstring(worker_response.size()) + L";exit-code=0");
+    AppendReport(L"system-broker-worker-cleanup=stdin-closed=1;stderr-nul=1;job-active-processes=0;job-closed=1;process-exited=1");
+    return worker_response;
+}
+
+void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
+    HANDLE source_token, PSID package_sid,
+    const SECURITY_CAPABILITIES& security) {
     const std::wstring pipe_name =
         L"\\\\.\\pipe\\midSundayRestoreBroker_" + g_source_service_name;
     const std::wstring pipe_sddl =
@@ -2418,7 +2613,30 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid) {
         AppendReport(L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=" +
             std::to_wstring(frame_bytes) + L";worker-request-bytes=" +
             std::to_wstring(worker_request_bytes));
-        Check(DisconnectNamedPipe(pipe.value), "DisconnectNamedPipe(SYSTEM broker pipe after Rust protocol proof)");
+
+        const std::vector<BYTE> worker_response = RunAppContainerWorker(
+            source_token, package_sid, security, worker_request, worker_request_bytes);
+        BYTE broker_response[100]{};
+        size_t broker_response_bytes = 0;
+        const int32_t completion_status = midsunday_restore_bridge_complete_worker(
+            native_bridge, worker_response.data(), worker_response.size(),
+            broker_response, sizeof(broker_response), &broker_response_bytes);
+        if (completion_status != midsunday_restore_bridge_status_ok() ||
+            broker_response_bytes == 0 || broker_response_bytes > sizeof(broker_response))
+            throw std::runtime_error("Rust broker bridge rejected the AppContainer Worker response;status=" +
+                std::to_string(completion_status));
+        AppendReport(L"system-broker-worker-response=validated;broker-response-bytes=" +
+            std::to_wstring(broker_response_bytes));
+        DWORD broker_written = 0;
+        Check(WriteFile(pipe.value, broker_response,
+            static_cast<DWORD>(broker_response_bytes), &broker_written, nullptr),
+            "WriteFile(correlated broker response to authenticated LocalService pipe)");
+        if (broker_written != broker_response_bytes)
+            throw std::runtime_error("correlated broker response was partially written to LocalService");
+        AppendReport(L"system-broker-pipe-response=sent;bytes=" +
+            std::to_wstring(broker_written));
+        Check(DisconnectNamedPipe(pipe.value),
+            "DisconnectNamedPipe(SYSTEM broker pipe after Worker response)");
         authenticated = true;
     }
     if (!authenticated)
@@ -2446,8 +2664,6 @@ void RunBroker() {
         "GetExitCodeProcess(LocalService source process before token hand-off)");
     if (source_exit_code != STILL_ACTIVE)
         throw std::runtime_error("SCM-reported LocalService source process is no longer active");
-
-    AuthenticateSourceServicePipe(source_process.value, source_pid);
 
     // Independently inspect the process's own primary token before trusting
     // the numeric handle supplied for cross-process duplication.
@@ -2537,6 +2753,8 @@ void RunBroker() {
     StagingPathPins staging_path_pins;
     PinStagingPaths(staging_path_pins, g_staging_root);
     VerifyStagingPathPins(staging_path_pins, L"before-child");
+    AuthenticateSourceServicePipe(source_process.value, source_pid,
+        source_token.value, package_sid.value, security);
     std::wstring canary_path;
     CreateAndVerifyIsolationCanary(local_service_impersonation_token.value,
         package_sid.value, canary_path);
