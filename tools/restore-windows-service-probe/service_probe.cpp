@@ -6559,7 +6559,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         std::wofstream worker_acl_report(std::filesystem::path(cleanup.report), std::ios::app);
         if (!worker_acl_report)
             throw std::runtime_error("cannot append Worker executable ACL proof to harness report");
-        worker_acl_report << L"worker-executable-acl=verified;appcontainer-read-execute=1\\n";
+        worker_acl_report << L"worker-executable-acl=verified;appcontainer-read-execute=1\n";
         worker_acl_report.flush();
         if (!worker_acl_report)
             throw std::runtime_error("cannot flush Worker executable ACL proof to harness report");
