@@ -204,3 +204,16 @@ The existing service harness also contains a separate named-pipe proof for accep
 The SYSTEM broker remains a disposable CI service started by the test harness. Its command-line PID/remote-token-handle hand-off is test scaffolding, not production IPC. The restore-broker-protocol crate has framing, session sequencing, and typed request/response boundaries, but no transport I/O or peer authentication. These components are not yet wired together.
 
 Audit conclusion: no further DACL canaries, duplicate source-token checks, duplicate PID/TokenId checks, duplicate parser tests, or duplicate named-pipe identity tests are justified now. The next unanswered problem is the production trust boundary that connects an authenticated Restore service request to a narrowly authorized SYSTEM broker operation. Design and threat-model that boundary before writing more code. The original direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5; the diagnostic broker route is not a production fix. Restore remains unavailable.
+
+
+## Windows Restore broker architecture — design checkpoint (2026-12-23)
+
+The next phase reuses the existing bounded broker protocol, worker bridge, and named-pipe process-object proof. The existing pipe proof is not a missing feature: it authenticates a registered process object with CompareObjectHandles and rejects a hostile child sharing the same user/logon SID. Its trusted process handle is registered by the elevated disposable harness through a report file, so that bootstrap is test-only and is not production broker authentication.
+
+Production design direction: the restricted LocalService Restore service initiates a connection to a single-instance local named pipe owned by the LocalSystem broker. The broker authenticates the pipe client by checking its impersonated token and session, independently querying the fixed Restore service through SCM, opening the SCM-reported and pipe-reported process objects, and comparing those handles with CompareObjectHandles. The trusted process reference must come from SCM, not from a PID or handle value supplied by the client. The broker then opens and validates the primary token from that authenticated process handle.
+
+The current command-line PID and remote token-handle arguments remain test scaffolding only. The production candidate is OpenProcessToken on the authenticated SCM process handle with TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY, followed by the existing exact token validation and TokenId binding. This access path requires one focused Windows proof; failure must be fail-closed, with no fallback to a client-supplied handle.
+
+The native transport must authenticate the peer before creating a protocol session. It will reuse the existing bounded SessionStream/ResponseStream and worker bridge, while preserving the harmless-operation allow-list. No generic command/path interface or Restore authority is introduced. The next implementation slice is the broker-owned pipe plus SCM-derived process-object authentication; then prove source-token acquisition; then connect the existing protocol and worker bridge.
+
+No new code or CI run was added in this design checkpoint. The original direct restricted LocalService CreateAppContainerToken failure remains Win32 error 5. Restore remains unavailable.
