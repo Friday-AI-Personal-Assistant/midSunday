@@ -2364,6 +2364,11 @@ void RunBroker() {
                     if (output) {
                         Handle derived;
                         derived.value = output;
+                        // Capture the complete accepted-clone token snapshot so it can be
+                        // compared with the original SCM token, including groups,
+                        // restricting SIDs, integrity, and privilege state.
+                        if (std::wstring(label) == L"scm-source-normalized-restricting-sids-clone")
+                            ReportTokenSnapshot(L"broker-source-normalized-restricting-sids-clone", derived.value);
                         const std::wstring shape_label = std::wstring(label) + L"-shape";
                         result += L";" + token_shape_probe(shape_label.c_str(), derived.value);
 
