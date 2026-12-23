@@ -2579,6 +2579,99 @@ std::vector<BYTE> RunAppContainerWorker(
                                         "native LowBox Worker image did not terminate before resume");
                                 native_worker_process.completed = true;
                                 result += L";worker-child-token-verified=1;worker-job-contained=1;worker-terminated-before-resume=1";
+
+                                // Isolate explicit stdio-handle inheritance using the
+                                // already-created native LowBox token. Match the real
+                                // Worker's three-handle allow-list and STARTF_USESTDHANDLES,
+                                // but do not request SECURITY_CAPABILITIES because the
+                                // primary token is already an AppContainer. Keep the
+                                // process suspended, verify its token and Job containment,
+                                // then terminate it before resume.
+                                SIZE_T native_io_attribute_bytes = 0;
+                                SetLastError(ERROR_SUCCESS);
+                                if (InitializeProcThreadAttributeList(nullptr, 1, 0,
+                                        &native_io_attribute_bytes) ||
+                                    GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
+                                    native_io_attribute_bytes == 0)
+                                    throw std::runtime_error(
+                                        "InitializeProcThreadAttributeList(native LowBox Worker IO sizing) failed;win32=" +
+                                        std::to_string(GetLastError()));
+                                AttributeList native_io_attributes;
+                                native_io_attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+                                    HeapAlloc(GetProcessHeap(), 0, native_io_attribute_bytes));
+                                if (!native_io_attributes.value)
+                                    throw std::runtime_error(
+                                        "HeapAlloc(native LowBox Worker IO attributes) failed");
+                                Check(InitializeProcThreadAttributeList(
+                                    native_io_attributes.value, 1, 0, &native_io_attribute_bytes),
+                                    "InitializeProcThreadAttributeList(native LowBox Worker IO)");
+                                Check(UpdateProcThreadAttribute(native_io_attributes.value, 0,
+                                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
+                                    sizeof(inherited_handles), nullptr, nullptr),
+                                    "UpdateProcThreadAttribute(native LowBox Worker IO handle list)");
+                                STARTUPINFOEXW native_io_startup{};
+                                native_io_startup.StartupInfo.cb = sizeof(native_io_startup);
+                                native_io_startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                                native_io_startup.StartupInfo.hStdInput = child_stdin_read.value;
+                                native_io_startup.StartupInfo.hStdOutput = child_stdout_write.value;
+                                native_io_startup.StartupInfo.hStdError = child_stderr.value;
+                                native_io_startup.StartupInfo.lpDesktop =
+                                    const_cast<LPWSTR>(g_desktop_path.c_str());
+                                native_io_startup.lpAttributeList = native_io_attributes.value;
+                                std::vector<wchar_t> native_io_command(command.begin(), command.end());
+                                native_io_command.push_back(L'\\0');
+                                PROCESS_INFORMATION native_io_information{};
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL native_io_created = CreateProcessAsUserW(
+                                    lowbox_token.value, g_worker_path.c_str(),
+                                    native_io_command.data(), nullptr, nullptr, TRUE,
+                                    CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                                    g_staging_root.c_str(), &native_io_startup.StartupInfo,
+                                    &native_io_information);
+                                const DWORD native_io_error = native_io_created
+                                    ? ERROR_SUCCESS : GetLastError();
+                                result += L";worker-io-handle-list-launch=" +
+                                    std::wstring(native_io_created
+                                        ? L"created-suspended" : L"failed") +
+                                    L";worker-io-handle-list-win32=" +
+                                    std::to_wstring(native_io_error);
+                                if (native_io_created) {
+                                    ChildProcess native_io_process;
+                                    native_io_process.value = native_io_information.hProcess;
+                                    Handle native_io_thread;
+                                    native_io_thread.value = native_io_information.hThread;
+                                    VerifyChildToken(native_io_process.value, source_token,
+                                        security.AppContainerSid);
+                                    Handle native_io_job;
+                                    native_io_job.value = CreateJobObjectW(nullptr, nullptr);
+                                    Check(native_io_job.value != nullptr,
+                                        "CreateJobObjectW(native LowBox Worker IO control)");
+                                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION native_io_limits{};
+                                    native_io_limits.BasicLimitInformation.LimitFlags =
+                                        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                                    Check(SetInformationJobObject(native_io_job.value,
+                                        JobObjectExtendedLimitInformation, &native_io_limits,
+                                        sizeof(native_io_limits)),
+                                        "SetInformationJobObject(native LowBox Worker IO control)");
+                                    Check(AssignProcessToJobObject(native_io_job.value,
+                                        native_io_process.value),
+                                        "AssignProcessToJobObject(native LowBox Worker IO control)");
+                                    BOOL native_io_in_job = FALSE;
+                                    Check(IsProcessInJob(native_io_process.value,
+                                        native_io_job.value, &native_io_in_job),
+                                        "IsProcessInJob(native LowBox Worker IO control)");
+                                    if (!native_io_in_job)
+                                        throw std::runtime_error(
+                                            "native LowBox Worker IO control escaped its Job Object");
+                                    Check(TerminateProcess(native_io_process.value,
+                                        ERROR_PROCESS_ABORTED),
+                                        "TerminateProcess(native LowBox Worker IO before resume)");
+                                    if (WaitForSingleObject(native_io_process.value, 5000) != WAIT_OBJECT_0)
+                                        throw std::runtime_error(
+                                            "native LowBox Worker IO control did not terminate before resume");
+                                    native_io_process.completed = true;
+                                    result += L";worker-io-child-token-verified=1;worker-io-job-contained=1;worker-io-terminated-before-resume=1";
+                                }
                             }
                         }
                     }
