@@ -3429,31 +3429,36 @@ static void ConnectToSystemBrokerPipe() {
         &ping_written, nullptr), "WriteFile(Rust Ping frame to authenticated SYSTEM broker)");
     if (ping_written != ping_frame_bytes)
         throw std::runtime_error("Rust Ping frame was partially written to SYSTEM broker");
-    DWORD response_mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
-    Check(SetNamedPipeHandleState(pipe.value, &response_mode, nullptr, nullptr),
-        "SetNamedPipeHandleState(nonblocking broker response)");
     BYTE broker_response[100]{};
     DWORD broker_response_bytes = 0;
     bool broker_response_received = false;
     const ULONGLONG response_deadline = GetTickCount64() + 10000;
     while (GetTickCount64() < response_deadline) {
-        broker_response_bytes = 0;
-        if (ReadFile(pipe.value, broker_response, sizeof(broker_response),
-                &broker_response_bytes, nullptr)) {
-            if (broker_response_bytes == 0)
-                throw std::runtime_error("SYSTEM broker returned an empty protocol response");
-            broker_response_received = true;
-            break;
+        DWORD available = 0;
+        if (!PeekNamedPipe(pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                throw std::runtime_error("SYSTEM broker disconnected before returning its correlated response;win32=" +
+                    std::to_string(error));
+            throw std::runtime_error("PeekNamedPipe(SYSTEM broker correlated response) failed;win32=" +
+                std::to_string(error));
         }
-        const DWORD error = GetLastError();
-        if (error == ERROR_NO_DATA) {
+        if (available == 0) {
             Sleep(10);
             continue;
         }
-        if (error == ERROR_MORE_DATA)
-            throw std::runtime_error("SYSTEM broker response exceeded the 100-byte frame bound");
-        throw std::runtime_error("ReadFile(SYSTEM broker correlated response) failed;win32=" +
-            std::to_string(error));
+        if (!ReadFile(pipe.value, broker_response, sizeof(broker_response),
+                &broker_response_bytes, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_MORE_DATA)
+                throw std::runtime_error("SYSTEM broker response exceeded the 100-byte frame bound");
+            throw std::runtime_error("ReadFile(SYSTEM broker correlated response) failed;win32=" +
+                std::to_string(error));
+        }
+        if (broker_response_bytes == 0)
+            throw std::runtime_error("SYSTEM broker returned an empty protocol response");
+        broker_response_received = true;
+        break;
     }
     if (!broker_response_received)
         throw std::runtime_error("SYSTEM broker correlated response timed out");
@@ -6088,6 +6093,7 @@ L"localservice-create-appcontainer-token=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
             L"system-broker-worker-artifact=validated;exists=1;staged=1;stdio-protocol=1",
+            L"worker-executable-acl=verified;appcontainer-read-execute=1",
             L"system-broker-create-appcontainer-token-write-restricted-disabled=",
             L"system-broker-create-appcontainer-token-impersonated-localservice=",
             L"localservice-added-user-sid-restricting-clone=",
@@ -6545,6 +6551,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     Check(CopyFileW(worker_source.c_str(), service_worker.c_str(), TRUE),
         "CopyFileW(Rust Restore Worker into protected service staging)");
     SetAndVerifyAppContainerExecutableFileSecurity(service_fixture, service_sid, harness_sid, package_sid_text);
+    SetAndVerifyAppContainerExecutableFileSecurity(service_worker, service_sid, harness_sid, package_sid_text);
+    AppendServiceReport(L"worker-executable-acl=verified;appcontainer-read-execute=1");
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
         Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(service_fixture);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
