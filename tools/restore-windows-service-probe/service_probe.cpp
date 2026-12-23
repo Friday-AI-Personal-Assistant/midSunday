@@ -2341,20 +2341,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
         precreated_package_directory = nullptr;
     }
 
-    // Keep only the rights required for the separate LocalSystem broker
-    // to duplicate and use this exact restricted primary token. The broker
-    // independently requests the same narrow mask; no all-access token handle
-    // is needed for the hand-off. The privilege differential above restores
-    // every adjusted privilege before this handle is opened.
-    constexpr DWORD broker_source_token_access =
-        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
-    ScopedTokenHandle broker_source_token;
-    Check(OpenProcessToken(GetCurrentProcess(), broker_source_token_access,
-        &broker_source_token.value),
-        "OpenProcessToken(harness broker source token with minimum rights)");
-    AppendServiceReport(L"broker-source-token-handle-access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY");
-    AppendServiceReport(L"broker-source-token-handle=" +
-        std::to_wstring(reinterpret_cast<ULONG_PTR>(broker_source_token.value)));
+    // The LocalSystem broker obtains the primary token directly from the
+    // SCM-identified service process. No token handle value is published
+    // through the report file or passed on a service command line.
+    AppendServiceReport(L"broker-source-token-handoff=none;broker-opens-scm-process-token");
 
     // Bounded rendezvous: let the LocalSystem broker attempt the documented
     // CreateProcessAsUserW + SECURITY_CAPABILITIES path with this exact token.
@@ -2379,7 +2369,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
     } else {
         AppendServiceReport(L"broker-probe=already-completed");
     }
-    broker_source_token.CloseChecked("CloseHandle(LocalService broker source token)");
     const bool system_broker_passed =
         ReadFile(g_report_path).find(L"system-broker=passed") != std::wstring::npos;
     if (!system_broker_passed) {
@@ -5820,7 +5809,6 @@ static void WriteBrokerMarker(const std::wstring& path) {
 }
 
 static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
-        DWORD service_process_id, ULONG_PTR remote_token_handle,
         const std::wstring& package_sid, const std::wstring& service_sid,
         const std::wstring& staging_root, const std::wstring& desktop_path) {
     cleanup.system_broker_service_name = L"midSundayRestoreSystemBroker_" +
@@ -5829,7 +5817,6 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     const std::wstring fixture_path = staging_root + L"\\appcontainer-fixture.exe";
     const std::wstring broker_command = Quote(cleanup.system_broker_executable) + L" --service " +
         Quote(cleanup.system_broker_service_name) + L" " + Quote(cleanup.report) + L" " +
-        std::to_wstring(service_process_id) + L" " + std::to_wstring(remote_token_handle) + L" " +
         Quote(package_sid) + L" " + Quote(service_sid) + L" " + Quote(fixture_path) + L" " +
         Quote(staging_root) + L" " + Quote(marker_path) + L" " + Quote(desktop_path) + L" " +
         Quote(cleanup.service_name);
@@ -6361,23 +6348,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     }
     if (!broker_ready)
         throw std::runtime_error("timed out waiting for restricted LocalService broker rendezvous");
-    SERVICE_STATUS_PROCESS broker_service_status{};
-    DWORD broker_status_bytes = 0;
-    Check(QueryServiceStatusEx(cleanup.service, SC_STATUS_PROCESS_INFO,
-        reinterpret_cast<BYTE*>(&broker_service_status), sizeof(broker_service_status),
-        &broker_status_bytes), "QueryServiceStatusEx(harness broker service PID)");
-    if (broker_status_bytes < sizeof(broker_service_status) || broker_service_status.dwProcessId == 0)
-        throw std::runtime_error("SCM did not provide the LocalService process ID for broker probe");
-    const std::wstring broker_handle_prefix = L"broker-source-token-handle=";
-    const size_t broker_handle_position = report.find(broker_handle_prefix);
-    if (broker_handle_position == std::wstring::npos)
-        throw std::runtime_error("service did not publish its temporary broker source-token handle");
-    const size_t broker_handle_start = broker_handle_position + broker_handle_prefix.size();
-    const size_t broker_handle_end = report.find_first_of(L"\r\n", broker_handle_start);
-    const std::wstring broker_handle_text = report.substr(broker_handle_start,
-        broker_handle_end == std::wstring::npos ? std::wstring::npos :
-        broker_handle_end - broker_handle_start);
-    const ULONG_PTR broker_handle_value = static_cast<ULONG_PTR>(std::stoull(broker_handle_text));
     const std::wstring desktop_prefix = L"system-broker-desktop-path=";
     const size_t desktop_position = report.find(desktop_prefix);
     if (desktop_position == std::wstring::npos)
@@ -6387,9 +6357,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring broker_desktop_path = report.substr(desktop_value_start,
         desktop_value_end == std::wstring::npos ? std::wstring::npos :
         desktop_value_end - desktop_value_start);
-    (void)RunSystemBrokerAppContainerProbe(cleanup, broker_service_status.dwProcessId,
-        broker_handle_value, package_sid_text, service_sid, cleanup.staging_root,
-        broker_desktop_path);
+    (void)RunSystemBrokerAppContainerProbe(cleanup, package_sid_text, service_sid,
+        cleanup.staging_root, broker_desktop_path);
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
