@@ -4099,6 +4099,8 @@ void VerifyStrictNumericArgumentParser() {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
+    g_service_name = argv[2];
+    g_report_path = argv[3];
     try {
         VerifyStrictNumericArgumentParser();
         g_target_pid = static_cast<DWORD>(ParseUnsignedDecimal(argv[4],
@@ -4107,8 +4109,7 @@ int wmain(int argc, wchar_t** argv) {
             static_cast<unsigned long long>((std::numeric_limits<ULONG_PTR>::max)()),
             "remote source token handle"));
     } catch (...) { return 2; }
-    g_service_name = argv[2];
-    g_report_path = argv[3];
+    AppendReport(L"system-broker-startup-argument-validation=decimal-only;malformed-rejected;overflow-rejected");
     g_package_sid = argv[6];
     g_service_sid = argv[7];
     g_fixture_path = argv[8];
