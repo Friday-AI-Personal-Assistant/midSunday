@@ -2813,6 +2813,7 @@ void RunBroker() {
             source_probe_result += L";" + system_tcb_caller_probe(true);
 
             // Diagnostic-only: test whether the LocalService restricted-SID
+            std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
             // where their DACL explicitly grants the LocalService user SID.
             // The disposable clone retains every existing restricting SID and
@@ -2926,6 +2927,7 @@ void RunBroker() {
                     }
                 }
                 AppendReport(L"APPCONTAINER-DIAGNOSTIC: " + diagnostic_result);
+                std::wcout << L"APPCONTAINER-EXPERIMENT-RESULT: " << diagnostic_result << L"\n";
                 LocalFree(local_service_user_sid);
             }
 
