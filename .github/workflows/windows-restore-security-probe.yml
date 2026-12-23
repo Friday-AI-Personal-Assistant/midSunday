@@ -67,7 +67,7 @@ jobs:
           if errorlevel 1 exit /b %errorlevel%
           cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\system_appcontainer_broker.cpp" "$env:GITHUB_WORKSPACE\\tools\\restore-native-bridge\\target\\release\\restore_native_bridge.lib" /Fe:"$systemBrokerExe" /link Advapi32.lib User32.lib Userenv.lib Ole32.lib Bcrypt.lib Kernel32.lib Ntdll.lib Ws2_32.lib Synchronization.lib
           if errorlevel 1 exit /b %errorlevel%
-          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" /Fe:"$exe" /link Advapi32.lib Netapi32.lib User32.lib
+          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" "$env:GITHUB_WORKSPACE\\tools\\restore-native-bridge\\target\\release\\restore_native_bridge.lib" /Fe:"$exe" /link Advapi32.lib Netapi32.lib User32.lib Kernel32.lib Ntdll.lib Ws2_32.lib Synchronization.lib
           if errorlevel 1 exit /b %errorlevel%
           "@ | Set-Content -Path $cmd -Encoding ascii
           & cmd.exe /d /c $cmd

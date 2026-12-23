@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <userenv.h>
 #include <netfw.h>
+#include "../restore-native-bridge/include/midsunday_restore_native_bridge.h"
 #pragma comment(lib, "Userenv.lib")
 #pragma comment(lib, "Netapi32.lib")
 #pragma comment(lib, "Ole32.lib")
@@ -3389,16 +3390,46 @@ static void ConnectToSystemBrokerPipe() {
     if (written != sizeof(request))
         throw std::runtime_error("SYSTEM broker pipe handshake request was partially written");
 
-    BYTE response[4]{};
+    BYTE response[20]{};
     DWORD received = 0;
     if (!ReadFile(pipe.value, response, sizeof(response), &received, nullptr))
-        throw std::runtime_error("ReadFile(SYSTEM broker pipe handshake response) failed;win32=" +
+        throw std::runtime_error("ReadFile(SYSTEM broker authenticated session response) failed;win32=" +
             std::to_string(GetLastError()));
     const BYTE expected_response[4] = {'A', 'C', 'K', '!'};
     if (received != sizeof(response) ||
         memcmp(response, expected_response, sizeof(expected_response)) != 0)
-        throw std::runtime_error("SYSTEM broker pipe handshake response is malformed");
-    AppendServiceReport(L"broker-pipe-client=connected;fixed-handshake=accepted");
+        throw std::runtime_error("SYSTEM broker authenticated session response is malformed");
+    uint64_t session_id = 0;
+    uint64_t nonce = 0;
+    for (unsigned index = 0; index < 8; ++index) {
+        session_id |= static_cast<uint64_t>(response[4 + index]) << (index * 8);
+        nonce |= static_cast<uint64_t>(response[12 + index]) << (index * 8);
+    }
+    if (session_id == 0 || nonce == 0)
+        throw std::runtime_error("SYSTEM broker returned zero Rust protocol session values");
+
+    void* native_client = midsunday_restore_client_create(session_id, nonce);
+    if (!native_client)
+        throw std::runtime_error("Rust broker client bridge session creation failed");
+    struct ClientBridgeGuard {
+        void* value;
+        ~ClientBridgeGuard() { if (value) midsunday_restore_client_destroy(value); }
+    } client_bridge_guard{native_client};
+
+    BYTE ping_frame[100]{};
+    size_t ping_frame_bytes = 0;
+    const int32_t bridge_status = midsunday_restore_client_create_ping(
+        native_client, ping_frame, sizeof(ping_frame), &ping_frame_bytes);
+    if (bridge_status != midsunday_restore_bridge_status_ok() ||
+        ping_frame_bytes != 36 || ping_frame_bytes > sizeof(ping_frame))
+        throw std::runtime_error("Rust broker client could not encode one bounded Ping frame;status=" +
+            std::to_string(bridge_status));
+    DWORD ping_written = 0;
+    Check(WriteFile(pipe.value, ping_frame, static_cast<DWORD>(ping_frame_bytes),
+        &ping_written, nullptr), "WriteFile(Rust Ping frame to authenticated SYSTEM broker)");
+    if (ping_written != ping_frame_bytes)
+        throw std::runtime_error("Rust Ping frame was partially written to SYSTEM broker");
+    AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36");
 }
 
 
@@ -6753,7 +6784,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-dacl=",
         L"system-broker-pipe-peer-authentication=",
         L"system-broker-pipe-hostile-process-rejections=",
-        L"system-broker-rust-bridge-abi=",
+        L"system-broker-rust-protocol-transport=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
         L"system-broker-actual-profile-dacl-accesscheck=",
@@ -6797,15 +6828,16 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         broker_hostile_rejections != L"system-broker-pipe-hostile-process-rejections=1")
         throw std::runtime_error("SYSTEM broker did not record exactly one hostile same-token process-object rejection");
 
-    const std::wstring rust_bridge_created =
-        find_report_line(L"system-broker-rust-bridge-abi=linked;");
-    const std::wstring rust_bridge_destroyed =
-        find_report_line(L"system-broker-rust-bridge-abi=connection-state-destroyed");
-    if (count_report_lines(L"system-broker-rust-bridge-abi=linked;") != 1 ||
-        rust_bridge_created != L"system-broker-rust-bridge-abi=linked;session-created;correlation-values=nonzero" ||
-        count_report_lines(L"system-broker-rust-bridge-abi=connection-state-destroyed") != 1 ||
-        rust_bridge_destroyed != L"system-broker-rust-bridge-abi=connection-state-destroyed")
-        throw std::runtime_error("native broker did not create and destroy exactly one Rust protocol bridge session after peer authentication");
+    const std::wstring rust_transport_record =
+        find_report_line(L"system-broker-rust-protocol-transport=");
+    const std::wstring rust_transport_prefix =
+        L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=";
+    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 1 ||
+        rust_transport_record.rfind(rust_transport_prefix, 0) != 0 ||
+        rust_transport_record.size() <= rust_transport_prefix.size() ||
+        rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
+        std::stoul(rust_transport_record.substr(rust_transport_prefix.size())) == 0)
+        throw std::runtime_error("SYSTEM broker did not accept exactly one Rust-generated Ping frame and produce a bounded Worker request");
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
     // and cleanup record explicitly; do not let the overall broker pass hide

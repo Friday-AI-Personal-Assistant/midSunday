@@ -2345,13 +2345,79 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid) {
         if (source_exit_code != STILL_ACTIVE)
             throw std::runtime_error("SCM-authenticated Restore pipe client exited during pipe authentication");
 
-        const BYTE response[4] = {'A', 'C', 'K', '!'};
+        // Only after process-object, impersonated-token, service-SID, and
+        // session checks succeed do we create a Rust protocol session.
+        uint64_t bridge_session_id = 0;
+        uint64_t bridge_nonce = 0;
+        void* native_bridge = midsunday_restore_bridge_create(
+            &bridge_session_id, &bridge_nonce);
+        if (!native_bridge || bridge_session_id == 0 || bridge_nonce == 0) {
+            if (native_bridge) midsunday_restore_bridge_destroy(native_bridge);
+            throw std::runtime_error("Rust native broker bridge session creation failed");
+        }
+        struct BridgeGuard {
+            void* value;
+            ~BridgeGuard() { if (value) midsunday_restore_bridge_destroy(value); }
+        } bridge_guard{native_bridge};
+
+        // The 20-byte setup message carries correlation values only. Pipe peer
+        // authentication remains the authorization boundary.
+        BYTE response[20] = {'A', 'C', 'K', '!'};
+        for (unsigned index = 0; index < 8; ++index) {
+            response[4 + index] = static_cast<BYTE>(bridge_session_id >> (index * 8));
+            response[12 + index] = static_cast<BYTE>(bridge_nonce >> (index * 8));
+        }
         DWORD written = 0;
         Check(WriteFile(pipe.value, response, sizeof(response), &written, nullptr),
-            "WriteFile(SYSTEM broker pipe handshake response)");
+            "WriteFile(SYSTEM broker authenticated session response)");
         if (written != sizeof(response))
-            throw std::runtime_error("SYSTEM broker pipe handshake response was partially written");
-        Check(DisconnectNamedPipe(pipe.value), "DisconnectNamedPipe(SYSTEM broker pipe)");
+            throw std::runtime_error("SYSTEM broker authenticated session response was partially written");
+
+        // Accept exactly one bounded Ping frame in this diagnostic milestone.
+        // The Rust bridge validates session, nonce, framing, operation, and
+        // replay/correlation state, then produces the existing Worker request.
+        BYTE frame[100]{};
+        DWORD frame_bytes = 0;
+        bool frame_received = false;
+        const ULONGLONG frame_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < frame_deadline) {
+            frame_bytes = 0;
+            if (ReadFile(pipe.value, frame, sizeof(frame), &frame_bytes, nullptr)) {
+                if (frame_bytes == 0)
+                    throw std::runtime_error("SYSTEM broker received an empty protocol message");
+                frame_received = true;
+                break;
+            }
+            const DWORD error = GetLastError();
+            if (error == ERROR_NO_DATA) {
+                Sleep(25);
+                continue;
+            }
+            if (error == ERROR_MORE_DATA)
+                throw std::runtime_error("SYSTEM broker protocol frame exceeds the 100-byte transport bound");
+            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                throw std::runtime_error("authenticated service disconnected before sending its protocol frame");
+            throw std::runtime_error("ReadFile(SYSTEM broker protocol frame) failed;win32=" +
+                std::to_string(error));
+        }
+        if (!frame_received)
+            throw std::runtime_error("authenticated service protocol frame timed out");
+        if (frame_bytes != 36)
+            throw std::runtime_error("SYSTEM broker Ping frame has an unexpected byte length");
+
+        BYTE worker_request[256]{};
+        size_t worker_request_bytes = 0;
+        const int32_t bridge_status = midsunday_restore_bridge_accept_request(
+            native_bridge, frame, frame_bytes, worker_request,
+            sizeof(worker_request), &worker_request_bytes);
+        if (bridge_status != midsunday_restore_bridge_status_ok() ||
+            worker_request_bytes == 0 || worker_request_bytes > sizeof(worker_request))
+            throw std::runtime_error("Rust broker bridge rejected the authenticated pipe Ping frame;status=" +
+                std::to_string(bridge_status));
+        AppendReport(L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=" +
+            std::to_wstring(frame_bytes) + L";worker-request-bytes=" +
+            std::to_wstring(worker_request_bytes));
+        Check(DisconnectNamedPipe(pipe.value), "DisconnectNamedPipe(SYSTEM broker pipe after Rust protocol proof)");
         authenticated = true;
     }
     if (!authenticated)
@@ -2381,22 +2447,6 @@ void RunBroker() {
         throw std::runtime_error("SCM-reported LocalService source process is no longer active");
 
     AuthenticateSourceServicePipe(source_process.value, source_pid);
-
-    // ABI/link smoke test only: create protocol state after peer authentication.
-    // The fixed pipe handshake is not yet replaced, and this session is not
-    // used to authorize or launch a Restore operation.
-    uint64_t bridge_session_id = 0;
-    uint64_t bridge_nonce = 0;
-    void* native_bridge = midsunday_restore_bridge_create(
-        &bridge_session_id, &bridge_nonce);
-    if (!native_bridge || bridge_session_id == 0 || bridge_nonce == 0) {
-        if (native_bridge) midsunday_restore_bridge_destroy(native_bridge);
-        throw std::runtime_error("Rust native broker bridge session creation failed");
-    }
-    AppendReport(L"system-broker-rust-bridge-abi=linked;session-created;correlation-values=nonzero");
-    midsunday_restore_bridge_destroy(native_bridge);
-    AppendReport(L"system-broker-rust-bridge-abi=connection-state-destroyed");
-
 
     // Independently inspect the process's own primary token before trusting
     // the numeric handle supplied for cross-process duplication.
