@@ -2138,6 +2138,202 @@ DWORD VerifyScmSourceService() {
     return status.dwProcessId;
 }
 
+
+void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid) {
+    const std::wstring pipe_name =
+        L"\\\\.\\pipe\\midSundayRestoreBroker_" + g_source_service_name;
+    const std::wstring pipe_sddl =
+        L"D:P(A;;GA;;;SY)(A;;GRGW;;;" + g_service_sid + L")";
+
+    LocalDescriptor requested_descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        pipe_sddl.c_str(), SDDL_REVISION_1, &requested_descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(broker pipe)");
+    SECURITY_ATTRIBUTES attributes{};
+    attributes.nLength = sizeof(attributes);
+    attributes.lpSecurityDescriptor = requested_descriptor.value;
+    attributes.bInheritHandle = FALSE;
+
+    Handle pipe;
+    pipe.value = CreateNamedPipeW(pipe_name.c_str(),
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT |
+            PIPE_REJECT_REMOTE_CLIENTS,
+        1, 64, 64, 0, &attributes);
+    const DWORD create_error = GetLastError();
+    if (pipe.value == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("CreateNamedPipeW(SYSTEM broker pipe) failed;win32=" +
+            std::to_string(create_error));
+    AppendReport(L"system-broker-pipe-dacl=protected;system-full;service-sid-read-write;remote-clients-rejected");
+
+    PACL actual_dacl = nullptr;
+    PSECURITY_DESCRIPTOR actual_descriptor_raw = nullptr;
+    const DWORD security_result = GetSecurityInfo(pipe.value, SE_KERNEL_OBJECT,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, &actual_dacl, nullptr,
+        &actual_descriptor_raw);
+    if (security_result != ERROR_SUCCESS)
+        throw std::runtime_error("GetSecurityInfo(SYSTEM broker pipe) failed;win32=" +
+            std::to_string(security_result));
+    LocalDescriptor actual_descriptor;
+    actual_descriptor.value = actual_descriptor_raw;
+    BOOL dacl_present = FALSE, dacl_defaulted = FALSE;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD descriptor_revision = 0;
+    Check(GetSecurityDescriptorDacl(actual_descriptor.value, &dacl_present,
+        &actual_dacl, &dacl_defaulted), "GetSecurityDescriptorDacl(SYSTEM broker pipe)");
+    Check(GetSecurityDescriptorControl(actual_descriptor.value, &control,
+        &descriptor_revision), "GetSecurityDescriptorControl(SYSTEM broker pipe)");
+    LocalSid system_sid, service_sid;
+    Check(ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value),
+        "ConvertStringSidToSidW(SYSTEM broker pipe SID)");
+    Check(ConvertStringSidToSidW(g_service_sid.c_str(), &service_sid.value),
+        "ConvertStringSidToSidW(Restore broker pipe service SID)");
+    if (!dacl_present || !actual_dacl || actual_dacl->AceCount != 2 ||
+        !(control & SE_DACL_PROTECTED))
+        throw std::runtime_error("SYSTEM broker pipe DACL is absent, unprotected, or has an unexpected ACE count");
+    bool system_full = false, service_read_write = false;
+    for (DWORD index = 0; index < actual_dacl->AceCount; ++index) {
+        LPVOID raw_ace = nullptr;
+        Check(GetAce(actual_dacl, index, &raw_ace), "GetAce(SYSTEM broker pipe DACL)");
+        const auto* header = static_cast<const ACE_HEADER*>(raw_ace);
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE || header->AceFlags != 0)
+            throw std::runtime_error("SYSTEM broker pipe DACL contains a non-canonical allow ACE");
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(raw_ace);
+        PSID ace_sid = const_cast<DWORD*>(&ace->SidStart);
+        if (EqualSid(ace_sid, system_sid.value) &&
+            ace->Mask == FILE_ALL_ACCESS && !system_full) {
+            system_full = true;
+        } else if (EqualSid(ace_sid, service_sid.value) &&
+            ace->Mask == (FILE_GENERIC_READ | FILE_GENERIC_WRITE) &&
+            !service_read_write) {
+            service_read_write = true;
+        } else {
+            throw std::runtime_error("SYSTEM broker pipe DACL contains an unexpected trustee or access mask");
+        }
+    }
+    if (!system_full || !service_read_write)
+        throw std::runtime_error("SYSTEM broker pipe DACL is missing its exact SYSTEM/service-SID allow entries");
+
+    bool connected = false;
+    const ULONGLONG connect_deadline = GetTickCount64() + 15000;
+    while (GetTickCount64() < connect_deadline) {
+        if (ConnectNamedPipe(pipe.value, nullptr)) {
+            connected = true;
+            break;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_PIPE_CONNECTED) {
+            connected = true;
+            break;
+        }
+        if (error != ERROR_PIPE_LISTENING && error != ERROR_NO_DATA)
+            throw std::runtime_error("ConnectNamedPipe(SYSTEM broker pipe) failed;win32=" +
+                std::to_string(error));
+        Sleep(25);
+    }
+    if (!connected)
+        throw std::runtime_error("SYSTEM broker pipe connection timed out");
+
+    BYTE request[8]{};
+    DWORD received = 0;
+    bool request_received = false;
+    const ULONGLONG read_deadline = GetTickCount64() + 5000;
+    while (GetTickCount64() < read_deadline) {
+        received = 0;
+        if (ReadFile(pipe.value, request, sizeof(request), &received, nullptr)) {
+            if (received != sizeof(request))
+                throw std::runtime_error("SYSTEM broker pipe handshake has an unexpected frame length");
+            request_received = true;
+            break;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_NO_DATA) {
+            Sleep(25);
+            continue;
+        }
+        if (error == ERROR_MORE_DATA)
+            throw std::runtime_error("SYSTEM broker pipe handshake exceeded its fixed frame size");
+        throw std::runtime_error("ReadFile(SYSTEM broker pipe handshake) failed;win32=" +
+            std::to_string(error));
+    }
+    if (!request_received)
+        throw std::runtime_error("SYSTEM broker pipe handshake timed out");
+    const BYTE expected_request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
+    if (memcmp(request, expected_request, sizeof(expected_request)) != 0)
+        throw std::runtime_error("SYSTEM broker pipe handshake frame is malformed");
+
+    DWORD client_pid = 0, pipe_session_id = 0;
+    Check(GetNamedPipeClientProcessId(pipe.value, &client_pid),
+        "GetNamedPipeClientProcessId(SYSTEM broker pipe)");
+    Check(GetNamedPipeClientSessionId(pipe.value, &pipe_session_id),
+        "GetNamedPipeClientSessionId(SYSTEM broker pipe)");
+    if (client_pid == 0)
+        throw std::runtime_error("SYSTEM broker pipe client PID is zero");
+
+    Handle client_process;
+    client_process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, client_pid);
+    Check(client_process.value != nullptr,
+        "OpenProcess(SYSTEM broker pipe client process)");
+    HMODULE kernelbase = GetModuleHandleW(L"KernelBase.dll");
+    using CompareObjectHandlesFn = BOOL (WINAPI*)(HANDLE, HANDLE);
+    auto compare_objects = kernelbase ? reinterpret_cast<CompareObjectHandlesFn>(
+        GetProcAddress(kernelbase, "CompareObjectHandles")) : nullptr;
+    if (!compare_objects)
+        throw std::runtime_error("CompareObjectHandles is unavailable for SYSTEM broker pipe authentication");
+    SetLastError(ERROR_SUCCESS);
+    const BOOL same_process_object = compare_objects(source_process, client_process.value);
+    const DWORD compare_error = GetLastError();
+    if (!same_process_object)
+        throw std::runtime_error("SYSTEM broker pipe client is not the SCM-authenticated Restore service process;pid=" +
+            std::to_string(client_pid) + ";compare-win32=" + std::to_string(compare_error));
+
+    Check(ImpersonateNamedPipeClient(pipe.value),
+        "ImpersonateNamedPipeClient(SYSTEM broker pipe)");
+    struct ImpersonationGuard {
+        bool active = true;
+        ~ImpersonationGuard() { if (active) (void)RevertToSelf(); }
+        void RevertChecked() {
+            if (!active) return;
+            if (!RevertToSelf())
+                throw std::runtime_error("RevertToSelf(SYSTEM broker pipe) failed;win32=" +
+                    std::to_string(GetLastError()));
+            active = false;
+        }
+    } impersonation;
+    Handle client_token;
+    Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &client_token.value),
+        "OpenThreadToken(SYSTEM broker pipe client)");
+    if (_wcsicmp(TokenUserSid(client_token.value).c_str(), L"S-1-5-19") != 0 ||
+        !HasEnabledSid(client_token.value, TokenGroups, g_service_sid))
+        throw std::runtime_error("SYSTEM broker pipe client token is not the expected LocalService token with its enabled Restore service SID");
+    DWORD token_session_id = 0, returned = 0;
+    Check(GetTokenInformation(client_token.value, TokenSessionId, &token_session_id,
+        sizeof(token_session_id), &returned),
+        "GetTokenInformation(SYSTEM broker pipe client session)");
+    if (returned != sizeof(token_session_id))
+        throw std::runtime_error("SYSTEM broker pipe client session information has an unexpected size");
+    impersonation.RevertChecked();
+    if (token_session_id != pipe_session_id)
+        throw std::runtime_error("SYSTEM broker pipe session does not match the impersonated client token session");
+    if (VerifyScmSourceService() != source_pid)
+        throw std::runtime_error("SCM Restore service PID changed during SYSTEM broker pipe authentication");
+    DWORD source_exit_code = 0;
+    Check(GetExitCodeProcess(source_process, &source_exit_code),
+        "GetExitCodeProcess(SCM-authenticated Restore pipe client)");
+    if (source_exit_code != STILL_ACTIVE)
+        throw std::runtime_error("SCM-authenticated Restore pipe client exited during pipe authentication");
+
+    const BYTE response[4] = {'A', 'C', 'K', '!'};
+    DWORD written = 0;
+    Check(WriteFile(pipe.value, response, sizeof(response), &written, nullptr),
+        "WriteFile(SYSTEM broker pipe handshake response)");
+    if (written != sizeof(response))
+        throw std::runtime_error("SYSTEM broker pipe handshake response was partially written");
+    Check(DisconnectNamedPipe(pipe.value), "DisconnectNamedPipe(SYSTEM broker pipe)");
+    AppendReport(L"system-broker-pipe-peer-authentication=accepted;scm-process-object-matched;localservice-token;service-sid-enabled;session-matched");
+}
+
 void RunBroker() {
     const DWORD source_pid = VerifyScmSourceService();
     Handle own_token;
@@ -2155,6 +2351,8 @@ void RunBroker() {
         "GetExitCodeProcess(LocalService source process before token hand-off)");
     if (source_exit_code != STILL_ACTIVE)
         throw std::runtime_error("SCM-reported LocalService source process is no longer active");
+
+    AuthenticateSourceServicePipe(source_process.value, source_pid);
 
     // Independently inspect the process's own primary token before trusting
     // the numeric handle supplied for cross-process duplication.

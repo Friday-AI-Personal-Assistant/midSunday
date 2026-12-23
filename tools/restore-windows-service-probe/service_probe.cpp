@@ -57,6 +57,7 @@ static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 static bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted);
 static void AppendServiceReport(const std::wstring& line);
 static std::wstring ReadFile(const std::wstring& path);
+static void ConnectToSystemBrokerPipe();
 
 struct ServiceStopEvent {
     SRWLOCK lock = SRWLOCK_INIT;
@@ -2352,6 +2353,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring broker_result_path = g_staging_path + L"\\appcontainer-broker-result.txt";
     if (GetFileAttributesW(broker_complete_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         AppendServiceReport(L"broker-ready=1");
+        ConnectToSystemBrokerPipe();
         bool broker_result_received = false;
         for (int attempt = 0; attempt < 300; ++attempt) {
             const DWORD result_attributes = GetFileAttributesW(broker_result_path.c_str());
@@ -3257,6 +3259,59 @@ static int RunServiceAccessDeniedClient(const std::wstring& service_name,const s
     manager.CloseChecked("CloseServiceHandle(service ACL peer manager)");
     return 0;
 }
+
+static void ConnectToSystemBrokerPipe() {
+    const std::wstring pipe_name =
+        L"\\\\.\\pipe\\midSundayRestoreBroker_" + g_service_name;
+    ScopedPipeHandle pipe;
+    bool opened = false;
+    const ULONGLONG connect_deadline = GetTickCount64() + 15000;
+    while (GetTickCount64() < connect_deadline) {
+        if (!WaitNamedPipeW(pipe_name.c_str(), 250)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_SEM_TIMEOUT || error == ERROR_FILE_NOT_FOUND ||
+                error == ERROR_PIPE_BUSY)
+                continue;
+            throw std::runtime_error("WaitNamedPipeW(SYSTEM broker) failed;win32=" +
+                std::to_string(error));
+        }
+        pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
+            0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (pipe.value != INVALID_HANDLE_VALUE) {
+            opened = true;
+            break;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_PIPE_BUSY || error == ERROR_FILE_NOT_FOUND)
+            continue;
+        throw std::runtime_error("CreateFileW(SYSTEM broker pipe) failed;win32=" +
+            std::to_string(error));
+    }
+    if (!opened)
+        throw std::runtime_error("timed out connecting to the LocalSystem broker pipe");
+
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    Check(SetNamedPipeHandleState(pipe.value, &mode, nullptr, nullptr),
+        "SetNamedPipeHandleState(SYSTEM broker client)");
+    const BYTE request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
+    DWORD written = 0;
+    Check(WriteFile(pipe.value, request, sizeof(request), &written, nullptr),
+        "WriteFile(SYSTEM broker pipe handshake)");
+    if (written != sizeof(request))
+        throw std::runtime_error("SYSTEM broker pipe handshake request was partially written");
+
+    BYTE response[4]{};
+    DWORD received = 0;
+    if (!ReadFile(pipe.value, response, sizeof(response), &received, nullptr))
+        throw std::runtime_error("ReadFile(SYSTEM broker pipe handshake response) failed;win32=" +
+            std::to_string(GetLastError()));
+    const BYTE expected_response[4] = {'A', 'C', 'K', '!'};
+    if (received != sizeof(response) ||
+        memcmp(response, expected_response, sizeof(expected_response)) != 0)
+        throw std::runtime_error("SYSTEM broker pipe handshake response is malformed");
+    AppendServiceReport(L"broker-pipe-client=connected;fixed-handshake=accepted");
+}
+
 static void RunPipeServer() {
     if(g_peer_sid.empty())throw std::runtime_error("expected pipe client SID is missing");
     const std::wstring service_sid=LookupServiceSid(g_service_name);
@@ -6603,7 +6658,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-profile-dacl-shape-canary=",
         L"system-broker-profile-object-dacl-canary=",
         L"system-broker-source-token-validation=",
+        L"system-broker-source-token-acquisition=",
         L"system-broker-source-process-token-binding=",
+        L"system-broker-pipe-dacl=",
+        L"system-broker-pipe-peer-authentication=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
         L"system-broker-actual-profile-dacl-accesscheck=",
