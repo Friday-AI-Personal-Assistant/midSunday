@@ -230,3 +230,20 @@ The #266 log confirms exactly one hostile process-object rejection, successful a
 The investigation has taken approximately 5–6 days. The earlier documented checkpoint was 251 total focused probe runs; the probe has now reached 266 total runs. The 120+ failed Cross-platform runs before the focused probe was separated remain part of the history.
 
 The direct restricted LocalService AppContainer token creation call still returns Win32 error 5. The SYSTEM broker remains disposable CI diagnostic infrastructure. Restore remains unavailable.
+
+
+## 15. Authenticated Rust Ping transport (#267–#269, 2026-12-23)
+
+#267 added the Rust client-side session bridge and tests for Ping creation, response correlation, fragmented responses, and rejection of mismatched request IDs. This was unit-level protocol evidence, not named-pipe transport.
+
+#268 attempted the first authenticated pipe transport. The Rust tests and release static library built, but the service-probe executable failed to link because the Rust library's getrandom dependency referenced BCryptGenRandom and the service-probe link command omitted Bcrypt.lib. No Windows security proof ran in that attempt; the later token-matrix step correctly reported that the probe executable was missing.
+
+#269 added Bcrypt.lib to the service-probe executable's link libraries. The complete workflow passed and recorded exactly one hostile process-object rejection plus this mandatory marker:
+
+system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=230
+
+The marker means a 36-byte Rust Ping frame crossed the authenticated named pipe, was accepted by the SYSTEM broker's Rust bridge, and produced a 230-byte bounded Worker-protocol request. The native broker still owns all Windows process creation and containment; the Rust bridge remains a protocol translator.
+
+**Current boundary:** This is authenticated one-way request transport, not an end-to-end worker exchange. The newly generated Worker request has not yet been shown delivered to the actual AppContainer worker. No Worker response has been passed to midsunday_restore_bridge_complete_worker, returned as a correlated broker frame, or accepted by the Rust client over the named pipe. The existing worker-isolation/Job Object test remains independent of this request. The next implementation step is to inspect and reuse the existing native C++ worker launch and I/O path so the bounded Worker request is delivered without using Rust std::process, while preserving explicit handle inheritance, suspended creation, Job Object assignment before resume, and cleanup. Then add the correlated response path and mandatory end-to-end markers.
+
+The focused probe has reached 269 total runs. The investigation has taken approximately 5–6 days; the 251-run checkpoint and 120+ failed Cross-platform attempts before probe separation remain recorded history. Direct restricted LocalService CreateAppContainerToken still fails with Win32 error 5. Restore remains unavailable.
