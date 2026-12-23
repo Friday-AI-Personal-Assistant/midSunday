@@ -6861,6 +6861,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-worker-job-before-resume=",
         L"system-broker-worker-job-close=",
         L"system-broker-worker-stdio=",
+        L"system-broker-production-worker-token=",
         L"system-broker-worker-response=validated;",
         L"system-broker-pipe-response=sent;",
         L"system-broker-pipe-response-ack=accepted;",
@@ -6923,6 +6924,19 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         worker_stdio_record.find(L";response-bytes=") == std::wstring::npos ||
         worker_stdio_record.find(L";exit-code=0") == std::wstring::npos)
         throw std::runtime_error("AppContainer Rust Worker did not complete its bounded stdio exchange successfully");
+    // The AppContainer Worker must use the higher-level token-construction
+    // route from the SYSTEM broker, with the authenticated restricted
+    // LocalService token as its source. A successful generic broker marker
+    // alone is not sufficient evidence for this specific production path.
+    const std::wstring production_worker_token_record =
+        find_report_line(L"system-broker-production-worker-token=");
+    const std::wstring expected_production_worker_token_record =
+        L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer";
+    if (count_report_lines(L"system-broker-production-worker-token=") != 1 ||
+        production_worker_token_record != expected_production_worker_token_record)
+        throw std::runtime_error(
+            "SYSTEM broker did not prove exactly one CreateAppContainerToken Worker token from the restricted LocalService source");
+
     const size_t worker_response_validated_count =
         count_report_lines(L"system-broker-worker-response=validated;");
     const size_t pipe_response_sent_count =
