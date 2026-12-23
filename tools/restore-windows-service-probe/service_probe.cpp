@@ -6753,6 +6753,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-dacl=",
         L"system-broker-pipe-peer-authentication=",
         L"system-broker-pipe-hostile-process-rejections=",
+        L"system-broker-rust-bridge-abi=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
         L"system-broker-actual-profile-dacl-accesscheck=",
@@ -6790,6 +6791,21 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             if (current.rfind(prefix, 0) == 0) return current;
         return std::wstring();
     };
+    const std::wstring broker_hostile_rejections =
+        find_report_line(L"system-broker-pipe-hostile-process-rejections=");
+    if (count_report_lines(L"system-broker-pipe-hostile-process-rejections=") != 1 ||
+        broker_hostile_rejections != L"system-broker-pipe-hostile-process-rejections=1")
+        throw std::runtime_error("SYSTEM broker did not record exactly one hostile same-token process-object rejection");
+
+    const std::wstring rust_bridge_created =
+        find_report_line(L"system-broker-rust-bridge-abi=linked;");
+    const std::wstring rust_bridge_destroyed =
+        find_report_line(L"system-broker-rust-bridge-abi=connection-state-destroyed");
+    if (count_report_lines(L"system-broker-rust-bridge-abi=linked;") != 1 ||
+        rust_bridge_created != L"system-broker-rust-bridge-abi=linked;session-created;correlation-values=nonzero" ||
+        count_report_lines(L"system-broker-rust-bridge-abi=connection-state-destroyed") != 1 ||
+        rust_bridge_destroyed != L"system-broker-rust-bridge-abi=connection-state-destroyed")
+        throw std::runtime_error("native broker did not create and destroy exactly one Rust protocol bridge session after peer authentication");
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
     // and cleanup record explicitly; do not let the overall broker pass hide
