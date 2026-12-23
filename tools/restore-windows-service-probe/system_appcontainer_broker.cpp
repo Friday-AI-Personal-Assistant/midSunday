@@ -3312,8 +3312,18 @@ std::vector<BYTE> RunAppContainerWorker(
     Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
         &after_exit, sizeof(after_exit), nullptr),
         "QueryInformationJobObject(Rust AppContainer Worker after exit)");
-    if (after_exit.ActiveProcesses != 0 || after_exit.TotalProcesses != 1)
-        throw std::runtime_error("Rust AppContainer Worker Job Object accounting did not show one completed child");
+    // TotalProcesses is a lifetime count. A console Worker may cause Windows
+    // to associate conhost.exe with the same Job Object, so it can legitimately
+    // exceed one even after every process has exited. Require zero active
+    // processes and at least the Worker itself; never weaken the containment
+    // checks performed before resume.
+    if (after_exit.ActiveProcesses != 0 || after_exit.TotalProcesses < 1)
+        throw std::runtime_error("Rust AppContainer Worker Job Object accounting is invalid;active=" +
+            std::to_string(after_exit.ActiveProcesses) + ";total=" +
+            std::to_string(after_exit.TotalProcesses));
+    AppendReport(L"system-broker-worker-job-after-exit=active-processes=" +
+        std::to_wstring(after_exit.ActiveProcesses) + L";total-processes=" +
+        std::to_wstring(after_exit.TotalProcesses) + L";worker-exit-code=0");
     Check(CloseHandle(worker_job.value), "CloseHandle(Rust AppContainer Worker Job Object)");
     worker_job.value = nullptr;
     worker_process.completed = true;
