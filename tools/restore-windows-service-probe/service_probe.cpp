@@ -3272,11 +3272,29 @@ static int RunServiceAccessDeniedClient(const std::wstring& service_name,const s
 
 
 static int RunBrokerPipeHostileClient(const std::wstring& pipe_name) {
-    if (!WaitNamedPipeW(pipe_name.c_str(), 30000)) return 31;
     ScopedPipeHandle pipe;
-    pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
-        0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (pipe.value == INVALID_HANDLE_VALUE) return 32;
+    bool opened = false;
+    const ULONGLONG connect_deadline = GetTickCount64() + 30000;
+    while (GetTickCount64() < connect_deadline) {
+        if (!WaitNamedPipeW(pipe_name.c_str(), 250)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_SEM_TIMEOUT || error == ERROR_FILE_NOT_FOUND ||
+                error == ERROR_PIPE_BUSY)
+                continue;
+            return 31;
+        }
+        pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
+            0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (pipe.value != INVALID_HANDLE_VALUE) {
+            opened = true;
+            break;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_PIPE_BUSY || error == ERROR_FILE_NOT_FOUND)
+            continue;
+        return 32;
+    }
+    if (!opened) return 31;
     DWORD mode = PIPE_READMODE_MESSAGE;
     if (!SetNamedPipeHandleState(pipe.value, &mode, nullptr, nullptr)) return 33;
     const BYTE request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
