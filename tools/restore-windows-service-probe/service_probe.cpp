@@ -6141,14 +6141,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if(denied_service_exit!=0)
         throw std::runtime_error("unrelated standard user was not denied service-control and security rights");
 
-    // AppContainer profiles are per-user. Provision the profile while this
-    // service runs as LocalService with no service SID, then restart it with a
-    // RESTRICTED service SID for the AppContainer launch differential. The
-    // restricted SID must pass both ordinary and restricting-SID access checks.
+    // AppContainer profiles are per-user. First provision the profile while
+    // LocalService has an UNRESTRICTED service SID: the service SID is present
+    // as an ordinary group, but is not added as a restricting SID. This is a
+    // diagnostic control between the earlier NONE baseline and the later
+    // RESTRICTED phase. It changes only this disposable test service.
     SERVICE_SID_INFO sid_info{};
-    sid_info.dwServiceSidType = SERVICE_SID_TYPE_NONE;
+    sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
     Check(ChangeServiceConfig2W(cleanup.service, SERVICE_CONFIG_SERVICE_SID_INFO, &sid_info),
-        "ChangeServiceConfig2W(disable service SID for profile provisioning)");
+        "ChangeServiceConfig2W(unrestricted service SID for profile provisioning)");
     const std::wstring service_sid = LookupServiceSid(unique);
     const std::wstring bootstrap_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
         Quote(cleanup.report) + L" " + Quote(L"") + L" " + Quote(L"") + L" " + Quote(L"") +
