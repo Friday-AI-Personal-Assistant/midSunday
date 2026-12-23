@@ -1929,3 +1929,20 @@ The broker must not be installed or enabled until the service identity, pipe DAC
 The first implementation slice is not a new token matrix or another standalone pipe test. It is a focused Windows transport proof in which the LocalSystem broker owns the pipe, the real SCM-created restricted LocalService service connects, and the broker derives the trusted process object from SCM and compares it with the pipe client process object. The proof must also demonstrate rejection of a same-SID hostile process, an unrelated account, and malformed/replayed frames, while reusing the existing CompareObjectHandles and protocol tests.
 
 Before wiring worker execution, separately prove that OpenProcessToken on the authenticated SCM process handle grants the exact required token rights. Only after both proofs pass should the existing protocol stream and worker bridge be connected to the broker transport. No duplicate #240–#251 checks are required.
+
+
+## 101. Remove command-line PID and token-handle hand-off from the diagnostic broker (#253, 2026-12-23)
+
+The diagnostic LocalSystem broker no longer accepts a source PID or remote token-handle value on its command line. It now queries the fixed source service through SCM, requires the existing own-process/restricted-service-SID/state checks, and derives the process ID directly from the SCM response. It opens that process with PROCESS_QUERY_LIMITED_INFORMATION only.
+
+The broker first opens the process primary token with TOKEN_QUERY for the independent identity snapshot. It then calls OpenProcessToken on the same SCM-derived process handle with exactly TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY. The existing exact source-token validation is applied, and TokenId must match the independently opened process-token snapshot. SCM is queried again and must still report the same PID; the process must remain active. The LocalService process no longer publishes a token-handle number through the report file, and neither PID nor token-handle value is passed to the broker on its service command line.
+
+The corrected Windows probe #253 passed. Its output confirms the SCM-derived process/token binding, the unchanged source-token restrictions, the LocalSystem AppContainer worker proof, kill-on-close Job Object cleanup, and the existing trusted-process/same-logon-hostile named-pipe proof. The broker-owned production pipe and authenticated IPC transport are still not implemented. This does not resolve the original direct LocalService CreateAppContainerToken Win32 error 5, and the diagnostic broker remains test-only.
+
+Run #252 belongs to the intermediate commit that changed the broker argument contract before the matching harness commit landed; the old harness therefore invoked the new broker with the obsolete argument list. #253 tested the completed pair of source changes and passed. This intermediate failure is recorded for history, not treated as a Windows security failure or as evidence of a fix.
+
+The strict decimal parser introduced for the old command-line PID and remote-handle arguments is no longer needed because neither value is accepted as a broker argument. Its removal is intentional: the production direction is to derive process identity from SCM and obtain the token from the authenticated process handle, not to harden parsing of an unnecessary handle-transfer interface.
+
+### Next focused slice
+
+Implement the broker-owned named pipe and have the SCM-created restricted LocalService service connect to it. Reuse the existing CompareObjectHandles proof, but derive the trusted process reference from the broker's SCM query rather than a harness-published process handle. Keep the current disposable pipe test as regression coverage; do not recreate it. Connect the Rust broker protocol only after the new transport has demonstrated authenticated peer binding and fail-closed malformed-frame handling.
