@@ -156,3 +156,24 @@ Runs #243–#244 verified process-token identity binding. #245–#246 exposed an
 
 **Evidence boundary:** The LocalSystem broker is a disposable CI service created by the harness. It is not a production broker, does not implement the authenticated Windows IPC transport, and does not accept production Restore requests. The separate restore-broker-protocol crate remains an in-process protocol contract with no transport I/O. Same-SID executable authentication, broker service installation/configuration protection, production request authorization, safe handle-based resource grants, signed-package validation, complete network/handle isolation, transaction safety, and physical Windows 10/11 validation remain open. Restore remains unavailable.
 
+
+
+## 11. Read-only implementation audit and no-duplication baseline (2026-12-23)
+
+The investigation has taken approximately 5–6 days. The user's run history records 120+ failed Cross-platform build workflow attempts before the focused Windows Restore security probe was separated; that probe has reached 251 total runs, a mixture of passed and failed attempts.
+
+A read-only audit of tools/restore-windows-service-probe/system_appcontainer_broker.cpp, service_probe.cpp, tools/restore-broker-protocol, the probe README, and the existing security evidence confirms that the following are already implemented and must not be repeated as new work:
+
+- #240–#241: exact LocalService primary-token identity, enabled Restore service SID, and exactly four enabled restricting SIDs.
+- #242: source token handle limited to TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY.
+- #243–#244: broker independently inspects the SCM-reported process primary token and compares its TokenId with the duplicated handle.
+- #245–#247: SCM validation of source-service PID, own-process type, and SERVICE_SID_TYPE_RESTRICTED; START_PENDING is accepted during the hand-off as well as RUNNING.
+- #248–#251: strict decimal-only PID/handle argument parsing and rejection of empty, signed, malformed, and overflowing values.
+- Existing service_probe.cpp named-pipe harness: explicit pipe DACL, client-token/session checks, and a separate trusted-process versus hostile same-logon process proof using process-object comparison. This proof is not connected to the SYSTEM broker.
+- Existing disposable SYSTEM broker worker proof: child LocalService identity, AppContainer package SID, Low integrity, no capabilities, retained restricting SIDs, Job Object assignment before resume, kill-on-close, and cleanup checks.
+
+The architecture boundary is the important finding. The SYSTEM broker is created as a disposable CI service by the harness. The test harness supplies a source PID and a numeric remote token-handle value on the broker command line; this is not a production hand-off design. The separate restore-broker-protocol crate provides bounded framing, session sequencing, and typed accepted/outstanding request capabilities, but explicitly has no transport I/O, peer authentication, or Restore authority. The pipe identity proof and protocol crate are not integrated with the SYSTEM broker.
+
+Therefore, do not add another test for token SID shape, TokenId binding, SCM state, numeric argument parsing, or the already-proven named-pipe trusted/hostile process distinction. The next work item is a production broker threat model and transport design: trusted bootstrap, authenticated peer/process binding, fixed request authorization, safe resource-handle transfer, protected service installation/configuration, bounded connection lifecycle, and fail-closed behavior. Implement only after the design resolves those questions and reuses existing tested components.
+
+Current failure status: direct CreateAppContainerToken from restricted LocalService still returns Win32 error 5. The SYSTEM broker result is diagnostic only. No production broker IPC or enabled Restore path exists; Restore remains unavailable.
