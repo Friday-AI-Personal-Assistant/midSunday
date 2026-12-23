@@ -140,6 +140,23 @@ std::vector<std::wstring> TokenSidList(HANDLE token, TOKEN_INFORMATION_CLASS inf
         result.push_back(SidText(groups->Groups[i].Sid));
     return result;
 }
+bool HasEnabledSid(HANDLE token, TOKEN_INFORMATION_CLASS information_class,
+    const std::wstring& wanted) {
+    const auto buffer = TokenBuffer(token, information_class);
+    if (buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+        throw std::runtime_error("token SID-list buffer is truncated while checking enabled attributes");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    const size_t count = groups->GroupCount;
+    if (count > (buffer.size() - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        throw std::runtime_error("token SID-list count exceeds its buffer while checking enabled attributes");
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        if (_wcsicmp(SidText(groups->Groups[i].Sid).c_str(), wanted.c_str()) == 0)
+            return (groups->Groups[i].Attributes & SE_GROUP_ENABLED) != 0 &&
+                (groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) == 0;
+    }
+    return false;
+}
+
 bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted) {
     return std::any_of(values.begin(), values.end(), [&](const std::wstring& value) {
         return _wcsicmp(value.c_str(), wanted.c_str()) == 0;
@@ -293,16 +310,24 @@ void VerifySourceToken(HANDLE token) {
         throw std::runtime_error("duplicated LocalService token is not primary");
     const auto groups = TokenSidList(token, TokenGroups);
     const auto restricted = TokenSidList(token, TokenRestrictedSids);
-    if (!Contains(groups, g_service_sid))
-        throw std::runtime_error("source token is missing the Restore service SID group");
+    if (!Contains(groups, g_service_sid) ||
+        !HasEnabledSid(token, TokenGroups, g_service_sid))
+        throw std::runtime_error("source token is missing an enabled Restore service SID group");
+    if (restricted.size() != 4)
+        throw std::runtime_error("source token does not have exactly four restricting SIDs");
     for (const auto& required : {g_service_sid, std::wstring(L"S-1-1-0"), std::wstring(L"S-1-5-33")}) {
-        if (!Contains(restricted, required))
-            throw std::runtime_error("source token is missing a required restricting SID");
+        if (!Contains(restricted, required) ||
+            !HasEnabledSid(token, TokenRestrictedSids, required))
+            throw std::runtime_error("source token is missing an enabled required restricting SID");
     }
-    if (std::none_of(restricted.begin(), restricted.end(), [](const std::wstring& sid) {
-            return sid.rfind(L"S-1-5-5-", 0) == 0;
-        }))
-        throw std::runtime_error("source token is missing its service logon restricting SID");
+    const auto logon_count = std::count_if(restricted.begin(), restricted.end(),
+        [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; });
+    if (logon_count != 1 ||
+        !HasEnabledSid(token, TokenRestrictedSids,
+            *std::find_if(restricted.begin(), restricted.end(),
+                [](const std::wstring& sid) { return sid.rfind(L"S-1-5-5-", 0) == 0; })))
+        throw std::runtime_error("source token is missing exactly one enabled service logon restricting SID");
+    AppendReport(L"system-broker-source-token-validation=localservice-primary;service-sid-enabled;exactly-four-enabled-restricting-sids");
 }
 std::string Utf8(const std::wstring& value);
 void VerifyChildToken(HANDLE process, HANDLE source_token, PSID expected_package_sid) {
