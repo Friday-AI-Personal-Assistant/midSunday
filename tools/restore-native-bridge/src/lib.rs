@@ -12,7 +12,10 @@ use midsunday_restore_worker_protocol::{
     Response as WorkerResponse,
     MAX_MESSAGE_BYTES,
 };
-use restore_broker_protocol::{ProtocolError, SessionStream, MAX_FRAME_BYTES};
+use restore_broker_protocol::{
+    OutgoingSession, ProtocolError, Request, ResponseStream, SessionStream,
+    OP_PING, VERSION, MAX_FRAME_BYTES,
+};
 use restore_worker_bridge::WorkerBridgeExchange;
 use std::{
     ffi::c_void,
@@ -90,6 +93,72 @@ impl BrokerConnection {
             self.poisoned = true;
             STATUS_REJECTED
         })
+    }
+}
+
+struct BrokerClientConnection {
+    outgoing: OutgoingSession,
+    pending: Option<ResponseStream>,
+    last_request_id: u64,
+    poisoned: bool,
+}
+
+impl BrokerClientConnection {
+    fn new(session_id: u64, nonce: u64) -> Result<Self, ProtocolError> {
+        Ok(Self {
+            outgoing: OutgoingSession::new(session_id, nonce)?,
+            pending: None,
+            last_request_id: 0,
+            poisoned: false,
+        })
+    }
+
+    fn create_ping(&mut self) -> Result<Vec<u8>, i32> {
+        if self.poisoned || self.pending.is_some() {
+            return Err(STATUS_REJECTED);
+        }
+        let request_id = self.last_request_id.checked_add(1).ok_or(STATUS_REJECTED)?;
+        let (session_id, nonce) = self.outgoing.session_values();
+        let request = Request {
+            version: VERSION,
+            operation: OP_PING,
+            request_id,
+            session_id,
+            nonce,
+            payload: Vec::new(),
+        };
+        let outstanding = self.outgoing.register_outgoing(request)
+            .map_err(|_| STATUS_REJECTED)?;
+        let encoded = outstanding.request().encode().map_err(|_| STATUS_REJECTED)?;
+        let response_stream = ResponseStream::new(outstanding).map_err(|_| STATUS_REJECTED)?;
+        self.last_request_id = request_id;
+        self.pending = Some(response_stream);
+        Ok(encoded)
+    }
+
+    fn accept_response(&mut self, bytes: &[u8]) -> Result<bool, i32> {
+        if self.poisoned || bytes.is_empty() || bytes.len() > MAX_FRAME_BYTES {
+            self.poisoned = true;
+            return Err(STATUS_REJECTED);
+        }
+        let stream = self.pending.as_mut().ok_or(STATUS_NO_PENDING_REQUEST)?;
+        let (consumed, response) = stream.push(bytes).map_err(|_| {
+            self.poisoned = true;
+            STATUS_REJECTED
+        })?;
+        if consumed != bytes.len() {
+            self.poisoned = true;
+            return Err(STATUS_REJECTED);
+        }
+        if response.is_none() {
+            return Ok(false);
+        }
+        let mut completed = self.pending.take().ok_or(STATUS_NO_PENDING_REQUEST)?;
+        completed.finish().map_err(|_| {
+            self.poisoned = true;
+            STATUS_REJECTED
+        })?;
+        Ok(true)
     }
 }
 
@@ -228,6 +297,88 @@ pub unsafe extern "C" fn midsunday_restore_bridge_destroy(handle: *mut c_void) {
     }
 }
 
+/// Create the client-side protocol state using session values received over
+/// the already-authenticated native pipe. Session values are not credentials.
+#[no_mangle]
+pub unsafe extern "C" fn midsunday_restore_client_create(
+    session_id: u64,
+    nonce: u64,
+) -> *mut c_void {
+    match catch_unwind(AssertUnwindSafe(|| BrokerClientConnection::new(session_id, nonce))) {
+        Ok(Ok(connection)) => Box::into_raw(Box::new(connection)).cast(),
+        _ => ptr::null_mut(),
+    }
+}
+
+/// Encode one bounded Ping request. The output buffer must hold MAX_FRAME_BYTES
+/// so a too-small buffer cannot consume a request ID or create pending state.
+#[no_mangle]
+pub unsafe extern "C" fn midsunday_restore_client_create_ping(
+    handle: *mut c_void,
+    output: *mut u8,
+    output_capacity: usize,
+    output_written: *mut usize,
+) -> i32 {
+    if handle.is_null() || output.is_null() || output_written.is_null() {
+        return STATUS_INVALID_ARGUMENT;
+    }
+    unsafe { *output_written = 0; }
+    if output_capacity < MAX_FRAME_BYTES {
+        unsafe { *output_written = MAX_FRAME_BYTES; }
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        let client = unsafe { &mut *handle.cast::<BrokerClientConnection>() };
+        match client.create_ping() {
+            Ok(bytes) => copy_output(&bytes, output, output_capacity, output_written),
+            Err(status) => status,
+        }
+    })) {
+        Ok(status) => status,
+        Err(_) => STATUS_PANIC,
+    }
+}
+
+/// Feed one bounded broker response fragment. NEED_MORE means the response
+/// frame is incomplete; OK means its session and request correlation validated.
+#[no_mangle]
+pub unsafe extern "C" fn midsunday_restore_client_accept_response(
+    handle: *mut c_void,
+    input: *const u8,
+    input_len: usize,
+) -> i32 {
+    if handle.is_null() || input.is_null() || input_len == 0 {
+        return STATUS_INVALID_ARGUMENT;
+    }
+    if input_len > MAX_FRAME_BYTES {
+        let client = unsafe { &mut *handle.cast::<BrokerClientConnection>() };
+        client.poisoned = true;
+        return STATUS_REJECTED;
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        let client = unsafe { &mut *handle.cast::<BrokerClientConnection>() };
+        let bytes = unsafe { slice::from_raw_parts(input, input_len) };
+        match client.accept_response(bytes) {
+            Ok(true) => STATUS_OK,
+            Ok(false) => STATUS_NEED_MORE,
+            Err(status) => status,
+        }
+    })) {
+        Ok(status) => status,
+        Err(_) => STATUS_PANIC,
+    }
+}
+
+/// Destroy a client connection created by midsunday_restore_client_create.
+#[no_mangle]
+pub unsafe extern "C" fn midsunday_restore_client_destroy(handle: *mut c_void) {
+    if !handle.is_null() {
+        let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+            drop(Box::from_raw(handle.cast::<BrokerClientConnection>()));
+        }));
+    }
+}
+
 /// Stable status values for the native caller.
 #[no_mangle]
 pub extern "C" fn midsunday_restore_bridge_status_ok() -> i32 { STATUS_OK }
@@ -263,6 +414,42 @@ mod tests {
             version: VERSION, operation, request_id: id,
             session_id, nonce, payload: Vec::new(),
         }.encode().unwrap()
+    }
+
+    #[test]
+    fn client_ping_round_trips_through_server_session_and_correlates_response() {
+        use restore_broker_protocol::{Response, Session};
+        let mut client = BrokerClientConnection::new(42, 77).unwrap();
+        let request_bytes = client.create_ping().unwrap();
+        let accepted = Session::new(42, 77).unwrap().accept(&request_bytes).unwrap();
+        let response_bytes = Response::for_accepted_request(accepted).unwrap().encode().unwrap();
+        assert!(client.accept_response(&response_bytes).unwrap());
+        assert_eq!(client.accept_response(&response_bytes), Err(STATUS_NO_PENDING_REQUEST));
+    }
+
+    #[test]
+    fn client_rejects_wrong_session_or_request_correlation() {
+        use restore_broker_protocol::{Response, Session};
+        let mut client = BrokerClientConnection::new(42, 77).unwrap();
+        let request_bytes = client.create_ping().unwrap();
+        let accepted = Session::new(42, 77).unwrap().accept(&request_bytes).unwrap();
+        let mut response = Response::for_accepted_request(accepted).unwrap();
+        response.request_id += 1;
+        let response_bytes = response.encode().unwrap();
+        assert_eq!(client.accept_response(&response_bytes), Err(STATUS_REJECTED));
+        assert!(client.poisoned);
+    }
+
+    #[test]
+    fn client_response_stream_accepts_bounded_fragments() {
+        use restore_broker_protocol::{Response, Session};
+        let mut client = BrokerClientConnection::new(42, 77).unwrap();
+        let request_bytes = client.create_ping().unwrap();
+        let accepted = Session::new(42, 77).unwrap().accept(&request_bytes).unwrap();
+        let response_bytes = Response::for_accepted_request(accepted).unwrap().encode().unwrap();
+        let split = 11;
+        assert_eq!(client.accept_response(&response_bytes[..split]).unwrap(), false);
+        assert_eq!(client.accept_response(&response_bytes[split..]).unwrap(), true);
     }
 
     #[test]
