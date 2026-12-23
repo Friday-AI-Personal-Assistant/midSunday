@@ -2371,7 +2371,7 @@ std::vector<BYTE> RunAppContainerWorker(
     mutable_fixture_command.push_back(L'\0');
     PROCESS_INFORMATION fixture_information{};
     SetLastError(ERROR_SUCCESS);
-    const BOOL fixture_created = CreateProcessAsUserW(source_token, nullptr,
+    const BOOL fixture_created = CreateProcessAsUserW(source_token, g_fixture_path.c_str(),
         mutable_fixture_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
         g_staging_root.c_str(), &fixture_startup.StartupInfo, &fixture_information);
