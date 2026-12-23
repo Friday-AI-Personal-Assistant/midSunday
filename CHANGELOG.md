@@ -2853,10 +2853,22 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Documentation/design only; no code or CI run was added. The original direct LocalService CreateAppContainerToken failure remains Win32 error 5, and Restore remains unavailable.
 
 
-## 2026-12-23 — Windows Restore broker: derive source process and token from SCM (#253)
-- Remove the source PID and remote token-handle value from the diagnostic SYSTEM broker command line.
-- Query the configured source service through SCM and derive its own-process PID directly; recheck the same PID after token acquisition.
-- Open the source process with PROCESS_QUERY_LIMITED_INFORMATION and obtain its primary token with OpenProcessToken using only TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY.
-- Retain exact source-token validation and TokenId comparison against an independent query-only process-token snapshot. Remove the LocalService report-file publication of its token-handle value.
-- The corrected Windows probe #253 passed, including existing worker/AppContainer containment, Job Object cleanup, DACL and named-pipe trusted/hostile process proofs. #252 was an intermediate argument-contract mismatch between two sequential commits; #253 verified the completed source changes.
-- This removes an unnecessary numeric handle-transfer interface. It does not fix the original direct LocalService CreateAppContainerToken Win32 error 5 or enable Restore. The next slice is broker-owned pipe transport authenticated against the SCM-derived process object.
+## 2026-12-23 — Windows Restore broker: derive source process and token from SCM (#252–#254)
+- #252 passed after correcting the named-pipe proof README; it was documentation-only and did not test the broker source-token change.
+- #253 failed because the broker's new command-line contract landed before the matching service-harness update. The old harness still supplied the removed PID/token-handle arguments.
+- #254 passed after both source changes were present.
+- The broker now obtains the source service PID directly from SCM; the PID is no longer supplied on the broker command line.
+- The broker opens the SCM-identified process with PROCESS_QUERY_LIMITED_INFORMATION and opens its primary token with TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY using OpenProcessToken.
+- The exact source-token checks and TokenId comparison against an independent query-only process-token snapshot remain enforced. SCM must still report the same PID after token acquisition, and the process must remain active.
+- The LocalService process no longer publishes a numeric token handle in its report file. The broker no longer accepts a remote token-handle value on its command line. The old strict numeric PID/handle parser was removed because those arguments no longer exist.
+- #254 also passed the existing AppContainer worker, Job Object cleanup, DACL, and trusted-process/same-logon-hostile pipe proofs.
+- This removes an unnecessary numeric handle-transfer interface. It does not fix the original direct LocalService CreateAppContainerToken Win32 error 5 or enable Restore. The diagnostic broker remains test-only.
+
+## 2026-12-23 — Windows Restore broker-owned pipe authentication (#255–#260)
+- #255 passed the first broker-owned LocalSystem named-pipe handshake. The pipe had a protected DACL granting SYSTEM full access and the exact Restore service SID read/write access, with remote clients rejected. The broker matched the pipe client to the SCM-reported service process using CompareObjectHandles and verified the impersonated LocalService token, service SID, and session.
+- #256–#259 failed while adding a same-service-token hostile child. The child helper called WaitNamedPipeW only once; when the broker had not created the pipe yet, Windows returned ERROR_FILE_NOT_FOUND immediately. The service then stopped before the broker could complete its handshake. A bounded SCM PID wait, early RUNNING report, and longer timeout alone did not correct the one-shot client discovery logic. No security check was relaxed.
+- #260 passed after the hostile child adopted the existing client's bounded retry behaviour for ERROR_FILE_NOT_FOUND, ERROR_SEM_TIMEOUT, and ERROR_PIPE_BUSY.
+- #260's broker log records exactly one hostile process-object rejection, followed by successful authentication of the actual SCM service process. The hostile child inherits the LocalService service token and is admitted by the service-SID pipe DACL, but is rejected because its process object differs from the SCM-authenticated service process.
+- #260 also passed the existing trusted/hostile named-pipe regression, source-token validation and direct OpenProcessToken acquisition, AppContainer worker isolation, Job Object containment, and cleanup proofs.
+- The broker-owned pipe is still part of a disposable CI diagnostic service. It is not yet the installed production broker transport. The Rust broker protocol and worker bridge are not yet connected to this pipe, and production request authorization, safe resource grants, signed installation/configuration protection, transaction safety, and physical Windows 10/11 validation remain open.
+- The original direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Restore remains unavailable.

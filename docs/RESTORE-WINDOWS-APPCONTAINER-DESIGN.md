@@ -177,3 +177,19 @@ The architecture boundary is the important finding. The SYSTEM broker is created
 Therefore, do not add another test for token SID shape, TokenId binding, SCM state, numeric argument parsing, or the already-proven named-pipe trusted/hostile process distinction. The next work item is a production broker threat model and transport design: trusted bootstrap, authenticated peer/process binding, fixed request authorization, safe resource-handle transfer, protected service installation/configuration, bounded connection lifecycle, and fail-closed behavior. Implement only after the design resolves those questions and reuses existing tested components.
 
 Current failure status: direct CreateAppContainerToken from restricted LocalService still returns Win32 error 5. The SYSTEM broker result is diagnostic only. No production broker IPC or enabled Restore path exists; Restore remains unavailable.
+
+
+## 12. Broker-owned pipe and same-token hostile-process rejection (#255–#260, 2026-12-23)
+
+The diagnostic LocalSystem broker now creates a single-instance local named pipe using a protected explicit DACL. The effective DACL is read back and required to contain exactly SYSTEM full access and the Restore service SID read/write access. PIPE_REJECT_REMOTE_CLIENTS is enabled.
+
+The restricted LocalService service connects as the pipe client. The broker reads the pipe-reported client PID/session, impersonates the client, validates the LocalService user SID and enabled Restore service SID, checks the token session against the pipe session, and compares the pipe client process object with the independently opened SCM-reported service process using CompareObjectHandles. The source PID is derived from SCM; neither PID nor token-handle numbers are accepted from the client.
+
+The harness also starts a hostile child from the LocalService service process. The child inherits the same service token, so the service-SID DACL admits it. The broker rejects that connection because its process object does not match the SCM service process, disconnects it, and then accepts the actual service process. #260's output records exactly one hostile process-object rejection and successful trusted-process authentication. This is the broker-owned pipe proof; the earlier standalone pipe proof remains as separate regression coverage.
+
+Run history for this slice:
+- #255 passed the broker-owned pipe DACL and trusted SCM-process handshake.
+- #256–#259 failed while adding the hostile child. The child helper called WaitNamedPipeW once; ERROR_FILE_NOT_FOUND is returned immediately if the broker has not yet created the pipe. The child therefore exited before the broker was ready. The fix was to retry ERROR_FILE_NOT_FOUND, ERROR_SEM_TIMEOUT, and ERROR_PIPE_BUSY within a bounded 30-second window, matching the existing service client behaviour.
+- #260 passed the full Windows proof, including the hostile-child rejection, actual service acceptance, source-token validation/acquisition, AppContainer worker isolation, Job Object containment, and cleanup.
+
+**Evidence boundary:** This is still a disposable CI broker and a test-only fixed handshake. It does not yet use the Rust broker protocol over the pipe, authorize a production Restore operation, transfer restore-resource handles, or prove installed-service/configuration integrity. The worker bridge's generic process launcher must not bypass the native broker's AppContainer and Job Object controls. The direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Restore remains unavailable.
