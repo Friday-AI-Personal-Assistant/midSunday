@@ -5831,7 +5831,8 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         Quote(cleanup.system_broker_service_name) + L" " + Quote(cleanup.report) + L" " +
         std::to_wstring(service_process_id) + L" " + std::to_wstring(remote_token_handle) + L" " +
         Quote(package_sid) + L" " + Quote(service_sid) + L" " + Quote(fixture_path) + L" " +
-        Quote(staging_root) + L" " + Quote(marker_path) + L" " + Quote(desktop_path);
+        Quote(staging_root) + L" " + Quote(marker_path) + L" " + Quote(desktop_path) + L" " +
+        Quote(cleanup.service_name);
     cleanup.system_broker_service = CreateServiceW(cleanup.manager,
         cleanup.system_broker_service_name.c_str(), cleanup.system_broker_service_name.c_str(),
         SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
@@ -6634,6 +6635,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-profile-object-dacl-canary=",
         L"system-broker-source-token-validation=",
         L"system-broker-source-process-token-binding=",
+        L"system-broker-scm-source-service-validation=",
         L"system-broker-actual-profile-dacl-accesscheck=",
         L"system-broker-appcontainer-job-object-canary=",
         L"system-broker-appcontainer-job-object-canary-cleanup=",
