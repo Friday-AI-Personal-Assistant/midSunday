@@ -3353,61 +3353,124 @@ static void ConnectToSystemBrokerPipe() {
             std::to_string(hostile_exit));
     AppendServiceReport(L"broker-pipe-hostile-child=rejected;inherited-service-token;different-process-object");
 
-    ScopedPipeHandle pipe;
-    bool opened = false;
-    const ULONGLONG connect_deadline = GetTickCount64() + 15000;
-    while (GetTickCount64() < connect_deadline) {
-        if (!WaitNamedPipeW(pipe_name.c_str(), 250)) {
+    const auto open_authenticated_pipe = [&](ScopedPipeHandle& pipe) {
+        bool opened = false;
+        const ULONGLONG connect_deadline = GetTickCount64() + 15000;
+        while (GetTickCount64() < connect_deadline) {
+            if (!WaitNamedPipeW(pipe_name.c_str(), 250)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_SEM_TIMEOUT || error == ERROR_FILE_NOT_FOUND ||
+                    error == ERROR_PIPE_BUSY)
+                    continue;
+                throw std::runtime_error("WaitNamedPipeW(SYSTEM broker) failed;win32=" +
+                    std::to_string(error));
+            }
+            pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
+                0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (pipe.value != INVALID_HANDLE_VALUE) {
+                opened = true;
+                break;
+            }
             const DWORD error = GetLastError();
-            if (error == ERROR_SEM_TIMEOUT || error == ERROR_FILE_NOT_FOUND ||
-                error == ERROR_PIPE_BUSY)
+            if (error == ERROR_PIPE_BUSY || error == ERROR_FILE_NOT_FOUND)
                 continue;
-            throw std::runtime_error("WaitNamedPipeW(SYSTEM broker) failed;win32=" +
+            throw std::runtime_error("CreateFileW(SYSTEM broker pipe) failed;win32=" +
                 std::to_string(error));
         }
-        pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
-            0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (pipe.value != INVALID_HANDLE_VALUE) {
-            opened = true;
-            break;
+        if (!opened)
+            throw std::runtime_error("timed out connecting to the LocalSystem broker pipe");
+
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        Check(SetNamedPipeHandleState(pipe.value, &mode, nullptr, nullptr),
+            "SetNamedPipeHandleState(SYSTEM broker client)");
+        const BYTE request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
+        DWORD written = 0;
+        Check(WriteFile(pipe.value, request, sizeof(request), &written, nullptr),
+            "WriteFile(SYSTEM broker pipe handshake)");
+        if (written != sizeof(request))
+            throw std::runtime_error("SYSTEM broker pipe handshake request was partially written");
+
+        BYTE response[20]{};
+        DWORD received = 0;
+        if (!ReadFile(pipe.value, response, sizeof(response), &received, nullptr))
+            throw std::runtime_error("ReadFile(SYSTEM broker authenticated session response) failed;win32=" +
+                std::to_string(GetLastError()));
+        const BYTE expected_response[4] = {'A', 'C', 'K', '!'};
+        if (received != sizeof(response) ||
+            memcmp(response, expected_response, sizeof(expected_response)) != 0)
+            throw std::runtime_error("SYSTEM broker authenticated session response is malformed");
+        uint64_t session_id = 0;
+        uint64_t nonce = 0;
+        for (unsigned index = 0; index < 8; ++index) {
+            session_id |= static_cast<uint64_t>(response[4 + index]) << (index * 8);
+            nonce |= static_cast<uint64_t>(response[12 + index]) << (index * 8);
         }
-        const DWORD error = GetLastError();
-        if (error == ERROR_PIPE_BUSY || error == ERROR_FILE_NOT_FOUND)
-            continue;
-        throw std::runtime_error("CreateFileW(SYSTEM broker pipe) failed;win32=" +
-            std::to_string(error));
+        if (session_id == 0 || nonce == 0)
+            throw std::runtime_error("SYSTEM broker returned zero Rust protocol session values");
+        return std::pair<uint64_t, uint64_t>{session_id, nonce};
+    };
+
+    // First, prove the authenticated pipe rejects a well-formed Ping carrying
+    // a deliberately incorrect nonce. The broker must close this connection
+    // before creating a Worker or writing any response.
+    {
+        ScopedPipeHandle negative_pipe;
+        const auto [negative_session_id, negative_nonce] =
+            open_authenticated_pipe(negative_pipe);
+        void* negative_client = midsunday_restore_client_create(
+            negative_session_id, negative_nonce);
+        if (!negative_client)
+            throw std::runtime_error("Rust broker negative-test client creation failed");
+        struct NegativeClientGuard {
+            void* value;
+            ~NegativeClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } negative_client_guard{negative_client};
+        BYTE invalid_nonce_frame[100]{};
+        size_t invalid_nonce_frame_bytes = 0;
+        const int32_t negative_status = midsunday_restore_client_create_ping(
+            negative_client, invalid_nonce_frame, sizeof(invalid_nonce_frame),
+            &invalid_nonce_frame_bytes);
+        if (negative_status != midsunday_restore_bridge_status_ok() ||
+            invalid_nonce_frame_bytes != 36)
+            throw std::runtime_error("Rust broker could not encode the negative-test Ping frame");
+        invalid_nonce_frame[28] ^= 0x01;
+        DWORD negative_written = 0;
+        Check(WriteFile(negative_pipe.value, invalid_nonce_frame,
+            static_cast<DWORD>(invalid_nonce_frame_bytes), &negative_written, nullptr),
+            "WriteFile(wrong-nonce Ping to authenticated SYSTEM broker)");
+        if (negative_written != invalid_nonce_frame_bytes)
+            throw std::runtime_error("wrong-nonce Ping frame was partially written");
+        bool rejected_without_response = false;
+        const ULONGLONG negative_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < negative_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(negative_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(wrong-nonce rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for the rejected wrong-nonce Ping");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close the wrong-nonce connection without a response");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=wrong-nonce;connection-closed;response-bytes=0");
     }
-    if (!opened)
-        throw std::runtime_error("timed out connecting to the LocalSystem broker pipe");
 
-    DWORD mode = PIPE_READMODE_MESSAGE;
-    Check(SetNamedPipeHandleState(pipe.value, &mode, nullptr, nullptr),
-        "SetNamedPipeHandleState(SYSTEM broker client)");
-    const BYTE request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
-    DWORD written = 0;
-    Check(WriteFile(pipe.value, request, sizeof(request), &written, nullptr),
-        "WriteFile(SYSTEM broker pipe handshake)");
-    if (written != sizeof(request))
-        throw std::runtime_error("SYSTEM broker pipe handshake request was partially written");
-
-    BYTE response[20]{};
-    DWORD received = 0;
-    if (!ReadFile(pipe.value, response, sizeof(response), &received, nullptr))
-        throw std::runtime_error("ReadFile(SYSTEM broker authenticated session response) failed;win32=" +
-            std::to_string(GetLastError()));
-    const BYTE expected_response[4] = {'A', 'C', 'K', '!'};
-    if (received != sizeof(response) ||
-        memcmp(response, expected_response, sizeof(expected_response)) != 0)
-        throw std::runtime_error("SYSTEM broker authenticated session response is malformed");
-    uint64_t session_id = 0;
-    uint64_t nonce = 0;
-    for (unsigned index = 0; index < 8; ++index) {
-        session_id |= static_cast<uint64_t>(response[4 + index]) << (index * 8);
-        nonce |= static_cast<uint64_t>(response[12 + index]) << (index * 8);
-    }
-    if (session_id == 0 || nonce == 0)
-        throw std::runtime_error("SYSTEM broker returned zero Rust protocol session values");
-
+    ScopedPipeHandle pipe;
+    const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
     if (!native_client)
         throw std::runtime_error("Rust broker client bridge session creation failed");
@@ -6850,6 +6913,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-dacl=",
         L"system-broker-pipe-peer-authentication=",
         L"system-broker-pipe-hostile-process-rejections=",
+        L"system-broker-pipe-protocol-negative=",
+        L"system-broker-pipe-protocol-negative-count=",
         L"system-broker-rust-protocol-transport=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
@@ -6899,6 +6964,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-pipe-hostile-process-rejections=") != 1 ||
         broker_hostile_rejections != L"system-broker-pipe-hostile-process-rejections=1")
         throw std::runtime_error("SYSTEM broker did not record exactly one hostile same-token process-object rejection");
+
+    const std::wstring protocol_negative_record =
+        find_report_line(L"system-broker-pipe-protocol-negative=");
+    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 1 ||
+        protocol_negative_record !=
+            L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" ||
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=1") != 1)
+        throw std::runtime_error(
+            "SYSTEM broker did not fail closed on exactly one authenticated wrong-nonce Ping without launching a Worker or sending a response");
 
     const std::wstring rust_transport_record =
         find_report_line(L"system-broker-rust-protocol-transport=");
