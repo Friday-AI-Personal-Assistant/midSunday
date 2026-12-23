@@ -6552,7 +6552,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         "CopyFileW(Rust Restore Worker into protected service staging)");
     SetAndVerifyAppContainerExecutableFileSecurity(service_fixture, service_sid, harness_sid, package_sid_text);
     SetAndVerifyAppContainerExecutableFileSecurity(service_worker, service_sid, harness_sid, package_sid_text);
-    AppendServiceReport(L"worker-executable-acl=verified;appcontainer-read-execute=1");
+    {
+        // This code runs in the harness process, not inside the LocalService
+        // service process. AppendServiceReport uses the service-only
+        // g_report_path, which is intentionally unset in this process.
+        std::wofstream worker_acl_report(std::filesystem::path(cleanup.report), std::ios::app);
+        if (!worker_acl_report)
+            throw std::runtime_error("cannot append Worker executable ACL proof to harness report");
+        worker_acl_report << L"worker-executable-acl=verified;appcontainer-read-execute=1\\n";
+        worker_acl_report.flush();
+        if (!worker_acl_report)
+            throw std::runtime_error("cannot flush Worker executable ACL proof to harness report");
+    }
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
         Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(service_fixture);
     Check(ChangeServiceConfigW(cleanup.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
