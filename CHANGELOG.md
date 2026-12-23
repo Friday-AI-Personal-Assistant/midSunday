@@ -2843,3 +2843,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Keep the broker diagnostic-only. The direct restricted LocalService CreateAppContainerToken call still fails with Win32 error 5; Restore remains unavailable.
 - Final Windows probe #251 passed with the source-token, SCM identity, DACL canary, worker containment, and pipe-authentication markers verified. Intermediate #245–#246 failures were caused by an over-strict SERVICE_RUNNING assumption during startup; #247 corrected it. #248 exposed a Windows max macro collision; #249 corrected it.
 
+
+
+## 2026-12-23 — Windows Restore broker trust-bootstrap design checkpoint
+- Audited the existing broker protocol and worker bridge; their bounded framing, replay/session checks, typed one-use request boundaries, and Ping translation are already implemented and must be reused.
+- Confirmed the existing named-pipe proof already rejects a hostile same-SID process through CompareObjectHandles. Its trusted process handle is pre-registered by the elevated test harness through a report file, so this is a test-only bootstrap rather than production authentication.
+- Documented a production candidate in which the restricted LocalService service connects to a broker-owned LocalSystem named pipe and the broker binds the pipe client to the fixed SCM-reported service process using process-object comparison and token validation.
+- Identified one focused Windows proof before protocol integration: whether OpenProcessToken on the authenticated SCM process handle grants the exact TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY rights. No fallback to a client-supplied numeric handle is permitted.
+- Documentation/design only; no code or CI run was added. The original direct LocalService CreateAppContainerToken failure remains Win32 error 5, and Restore remains unavailable.
