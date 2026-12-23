@@ -2104,19 +2104,30 @@ DWORD VerifyScmSourceService() {
 
     SERVICE_STATUS_PROCESS status{};
     DWORD returned = 0;
-    if (!QueryServiceStatusEx(service.value, SC_STATUS_PROCESS_INFO,
-            reinterpret_cast<BYTE*>(&status), sizeof(status), &returned))
-        throw std::runtime_error("QueryServiceStatusEx(source service) failed;win32=" +
-            std::to_string(GetLastError()));
-    const bool service_state_valid =
-        status.dwCurrentState == SERVICE_START_PENDING ||
-        status.dwCurrentState == SERVICE_RUNNING;
-    if (returned < sizeof(status) || !service_state_valid ||
-        status.dwServiceType != SERVICE_WIN32_OWN_PROCESS || status.dwProcessId == 0)
-        throw std::runtime_error("SCM source service identity mismatch;state=" +
-            std::to_string(status.dwCurrentState) + ";type=" +
-            std::to_string(status.dwServiceType) + ";pid=" +
-            std::to_string(status.dwProcessId));
+    const ULONGLONG process_id_deadline = GetTickCount64() + 5000;
+    for (;;) {
+        if (!QueryServiceStatusEx(service.value, SC_STATUS_PROCESS_INFO,
+                reinterpret_cast<BYTE*>(&status), sizeof(status), &returned))
+            throw std::runtime_error("QueryServiceStatusEx(source service) failed;win32=" +
+                std::to_string(GetLastError()));
+        const bool service_state_valid =
+            status.dwCurrentState == SERVICE_START_PENDING ||
+            status.dwCurrentState == SERVICE_RUNNING;
+        if (returned < sizeof(status) || !service_state_valid ||
+            status.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
+            throw std::runtime_error("SCM source service identity mismatch;state=" +
+                std::to_string(status.dwCurrentState) + ";type=" +
+                std::to_string(status.dwServiceType) + ";pid=" +
+                std::to_string(status.dwProcessId));
+        if (status.dwProcessId != 0)
+            break;
+        if (status.dwCurrentState != SERVICE_START_PENDING ||
+            GetTickCount64() >= process_id_deadline)
+            throw std::runtime_error("SCM did not publish a nonzero PID for the pending Restore service before the bounded deadline;state=" +
+                std::to_string(status.dwCurrentState) + ";type=" +
+                std::to_string(status.dwServiceType) + ";pid=0");
+        Sleep(25);
+    }
 
     DWORD required = 0;
     SetLastError(ERROR_SUCCESS);
@@ -2288,7 +2299,6 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid) {
             "OpenProcess(SYSTEM broker pipe client process)");
         SetLastError(ERROR_SUCCESS);
         const BOOL same_process_object = compare_objects(source_process, client_process.value);
-        const DWORD compare_error = GetLastError();
         if (!same_process_object) {
             ++hostile_processes_rejected;
             AppendReport(L"system-broker-pipe-hostile-process-rejected=process-object-mismatch;pid=" +
