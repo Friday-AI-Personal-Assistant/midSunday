@@ -2521,7 +2521,64 @@ std::vector<BYTE> RunAppContainerWorker(
                                     throw std::runtime_error(
                                         "native LowBox Worker control did not terminate before resume");
                                 lowbox_process.completed = true;
-                                result += L";child-token-verified=1;job-contained=1;terminated-before-resume=1";
+                                result += L";fixture-child-token-verified=1;fixture-job-contained=1;fixture-terminated-before-resume=1";
+                            }
+
+                            // Use the same native LowBox token to test the actual
+                            // staged Rust Worker image, but without the
+                            // SECURITY_CAPABILITIES attribute or inherited handles.
+                            // Keep it suspended and Job-contained, then terminate it.
+                            std::vector<wchar_t> native_worker_command(command.begin(), command.end());
+                            native_worker_command.push_back(L'\\0');
+                            PROCESS_INFORMATION native_worker_information{};
+                            SetLastError(ERROR_SUCCESS);
+                            const BOOL native_worker_created = CreateProcessAsUserW(
+                                lowbox_token.value, g_worker_path.c_str(),
+                                native_worker_command.data(), nullptr, nullptr, FALSE,
+                                CREATE_SUSPENDED, nullptr, g_staging_root.c_str(),
+                                &lowbox_startup, &native_worker_information);
+                            const DWORD native_worker_error = native_worker_created
+                                ? ERROR_SUCCESS : GetLastError();
+                            result += L";worker-launch=" +
+                                std::wstring(native_worker_created
+                                    ? L"created-suspended" : L"failed") +
+                                L";worker-launch-win32=" + std::to_wstring(native_worker_error);
+                            if (native_worker_created) {
+                                ChildProcess native_worker_process;
+                                native_worker_process.value = native_worker_information.hProcess;
+                                Handle native_worker_thread;
+                                native_worker_thread.value = native_worker_information.hThread;
+                                VerifyChildToken(native_worker_process.value, source_token,
+                                    security.AppContainerSid);
+                                Handle native_worker_job;
+                                native_worker_job.value = CreateJobObjectW(nullptr, nullptr);
+                                Check(native_worker_job.value != nullptr,
+                                    "CreateJobObjectW(native LowBox Worker image control)");
+                                JOBOBJECT_EXTENDED_LIMIT_INFORMATION native_worker_limits{};
+                                native_worker_limits.BasicLimitInformation.LimitFlags =
+                                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                                Check(SetInformationJobObject(native_worker_job.value,
+                                    JobObjectExtendedLimitInformation, &native_worker_limits,
+                                    sizeof(native_worker_limits)),
+                                    "SetInformationJobObject(native LowBox Worker image control)");
+                                Check(AssignProcessToJobObject(native_worker_job.value,
+                                    native_worker_process.value),
+                                    "AssignProcessToJobObject(native LowBox Worker image control)");
+                                BOOL native_worker_in_job = FALSE;
+                                Check(IsProcessInJob(native_worker_process.value,
+                                    native_worker_job.value, &native_worker_in_job),
+                                    "IsProcessInJob(native LowBox Worker image control)");
+                                if (!native_worker_in_job)
+                                    throw std::runtime_error(
+                                        "native LowBox Worker image escaped its Job Object");
+                                Check(TerminateProcess(native_worker_process.value,
+                                    ERROR_PROCESS_ABORTED),
+                                    "TerminateProcess(native LowBox Worker image before resume)");
+                                if (WaitForSingleObject(native_worker_process.value, 5000) != WAIT_OBJECT_0)
+                                    throw std::runtime_error(
+                                        "native LowBox Worker image did not terminate before resume");
+                                native_worker_process.completed = true;
+                                result += L";worker-child-token-verified=1;worker-job-contained=1;worker-terminated-before-resume=1";
                             }
                         }
                     }
