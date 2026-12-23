@@ -25,8 +25,6 @@ namespace {
 std::wstring g_service_name;
 std::wstring g_source_service_name;
 std::wstring g_report_path;
-DWORD g_target_pid = 0;
-ULONG_PTR g_remote_token_handle = 0;
 std::wstring g_package_sid;
 std::wstring g_service_sid;
 std::wstring g_fixture_path;
@@ -2091,7 +2089,7 @@ void PinStagingPaths(StagingPathPins& pins, const std::wstring& staging_root) {
 }
 
 
-void VerifyScmSourceService() {
+DWORD VerifyScmSourceService() {
     ScHandle manager;
     manager.value = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!manager.value)
@@ -2114,13 +2112,11 @@ void VerifyScmSourceService() {
         status.dwCurrentState == SERVICE_START_PENDING ||
         status.dwCurrentState == SERVICE_RUNNING;
     if (returned < sizeof(status) || !service_state_valid ||
-        status.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
-        status.dwProcessId != g_target_pid)
+        status.dwServiceType != SERVICE_WIN32_OWN_PROCESS || status.dwProcessId == 0)
         throw std::runtime_error("SCM source service identity mismatch;state=" +
             std::to_string(status.dwCurrentState) + ";type=" +
             std::to_string(status.dwServiceType) + ";pid=" +
-            std::to_string(status.dwProcessId) + ";expected-pid=" +
-            std::to_string(g_target_pid));
+            std::to_string(status.dwProcessId));
 
     DWORD required = 0;
     SetLastError(ERROR_SUCCESS);
@@ -2138,11 +2134,12 @@ void VerifyScmSourceService() {
     if (sid_info->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
         throw std::runtime_error("SCM source service is not configured with SERVICE_SID_TYPE_RESTRICTED");
 
-    AppendReport(L"system-broker-scm-source-service-validation=start-pending-or-running;own-process;pid-matches;restricted-service-sid");
+    AppendReport(L"system-broker-scm-source-service-validation=start-pending-or-running;own-process;scm-pid-derived;restricted-service-sid");
+    return status.dwProcessId;
 }
 
 void RunBroker() {
-    VerifyScmSourceService();
+    const DWORD source_pid = VerifyScmSourceService();
     Handle own_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &own_token.value),
         "OpenProcessToken(SYSTEM broker identity)");
@@ -2150,9 +2147,9 @@ void RunBroker() {
         throw std::runtime_error("broker process is not running as LocalSystem");
 
     Handle source_process;
-    source_process.value = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
-        FALSE, g_target_pid);
-    Check(source_process.value != nullptr, "OpenProcess(LocalService source process)");
+    source_process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, source_pid);
+    Check(source_process.value != nullptr, "OpenProcess(SCM-reported LocalService source process)");
     DWORD source_exit_code = 0;
     Check(GetExitCodeProcess(source_process.value, &source_exit_code),
         "GetExitCodeProcess(LocalService source process before token hand-off)");
@@ -2168,19 +2165,22 @@ void RunBroker() {
     const LUID process_primary_token_id = TokenId(source_process_token.value);
 
     Handle source_token;
-    Check(DuplicateHandle(source_process.value,
-        reinterpret_cast<HANDLE>(g_remote_token_handle), GetCurrentProcess(),
-        &source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
-        FALSE, 0), "DuplicateHandle(exact LocalService primary token)");
+    constexpr DWORD source_token_access =
+        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
+    Check(OpenProcessToken(source_process.value, source_token_access, &source_token.value),
+        "OpenProcessToken(SCM-authenticated LocalService primary token with minimum rights)");
     VerifySourceToken(source_token.value);
-    const LUID duplicated_token_id = TokenId(source_token.value);
-    if (!SameLuid(process_primary_token_id, duplicated_token_id))
-        throw std::runtime_error("broker token handle does not identify the SCM-reported process primary token");
+    const LUID opened_token_id = TokenId(source_token.value);
+    if (!SameLuid(process_primary_token_id, opened_token_id))
+        throw std::runtime_error("minimum-rights source token handle does not identify the SCM-reported process primary token");
+    if (VerifyScmSourceService() != source_pid)
+        throw std::runtime_error("SCM source service PID changed during source-token acquisition");
     Check(GetExitCodeProcess(source_process.value, &source_exit_code),
         "GetExitCodeProcess(LocalService source process after token hand-off)");
     if (source_exit_code != STILL_ACTIVE)
         throw std::runtime_error("SCM-reported LocalService source process exited during token hand-off");
-    AppendReport(L"system-broker-source-process-token-binding=active-pid;localservice-primary;token-id-matches;service-sid-enabled");
+    AppendReport(L"system-broker-source-process-token-binding=scm-derived-pid;active-process;localservice-primary;token-id-matches;service-sid-enabled");
+    AppendReport(L"system-broker-source-token-acquisition=OpenProcessToken;rights=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY");
     ReportTokenSnapshot(L"broker-source-scm-token", source_token.value);
 
     // Impersonation APIs require an impersonation token. Keep the exact
@@ -4062,65 +4062,23 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 }
 
-unsigned long long ParseUnsignedDecimal(const wchar_t* text,
-    unsigned long long maximum, const char* label) {
-    if (!text || *text == L'\0')
-        throw std::runtime_error(std::string(label) + " is empty");
-    unsigned long long value = 0;
-    for (const wchar_t* current = text; *current; ++current) {
-        if (*current < L'0' || *current > L'9')
-            throw std::runtime_error(std::string(label) + " must contain decimal digits only");
-        const unsigned long long digit = static_cast<unsigned long long>(*current - L'0');
-        if (value > (maximum - digit) / 10)
-            throw std::runtime_error(std::string(label) + " exceeds its permitted numeric range");
-        value = value * 10 + digit;
-    }
-    return value;
-}
-
-void VerifyStrictNumericArgumentParser() {
-    if (ParseUnsignedDecimal(L"0", ULLONG_MAX, "parser self-test") != 0 ||
-        ParseUnsignedDecimal(L"42", ULLONG_MAX, "parser self-test") != 42 ||
-        ParseUnsignedDecimal(L"18446744073709551615", ULLONG_MAX,
-            "parser self-test") != ULLONG_MAX)
-        throw std::runtime_error("strict numeric argument parser accepted the wrong valid value");
-    for (const wchar_t* invalid : {L"", L"-1", L"+1", L"12x", L" 12",
-            L"18446744073709551616"}) {
-        bool rejected = false;
-        try {
-            (void)ParseUnsignedDecimal(invalid, ULLONG_MAX, "parser self-test");
-        } catch (const std::exception&) {
-            rejected = true;
-        }
-        if (!rejected)
-            throw std::runtime_error("strict numeric argument parser accepted malformed input");
-    }
-}
-
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
+    if (argc != 11 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
-    try {
-        VerifyStrictNumericArgumentParser();
-        g_target_pid = static_cast<DWORD>(ParseUnsignedDecimal(argv[4],
-            MAXDWORD, "source process ID"));
-        g_remote_token_handle = static_cast<ULONG_PTR>(ParseUnsignedDecimal(argv[5],
-            static_cast<unsigned long long>((std::numeric_limits<ULONG_PTR>::max)()),
-            "remote source token handle"));
-    } catch (...) { return 2; }
-    AppendReport(L"system-broker-startup-argument-validation=decimal-only;malformed-rejected;overflow-rejected");
-    g_package_sid = argv[6];
-    g_service_sid = argv[7];
-    g_fixture_path = argv[8];
-    g_staging_root = argv[9];
-    g_marker_path = argv[10];
-    g_desktop_path = argv[11];
-    g_source_service_name = argv[12];
+    g_package_sid = argv[4];
+    g_service_sid = argv[5];
+    g_fixture_path = argv[6];
+    g_staging_root = argv[7];
+    g_marker_path = argv[8];
+    g_desktop_path = argv[9];
+    g_source_service_name = argv[10];
     if (g_service_name.empty() || g_report_path.empty() ||
-        g_source_service_name.empty() || g_target_pid == 0 ||
-        g_remote_token_handle == 0)
+        g_source_service_name.empty() || g_package_sid.empty() ||
+        g_service_sid.empty() || g_fixture_path.empty() ||
+        g_staging_root.empty() || g_marker_path.empty() || g_desktop_path.empty())
         return 2;
+    AppendReport(L"system-broker-startup-arguments=service-configured;no-client-pid-or-token-handle");
     SERVICE_TABLE_ENTRYW table[] = {
         { const_cast<LPWSTR>(g_service_name.c_str()), ServiceMain },
         { nullptr, nullptr }
