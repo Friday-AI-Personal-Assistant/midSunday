@@ -2341,12 +2341,18 @@ static void RunLocalServiceAppContainerStagingProbe() {
         precreated_package_directory = nullptr;
     }
 
-    // Keep an all-access handle to this restricted service token alive while
-    // the separate LocalSystem broker duplicates this exact primary token.
-    // The privilege differential above restores every adjusted privilege.
+    // Keep only the rights required for the separate LocalSystem broker
+    // to duplicate and use this exact restricted primary token. The broker
+    // independently requests the same narrow mask; no all-access token handle
+    // is needed for the hand-off. The privilege differential above restores
+    // every adjusted privilege before this handle is opened.
+    constexpr DWORD broker_source_token_access =
+        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
     ScopedTokenHandle broker_source_token;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &broker_source_token.value),
-        "OpenProcessToken(harness broker source handle)");
+    Check(OpenProcessToken(GetCurrentProcess(), broker_source_token_access,
+        &broker_source_token.value),
+        "OpenProcessToken(harness broker source token with minimum rights)");
+    AppendServiceReport(L"broker-source-token-handle-access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY");
     AppendServiceReport(L"broker-source-token-handle=" +
         std::to_wstring(reinterpret_cast<ULONG_PTR>(broker_source_token.value)));
 
