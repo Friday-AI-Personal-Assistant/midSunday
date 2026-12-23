@@ -4104,7 +4104,7 @@ int wmain(int argc, wchar_t** argv) {
         g_target_pid = static_cast<DWORD>(ParseUnsignedDecimal(argv[4],
             MAXDWORD, "source process ID"));
         g_remote_token_handle = static_cast<ULONG_PTR>(ParseUnsignedDecimal(argv[5],
-            static_cast<unsigned long long>(std::numeric_limits<ULONG_PTR>::max()),
+            static_cast<unsigned long long>((std::numeric_limits<ULONG_PTR>::max)()),
             "remote source token handle"));
     } catch (...) { return 2; }
     g_service_name = argv[2];
