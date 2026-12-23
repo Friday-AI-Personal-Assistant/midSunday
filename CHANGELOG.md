@@ -2824,3 +2824,13 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Attempt to restore both previous values if either write fails; preserve the documented best-effort limitation of browser local storage.
 - Add regression tests for write batching, partial-write recovery, and storage-read failure.
 - Workflow #1145 passed Windows, Linux, macOS, and the repository secret scan.
+
+## [Unreleased] — Windows Restore security probe: restricted-token broker identity checks (#240–#251)
+- Require the broker source token to retain the exact four enabled restricting SIDs and an enabled Restore service SID.
+- Limit the source-token handle to TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY.
+- Bind the duplicated token handle to the active SCM-reported LocalService process by comparing TokenId values.
+- Have the broker independently verify the source service's SCM PID, own-process type, and restricted service-SID configuration.
+- Reject malformed or overflowing decimal PID and token-handle arguments.
+- Keep the broker diagnostic-only. The direct restricted LocalService CreateAppContainerToken call still fails with Win32 error 5; Restore remains unavailable.
+- Final Windows probe #251 passed with the source-token, SCM identity, DACL canary, worker containment, and pipe-authentication markers verified. Intermediate #245–#246 failures were caused by an over-strict SERVICE_RUNNING assumption during startup; #247 corrected it. #248 exposed a Windows max macro collision; #249 corrected it.
+
