@@ -6973,7 +6973,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-hostile-process-rejections=",
         L"system-broker-pipe-protocol-negative=",
         L"system-broker-pipe-protocol-negative-count=",
-        L"system-broker-pipe-protocol-negative=",
         L"system-broker-rust-protocol-transport=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
