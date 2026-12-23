@@ -2601,6 +2601,13 @@ void RunBroker() {
 
             source_probe_result += L";" +
                 token_shape_probe(L"scm-source-token-shape", source_token.value);
+            // Emit the exact SID identities and attributes, not only their
+            // count, so the restricted-token access-check inputs can be
+            // compared with the successful unrestricted bootstrap token.
+            source_probe_result += L";scm-source-restricting-sids=[" +
+                FormatSidAttributes(source_token.value, TokenRestrictedSids) + L"]";
+            source_probe_result += L";scm-source-groups=[" +
+                FormatSidAttributes(source_token.value, TokenGroups) + L"]";
             source_probe_result += L";" +
                 token_shape_probe(L"system-token-shape", own_token.value);
 
