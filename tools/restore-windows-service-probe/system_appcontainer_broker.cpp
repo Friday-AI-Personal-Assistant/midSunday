@@ -208,6 +208,33 @@ void ReportTokenSnapshot(const wchar_t* label, HANDLE token) {
             << privileges->Privileges[i].Attributes << std::dec;
     }
 
+    std::wstringstream named_privileges;
+    DWORD create_token_attributes = 0;
+    bool create_token_privilege_present = false;
+    LUID create_token_luid{};
+    const BOOL create_token_luid_found =
+        LookupPrivilegeValueW(nullptr, SE_CREATE_TOKEN_NAME, &create_token_luid);
+    for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
+        if (i) named_privileges << L",";
+        LUID luid = privileges->Privileges[i].Luid;
+        DWORD name_capacity = 128;
+        std::vector<wchar_t> name_buffer(name_capacity);
+        if (LookupPrivilegeNameW(nullptr, &luid, name_buffer.data(), &name_capacity)) {
+            named_privileges << name_buffer.data() << L":0x" << std::hex
+                << privileges->Privileges[i].Attributes << std::dec;
+        } else {
+            named_privileges << privileges->Privileges[i].Luid.HighPart << L":"
+                << privileges->Privileges[i].Luid.LowPart << L":0x" << std::hex
+                << privileges->Privileges[i].Attributes << std::dec;
+        }
+        if (create_token_luid_found &&
+            privileges->Privileges[i].Luid.LowPart == create_token_luid.LowPart &&
+            privileges->Privileges[i].Luid.HighPart == create_token_luid.HighPart) {
+            create_token_privilege_present = true;
+            create_token_attributes = privileges->Privileges[i].Attributes;
+        }
+    }
+
     std::wstringstream line;
     line << L"token-snapshot-" << label
          << L"=user:" << user
@@ -218,7 +245,13 @@ void ReportTokenSnapshot(const wchar_t* label, HANDLE token) {
          << L";appcontainer-sid:" << appcontainer_sid
          << L";groups:[" << FormatSidAttributes(token, TokenGroups) << L"]"
          << L";restricting-sids:[" << FormatSidAttributes(token, TokenRestrictedSids) << L"]"
-         << L";privileges:[" << privilege_list.str() << L"]";
+         << L";privileges:[" << privilege_list.str() << L"]"
+         << L";privilege-names:[" << named_privileges.str() << L"]"
+         << L";se-create-token-privilege="
+         << (!create_token_luid_found ? L"lookup-failed" :
+             (!create_token_privilege_present ? L"absent" :
+              ((create_token_attributes & SE_PRIVILEGE_ENABLED) ? L"enabled" : L"disabled")))
+         << L";se-create-token-attributes=0x" << std::hex << create_token_attributes << std::dec;
     AppendReport(line.str());
 }
 void ReportEffectiveCallerSnapshot(const wchar_t* label) {
