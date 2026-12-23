@@ -217,3 +217,17 @@ The current command-line PID and remote token-handle arguments remain test scaff
 The native transport must authenticate the peer before creating a protocol session. It will reuse the existing bounded SessionStream/ResponseStream and worker bridge, while preserving the harmless-operation allow-list. No generic command/path interface or Restore authority is introduced. The next implementation slice is the broker-owned pipe plus SCM-derived process-object authentication; then prove source-token acquisition; then connect the existing protocol and worker bridge.
 
 No new code or CI run was added in this design checkpoint. The original direct restricted LocalService CreateAppContainerToken failure remains Win32 error 5. Restore remains unavailable.
+
+
+## Windows Restore broker — SCM-derived source token through #253
+
+- #252 was an intermediate commit run: the broker argument contract had changed before the matching harness update landed. It is not a Windows security regression.
+- #253 passed after both source changes were present.
+- The broker now obtains the source service PID directly from SCM; the PID is no longer supplied on the broker command line.
+- The broker opens the SCM-identified process with PROCESS_QUERY_LIMITED_INFORMATION and opens its primary token with TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY using OpenProcessToken.
+- The exact source-token checks and TokenId comparison against an independent query-only process-token snapshot remain enforced. SCM must still report the same PID after token acquisition, and the process must remain active.
+- The LocalService service no longer publishes a numeric token handle in its report file. The broker no longer accepts a remote token-handle value on its command line. The old strict numeric PID/handle parser was removed because those arguments no longer exist.
+- #253 also passed the existing AppContainer worker, Job Object cleanup, DACL, and trusted-process/same-logon-hostile pipe proofs.
+- Evidence boundary: this remains a disposable diagnostic broker. The broker-owned production named pipe, authenticated transport integration, fixed production request authorization, signed installation, and physical Windows 10/11 validation remain open. The original direct LocalService CreateAppContainerToken call still returns Win32 error 5. Restore remains unavailable.
+
+Next: move the existing process-object authentication pattern into a broker-owned LocalSystem named pipe, using SCM to establish the trusted process object and the existing CompareObjectHandles check to reject same-SID impostors. Do not duplicate the existing standalone pipe proof.
