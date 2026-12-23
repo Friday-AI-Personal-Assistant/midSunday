@@ -3500,7 +3500,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_nonce_rejections = 0;
     unsigned protocol_version_rejections = 0;
     unsigned protocol_operation_rejections = 0;
-    for (unsigned attempt = 0; attempt < 4 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 5 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
