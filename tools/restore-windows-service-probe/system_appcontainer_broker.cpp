@@ -2324,6 +2324,7 @@ void RunBroker() {
     VerifyRestrictedSidDualAccessCanary(local_service_impersonation_token.value);
     VerifyProfileDaclShapeCanary(local_service_impersonation_token.value);
     VerifyProfileObjectDaclCanary(local_service_impersonation_token.value);
+    VerifyActualProfileDaclAccessChecks(local_service_impersonation_token.value);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
         L"\" \"" + registry_canary.path + L"\" \"" + event_canary.name +
