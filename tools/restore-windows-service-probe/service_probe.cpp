@@ -6577,6 +6577,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-direct-appcontainer-create=" ,
         L"localservice-appcontainer-inherited-desktop=",
         L"localservice-added-user-sid-restricting-clone=",
+        L"bootstrap-create-appcontainer-token=",
         L"localservice-asuser-appcontainer-source-token=",
         L"localservice-asuser-appcontainer-create=",
         // Surface the broker's actual source/child token snapshots. The
