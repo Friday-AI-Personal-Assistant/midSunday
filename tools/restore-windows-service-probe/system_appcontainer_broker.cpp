@@ -2340,6 +2340,73 @@ std::vector<BYTE> RunAppContainerWorker(
             std::to_wstring(baseline_error));
     }
 
+    // Diagnostic control: use the same restricted source token and the same
+    // SECURITY_CAPABILITIES attribute, but launch the already-proven native
+    // AppContainer fixture instead of the Rust Worker. This separates an
+    // AppContainer-token creation failure from a Rust-image-specific issue.
+    // Keep the process suspended, Job-contained, and terminate before resume.
+    SIZE_T fixture_attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &fixture_attribute_bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || fixture_attribute_bytes == 0)
+        throw std::runtime_error("InitializeProcThreadAttributeList(Worker fixture control sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    AttributeList fixture_attributes;
+    fixture_attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        HeapAlloc(GetProcessHeap(), 0, fixture_attribute_bytes));
+    if (!fixture_attributes.value)
+        throw std::runtime_error("HeapAlloc(Worker fixture control attributes) failed");
+    Check(InitializeProcThreadAttributeList(fixture_attributes.value, 1, 0,
+        &fixture_attribute_bytes), "InitializeProcThreadAttributeList(Worker fixture control)");
+    Check(UpdateProcThreadAttribute(fixture_attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        const_cast<SECURITY_CAPABILITIES*>(&security), sizeof(security),
+        nullptr, nullptr), "UpdateProcThreadAttribute(Worker fixture SECURITY_CAPABILITIES)");
+    STARTUPINFOEXW fixture_startup{};
+    fixture_startup.StartupInfo.cb = sizeof(fixture_startup);
+    fixture_startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
+    fixture_startup.lpAttributeList = fixture_attributes.value;
+    const std::wstring fixture_command = L"\"" + g_fixture_path + L"\"";
+    std::vector<wchar_t> mutable_fixture_command(fixture_command.begin(), fixture_command.end());
+    mutable_fixture_command.push_back(L'\\0');
+    PROCESS_INFORMATION fixture_information{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL fixture_created = CreateProcessAsUserW(source_token, nullptr,
+        mutable_fixture_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+        g_staging_root.c_str(), &fixture_startup.StartupInfo, &fixture_information);
+    const DWORD fixture_error = fixture_created ? ERROR_SUCCESS : GetLastError();
+    if (fixture_created) {
+        ChildProcess fixture_process;
+        fixture_process.value = fixture_information.hProcess;
+        Handle fixture_thread;
+        fixture_thread.value = fixture_information.hThread;
+        Handle fixture_job;
+        fixture_job.value = CreateJobObjectW(nullptr, nullptr);
+        Check(fixture_job.value != nullptr, "CreateJobObjectW(Worker fixture control)");
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION fixture_limits{};
+        fixture_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        Check(SetInformationJobObject(fixture_job.value, JobObjectExtendedLimitInformation,
+            &fixture_limits, sizeof(fixture_limits)),
+            "SetInformationJobObject(Worker fixture control)");
+        Check(AssignProcessToJobObject(fixture_job.value, fixture_process.value),
+            "AssignProcessToJobObject(Worker fixture control)");
+        BOOL fixture_in_job = FALSE;
+        Check(IsProcessInJob(fixture_process.value, fixture_job.value, &fixture_in_job),
+            "IsProcessInJob(Worker fixture control)");
+        if (!fixture_in_job)
+            throw std::runtime_error("Worker fixture control escaped its Job Object");
+        Check(TerminateProcess(fixture_process.value, ERROR_PROCESS_ABORTED),
+            "TerminateProcess(Worker fixture control before resume)");
+        if (WaitForSingleObject(fixture_process.value, 5000) != WAIT_OBJECT_0)
+            throw std::runtime_error("Worker fixture control did not terminate before resume");
+        fixture_process.completed = true;
+        AppendReport(L"system-broker-worker-appcontainer-fixture-control=created-suspended;job-contained=1;terminated-before-resume=1");
+    } else {
+        AppendReport(L"system-broker-worker-appcontainer-fixture-control=failed;win32=" +
+            std::to_wstring(fixture_error));
+    }
+
     PROCESS_INFORMATION information{};
     if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
             mutable_command.data(), nullptr, nullptr, TRUE,
