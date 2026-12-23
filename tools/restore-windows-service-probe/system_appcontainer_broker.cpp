@@ -1390,6 +1390,81 @@ void CreateAndVerifySectionCanary(HANDLE local_service_token, SectionCanaryClean
             std::to_string(open_error) + ";map-win32=" + std::to_string(map_error));
     AppendReport(L"system-broker-localservice-section-canary=opened;map-read-write=verified;value-verified=1;win32=0");
 }
+void VerifyRestrictedSidDualAccessCanary(HANDLE local_service_token) {
+    if (g_service_sid.empty())
+        throw std::runtime_error("restricted-SID dual-access canary has no service SID");
+
+    struct EventEntry {
+        std::wstring name;
+        HANDLE handle = nullptr;
+    };
+    EventEntry local_service_only, service_sid_only, world_only;
+    const std::wstring suffix = L"-" + std::to_wstring(GetCurrentProcessId()) +
+        L"-" + std::to_wstring(GetTickCount64());
+    local_service_only.name = L"Global\\midSunday-Restore-DualAccess-LS" + suffix;
+    service_sid_only.name = L"Global\\midSunday-Restore-DualAccess-Service" + suffix;
+    world_only.name = L"Global\\midSunday-Restore-DualAccess-World" + suffix;
+
+    auto create_event = [](EventEntry& entry, const std::wstring& trustee_sddl) {
+        const std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;0x0002;;;" +
+            trustee_sddl + L")";
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW(dual-access canary)");
+        SECURITY_ATTRIBUTES attributes{};
+        attributes.nLength = sizeof(attributes);
+        attributes.lpSecurityDescriptor = descriptor;
+        SetLastError(ERROR_SUCCESS);
+        entry.handle = CreateEventW(&attributes, FALSE, FALSE, entry.name.c_str());
+        const DWORD error = entry.handle ? ERROR_SUCCESS : GetLastError();
+        const DWORD create_state = GetLastError();
+        LocalFree(descriptor);
+        if (!entry.handle || create_state == ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("CreateEventW(dual-access canary) failed or reused;win32=" +
+                std::to_string(error ? error : create_state));
+    };
+
+    create_event(local_service_only, L"LS");
+    create_event(service_sid_only, g_service_sid);
+    create_event(world_only, L"WD");
+
+    if (!ImpersonateLoggedOnUser(local_service_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(dual-access canary) failed;win32=" +
+            std::to_string(GetLastError()));
+    HANDLE local_service_open = OpenEventW(EVENT_MODIFY_STATE, FALSE,
+        local_service_only.name.c_str());
+    const DWORD local_service_error = local_service_open ? ERROR_SUCCESS : GetLastError();
+    HANDLE service_sid_open = OpenEventW(EVENT_MODIFY_STATE, FALSE,
+        service_sid_only.name.c_str());
+    const DWORD service_sid_error = service_sid_open ? ERROR_SUCCESS : GetLastError();
+    HANDLE world_open = OpenEventW(EVENT_MODIFY_STATE, FALSE, world_only.name.c_str());
+    const DWORD world_error = world_open ? ERROR_SUCCESS : GetLastError();
+    if (local_service_open) CloseHandle(local_service_open);
+    if (service_sid_open) CloseHandle(service_sid_open);
+    if (world_open) CloseHandle(world_open);
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(dual-access canary) failed;win32=" +
+            std::to_string(revert_error));
+
+    if (local_service_only.handle) CloseHandle(local_service_only.handle);
+    if (service_sid_only.handle) CloseHandle(service_sid_only.handle);
+    if (world_only.handle) CloseHandle(world_only.handle);
+
+    const bool expected = local_service_error == ERROR_ACCESS_DENIED &&
+        service_sid_error == ERROR_SUCCESS && world_error == ERROR_SUCCESS;
+    AppendReport(L"system-broker-restricted-token-dual-access-canary=localservice-only-" +
+        std::wstring(local_service_error == ERROR_ACCESS_DENIED ? L"denied" : L"not-denied") +
+        L";service-sid-" + std::wstring(service_sid_error == ERROR_SUCCESS ? L"allowed" : L"denied") +
+        L";world-" + std::wstring(world_error == ERROR_SUCCESS ? L"allowed" : L"denied") +
+        L";errors=" + std::to_wstring(local_service_error) + L"," +
+        std::to_wstring(service_sid_error) + L"," + std::to_wstring(world_error));
+    if (!expected)
+        throw std::runtime_error("restricted-token dual-access canary did not match the expected restricted SID access-check pattern");
+}
+
 struct RegistryCanaryCleanup {
     std::wstring path;
     bool created = false;
@@ -1862,6 +1937,7 @@ void RunBroker() {
     CreateAndVerifyWaitableTimerCanary(local_service_impersonation_token.value, waitable_timer_canary);
     JobObjectCanaryCleanup job_object_canary;
     CreateAndVerifyJobObjectCanary(local_service_impersonation_token.value, job_object_canary);
+    VerifyRestrictedSidDualAccessCanary(local_service_impersonation_token.value);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
         L"\" \"" + registry_canary.path + L"\" \"" + event_canary.name +
