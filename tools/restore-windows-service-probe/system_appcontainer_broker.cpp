@@ -2885,7 +2885,15 @@ std::vector<BYTE> RunAppContainerWorker(
                                         if (e2e_after.ActiveProcesses != 0 ||
                                             e2e_after.TotalProcesses != 1)
                                             throw std::runtime_error(
-                                                "native LowBox Worker e2e Job Object accounting is invalid");
+                                                "native LowBox Worker e2e Job Object accounting is invalid;active=" +
+                                                std::to_string(e2e_after.ActiveProcesses) +
+                                                ";total=" + std::to_string(e2e_after.TotalProcesses) +
+                                                ";terminated=" +
+                                                std::to_string(e2e_after.TotalTerminatedProcesses) +
+                                                ";before-active=" +
+                                                std::to_string(e2e_before_resume.ActiveProcesses) +
+                                                ";before-total=" +
+                                                std::to_string(e2e_before_resume.TotalProcesses));
                                         Check(CloseHandle(e2e_job.value),
                                             "CloseHandle(native LowBox Worker e2e Job Object)");
                                         e2e_job.value = nullptr;
