@@ -5986,7 +5986,8 @@ static void WriteBrokerMarker(const std::wstring& path) {
 
 static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         const std::wstring& package_sid, const std::wstring& service_sid,
-        const std::wstring& staging_root, const std::wstring& desktop_path) {
+        const std::wstring& staging_root, const std::wstring& desktop_path,
+        const std::wstring& worker_path) {
     cleanup.system_broker_service_name = L"midSundayRestoreSystemBroker_" +
         std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
     const std::wstring marker_path = staging_root + L"\\appcontainer-private\\worker-marker.bin";
@@ -5995,7 +5996,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         Quote(cleanup.system_broker_service_name) + L" " + Quote(cleanup.report) + L" " +
         Quote(package_sid) + L" " + Quote(service_sid) + L" " + Quote(fixture_path) + L" " +
         Quote(staging_root) + L" " + Quote(marker_path) + L" " + Quote(desktop_path) + L" " +
-        Quote(cleanup.service_name);
+        Quote(cleanup.service_name) + L" " + Quote(worker_path);
     cleanup.system_broker_service = CreateServiceW(cleanup.manager,
         cleanup.system_broker_service_name.c_str(), cleanup.system_broker_service_name.c_str(),
         SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
@@ -6046,6 +6047,7 @@ L"localservice-create-appcontainer-token=",
             L"localservice-appcontainer-privilege-probe-assign-primary=",
             L"localservice-appcontainer-privilege-probe-increase-quota=",
             L"localservice-appcontainer-privilege-probe-both=",
+            L"system-broker-worker-artifact=validated;exists=1;staged=1;stdio-protocol=1",
             L"system-broker-create-appcontainer-token-write-restricted-disabled=",
             L"system-broker-create-appcontainer-token-impersonated-localservice=",
             L"localservice-added-user-sid-restricting-clone=",
@@ -6075,7 +6077,8 @@ L"localservice-create-appcontainer-token=",
             << report.substr(marker_position, marker_end == std::wstring::npos
                 ? std::wstring::npos : marker_end - marker_position) << std::endl;
     }
-    const bool passed = report.find(L"system-broker=passed") != std::wstring::npos;
+    const bool passed = report.find(L"system-broker=passed") != std::wstring::npos &&
+        report.find(L"system-broker-worker-artifact=validated;exists=1;staged=1;stdio-protocol=1") != std::wstring::npos;
     std::wcout << L"DIAGNOSTIC: LocalSystem AppContainer broker="
         << (passed ? L"passed" : L"failed; see system-broker report") << std::endl;
 
@@ -6497,6 +6500,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring service_fixture = cleanup.staging_root + L"\\appcontainer-fixture.exe";
     Check(CopyFileW(fixture.c_str(), service_fixture.c_str(), TRUE),
         "CopyFileW(AppContainer fixture into protected service staging)");
+    const std::wstring worker_source = (std::filesystem::path(executable).parent_path() / L"midsunday-restore-worker.exe").wstring();
+    const std::wstring service_worker = cleanup.staging_root + L"\\restore-worker.exe";
+    Check(CopyFileW(worker_source.c_str(), service_worker.c_str(), TRUE),
+        "CopyFileW(Rust Restore Worker into protected service staging)");
     SetAndVerifyAppContainerExecutableFileSecurity(service_fixture, service_sid, harness_sid, package_sid_text);
     const std::wstring service_binary = Quote(executable) + L" --service " + Quote(unique) + L" " +
         Quote(cleanup.report) + L" " + Quote(cleanup.staging_root) + L" " + Quote(cleanup.peer_user_sid) + L" " + Quote(service_fixture);
@@ -6534,7 +6541,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         desktop_value_end == std::wstring::npos ? std::wstring::npos :
         desktop_value_end - desktop_value_start);
     (void)RunSystemBrokerAppContainerProbe(cleanup, package_sid_text, service_sid,
-        cleanup.staging_root, broker_desktop_path);
+        cleanup.staging_root, broker_desktop_path, service_worker);
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);

@@ -29,6 +29,7 @@ std::wstring g_report_path;
 std::wstring g_package_sid;
 std::wstring g_service_sid;
 std::wstring g_fixture_path;
+std::wstring g_worker_path;
 std::wstring g_staging_root;
 std::wstring g_marker_path;
 std::wstring g_desktop_path;
@@ -4355,7 +4356,7 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 11 || std::wstring(argv[1]) != L"--service") return 2;
+    if (argc != 12 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
     g_package_sid = argv[4];
@@ -4365,11 +4366,16 @@ int wmain(int argc, wchar_t** argv) {
     g_marker_path = argv[8];
     g_desktop_path = argv[9];
     g_source_service_name = argv[10];
+    g_worker_path = argv[11];
     if (g_service_name.empty() || g_report_path.empty() ||
         g_source_service_name.empty() || g_package_sid.empty() ||
         g_service_sid.empty() || g_fixture_path.empty() ||
         g_staging_root.empty() || g_marker_path.empty() || g_desktop_path.empty())
         return 2;
+    const DWORD worker_attributes = GetFileAttributesW(g_worker_path.c_str());
+    if (worker_attributes == INVALID_FILE_ATTRIBUTES || (worker_attributes & FILE_ATTRIBUTE_DIRECTORY))
+        throw std::runtime_error("staged Rust Restore Worker executable is missing or is not a regular file;win32=" + std::to_string(GetLastError()));
+    AppendReport(L"system-broker-worker-artifact=validated;exists=1;staged=1;stdio-protocol=1");
     AppendReport(L"system-broker-startup-arguments=service-configured;no-client-pid-or-token-handle");
     SERVICE_TABLE_ENTRYW table[] = {
         { const_cast<LPWSTR>(g_service_name.c_str()), ServiceMain },
