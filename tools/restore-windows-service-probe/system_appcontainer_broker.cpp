@@ -2247,10 +2247,12 @@ std::vector<BYTE> RunAppContainerWorker(
     diagnostic_startup.StartupInfo.cb = sizeof(diagnostic_startup);
     diagnostic_startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
     diagnostic_startup.lpAttributeList = diagnostic_attributes.value;
+    std::vector<wchar_t> diagnostic_command(command.begin(), command.end());
+    diagnostic_command.push_back(L'\\0');
     PROCESS_INFORMATION diagnostic_information{};
     SetLastError(ERROR_SUCCESS);
     const BOOL diagnostic_created = CreateProcessAsUserW(source_token,
-        g_worker_path.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+        g_worker_path.c_str(), diagnostic_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
         g_staging_root.c_str(), &diagnostic_startup.StartupInfo,
         &diagnostic_information);
