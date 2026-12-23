@@ -6860,6 +6860,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-staging-path-pin-after-child=",
         L"system-broker-worker-job-before-resume=",
         L"system-broker-worker-job-close=",
+        L"system-broker-worker-stdio=",
+        L"system-broker-worker-response=validated;",
+        L"system-broker-pipe-response=sent;",
+        L"system-broker-pipe-response-ack=accepted;",
+        L"system-broker-worker-cleanup=",
         L"system-broker=passed",
         L"system-broker=failed"
     };
@@ -6918,11 +6923,25 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         worker_stdio_record.find(L";response-bytes=") == std::wstring::npos ||
         worker_stdio_record.find(L";exit-code=0") == std::wstring::npos)
         throw std::runtime_error("AppContainer Rust Worker did not complete its bounded stdio exchange successfully");
-    if (count_report_lines(L"system-broker-worker-response=validated;") != 1 ||
-        count_report_lines(L"system-broker-pipe-response=sent;") != 1 ||
-        count_report_lines(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1") != 1 ||
-        count_report_lines(L"system-broker-worker-cleanup=") != 1)
-        throw std::runtime_error("SYSTEM broker did not validate, return, acknowledge, and clean up the AppContainer Worker response exactly once");
+    const size_t worker_response_validated_count =
+        count_report_lines(L"system-broker-worker-response=validated;");
+    const size_t pipe_response_sent_count =
+        count_report_lines(L"system-broker-pipe-response=sent;");
+    const size_t pipe_response_ack_count =
+        count_report_lines(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1");
+    const size_t worker_cleanup_count =
+        count_report_lines(L"system-broker-worker-cleanup=");
+    if (worker_response_validated_count != 1 ||
+        pipe_response_sent_count != 1 ||
+        pipe_response_ack_count != 1 ||
+        worker_cleanup_count != 1) {
+        std::wstringstream details;
+        details << L"SYSTEM broker response lifecycle counts: validated="
+            << worker_response_validated_count << L";sent=" << pipe_response_sent_count
+            << L";acknowledged=" << pipe_response_ack_count
+            << L";cleanup=" << worker_cleanup_count;
+        throw std::runtime_error(Utf8(details.str()));
+    }
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
     // and cleanup record explicitly; do not let the overall broker pass hide
