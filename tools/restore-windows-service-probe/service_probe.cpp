@@ -6626,6 +6626,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-restricted-token-dual-access-canary=",
         L"system-broker-profile-dacl-shape-canary=",
         L"system-broker-profile-object-dacl-canary=",
+        L"system-broker-actual-profile-dacl-accesscheck=",
         L"system-broker-appcontainer-job-object-canary=",
         L"system-broker-appcontainer-job-object-canary-cleanup=",
         L"system-broker-staging-path-pin-before-child=",
