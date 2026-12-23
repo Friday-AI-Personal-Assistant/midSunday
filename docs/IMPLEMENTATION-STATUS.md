@@ -267,3 +267,18 @@ This is a native C++/Rust ABI smoke test, not yet protocol transport integration
 The investigation has taken approximately 5–6 days. The earlier checkpoint was 251 total focused probe runs; the focused probe has now reached 266 total runs. The 120+ failed Cross-platform build attempts before the probe was separated remain part of the investigation history.
 
 The direct restricted LocalService AppContainer token creation call still returns Win32 error 5. The broker remains a disposable CI diagnostic service. Restore remains unavailable.
+
+
+## Windows Restore — authenticated Rust Ping transport (#267–#269)
+
+#267 completed the Rust client-side protocol bridge: it can create a correlated Ping request and validate a bounded/fragmented broker response. That milestone was unit-tested only; it did not use the Windows named pipe.
+
+#268 attempted the first Rust Ping transport through the authenticated named pipe. Rust tests and the static-library build passed, but the native service-probe executable failed to link because restore_native_bridge.lib referenced __imp_BCryptGenRandom and the service-probe link command omitted Bcrypt.lib. The proof executable was therefore not produced, and the subsequent token-matrix step correctly failed rather than pretending to run.
+
+#269 added Bcrypt.lib to the service-probe link command. The full Windows workflow passed. It ran 7 Rust bridge tests and emitted the mandatory transport evidence:
+- system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=230
+- system-broker-pipe-hostile-process-rejections=1
+
+This proves a 36-byte Rust-generated Ping frame crossed the authenticated Windows broker pipe, was accepted by the Rust server bridge, and produced a bounded 230-byte Worker-protocol request. It does not yet prove that this request reached the actual AppContainer worker, that a Worker response crossed the pipe, or that the client accepted a correlated response over the pipe. The independent worker-isolation/Job Object proof remains a separate proof and must not be conflated with request execution.
+
+The focused probe has reached 269 total runs. The investigation has taken approximately 5–6 days, and the earlier 251-run checkpoint plus 120+ failed Cross-platform attempts before probe separation remain part of the history. The direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. The broker remains disposable CI diagnostic infrastructure; Restore remains unavailable.
