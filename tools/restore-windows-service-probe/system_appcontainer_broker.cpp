@@ -2774,6 +2774,10 @@ std::vector<BYTE> RunAppContainerWorker(
                 }
             }
         }
+        // Persist diagnostic controls before the production launch. The production
+        // CreateProcessAsUserW call below can fail, so delaying this report would
+        // discard the very evidence these controls are intended to collect.
+        AppendReport(result);
     }
 
     PROCESS_INFORMATION information{};
