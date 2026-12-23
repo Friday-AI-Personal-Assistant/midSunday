@@ -2635,8 +2635,34 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             throw std::runtime_error("correlated broker response was partially written to LocalService");
         AppendReport(L"system-broker-pipe-response=sent;bytes=" +
             std::to_wstring(broker_written));
+        // Keep the message pipe connected until the LocalService client has
+        // read and validated the response; DisconnectNamedPipe discards
+        // unread message data.
+        BYTE client_ack[4]{};
+        bool client_ack_received = false;
+        const ULONGLONG ack_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < ack_deadline) {
+            DWORD ack_bytes = 0;
+            if (ReadFile(pipe.value, client_ack, sizeof(client_ack), &ack_bytes, nullptr)) {
+                if (ack_bytes != sizeof(client_ack) ||
+                    memcmp(client_ack, "ACKR", sizeof(client_ack)) != 0)
+                    throw std::runtime_error("LocalService broker response acknowledgement is malformed");
+                client_ack_received = true;
+                break;
+            }
+            const DWORD ack_error = GetLastError();
+            if (ack_error == ERROR_NO_DATA) {
+                Sleep(10);
+                continue;
+            }
+            throw std::runtime_error("ReadFile(LocalService broker response acknowledgement) failed;win32=" +
+                std::to_string(ack_error));
+        }
+        if (!client_ack_received)
+            throw std::runtime_error("LocalService did not acknowledge the validated broker response before timeout");
+        AppendReport(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1");
         Check(DisconnectNamedPipe(pipe.value),
-            "DisconnectNamedPipe(SYSTEM broker pipe after Worker response)");
+            "DisconnectNamedPipe(SYSTEM broker pipe after acknowledged Worker response)");
         authenticated = true;
     }
     if (!authenticated)

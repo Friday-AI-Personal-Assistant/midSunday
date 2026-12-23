@@ -3462,7 +3462,13 @@ static void ConnectToSystemBrokerPipe() {
     if (response_status != midsunday_restore_bridge_status_ok())
         throw std::runtime_error("Rust broker client rejected the correlated Worker response;status=" +
             std::to_string(response_status));
-    AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36;response-accepted=1;response-bytes=" +
+    const BYTE response_ack[4] = {'A', 'C', 'K', 'R'};
+    DWORD ack_written = 0;
+    Check(WriteFile(pipe.value, response_ack, sizeof(response_ack), &ack_written, nullptr),
+        "WriteFile(acknowledgement for validated broker response)");
+    if (ack_written != sizeof(response_ack))
+        throw std::runtime_error("LocalService broker response acknowledgement was partially written");
+    AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36;response-accepted=1;response-acknowledged=1;response-bytes=" +
         std::to_wstring(broker_response_bytes));
 }
 
@@ -6895,8 +6901,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("AppContainer Rust Worker did not complete its bounded stdio exchange successfully");
     if (count_report_lines(L"system-broker-worker-response=validated;") != 1 ||
         count_report_lines(L"system-broker-pipe-response=sent;") != 1 ||
+        count_report_lines(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1") != 1 ||
         count_report_lines(L"system-broker-worker-cleanup=") != 1)
-        throw std::runtime_error("SYSTEM broker did not validate, return, and clean up the AppContainer Worker response exactly once");
+        throw std::runtime_error("SYSTEM broker did not validate, return, acknowledge, and clean up the AppContainer Worker response exactly once");
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
     // and cleanup record explicitly; do not let the overall broker pass hide
