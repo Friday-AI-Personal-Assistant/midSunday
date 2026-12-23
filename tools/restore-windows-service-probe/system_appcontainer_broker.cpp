@@ -2109,10 +2109,17 @@ void VerifyScmSourceService() {
             reinterpret_cast<BYTE*>(&status), sizeof(status), &returned))
         throw std::runtime_error("QueryServiceStatusEx(source service) failed;win32=" +
             std::to_string(GetLastError()));
-    if (returned < sizeof(status) || status.dwCurrentState != SERVICE_RUNNING ||
+    const bool service_state_valid =
+        status.dwCurrentState == SERVICE_START_PENDING ||
+        status.dwCurrentState == SERVICE_RUNNING;
+    if (returned < sizeof(status) || !service_state_valid ||
         status.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
         status.dwProcessId != g_target_pid)
-        throw std::runtime_error("SCM source service identity does not match the active own-process PID supplied to broker");
+        throw std::runtime_error("SCM source service identity mismatch;state=" +
+            std::to_string(status.dwCurrentState) + ";type=" +
+            std::to_string(status.dwServiceType) + ";pid=" +
+            std::to_string(status.dwProcessId) + ";expected-pid=" +
+            std::to_string(g_target_pid));
 
     DWORD required = 0;
     SetLastError(ERROR_SUCCESS);
@@ -2130,7 +2137,7 @@ void VerifyScmSourceService() {
     if (sid_info->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
         throw std::runtime_error("SCM source service is not configured with SERVICE_SID_TYPE_RESTRICTED");
 
-    AppendReport(L"system-broker-scm-source-service-validation=service-running;own-process;pid-matches;restricted-service-sid");
+    AppendReport(L"system-broker-scm-source-service-validation=start-pending-or-running;own-process;pid-matches;restricted-service-sid");
 }
 
 void RunBroker() {
