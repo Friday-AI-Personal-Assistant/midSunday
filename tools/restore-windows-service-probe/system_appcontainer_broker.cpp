@@ -2183,55 +2183,82 @@ std::vector<BYTE> RunAppContainerWorker(
     Check(child_stderr.value != INVALID_HANDLE_VALUE,
         "CreateFileW(AppContainer Worker stderr NUL)");
 
-    // Create the AppContainer primary token through the native LowBox path.
-    // The direct CreateAppContainerToken wrapper is separately probed and fails
-    // with ERROR_ACCESS_DENIED for this restricted LocalService identity.
-    // This route uses the same verified source token, package SID and capability
-    // list; failure to resolve the native API or create/verify the token is fatal.
-    using NtCreateLowBoxTokenFunction = LONG (NTAPI*)(
-        PHANDLE, HANDLE, ACCESS_MASK, PVOID, PSID, ULONG,
-        PSID_AND_ATTRIBUTES, ULONG, PHANDLE);
-    HMODULE lowbox_ntdll = GetModuleHandleW(L"ntdll.dll");
-    auto nt_create_lowbox_token = lowbox_ntdll
-        ? reinterpret_cast<NtCreateLowBoxTokenFunction>(
-            GetProcAddress(lowbox_ntdll, "NtCreateLowBoxToken"))
+    // The SYSTEM broker creates the AppContainer token from the exact
+    // SCM-authenticated, restricted LocalService primary token. Do not
+    // impersonate LocalService for this API call: diagnostics showed that
+    // caller context returns ERROR_ACCESS_DENIED, while the same source token
+    // and SECURITY_CAPABILITIES succeed when called by the SYSTEM broker.
+    using CreateAppContainerTokenFunction =
+        BOOL (WINAPI *)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+    HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+    auto create_appcontainer_token = kernelbase
+        ? reinterpret_cast<CreateAppContainerTokenFunction>(
+            GetProcAddress(kernelbase, "CreateAppContainerToken"))
         : nullptr;
-    if (!nt_create_lowbox_token)
-        throw std::runtime_error("NtCreateLowBoxToken is unavailable; refusing unsandboxed Worker launch");
+    if (!create_appcontainer_token)
+        throw std::runtime_error(
+            "CreateAppContainerToken is unavailable; refusing unsandboxed Worker launch");
 
-    Handle delegation_token;
-    Check(DuplicateTokenEx(source_token, TOKEN_QUERY | TOKEN_IMPERSONATE,
-        nullptr, SecurityDelegation, TokenImpersonation, &delegation_token.value),
-        "DuplicateTokenEx(LocalService LowBox delegation token)");
-    Check(ImpersonateLoggedOnUser(delegation_token.value),
-        "ImpersonateLoggedOnUser(LocalService LowBox token creation)");
-    HANDLE raw_lowbox_token = nullptr;
-    const LONG lowbox_status = nt_create_lowbox_token(&raw_lowbox_token,
-        source_token, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
-        nullptr, security.AppContainerSid, security.CapabilityCount,
-        security.Capabilities, 0, nullptr);
-    const BOOL lowbox_reverted = RevertToSelf();
-    const DWORD lowbox_revert_error = lowbox_reverted ? ERROR_SUCCESS : GetLastError();
-    if (!lowbox_reverted) {
-        if (raw_lowbox_token) CloseHandle(raw_lowbox_token);
-        throw std::runtime_error("RevertToSelf after NtCreateLowBoxToken failed;win32=" +
-            std::to_string(lowbox_revert_error));
+    Handle broker_process_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &broker_process_token.value),
+        "OpenProcessToken(SYSTEM broker before CreateAppContainerToken)");
+    if (_wcsicmp(TokenUserSid(broker_process_token.value).c_str(), L"S-1-5-18") != 0)
+        throw std::runtime_error("CreateAppContainerToken must run in the SYSTEM broker process");
+
+    HANDLE unexpected_thread_token = nullptr;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &unexpected_thread_token)) {
+        CloseHandle(unexpected_thread_token);
+        throw std::runtime_error(
+            "SYSTEM broker is unexpectedly impersonating while creating the AppContainer token");
     }
+    const DWORD thread_token_error = GetLastError();
+    if (thread_token_error != ERROR_NO_TOKEN)
+        throw std::runtime_error(
+            "OpenThreadToken(SYSTEM broker caller-context check) failed;win32=" +
+            std::to_string(thread_token_error));
+
+    HANDLE raw_appcontainer_token = nullptr;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL appcontainer_created = create_appcontainer_token(
+        source_token, &security, &raw_appcontainer_token);
+    const DWORD appcontainer_create_error =
+        appcontainer_created ? ERROR_SUCCESS : GetLastError();
     Handle lowbox_token;
-    lowbox_token.value = raw_lowbox_token;
-    if (lowbox_status < 0 || !lowbox_token.value) {
-        std::wstringstream status_text;
-        status_text << L"0x" << std::hex << static_cast<unsigned long>(lowbox_status);
-        throw std::runtime_error("NtCreateLowBoxToken failed;ntstatus=" +
-            Utf8(status_text.str()));
-    }
-    TOKEN_TYPE lowbox_type = TokenImpersonation;
-    DWORD lowbox_type_bytes = 0;
-    Check(GetTokenInformation(lowbox_token.value, TokenType, &lowbox_type,
-        sizeof(lowbox_type), &lowbox_type_bytes),
-        "GetTokenInformation(native LowBox Worker TokenType)");
-    if (lowbox_type_bytes != sizeof(lowbox_type) || lowbox_type != TokenPrimary)
-        throw std::runtime_error("NtCreateLowBoxToken did not return a primary token");
+    lowbox_token.value = raw_appcontainer_token;
+    if (!appcontainer_created || !lowbox_token.value)
+        throw std::runtime_error(
+            "CreateAppContainerToken(SYSTEM broker; restricted LocalService source) failed;win32=" +
+            std::to_string(appcontainer_create_error));
+
+    TOKEN_TYPE appcontainer_type = TokenImpersonation;
+    DWORD appcontainer_type_bytes = 0;
+    Check(GetTokenInformation(lowbox_token.value, TokenType, &appcontainer_type,
+        sizeof(appcontainer_type), &appcontainer_type_bytes),
+        "GetTokenInformation(CreateAppContainerToken TokenType)");
+    if (appcontainer_type_bytes != sizeof(appcontainer_type) ||
+        appcontainer_type != TokenPrimary)
+        throw std::runtime_error("CreateAppContainerToken did not return a primary token");
+
+    DWORD is_appcontainer = 0;
+    Check(GetTokenInformation(lowbox_token.value, TokenIsAppContainer,
+        &is_appcontainer, sizeof(is_appcontainer), &appcontainer_type_bytes),
+        "GetTokenInformation(CreateAppContainerToken TokenIsAppContainer)");
+    if (appcontainer_type_bytes != sizeof(is_appcontainer) || is_appcontainer != 1)
+        throw std::runtime_error("CreateAppContainerToken did not return an AppContainer token");
+
+    const auto appcontainer_sid_buffer =
+        TokenBuffer(lowbox_token.value, TokenAppContainerSid);
+    if (appcontainer_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
+        throw std::runtime_error("CreateAppContainerToken returned a truncated package SID");
+    const auto* appcontainer_information =
+        reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(
+            appcontainer_sid_buffer.data());
+    if (!appcontainer_information->TokenAppContainer ||
+        _wcsicmp(SidText(appcontainer_information->TokenAppContainer).c_str(),
+            SidText(security.AppContainerSid).c_str()) != 0)
+        throw std::runtime_error(
+            "CreateAppContainerToken returned an unexpected AppContainer package SID");
+    AppendReport(L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer");
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
