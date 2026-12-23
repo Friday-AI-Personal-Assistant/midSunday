@@ -3497,6 +3497,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
 
     bool authenticated = false;
     unsigned hostile_processes_rejected = 0;
+    unsigned protocol_nonce_rejections = 0;
     for (unsigned attempt = 0; attempt < 4 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
@@ -3671,6 +3672,41 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         const int32_t bridge_status = midsunday_restore_bridge_accept_request(
             native_bridge, frame, frame_bytes, worker_request,
             sizeof(worker_request), &worker_request_bytes);
+        if (bridge_status == midsunday_restore_bridge_status_rejected() &&
+            frame_bytes == 36) {
+            const auto read_u64_le = [](const BYTE* bytes) {
+                uint64_t value = 0;
+                for (unsigned index = 0; index < 8; ++index)
+                    value |= static_cast<uint64_t>(bytes[index]) << (index * 8);
+                return value;
+            };
+            const uint16_t frame_version =
+                static_cast<uint16_t>(frame[4]) |
+                (static_cast<uint16_t>(frame[5]) << 8);
+            const uint16_t frame_operation =
+                static_cast<uint16_t>(frame[6]) |
+                (static_cast<uint16_t>(frame[7]) << 8);
+            const uint32_t payload_bytes =
+                static_cast<uint32_t>(frame[8]) |
+                (static_cast<uint32_t>(frame[9]) << 8) |
+                (static_cast<uint32_t>(frame[10]) << 16) |
+                (static_cast<uint32_t>(frame[11]) << 24);
+            const uint64_t frame_request_id = read_u64_le(frame + 12);
+            const uint64_t frame_session_id = read_u64_le(frame + 20);
+            const uint64_t frame_nonce = read_u64_le(frame + 28);
+            if (memcmp(frame, "MSRB", 4) != 0 || frame_version != 1 ||
+                frame_operation != 1 || payload_bytes != 0 ||
+                frame_request_id != 1 || frame_session_id != bridge_session_id ||
+                frame_nonce == 0 || frame_nonce == bridge_nonce ||
+                worker_request_bytes != 0 || protocol_nonce_rejections != 0)
+                throw std::runtime_error(
+                    "Rust broker rejected a protocol frame that was not the single expected wrong-nonce Ping");
+            Check(DisconnectNamedPipe(pipe.value),
+                "DisconnectNamedPipe(SYSTEM broker after wrong-nonce protocol rejection)");
+            ++protocol_nonce_rejections;
+            AppendReport(L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0");
+            continue;
+        }
         if (bridge_status != midsunday_restore_bridge_status_ok() ||
             worker_request_bytes == 0 || worker_request_bytes > sizeof(worker_request))
             throw std::runtime_error("Rust broker bridge rejected the authenticated pipe Ping frame;status=" +
@@ -3732,8 +3768,12 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     }
     if (!authenticated)
         throw std::runtime_error("SYSTEM broker pipe did not authenticate the SCM Restore service process");
+    if (hostile_processes_rejected != 1 || protocol_nonce_rejections != 1)
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and one authenticated wrong-nonce rejection");
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
+    AppendReport(L"system-broker-pipe-protocol-negative-count=" +
+        std::to_wstring(protocol_nonce_rejections));
     AppendReport(L"system-broker-pipe-peer-authentication=accepted;scm-process-object-matched;localservice-token;service-sid-enabled;session-matched");
 }
 
