@@ -186,3 +186,21 @@
 - #251 passed the full Windows probe, including the DACL canary, broker worker identity and Job Object containment, and named-pipe hostile same-logon rejection.
 - Evidence boundary: this is a disposable CI LocalSystem broker, not production brokered IPC. The direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Production peer authentication, request authorization, resource-handle grants, signed packaging, transaction safety, and physical Windows 10/11 validation remain open. Restore remains unavailable.
 
+
+## Windows Restore security probe — audit checkpoint through #251
+
+The investigation has taken approximately 5–6 days. The user's run history records 120+ failed Cross-platform build workflow attempts before the focused Windows Restore security probe was separated; the focused probe has reached 251 total runs, including both passed and failed runs.
+
+A read-only audit of the current source confirms that the #240–#251 controls are already implemented. Do not repeat them:
+
+- Exact LocalService source-token shape and enabled restricting SID validation (#240–#241).
+- Least-privilege cross-process source-token handle rights (#242).
+- Binding the duplicated token to the active SCM-reported LocalService process using TokenId comparison (#243–#244).
+- SCM source-service PID, own-process, and restricted service-SID configuration checks; accepting only START_PENDING or RUNNING during the hand-off (#245–#247).
+- Decimal-only PID and token-handle parsing with malformed and overflow rejection (#248–#251).
+
+The existing service harness also contains a separate named-pipe proof for accepting a registered trusted process and rejecting a hostile process with the same logon SID. This is not a new production broker feature and must not be reimplemented as another standalone test.
+
+The SYSTEM broker remains a disposable CI service started by the test harness. Its command-line PID/remote-token-handle hand-off is test scaffolding, not production IPC. The restore-broker-protocol crate has framing, session sequencing, and typed request/response boundaries, but no transport I/O or peer authentication. These components are not yet wired together.
+
+Audit conclusion: no further DACL canaries, duplicate source-token checks, duplicate PID/TokenId checks, duplicate parser tests, or duplicate named-pipe identity tests are justified now. The next unanswered problem is the production trust boundary that connects an authenticated Restore service request to a narrowly authorized SYSTEM broker operation. Design and threat-model that boundary before writing more code. The original direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5; the diagnostic broker route is not a production fix. Restore remains unavailable.
