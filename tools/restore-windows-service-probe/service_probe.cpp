@@ -3469,6 +3469,64 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-protocol-negative=wrong-nonce;connection-closed;response-bytes=0");
     }
 
+    // Next, send a well-formed frame with an unsupported protocol version.
+    // It carries the correct session and nonce, isolating version validation.
+    {
+        ScopedPipeHandle negative_pipe;
+        const auto [negative_session_id, negative_nonce] =
+            open_authenticated_pipe(negative_pipe);
+        void* negative_client = midsunday_restore_client_create(
+            negative_session_id, negative_nonce);
+        if (!negative_client)
+            throw std::runtime_error("Rust broker version-negative client creation failed");
+        struct VersionNegativeClientGuard {
+            void* value;
+            ~VersionNegativeClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } version_negative_client_guard{negative_client};
+        BYTE invalid_version_frame[100]{};
+        size_t invalid_version_frame_bytes = 0;
+        const int32_t negative_status = midsunday_restore_client_create_ping(
+            negative_client, invalid_version_frame, sizeof(invalid_version_frame),
+            &invalid_version_frame_bytes);
+        if (negative_status != midsunday_restore_bridge_status_ok() ||
+            invalid_version_frame_bytes != 36)
+            throw std::runtime_error("Rust broker could not encode the version-negative Ping frame");
+        invalid_version_frame[4] = 2;
+        DWORD negative_written = 0;
+        Check(WriteFile(negative_pipe.value, invalid_version_frame,
+            static_cast<DWORD>(invalid_version_frame_bytes), &negative_written, nullptr),
+            "WriteFile(unsupported-version Ping to authenticated SYSTEM broker)");
+        if (negative_written != invalid_version_frame_bytes)
+            throw std::runtime_error("unsupported-version Ping frame was partially written");
+        bool rejected_without_response = false;
+        const ULONGLONG negative_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < negative_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(negative_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(unsupported-version rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for unsupported protocol version");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close unsupported-version connection without a response");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=unsupported-version;connection-closed;response-bytes=0");
+    }
+
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
@@ -6915,6 +6973,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-hostile-process-rejections=",
         L"system-broker-pipe-protocol-negative=",
         L"system-broker-pipe-protocol-negative-count=",
+        L"system-broker-pipe-protocol-negative=",
         L"system-broker-rust-protocol-transport=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
@@ -6967,12 +7026,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
-    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 1 ||
+    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 2 ||
         protocol_negative_record !=
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" ||
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=1") != 1)
+        count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=2") != 1)
         throw std::runtime_error(
-            "SYSTEM broker did not fail closed on exactly one authenticated wrong-nonce Ping without launching a Worker or sending a response");
+            "SYSTEM broker did not fail closed on exactly one wrong-nonce and one unsupported-version Ping without launching Workers or sending responses");
 
     const std::wstring rust_transport_record =
         find_report_line(L"system-broker-rust-protocol-transport=");
