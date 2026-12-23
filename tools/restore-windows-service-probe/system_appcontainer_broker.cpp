@@ -120,6 +120,17 @@ std::wstring SidText(PSID sid) {
     LocalFree(text);
     return result;
 }
+LUID TokenId(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenStatistics);
+    if (buffer.size() < sizeof(TOKEN_STATISTICS))
+        throw std::runtime_error("TokenStatistics buffer is truncated");
+    const auto* statistics = reinterpret_cast<const TOKEN_STATISTICS*>(buffer.data());
+    return statistics->TokenId;
+}
+bool SameLuid(const LUID& left, const LUID& right) {
+    return left.LowPart == right.LowPart && left.HighPart == right.HighPart;
+}
+
 std::wstring TokenUserSid(HANDLE token) {
     const auto buffer = TokenBuffer(token, TokenUser);
     if (buffer.size() < sizeof(TOKEN_USER)) throw std::runtime_error("TokenUser buffer is truncated");
@@ -2081,12 +2092,34 @@ void RunBroker() {
     source_process.value = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
         FALSE, g_target_pid);
     Check(source_process.value != nullptr, "OpenProcess(LocalService source process)");
+    DWORD source_exit_code = 0;
+    Check(GetExitCodeProcess(source_process.value, &source_exit_code),
+        "GetExitCodeProcess(LocalService source process before token hand-off)");
+    if (source_exit_code != STILL_ACTIVE)
+        throw std::runtime_error("SCM-reported LocalService source process is no longer active");
+
+    // Independently inspect the process's own primary token before trusting
+    // the numeric handle supplied for cross-process duplication.
+    Handle source_process_token;
+    Check(OpenProcessToken(source_process.value, TOKEN_QUERY, &source_process_token.value),
+        "OpenProcessToken(SCM-reported LocalService source process)");
+    VerifySourceToken(source_process_token.value);
+    const LUID process_primary_token_id = TokenId(source_process_token.value);
+
     Handle source_token;
     Check(DuplicateHandle(source_process.value,
         reinterpret_cast<HANDLE>(g_remote_token_handle), GetCurrentProcess(),
         &source_token.value, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
         FALSE, 0), "DuplicateHandle(exact LocalService primary token)");
     VerifySourceToken(source_token.value);
+    const LUID duplicated_token_id = TokenId(source_token.value);
+    if (!SameLuid(process_primary_token_id, duplicated_token_id))
+        throw std::runtime_error("broker token handle does not identify the SCM-reported process primary token");
+    Check(GetExitCodeProcess(source_process.value, &source_exit_code),
+        "GetExitCodeProcess(LocalService source process after token hand-off)");
+    if (source_exit_code != STILL_ACTIVE)
+        throw std::runtime_error("SCM-reported LocalService source process exited during token hand-off");
+    AppendReport(L"system-broker-source-process-token-binding=active-pid;localservice-primary;token-id-matches;service-sid-enabled");
     ReportTokenSnapshot(L"broker-source-scm-token", source_token.value);
 
     // Impersonation APIs require an impersonation token. Keep the exact
