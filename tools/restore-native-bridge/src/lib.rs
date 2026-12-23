@@ -10,9 +10,10 @@ use midsunday_restore_worker_protocol::{
     decode_response as decode_worker_response,
     encode_request as encode_worker_request,
     Response as WorkerResponse,
+    MAX_MESSAGE_BYTES,
 };
-use restore_broker_protocol::{ProtocolError, Response, SessionStream, MAX_FRAME_BYTES};
-use restore_worker_bridge::{WorkerBridgeError, WorkerBridgeExchange};
+use restore_broker_protocol::{ProtocolError, SessionStream, MAX_FRAME_BYTES};
+use restore_worker_bridge::WorkerBridgeExchange;
 use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -73,7 +74,7 @@ impl BrokerConnection {
     }
 
     fn complete_worker_response(&mut self, bytes: &[u8]) -> Result<Vec<u8>, i32> {
-        if self.poisoned {
+        if self.poisoned || bytes.is_empty() || bytes.len() > MAX_MESSAGE_BYTES {
             return Err(STATUS_REJECTED);
         }
         let exchange = self.pending.take().ok_or(STATUS_NO_PENDING_REQUEST)?;
@@ -148,6 +149,11 @@ pub unsafe extern "C" fn midsunday_restore_bridge_accept_request(
     {
         return STATUS_INVALID_ARGUMENT;
     }
+    if input_len > MAX_FRAME_BYTES {
+        let connection = unsafe { &mut *handle.cast::<BrokerConnection>() };
+        connection.poisoned = true;
+        return STATUS_REJECTED;
+    }
     match catch_unwind(AssertUnwindSafe(|| {
         let connection = unsafe { &mut *handle.cast::<BrokerConnection>() };
         let bytes = unsafe { slice::from_raw_parts(input, input_len) };
@@ -186,6 +192,11 @@ pub unsafe extern "C" fn midsunday_restore_bridge_complete_worker(
         || output_written.is_null()
     {
         return STATUS_INVALID_ARGUMENT;
+    }
+    if input_len > MAX_MESSAGE_BYTES {
+        let connection = unsafe { &mut *handle.cast::<BrokerConnection>() };
+        connection.poisoned = true;
+        return STATUS_REJECTED;
     }
     match catch_unwind(AssertUnwindSafe(|| {
         let connection = unsafe { &mut *handle.cast::<BrokerConnection>() };
