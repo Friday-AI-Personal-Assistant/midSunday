@@ -1873,3 +1873,59 @@ The bridge integration suite now cancels a non-responsive worker after its child
 The production worker's one-request stdin/stdout handler is now expressed as a shared generic reader/writer implementation. The actual worker executable and bridge fixture call the same handler. Direct tests cover a valid request padded to the exact message-size limit, malformed/oversized/concatenated request rejection without any protocol output, and the distinct Shutdown result. The handler validates the complete input and encodes the complete response before writing.
 
 **Evidence boundary:** These are process and handler regression tests for the harmless Ping/Shutdown protocol. They do not prove every OS-level descendant containment case, peer authentication, broker IPC, sandboxing, Restore transaction safety, crash recovery, installer protection, or physical-device behaviour. Restore remains unavailable.
+
+
+## 100. Production broker trust bootstrap architecture (2026-12-23)
+
+This section starts from the audited implementation through Windows Restore security probe #251. It does not restart or replace the earlier token, DACL, process-identity, worker-containment, or named-pipe experiments.
+
+### Existing components to reuse
+
+The broker protocol crate already provides bounded incremental framing, fixed operation and payload limits, per-session monotonic request IDs, replay/cross-session rejection, terminal EOF handling, and correlated one-response handling. Its accepted/outstanding request types are non-cloneable in-process capabilities. The separate worker bridge maps only a validated broker Ping to the worker Ping and rejects unsupported operations. Neither crate performs named-pipe I/O or authenticates an operating-system peer.
+
+The Windows named-pipe probe already proves a valuable process-object check. Its disposable harness creates the intended client suspended, duplicates a handle to that exact process object into the LocalService service process, and publishes the remote handle value through a test report file. The service reads the pipe-reported client PID/session, impersonates the client, checks its user SID and token session, opens the process named by the pipe PID, and compares that process object with the pre-registered handle using CompareObjectHandles. A hostile child with the same user SID and logon SID is rejected because it is a different process object.
+
+That proof must be reused, not recreated. Its bootstrap is nevertheless test-only: an elevated harness pre-registers the trusted process handle through a report file. The report file, numeric remote handle, and harness authority are not a production trust mechanism. The probe's named-pipe server is also the disposable LocalService service, not the production LocalSystem broker.
+
+### Proposed production connection direction
+
+Use a service-initiated connection to a pipe owned by the LocalSystem broker:
+
+1. The installed LocalSystem broker creates the single-instance, local-only named pipe. It uses a protected explicit DACL, grants access only to LocalSystem and the exact Restore service SID, sets PIPE_REJECT_REMOTE_CLIENTS, and fails if another server already owns the pipe name.
+2. The restricted LocalService Restore service connects as a client. It does not supply a PID, service name, token handle, executable path, or operation authority as a command-line argument.
+3. The broker obtains the pipe client PID and session ID from the pipe APIs, impersonates the connected client immediately, and obtains the thread token under a guaranteed RevertToSelf guard.
+4. The broker independently queries the fixed, installation-configured Restore service through SCM. It requires SERVICE_WIN32_OWN_PROCESS, SERVICE_SID_TYPE_RESTRICTED, the expected service state (START_PENDING or RUNNING only during the documented startup hand-off), and a nonzero SCM PID.
+5. The broker opens a process handle for the SCM-reported PID and a process handle for the pipe-reported PID, then uses CompareObjectHandles to prove they refer to the same kernel process object. PID equality alone is not authentication. The process-object comparison is the production analogue of the existing probe proof, but the trusted reference comes from SCM rather than a harness-published remote handle.
+6. The broker checks the impersonated token's LocalService user SID, expected service SID, and session ID against the pipe session. It independently opens and validates the primary token from the already authenticated SCM process handle, including the existing exact restricting-SID and service-SID requirements. SCM state/PID and process liveness are rechecked across the hand-off; any mismatch or process exit closes the connection and fails closed.
+
+The fixed service name and expected service SID come from protected installation configuration, not from client-supplied message fields. The broker must not accept a different service identity merely because it can present a matching LocalService token.
+
+### Source-token acquisition
+
+The current diagnostic broker receives a source PID and a numeric remote token-handle value on its command line. That is test scaffolding and must not survive into production.
+
+The production candidate is to obtain the primary token from the already authenticated SCM process handle with OpenProcessToken, requesting only TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY. The broker validates the returned token with the existing source-token checks and compares its TokenId with an independently opened query-only process-token snapshot. If Windows does not grant the required access, the broker must stop; it must not fall back to a client-supplied handle value or weaken the token checks. This exact access path still requires a focused Windows proof before adoption.
+
+### Protocol establishment and authorization
+
+Peer authentication must complete before a protocol session is created or any request is accepted. After successful process-object and token checks, the broker and service establish a bounded fixed-format session handshake. The broker creates fresh OS-random nonzero session correlation values using the existing protocol API. These values bind frames to the authenticated connection and prevent accidental cross-session/replay acceptance; they are not credentials and do not replace the OS authentication above.
+
+The existing SessionStream, AcceptedRequest, OutgoingSession, OutstandingRequest, ResponseStream, and worker bridge are the intended protocol building blocks. The transport must preserve their one-connection lifetime, bounded frame size, monotonic request IDs, one-response correlation, and terminal failure behaviour. A malformed frame, timeout, disconnect, identity change, replay, or unexpected trailing data closes the connection and discards its session state.
+
+The initial native transport must expose only the harmless operations already implemented and tested. The worker bridge currently supports Ping only; Status has no worker equivalent. No Restore operation is authorized by the present protocol. A future Restore request must be a separately designed typed operation with a fixed allow-list and explicit authorization checks. There must be no generic command, shell, arbitrary path, caller-selected executable, or caller-selected filesystem operation.
+
+### Resource and worker authority
+
+The broker obtains the source token from the authenticated service process; it does not accept a token handle number from the client. Any later cross-process resource transfer must be an explicit, bounded grant tied to the authenticated connection and exact process object. The broker validates the object type, access rights, ownership, and intended use before acting. Raw paths are not authority: file access should be represented by narrowly scoped broker-opened handles or another independently verified capability. The worker continues to receive only the minimum handles it needs, with no ambient profile access, no arbitrary path authority, and the existing AppContainer, low-integrity, zero-capability, restricting-SID, and kill-on-close Job Object requirements unchanged.
+
+### Broker installation and lifecycle gates
+
+The production broker must be an own-process LocalSystem service with a protected SCM service-object DACL. Its executable, parent directories, configuration, and update mechanism must be writable only by the trusted installer/administrator boundary and LocalSystem. Release packaging must verify the expected publisher/signature and prevent untrusted replacement or reconfiguration. The broker must have a bounded startup, request, worker, cancellation, and shutdown lifecycle; it must close the connection and terminate the contained worker on any authorization or protocol failure.
+
+The broker must not be installed or enabled until the service identity, pipe DACL, process-object comparison, token acquisition, request allow-list, executable/configuration integrity, and recovery behaviour are independently proven. Restore remains unavailable.
+
+### Next implementation slice
+
+The first implementation slice is not a new token matrix or another standalone pipe test. It is a focused Windows transport proof in which the LocalSystem broker owns the pipe, the real SCM-created restricted LocalService service connects, and the broker derives the trusted process object from SCM and compares it with the pipe client process object. The proof must also demonstrate rejection of a same-SID hostile process, an unrelated account, and malformed/replayed frames, while reusing the existing CompareObjectHandles and protocol tests.
+
+Before wiring worker execution, separately prove that OpenProcessToken on the authenticated SCM process handle grants the exact required token rights. Only after both proofs pass should the existing protocol stream and worker bridge be connected to the broker transport. No duplicate #240–#251 checks are required.
