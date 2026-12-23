@@ -2301,7 +2301,7 @@ std::vector<BYTE> RunAppContainerWorker(
     baseline_startup.cb = sizeof(baseline_startup);
     baseline_startup.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
     std::vector<wchar_t> baseline_command(command.begin(), command.end());
-    baseline_command.push_back(L'\\0');
+    baseline_command.push_back(L'\0');
     PROCESS_INFORMATION baseline_information{};
     SetLastError(ERROR_SUCCESS);
     const BOOL baseline_created = CreateProcessAsUserW(source_token,
@@ -2769,6 +2769,12 @@ std::vector<BYTE> RunAppContainerWorker(
                                 native_attribute_process.completed = true;
                                 result += L";worker-lowbox-attribute-child-token-verified=1;worker-lowbox-attribute-job-contained=1;worker-lowbox-attribute-terminated-before-resume=1";
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     PROCESS_INFORMATION information{};
     if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
