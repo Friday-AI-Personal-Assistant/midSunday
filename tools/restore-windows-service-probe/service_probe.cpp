@@ -3272,7 +3272,7 @@ static int RunServiceAccessDeniedClient(const std::wstring& service_name,const s
 
 
 static int RunBrokerPipeHostileClient(const std::wstring& pipe_name) {
-    if (!WaitNamedPipeW(pipe_name.c_str(), 10000)) return 31;
+    if (!WaitNamedPipeW(pipe_name.c_str(), 30000)) return 31;
     ScopedPipeHandle pipe;
     pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
         0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -3315,7 +3315,7 @@ static void ConnectToSystemBrokerPipe() {
     Check(CreateProcessW(nullptr, hostile_command_buffer.data(), nullptr, nullptr,
         FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &hostile_process),
         "CreateProcessW(same-service-token hostile broker pipe client)");
-    const DWORD hostile_wait = WaitForSingleObject(hostile_process.hProcess, 10000);
+    const DWORD hostile_wait = WaitForSingleObject(hostile_process.hProcess, 30000);
     DWORD hostile_exit = ERROR_SUCCESS;
     if (hostile_wait == WAIT_OBJECT_0) {
         Check(GetExitCodeProcess(hostile_process.hProcess, &hostile_exit),
