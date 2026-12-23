@@ -2673,13 +2673,102 @@ std::vector<BYTE> RunAppContainerWorker(
                                     result += L";worker-io-child-token-verified=1;worker-io-job-contained=1;worker-io-terminated-before-resume=1";
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-        AppendReport(result);
-    }
+
+                            // Diagnostic-only comparison: use the already-valid
+                            // native LowBox primary token but also supply the exact
+                            // SECURITY_CAPABILITIES process attribute used by the
+                            // production source-token launch. No inherited handles.
+                            // This isolates whether the attribute itself conflicts
+                            // with an already-AppContainer primary token.
+                            SIZE_T native_attribute_bytes = 0;
+                            SetLastError(ERROR_SUCCESS);
+                            if (InitializeProcThreadAttributeList(nullptr, 1, 0,
+                                    &native_attribute_bytes) ||
+                                GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
+                                native_attribute_bytes == 0)
+                                throw std::runtime_error(
+                                    "InitializeProcThreadAttributeList(native LowBox SECURITY_CAPABILITIES sizing) failed;win32=" +
+                                    std::to_string(GetLastError()));
+                            AttributeList native_attributes;
+                            native_attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+                                HeapAlloc(GetProcessHeap(), 0, native_attribute_bytes));
+                            if (!native_attributes.value)
+                                throw std::runtime_error(
+                                    "HeapAlloc(native LowBox SECURITY_CAPABILITIES attributes) failed");
+                            Check(InitializeProcThreadAttributeList(native_attributes.value,
+                                1, 0, &native_attribute_bytes),
+                                "InitializeProcThreadAttributeList(native LowBox SECURITY_CAPABILITIES)");
+                            Check(UpdateProcThreadAttribute(native_attributes.value, 0,
+                                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                                const_cast<SECURITY_CAPABILITIES*>(&security), sizeof(security),
+                                nullptr, nullptr),
+                                "UpdateProcThreadAttribute(native LowBox SECURITY_CAPABILITIES)");
+                            STARTUPINFOEXW native_attribute_startup{};
+                            native_attribute_startup.StartupInfo.cb =
+                                sizeof(native_attribute_startup);
+                            native_attribute_startup.StartupInfo.lpDesktop =
+                                const_cast<LPWSTR>(g_desktop_path.c_str());
+                            native_attribute_startup.lpAttributeList = native_attributes.value;
+                            std::vector<wchar_t> native_attribute_command(command.begin(),
+                                command.end());
+                            native_attribute_command.push_back(L'\0');
+                            PROCESS_INFORMATION native_attribute_information{};
+                            SetLastError(ERROR_SUCCESS);
+                            const BOOL native_attribute_created = CreateProcessAsUserW(
+                                lowbox_token.value, g_worker_path.c_str(),
+                                native_attribute_command.data(), nullptr, nullptr, FALSE,
+                                CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                                g_staging_root.c_str(), &native_attribute_startup.StartupInfo,
+                                &native_attribute_information);
+                            const DWORD native_attribute_error = native_attribute_created
+                                ? ERROR_SUCCESS : GetLastError();
+                            result += L";worker-lowbox-with-security-capabilities=" +
+                                std::wstring(native_attribute_created
+                                    ? L"created-suspended" : L"failed") +
+                                L";worker-lowbox-security-capabilities-win32=" +
+                                std::to_wstring(native_attribute_error);
+                            if (native_attribute_created) {
+                                ChildProcess native_attribute_process;
+                                native_attribute_process.value =
+                                    native_attribute_information.hProcess;
+                                Handle native_attribute_thread;
+                                native_attribute_thread.value =
+                                    native_attribute_information.hThread;
+                                VerifyChildToken(native_attribute_process.value,
+                                    source_token, security.AppContainerSid);
+                                Handle native_attribute_job;
+                                native_attribute_job.value =
+                                    CreateJobObjectW(nullptr, nullptr);
+                                Check(native_attribute_job.value != nullptr,
+                                    "CreateJobObjectW(native LowBox SECURITY_CAPABILITIES control)");
+                                JOBOBJECT_EXTENDED_LIMIT_INFORMATION native_attribute_limits{};
+                                native_attribute_limits.BasicLimitInformation.LimitFlags =
+                                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                                Check(SetInformationJobObject(native_attribute_job.value,
+                                    JobObjectExtendedLimitInformation,
+                                    &native_attribute_limits,
+                                    sizeof(native_attribute_limits)),
+                                    "SetInformationJobObject(native LowBox SECURITY_CAPABILITIES control)");
+                                Check(AssignProcessToJobObject(native_attribute_job.value,
+                                    native_attribute_process.value),
+                                    "AssignProcessToJobObject(native LowBox SECURITY_CAPABILITIES control)");
+                                BOOL native_attribute_in_job = FALSE;
+                                Check(IsProcessInJob(native_attribute_process.value,
+                                    native_attribute_job.value, &native_attribute_in_job),
+                                    "IsProcessInJob(native LowBox SECURITY_CAPABILITIES control)");
+                                if (!native_attribute_in_job)
+                                    throw std::runtime_error(
+                                        "native LowBox SECURITY_CAPABILITIES control escaped its Job Object");
+                                Check(TerminateProcess(native_attribute_process.value,
+                                    ERROR_PROCESS_ABORTED),
+                                    "TerminateProcess(native LowBox SECURITY_CAPABILITIES control before resume)");
+                                if (WaitForSingleObject(native_attribute_process.value,
+                                        5000) != WAIT_OBJECT_0)
+                                    throw std::runtime_error(
+                                        "native LowBox SECURITY_CAPABILITIES control did not terminate before resume");
+                                native_attribute_process.completed = true;
+                                result += L";worker-lowbox-attribute-child-token-verified=1;worker-lowbox-attribute-job-contained=1;worker-lowbox-attribute-terminated-before-resume=1";
+                            }
 
     PROCESS_INFORMATION information{};
     if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
