@@ -3012,12 +3012,20 @@ std::vector<BYTE> RunAppContainerWorker(
                                         // Persist the process-ID/image evidence even when the strict
                                         // accounting assertion below rejects the remaining process.
                                         AppendReport(result);
+                                        // TotalProcesses is a lifetime count, not a count of
+                                        // processes still alive. Windows may place a console host
+                                        // (conhost.exe) in the same Job Object for this console
+                                        // Worker. The security condition is that every observed
+                                        // process was in the Job Object and none remain active
+                                        // after the Worker exits; the lifetime count may exceed one.
                                         if (e2e_after.ActiveProcesses != 0 ||
-                                            e2e_after.TotalProcesses != 1)
+                                            e2e_after.TotalProcesses < e2e_observed_pids.size() ||
+                                            e2e_after.TotalProcesses < 1)
                                             throw std::runtime_error(
                                                 "native LowBox Worker e2e Job Object accounting is invalid;active=" +
                                                 std::to_string(e2e_after.ActiveProcesses) +
                                                 ";total=" + std::to_string(e2e_after.TotalProcesses) +
+                                                ";observed=" + std::to_string(e2e_observed_pids.size()) +
                                                 ";terminated=" +
                                                 std::to_string(e2e_after.TotalTerminatedProcesses) +
                                                 ";before-active=" +
