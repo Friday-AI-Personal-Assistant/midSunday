@@ -2812,6 +2812,123 @@ void RunBroker() {
             source_probe_result += L";" + system_tcb_caller_probe(false);
             source_probe_result += L";" + system_tcb_caller_probe(true);
 
+            // Diagnostic-only: test whether the LocalService restricted-SID
+            // list prevents access to AppContainer provisioning locations even
+            // where their DACL explicitly grants the LocalService user SID.
+            // The disposable clone retains every existing restricting SID and
+            // adds the LocalService user SID; it is never used for production.
+            {
+                PSID local_service_user_sid = nullptr;
+                if (!ConvertStringSidToSidW(L"S-1-5-19", &local_service_user_sid))
+                    throw std::runtime_error("ConvertStringSidToSidW(LocalService SID) failed;win32=" +
+                        std::to_string(GetLastError()));
+                std::vector<SID_AND_ATTRIBUTES> diagnostic_restricting_sids =
+                    normalized_restricting_sids;
+                SID_AND_ATTRIBUTES local_service_restricting_sid{};
+                local_service_restricting_sid.Sid = local_service_user_sid;
+                local_service_restricting_sid.Attributes = 0;
+                diagnostic_restricting_sids.push_back(local_service_restricting_sid);
+
+                HANDLE diagnostic_token_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL diagnostic_token_created = CreateRestrictedToken(
+                    source_token.value, 0, 0, nullptr, 0, nullptr,
+                    static_cast<DWORD>(diagnostic_restricting_sids.size()),
+                    diagnostic_restricting_sids.data(), &diagnostic_token_raw);
+                const DWORD diagnostic_token_error = diagnostic_token_created
+                    ? ERROR_SUCCESS : GetLastError();
+                std::wstring diagnostic_result =
+                    L"localservice-added-user-sid-restricting-clone=" +
+                    std::wstring(diagnostic_token_created ? L"created" : L"failed") +
+                    L";restricting-sid-count=" +
+                    std::to_wstring(diagnostic_restricting_sids.size()) +
+                    L";win32=" + std::to_wstring(diagnostic_token_error);
+
+                if (diagnostic_token_created) {
+                    Handle diagnostic_token;
+                    diagnostic_token.value = diagnostic_token_raw;
+                    diagnostic_result += L";" +
+                        token_shape_probe(L"localservice-added-user-sid-restricting-clone-shape",
+                            diagnostic_token.value);
+
+                    if (ImpersonateLoggedOnUser(diagnostic_token.value)) {
+                        HKEY current_user = nullptr;
+                        const LSTATUS current_user_status =
+                            RegOpenCurrentUser(KEY_READ, &current_user);
+                        LSTATUS mapping_write_status = ERROR_INVALID_HANDLE;
+                        if (current_user_status == ERROR_SUCCESS) {
+                            const std::wstring mapping_path =
+                                L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+                            HKEY mapping = nullptr;
+                            mapping_write_status = RegOpenKeyExW(current_user,
+                                mapping_path.c_str(), 0,
+                                KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping);
+                            if (mapping) RegCloseKey(mapping);
+                            RegCloseKey(current_user);
+                        }
+
+                        PWSTR profile_path = nullptr;
+                        const HRESULT profile_hr =
+                            GetAppContainerFolderPath(g_package_sid.c_str(), &profile_path);
+                        DWORD profile_add_file_error = ERROR_INVALID_FUNCTION;
+                        DWORD profile_add_directory_error = ERROR_INVALID_FUNCTION;
+                        if (SUCCEEDED(profile_hr) && profile_path) {
+                            HANDLE add_file = CreateFileW(profile_path, FILE_ADD_FILE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+                            profile_add_file_error = add_file == INVALID_HANDLE_VALUE
+                                ? GetLastError() : ERROR_SUCCESS;
+                            if (add_file != INVALID_HANDLE_VALUE) CloseHandle(add_file);
+                            HANDLE add_directory = CreateFileW(profile_path, FILE_ADD_SUBDIRECTORY,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+                            profile_add_directory_error = add_directory == INVALID_HANDLE_VALUE
+                                ? GetLastError() : ERROR_SUCCESS;
+                            if (add_directory != INVALID_HANDLE_VALUE) CloseHandle(add_directory);
+                        }
+                        if (profile_path) CoTaskMemFree(profile_path);
+
+                        HANDLE diagnostic_appcontainer = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL diagnostic_appcontainer_created =
+                            create_appcontainer_token(source_token.value, &security,
+                                &diagnostic_appcontainer);
+                        const DWORD diagnostic_appcontainer_error =
+                            diagnostic_appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                        if (diagnostic_appcontainer) CloseHandle(diagnostic_appcontainer);
+
+                        const BOOL diagnostic_reverted = RevertToSelf();
+                        const DWORD diagnostic_revert_error = diagnostic_reverted
+                            ? ERROR_SUCCESS : GetLastError();
+                        diagnostic_result +=
+                            L";current-user-open-win32=" + std::to_wstring(current_user_status) +
+                            L";mapping-write-open-win32=" + std::to_wstring(mapping_write_status) +
+                            L";profile-folder-hr=0x";
+                        std::wstringstream profile_hr_text;
+                        profile_hr_text << std::hex << static_cast<unsigned long>(profile_hr);
+                        diagnostic_result += profile_hr_text.str() +
+                            L";profile-add-file-open-win32=" +
+                            std::to_wstring(profile_add_file_error) +
+                            L";profile-add-subdirectory-open-win32=" +
+                            std::to_wstring(profile_add_directory_error) +
+                            L";create-appcontainer=" +
+                            std::wstring(diagnostic_appcontainer_created ? L"created" : L"failed") +
+                            L";create-win32=" + std::to_wstring(diagnostic_appcontainer_error) +
+                            L";revert=" + std::to_wstring(diagnostic_reverted ? 1 : 0) +
+                            L";revert-win32=" + std::to_wstring(diagnostic_revert_error);
+                        if (!diagnostic_reverted)
+                            throw std::runtime_error(
+                                "RevertToSelf after added LocalService restricting-SID diagnostic failed;win32=" +
+                                std::to_string(diagnostic_revert_error));
+                    } else {
+                        diagnostic_result += L";impersonation=failed;win32=" +
+                            std::to_wstring(GetLastError());
+                    }
+                }
+                AppendReport(L"APPCONTAINER-DIAGNOSTIC: " + diagnostic_result);
+                LocalFree(local_service_user_sid);
+            }
+
             // Test whether the LocalService thread-token impersonation level
             // is relevant to the API denial. Use a disposable duplicate of the
             // exact SCM source token at SecurityDelegation, verify its level,
