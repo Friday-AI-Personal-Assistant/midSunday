@@ -2933,6 +2933,9 @@ std::vector<BYTE> RunAppContainerWorker(
                                             result += L";worker-lowbox-e2e-process-id-query-win32=" +
                                                 std::to_wstring(GetLastError());
                                         }
+                                        // Persist the process-ID/image evidence even when the strict
+                                        // accounting assertion below rejects the remaining process.
+                                        AppendReport(result);
                                         if (e2e_after.ActiveProcesses != 0 ||
                                             e2e_after.TotalProcesses != 1)
                                             throw std::runtime_error(
