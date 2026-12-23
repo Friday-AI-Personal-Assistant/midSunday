@@ -244,3 +244,26 @@ The bridge reuses `SessionStream` and `WorkerBridgeExchange`. It rejects invalid
 This is an ABI and protocol-translation milestone, not native transport integration. The static library has not yet been linked into `system_appcontainer_broker.cpp` or `service_probe.cpp`; the broker-owned pipe still exchanges its fixed diagnostic handshake rather than Rust protocol frames. The next implementation slice is to link and call this ABI from the native broker, then replace the fixed handshake with an authenticated session exchange while keeping the C++ broker responsible for all Windows process creation, explicit handle transfer, AppContainer restrictions, and Job Object containment.
 
 The direct restricted LocalService AppContainer token creation call still returns Win32 error 5. No production Restore request is accepted, and Restore remains unavailable.
+
+
+## Windows Restore — native Rust bridge C++ ABI link (#263–#266)
+
+The Rust bridge's Windows static library is now linked into the disposable native SYSTEM broker. The C++ broker includes the bridge's public header and, only after authenticating the SCM-derived named-pipe peer, calls the Rust session-create function. It verifies nonzero session correlation values and destroys the connection state. The Rust bridge remains responsible only for protocol/session translation; it does not perform IPC or launch processes.
+
+Linker investigation:
+- #263: Rust tests and static-library build passed, but C++ linking failed on Windows system imports from Rust's standard library.
+- #264: adding Kernel32, Ntdll, and Winsock libraries removed most unresolved imports but left the three address-wait synchronization functions unresolved.
+- #265: adding Synchronization.lib resolved those imports. The C++ broker linked and the complete existing Windows security proof passed.
+- #266: the harness now requires explicit evidence for exactly one hostile same-token process-object rejection and exactly one successful Rust bridge create/destroy after peer authentication. The complete workflow passed and emitted both markers.
+
+#266 records:
+- `system-broker-pipe-hostile-process-rejections=1`
+- SCM process-object authentication accepted, with LocalService token, enabled service SID, and session matched.
+- `system-broker-rust-bridge-abi=linked;session-created;correlation-values=nonzero`
+- `system-broker-rust-bridge-abi=connection-state-destroyed`
+
+This is a native C++/Rust ABI smoke test, not yet protocol transport integration. The broker-owned pipe still uses the fixed diagnostic handshake, and no Rust protocol frame has crossed it. The next slice is to retain the authenticated pipe connection, exchange the Rust session context and bounded broker frames over that connection, and connect the WorkerBridge output to a worker launched only by the native C++ AppContainer/Job Object path.
+
+The investigation has taken approximately 5–6 days. The earlier checkpoint was 251 total focused probe runs; the focused probe has now reached 266 total runs. The 120+ failed Cross-platform build attempts before the probe was separated remain part of the investigation history.
+
+The direct restricted LocalService AppContainer token creation call still returns Win32 error 5. The broker remains a disposable CI diagnostic service. Restore remains unavailable.
