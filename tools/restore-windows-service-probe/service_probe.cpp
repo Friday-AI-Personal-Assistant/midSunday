@@ -3949,6 +3949,16 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 } else {
                     const auto bootstrap_restricted_sids =
                         TokenSidList(bootstrap_source_token.value, TokenRestrictedSids);
+                    const auto bootstrap_groups =
+                        TokenSidList(bootstrap_source_token.value, TokenGroups);
+                    const auto format_sid_list = [](const std::vector<std::wstring>& sids) {
+                        std::wstring value;
+                        for (const auto& sid : sids) {
+                            if (!value.empty()) value += L",";
+                            value += sid;
+                        }
+                        return value;
+                    };
                     HANDLE bootstrap_appcontainer_raw = nullptr;
                     SetLastError(ERROR_SUCCESS);
                     const BOOL bootstrap_created = bootstrap_create_appcontainer_token(
@@ -3973,6 +3983,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         std::to_wstring(bootstrap_query_ok && bootstrap_is_appcontainer ? 1 : 0) +
                         L";source-restricting-sid-count=" +
                         std::to_wstring(bootstrap_restricted_sids.size()) +
+                        L";source-restricting-sids=[" + format_sid_list(bootstrap_restricted_sids) + L"]" +
+                        L";source-groups=[" + format_sid_list(bootstrap_groups) + L"]" +
                         L";source-user=" +
                         (TokenUserSid(bootstrap_source_token.value) == L"S-1-5-19"
                             ? L"LocalService" : TokenUserSid(bootstrap_source_token.value));
