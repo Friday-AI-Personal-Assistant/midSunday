@@ -1465,6 +1465,80 @@ void VerifyRestrictedSidDualAccessCanary(HANDLE local_service_token) {
         throw std::runtime_error("restricted-token dual-access canary did not match the expected restricted SID access-check pattern");
 }
 
+
+void VerifyProfileDaclShapeCanary(HANDLE local_service_token) {
+    if (g_service_sid.empty() || g_package_sid.empty())
+        throw std::runtime_error("profile-DACL shape canary is missing a required SID");
+
+    struct EventEntry {
+        std::wstring name;
+        HANDLE handle = nullptr;
+    };
+    EventEntry profile_shape, service_sid_augmented;
+    const std::wstring suffix = L"-" + std::to_wstring(GetCurrentProcessId()) +
+        L"-" + std::to_wstring(GetTickCount64());
+    profile_shape.name = L"Global\\midSunday-Restore-ProfileDaclShape" + suffix;
+    service_sid_augmented.name = L"Global\\midSunday-Restore-ProfileDaclFixedShape" + suffix;
+
+    auto create_event = [](EventEntry& entry, bool include_service_sid) {
+        // Match the important trustee set in the real AppContainer profile
+        // folder/registry DACLs: SYSTEM, Administrators, LocalService and the
+        // AppContainer package SID. None is in this restricted token's
+        // restricting-SID list. The comparison object adds only the Restore
+        // service SID, without changing the real profile or its ACL.
+        std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GA;;;" +
+            g_package_sid + L")";
+        if (include_service_sid)
+            sddl += L"(A;;GA;;;" + g_service_sid + L")";
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr),
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW(profile-DACL shape canary)");
+        SECURITY_ATTRIBUTES attributes{};
+        attributes.nLength = sizeof(attributes);
+        attributes.lpSecurityDescriptor = descriptor;
+        SetLastError(ERROR_SUCCESS);
+        entry.handle = CreateEventW(&attributes, FALSE, FALSE, entry.name.c_str());
+        const DWORD error = entry.handle ? ERROR_SUCCESS : GetLastError();
+        const DWORD create_state = GetLastError();
+        LocalFree(descriptor);
+        if (!entry.handle || create_state == ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("CreateEventW(profile-DACL shape canary) failed or reused;win32=" +
+                std::to_string(error ? error : create_state));
+    };
+
+    create_event(profile_shape, false);
+    create_event(service_sid_augmented, true);
+    if (!ImpersonateLoggedOnUser(local_service_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(profile-DACL shape canary) failed;win32=" +
+            std::to_string(GetLastError()));
+
+    HANDLE profile_open = OpenEventW(EVENT_MODIFY_STATE, FALSE, profile_shape.name.c_str());
+    const DWORD profile_error = profile_open ? ERROR_SUCCESS : GetLastError();
+    HANDLE augmented_open = OpenEventW(EVENT_MODIFY_STATE, FALSE, service_sid_augmented.name.c_str());
+    const DWORD augmented_error = augmented_open ? ERROR_SUCCESS : GetLastError();
+    if (profile_open) CloseHandle(profile_open);
+    if (augmented_open) CloseHandle(augmented_open);
+
+    const BOOL reverted = RevertToSelf();
+    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(profile-DACL shape canary) failed;win32=" +
+            std::to_string(revert_error));
+
+    if (profile_shape.handle) CloseHandle(profile_shape.handle);
+    if (service_sid_augmented.handle) CloseHandle(service_sid_augmented.handle);
+
+    AppendReport(L"system-broker-profile-dacl-shape-canary=profile-trustees-" +
+        std::wstring(profile_error == ERROR_ACCESS_DENIED ? L"denied" : L"not-denied") +
+        L";service-sid-augmented-" +
+        std::wstring(augmented_error == ERROR_SUCCESS ? L"allowed" : L"denied") +
+        L";errors=" + std::to_wstring(profile_error) + L"," +
+        std::to_wstring(augmented_error));
+    if (profile_error != ERROR_ACCESS_DENIED || augmented_error != ERROR_SUCCESS)
+        throw std::runtime_error("profile-DACL shape canary did not match the expected restricted-token access-check pattern");
+}
+
 struct RegistryCanaryCleanup {
     std::wstring path;
     bool created = false;
@@ -1938,6 +2012,7 @@ void RunBroker() {
     JobObjectCanaryCleanup job_object_canary;
     CreateAndVerifyJobObjectCanary(local_service_impersonation_token.value, job_object_canary);
     VerifyRestrictedSidDualAccessCanary(local_service_impersonation_token.value);
+    VerifyProfileDaclShapeCanary(local_service_impersonation_token.value);
     const std::wstring command = L"\"" + g_fixture_path +
         L"\" --verify-appcontainer-isolation \"" + canary_path +
         L"\" \"" + registry_canary.path + L"\" \"" + event_canary.name +
