@@ -2851,3 +2851,12 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - Documented a production candidate in which the restricted LocalService service connects to a broker-owned LocalSystem named pipe and the broker binds the pipe client to the fixed SCM-reported service process using process-object comparison and token validation.
 - Identified one focused Windows proof before protocol integration: whether OpenProcessToken on the authenticated SCM process handle grants the exact TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY rights. No fallback to a client-supplied numeric handle is permitted.
 - Documentation/design only; no code or CI run was added. The original direct LocalService CreateAppContainerToken failure remains Win32 error 5, and Restore remains unavailable.
+
+
+## 2026-12-23 — Windows Restore broker: derive source process and token from SCM (#253)
+- Remove the source PID and remote token-handle value from the diagnostic SYSTEM broker command line.
+- Query the configured source service through SCM and derive its own-process PID directly; recheck the same PID after token acquisition.
+- Open the source process with PROCESS_QUERY_LIMITED_INFORMATION and obtain its primary token with OpenProcessToken using only TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY.
+- Retain exact source-token validation and TokenId comparison against an independent query-only process-token snapshot. Remove the LocalService report-file publication of its token-handle value.
+- The corrected Windows probe #253 passed, including existing worker/AppContainer containment, Job Object cleanup, DACL and named-pipe trusted/hostile process proofs. #252 was an intermediate argument-contract mismatch between two sequential commits; #253 verified the completed source changes.
+- This removes an unnecessary numeric handle-transfer interface. It does not fix the original direct LocalService CreateAppContainerToken Win32 error 5 or enable Restore. The next slice is broker-owned pipe transport authenticated against the SCM-derived process object.
