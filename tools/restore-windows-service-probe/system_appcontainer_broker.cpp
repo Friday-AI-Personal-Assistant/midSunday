@@ -2529,7 +2529,7 @@ std::vector<BYTE> RunAppContainerWorker(
                             // SECURITY_CAPABILITIES attribute or inherited handles.
                             // Keep it suspended and Job-contained, then terminate it.
                             std::vector<wchar_t> native_worker_command(command.begin(), command.end());
-                            native_worker_command.push_back(L'\\0');
+                            native_worker_command.push_back(L'\0');
                             PROCESS_INFORMATION native_worker_information{};
                             SetLastError(ERROR_SUCCESS);
                             const BOOL native_worker_created = CreateProcessAsUserW(
@@ -2619,7 +2619,7 @@ std::vector<BYTE> RunAppContainerWorker(
                                     const_cast<LPWSTR>(g_desktop_path.c_str());
                                 native_io_startup.lpAttributeList = native_io_attributes.value;
                                 std::vector<wchar_t> native_io_command(command.begin(), command.end());
-                                native_io_command.push_back(L'\\0');
+                                native_io_command.push_back(L'\0');
                                 PROCESS_INFORMATION native_io_information{};
                                 SetLastError(ERROR_SUCCESS);
                                 const BOOL native_io_created = CreateProcessAsUserW(
