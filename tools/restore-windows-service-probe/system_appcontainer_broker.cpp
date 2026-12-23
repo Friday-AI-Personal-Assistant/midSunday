@@ -2220,6 +2220,72 @@ std::vector<BYTE> RunAppContainerWorker(
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
 
+    // Diagnostic control: launch the exact same Worker image with the same
+    // source token, AppContainer package, desktop and working directory, but
+    // without inherited stdio handles or HANDLE_LIST. Keep it suspended,
+    // place it in a kill-on-close Job Object, and terminate it before resume.
+    // This isolates whether explicit stdio-handle inheritance is responsible
+    // for the ERROR_FILE_NOT_FOUND from the full Worker launch below.
+    SIZE_T diagnostic_attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &diagnostic_attribute_bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || diagnostic_attribute_bytes == 0)
+        throw std::runtime_error("InitializeProcThreadAttributeList(Worker no-handle diagnostic sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    AttributeList diagnostic_attributes;
+    diagnostic_attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        HeapAlloc(GetProcessHeap(), 0, diagnostic_attribute_bytes));
+    if (!diagnostic_attributes.value)
+        throw std::runtime_error("HeapAlloc(Worker no-handle diagnostic attributes) failed");
+    Check(InitializeProcThreadAttributeList(diagnostic_attributes.value, 1, 0,
+        &diagnostic_attribute_bytes), "InitializeProcThreadAttributeList(Worker no-handle diagnostic)");
+    Check(UpdateProcThreadAttribute(diagnostic_attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        const_cast<SECURITY_CAPABILITIES*>(&security), sizeof(security),
+        nullptr, nullptr), "UpdateProcThreadAttribute(Worker no-handle SECURITY_CAPABILITIES)");
+    STARTUPINFOEXW diagnostic_startup{};
+    diagnostic_startup.StartupInfo.cb = sizeof(diagnostic_startup);
+    diagnostic_startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
+    diagnostic_startup.lpAttributeList = diagnostic_attributes.value;
+    PROCESS_INFORMATION diagnostic_information{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL diagnostic_created = CreateProcessAsUserW(source_token,
+        g_worker_path.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+        g_staging_root.c_str(), &diagnostic_startup.StartupInfo,
+        &diagnostic_information);
+    const DWORD diagnostic_error = diagnostic_created ? ERROR_SUCCESS : GetLastError();
+    if (diagnostic_created) {
+        ChildProcess diagnostic_process;
+        diagnostic_process.value = diagnostic_information.hProcess;
+        Handle diagnostic_thread;
+        diagnostic_thread.value = diagnostic_information.hThread;
+        Handle diagnostic_job;
+        diagnostic_job.value = CreateJobObjectW(nullptr, nullptr);
+        Check(diagnostic_job.value != nullptr, "CreateJobObjectW(Worker no-handle diagnostic)");
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION diagnostic_limits{};
+        diagnostic_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        Check(SetInformationJobObject(diagnostic_job.value, JobObjectExtendedLimitInformation,
+            &diagnostic_limits, sizeof(diagnostic_limits)),
+            "SetInformationJobObject(Worker no-handle diagnostic)");
+        Check(AssignProcessToJobObject(diagnostic_job.value, diagnostic_process.value),
+            "AssignProcessToJobObject(Worker no-handle diagnostic)");
+        BOOL diagnostic_in_job = FALSE;
+        Check(IsProcessInJob(diagnostic_process.value, diagnostic_job.value, &diagnostic_in_job),
+            "IsProcessInJob(Worker no-handle diagnostic)");
+        if (!diagnostic_in_job)
+            throw std::runtime_error("Worker no-handle diagnostic escaped its Job Object");
+        Check(TerminateProcess(diagnostic_process.value, ERROR_PROCESS_ABORTED),
+            "TerminateProcess(Worker no-handle diagnostic before resume)");
+        if (WaitForSingleObject(diagnostic_process.value, 5000) != WAIT_OBJECT_0)
+            throw std::runtime_error("Worker no-handle diagnostic did not terminate before resume");
+        diagnostic_process.completed = true;
+        AppendReport(L"system-broker-worker-no-inherited-handles=created-suspended;job-contained=1;terminated-before-resume=1");
+    } else {
+        AppendReport(L"system-broker-worker-no-inherited-handles=failed;win32=" +
+            std::to_wstring(diagnostic_error));
+    }
+
     PROCESS_INFORMATION information{};
     if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
             mutable_command.data(), nullptr, nullptr, TRUE,
