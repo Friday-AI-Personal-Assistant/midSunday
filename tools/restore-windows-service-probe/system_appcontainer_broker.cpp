@@ -2407,6 +2407,130 @@ std::vector<BYTE> RunAppContainerWorker(
             std::to_wstring(fixture_error));
     }
 
+    // Diagnostic-only control: construct the same AppContainer token through
+    // NtCreateLowBoxToken, then launch the fixture without a
+    // PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES attribute. Keep the child
+    // suspended, verify its token and Job Object membership, then terminate it.
+    // This distinguishes token creation from the attribute-based launch path;
+    // it does not replace or relax the production Worker launch.
+    {
+        using NtCreateLowBoxTokenWorkerDiagnostic = LONG (NTAPI*)(
+            PHANDLE, HANDLE, ACCESS_MASK, PVOID, PSID, ULONG,
+            PSID_AND_ATTRIBUTES, ULONG, PHANDLE);
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto nt_create_lowbox = ntdll
+            ? reinterpret_cast<NtCreateLowBoxTokenWorkerDiagnostic>(
+                GetProcAddress(ntdll, "NtCreateLowBoxToken"))
+            : nullptr;
+        std::wstring result = L"system-broker-worker-native-lowbox-control=";
+        if (!nt_create_lowbox) {
+            result += L"unavailable";
+        } else {
+            Handle delegation_token;
+            const BOOL duplicated = DuplicateTokenEx(source_token,
+                TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityDelegation,
+                TokenImpersonation, &delegation_token.value);
+            if (!duplicated) {
+                result += L"delegation-duplicate-failed;win32=" +
+                    std::to_wstring(GetLastError());
+            } else {
+                HANDLE raw_lowbox = nullptr;
+                LONG status = static_cast<LONG>(0xC0000001L);
+                BOOL impersonated = ImpersonateLoggedOnUser(delegation_token.value);
+                DWORD impersonate_error = impersonated ? ERROR_SUCCESS : GetLastError();
+                if (impersonated) {
+                    status = nt_create_lowbox(&raw_lowbox, source_token,
+                        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                        nullptr, security.AppContainerSid, security.CapabilityCount,
+                        security.Capabilities, 0, nullptr);
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (!reverted) {
+                        if (raw_lowbox) CloseHandle(raw_lowbox);
+                        throw std::runtime_error(
+                            "RevertToSelf after native LowBox Worker diagnostic failed;win32=" +
+                            std::to_string(revert_error));
+                    }
+                }
+                if (!impersonated) {
+                    result += L"impersonation-failed;win32=" +
+                        std::to_wstring(impersonate_error);
+                } else {
+                    std::wstringstream status_text;
+                    status_text << L"ntstatus=0x" << std::hex
+                        << static_cast<unsigned long>(status);
+                    result += status_text.str();
+                    if (status < 0 || !raw_lowbox) {
+                        result += L";token-create-failed";
+                    } else {
+                        Handle lowbox_token;
+                        lowbox_token.value = raw_lowbox;
+                        TOKEN_TYPE lowbox_type = TokenImpersonation;
+                        DWORD returned = 0;
+                        if (!GetTokenInformation(lowbox_token.value, TokenType,
+                                &lowbox_type, sizeof(lowbox_type), &returned) ||
+                            returned != sizeof(lowbox_type) || lowbox_type != TokenPrimary) {
+                            result += L";token-not-primary";
+                        } else {
+                            STARTUPINFOW lowbox_startup{};
+                            lowbox_startup.cb = sizeof(lowbox_startup);
+                            lowbox_startup.lpDesktop =
+                                const_cast<LPWSTR>(g_desktop_path.c_str());
+                            PROCESS_INFORMATION lowbox_information{};
+                            const BOOL created = CreateProcessAsUserW(
+                                lowbox_token.value, g_fixture_path.c_str(),
+                                mutable_fixture_command.data(), nullptr, nullptr, FALSE,
+                                CREATE_SUSPENDED, nullptr, g_staging_root.c_str(),
+                                &lowbox_startup, &lowbox_information);
+                            const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                            result += L";launch=" +
+                                std::wstring(created ? L"created-suspended" : L"failed") +
+                                L";launch-win32=" + std::to_wstring(create_error);
+                            if (created) {
+                                ChildProcess lowbox_process;
+                                lowbox_process.value = lowbox_information.hProcess;
+                                Handle lowbox_thread;
+                                lowbox_thread.value = lowbox_information.hThread;
+                                VerifyChildToken(lowbox_process.value, source_token,
+                                    security.AppContainerSid);
+                                Handle lowbox_job;
+                                lowbox_job.value = CreateJobObjectW(nullptr, nullptr);
+                                Check(lowbox_job.value != nullptr,
+                                    "CreateJobObjectW(native LowBox Worker control)");
+                                JOBOBJECT_EXTENDED_LIMIT_INFORMATION lowbox_limits{};
+                                lowbox_limits.BasicLimitInformation.LimitFlags =
+                                    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                                Check(SetInformationJobObject(lowbox_job.value,
+                                    JobObjectExtendedLimitInformation, &lowbox_limits,
+                                    sizeof(lowbox_limits)),
+                                    "SetInformationJobObject(native LowBox Worker control)");
+                                Check(AssignProcessToJobObject(lowbox_job.value,
+                                    lowbox_process.value),
+                                    "AssignProcessToJobObject(native LowBox Worker control)");
+                                BOOL in_job = FALSE;
+                                Check(IsProcessInJob(lowbox_process.value,
+                                    lowbox_job.value, &in_job),
+                                    "IsProcessInJob(native LowBox Worker control)");
+                                if (!in_job)
+                                    throw std::runtime_error(
+                                        "native LowBox Worker control escaped its Job Object");
+                                Check(TerminateProcess(lowbox_process.value,
+                                    ERROR_PROCESS_ABORTED),
+                                    "TerminateProcess(native LowBox Worker control before resume)");
+                                if (WaitForSingleObject(lowbox_process.value, 5000) != WAIT_OBJECT_0)
+                                    throw std::runtime_error(
+                                        "native LowBox Worker control did not terminate before resume");
+                                lowbox_process.completed = true;
+                                result += L";child-token-verified=1;job-contained=1;terminated-before-resume=1";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        AppendReport(result);
+    }
+
     PROCESS_INFORMATION information{};
     if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
             mutable_command.data(), nullptr, nullptr, TRUE,
