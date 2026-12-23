@@ -58,6 +58,7 @@ static bool Contains(const std::vector<std::wstring>& values, const std::wstring
 static void AppendServiceReport(const std::wstring& line);
 static std::wstring ReadFile(const std::wstring& path);
 static void ConnectToSystemBrokerPipe();
+static BOOL ReportStatus(DWORD state, DWORD error, DWORD hint, DWORD service_specific_error);
 
 struct ServiceStopEvent {
     SRWLOCK lock = SRWLOCK_INIT;
@@ -2352,6 +2353,15 @@ static void RunLocalServiceAppContainerStagingProbe() {
     const std::wstring broker_complete_path = g_staging_path + L"\\appcontainer-broker-complete.txt";
     const std::wstring broker_result_path = g_staging_path + L"\\appcontainer-broker-result.txt";
     if (GetFileAttributesW(broker_complete_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // Finish SCM startup before asking the SYSTEM broker to authenticate
+        // this service process. SCM does not publish dwProcessId reliably
+        // while a service remains START_PENDING; reporting RUNNING here makes
+        // the authoritative process-object binding available without trusting
+        // a PID supplied by the service or harness.
+        if (!ReportStatus(SERVICE_RUNNING, NO_ERROR, 0, 0))
+            throw std::runtime_error("SetServiceStatus(RUNNING before broker authentication) failed;win32=" +
+                std::to_string(GetLastError()));
+        AppendServiceReport(L"service-status=running-before-broker-authentication");
         AppendServiceReport(L"broker-ready=1");
         ConnectToSystemBrokerPipe();
         bool broker_result_received = false;
