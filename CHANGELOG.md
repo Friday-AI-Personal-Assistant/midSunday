@@ -2872,3 +2872,11 @@ The #663 log showed a valid own-process PID while SCM still reported START_PENDI
 - #260 also passed the existing trusted/hostile named-pipe regression, source-token validation and direct OpenProcessToken acquisition, AppContainer worker isolation, Job Object containment, and cleanup proofs.
 - The broker-owned pipe is still part of a disposable CI diagnostic service. It is not yet the installed production broker transport. The Rust broker protocol and worker bridge are not yet connected to this pipe, and production request authorization, safe resource grants, signed installation/configuration protection, transaction safety, and physical Windows 10/11 validation remain open.
 - The original direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Restore remains unavailable.
+
+
+## 2026-12-23 — Rust native broker bridge boundary (#261–#262)
+- Added `tools/restore-native-bridge` as a Rust static library with a narrow C ABI and a matching C header. It reuses the existing broker protocol and Worker Bridge; it does not implement a second protocol or launch processes.
+- The bridge creates fresh per-connection correlation values, accepts only session-validated broker requests, translates supported Ping requests into Worker protocol requests, validates the Worker response, and returns a correlated broker response. Unsupported Status requests and malformed/replayed requests fail closed.
+- #261 passed the first four bridge tests, release static-library build, and the existing Windows security proof. #262 removed the two compiler warnings, added explicit input-size guards and the public C header, and passed again: 4 bridge tests passed, the Windows release static library built, and the full existing Windows security proof passed.
+- #262 logs explicitly record one hostile process-object rejection, successful authentication of the SCM-reported LocalService process, the existing AppContainer/Job Object/cleanup proofs, and the direct LocalService AppContainer token creation failure still returning Win32 error 5.
+- Evidence boundary: the static library is built and tested but is not yet linked into the native C++ broker or service. The named pipe still uses its fixed test handshake; no Rust protocol frame has crossed that pipe yet. The bridge does not launch the AppContainer worker. Restore remains unavailable.

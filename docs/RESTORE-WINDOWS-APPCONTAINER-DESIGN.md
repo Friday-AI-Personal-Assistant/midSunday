@@ -193,3 +193,22 @@ Run history for this slice:
 - #260 passed the full Windows proof, including the hostile-child rejection, actual service acceptance, source-token validation/acquisition, AppContainer worker isolation, Job Object containment, and cleanup.
 
 **Evidence boundary:** This is still a disposable CI broker and a test-only fixed handshake. It does not yet use the Rust broker protocol over the pipe, authorize a production Restore operation, transfer restore-resource handles, or prove installed-service/configuration integrity. The worker bridge's generic process launcher must not bypass the native broker's AppContainer and Job Object controls. The direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Restore remains unavailable.
+
+## 13. Rust native bridge boundary (#261–#262, 2026-12-23)
+
+The new `tools/restore-native-bridge` crate provides a narrow C ABI around the existing `restore-broker-protocol` and `restore-worker-bridge` crates. It builds as a Windows static library and has a matching C header. Its responsibilities are limited to:
+
+- Create and destroy per-connection protocol state after the native broker has authenticated its peer.
+- Generate nonzero session correlation values; these values are not credentials and do not replace pipe authentication.
+- Feed bounded broker-protocol frames through `SessionStream`, enforcing session and monotonic request-ID checks.
+- Convert an accepted Ping into the existing Worker protocol request through `WorkerBridgeExchange`.
+- Validate the Worker response against the outstanding exchange and encode the correlated broker response.
+- Reject unsupported Status requests, malformed replies, replayed requests, and oversized inputs.
+
+The bridge performs no pipe I/O, process creation, filesystem access, or Restore operation. It does not call the worker bridge's generic process launcher. The native C++ broker must retain control of AppContainer token construction, process creation, explicit handle inheritance, Job Object assignment before resume, and cleanup.
+
+#261 passed four bridge tests, the release static-library build, and the existing Windows security proof. #262 passed after removing unused-import warnings, adding input-size guards and the public C header, and repeating the full proof. Its logs record exactly one hostile process-object rejection, successful authentication of the SCM-reported LocalService process, and the existing worker isolation, Job Object, and cleanup markers.
+
+**Integration boundary:** The static library is built and tested but is not yet linked into the C++ broker or LocalService harness. The broker-owned named pipe still uses the fixed diagnostic handshake; no Rust protocol frame has crossed it. The next step is to link and call the bridge from the native code, then replace the fixed handshake with a versioned session exchange. Only after that should the worker request be sent to a real AppContainer worker through explicitly controlled standard-I/O handles.
+
+The direct restricted LocalService AppContainer token creation call still returns Win32 error 5. The SYSTEM broker remains a disposable CI diagnostic service. Restore remains unavailable.

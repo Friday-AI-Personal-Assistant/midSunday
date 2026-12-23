@@ -231,3 +231,16 @@ No new code or CI run was added in this design checkpoint. The original direct r
 - #260 also passed the existing named-pipe regression, source-token checks and direct token acquisition, AppContainer worker identity/isolation, Job Object containment, and cleanup proofs.
 
 Evidence boundary: The broker-owned pipe and process-object authentication are now demonstrated in a disposable Windows CI service, not an installed production broker. The Rust broker protocol and worker bridge are not yet connected to this native pipe. Production operation allow-listing, safe resource-handle grants, signed installation/configuration protection, Restore transaction/recovery safety, and physical Windows 10/11 validation remain open. The direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Restore remains unavailable.
+
+
+## Windows Restore — Rust native bridge boundary (#261–#262)
+
+The new `tools/restore-native-bridge` crate builds as both an Rust library and a Windows static library. Its C ABI is deliberately narrow: create/destroy one connection state, feed bounded broker-protocol bytes, obtain an encoded Worker request, and validate/encode the correlated broker response. The C header documents the interface and status codes.
+
+The bridge reuses `SessionStream` and `WorkerBridgeExchange`. It rejects invalid, replayed, or unsupported broker requests; it accepts only the existing Ping operation; it validates the worker protocol response against the outstanding bridge exchange before creating a broker response. It performs no IPC, process creation, filesystem access, or Restore operation.
+
+#261 passed the initial four bridge tests and Windows static-library build, along with the existing Windows security proof. #262 passed after removing unused-import warnings, adding input-size guards and the C header, and rerunning the full proof. The #262 logs record four passing bridge tests, a successful release static-library build, one hostile process-object rejection, successful SCM process authentication, and the existing AppContainer/Job Object/cleanup markers.
+
+This is an ABI and protocol-translation milestone, not native transport integration. The static library has not yet been linked into `system_appcontainer_broker.cpp` or `service_probe.cpp`; the broker-owned pipe still exchanges its fixed diagnostic handshake rather than Rust protocol frames. The next implementation slice is to link and call this ABI from the native broker, then replace the fixed handshake with an authenticated session exchange while keeping the C++ broker responsible for all Windows process creation, explicit handle transfer, AppContainer restrictions, and Job Object containment.
+
+The direct restricted LocalService AppContainer token creation call still returns Win32 error 5. No production Restore request is accepted, and Restore remains unavailable.
