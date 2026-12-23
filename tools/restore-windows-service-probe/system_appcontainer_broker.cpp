@@ -2183,9 +2183,59 @@ std::vector<BYTE> RunAppContainerWorker(
     Check(child_stderr.value != INVALID_HANDLE_VALUE,
         "CreateFileW(AppContainer Worker stderr NUL)");
 
+    // Create the AppContainer primary token through the native LowBox path.
+    // The direct CreateAppContainerToken wrapper is separately probed and fails
+    // with ERROR_ACCESS_DENIED for this restricted LocalService identity.
+    // This route uses the same verified source token, package SID and capability
+    // list; failure to resolve the native API or create/verify the token is fatal.
+    using NtCreateLowBoxTokenFunction = LONG (NTAPI*)(
+        PHANDLE, HANDLE, ACCESS_MASK, PVOID, PSID, ULONG,
+        PSID_AND_ATTRIBUTES, ULONG, PHANDLE);
+    HMODULE lowbox_ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto nt_create_lowbox_token = lowbox_ntdll
+        ? reinterpret_cast<NtCreateLowBoxTokenFunction>(
+            GetProcAddress(lowbox_ntdll, "NtCreateLowBoxToken"))
+        : nullptr;
+    if (!nt_create_lowbox_token)
+        throw std::runtime_error("NtCreateLowBoxToken is unavailable; refusing unsandboxed Worker launch");
+
+    Handle delegation_token;
+    Check(DuplicateTokenEx(source_token, TOKEN_QUERY | TOKEN_IMPERSONATE,
+        nullptr, SecurityDelegation, TokenImpersonation, &delegation_token.value),
+        "DuplicateTokenEx(LocalService LowBox delegation token)");
+    Check(ImpersonateLoggedOnUser(delegation_token.value),
+        "ImpersonateLoggedOnUser(LocalService LowBox token creation)");
+    HANDLE raw_lowbox_token = nullptr;
+    const LONG lowbox_status = nt_create_lowbox_token(&raw_lowbox_token,
+        source_token, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+        nullptr, security.AppContainerSid, security.CapabilityCount,
+        security.Capabilities, 0, nullptr);
+    const BOOL lowbox_reverted = RevertToSelf();
+    const DWORD lowbox_revert_error = lowbox_reverted ? ERROR_SUCCESS : GetLastError();
+    if (!lowbox_reverted) {
+        if (raw_lowbox_token) CloseHandle(raw_lowbox_token);
+        throw std::runtime_error("RevertToSelf after NtCreateLowBoxToken failed;win32=" +
+            std::to_string(lowbox_revert_error));
+    }
+    Handle lowbox_token;
+    lowbox_token.value = raw_lowbox_token;
+    if (lowbox_status < 0 || !lowbox_token.value) {
+        std::wstringstream status_text;
+        status_text << L"0x" << std::hex << static_cast<unsigned long>(lowbox_status);
+        throw std::runtime_error("NtCreateLowBoxToken failed;ntstatus=" +
+            Utf8(status_text.str()));
+    }
+    TOKEN_TYPE lowbox_type = TokenImpersonation;
+    DWORD lowbox_type_bytes = 0;
+    Check(GetTokenInformation(lowbox_token.value, TokenType, &lowbox_type,
+        sizeof(lowbox_type), &lowbox_type_bytes),
+        "GetTokenInformation(native LowBox Worker TokenType)");
+    if (lowbox_type_bytes != sizeof(lowbox_type) || lowbox_type != TokenPrimary)
+        throw std::runtime_error("NtCreateLowBoxToken did not return a primary token");
+
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
-    if (InitializeProcThreadAttributeList(nullptr, 2, 0, &attribute_bytes) ||
+    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes) ||
         GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
         throw std::runtime_error("InitializeProcThreadAttributeList(Worker sizing) failed;win32=" +
             std::to_string(GetLastError()));
@@ -2194,12 +2244,8 @@ std::vector<BYTE> RunAppContainerWorker(
         HeapAlloc(GetProcessHeap(), 0, attribute_bytes));
     if (!worker_attributes.value)
         throw std::runtime_error("HeapAlloc(Worker process attributes) failed");
-    Check(InitializeProcThreadAttributeList(worker_attributes.value, 2, 0,
+    Check(InitializeProcThreadAttributeList(worker_attributes.value, 1, 0,
         &attribute_bytes), "InitializeProcThreadAttributeList(Worker)");
-    Check(UpdateProcThreadAttribute(worker_attributes.value, 0,
-        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-        const_cast<SECURITY_CAPABILITIES*>(&security), sizeof(security),
-        nullptr, nullptr), "UpdateProcThreadAttribute(Worker SECURITY_CAPABILITIES)");
     HANDLE inherited_handles[] = {
         child_stdin_read.value, child_stdout_write.value, child_stderr.value
     };
@@ -3152,13 +3198,14 @@ std::vector<BYTE> RunAppContainerWorker(
     }
 
     PROCESS_INFORMATION information{};
-    if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
+    if (!CreateProcessAsUserW(lowbox_token.value, g_worker_path.c_str(),
             mutable_command.data(), nullptr, nullptr, TRUE,
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
             g_staging_root.c_str(), &startup.StartupInfo, &information)) {
-        throw std::runtime_error("CreateProcessAsUserW(restricted AppContainer Rust Worker) failed;win32=" +
+        throw std::runtime_error("CreateProcessAsUserW(native LowBox AppContainer Rust Worker) failed;win32=" +
             std::to_string(GetLastError()));
     }
+    AppendReport(L"system-broker-production-worker-token=native-lowbox-primary;security-capabilities-attribute=not-used;explicit-stdio-handle-list=1");
     ChildProcess worker_process;
     worker_process.value = information.hProcess;
     Handle worker_thread;
