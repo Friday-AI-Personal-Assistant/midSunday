@@ -3922,11 +3922,69 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 FreeLibrary(firewall_module);
             }
 
+            // Diagnostic-only comparison: the profile bootstrap service is
+            // LocalService with SERVICE_SID_TYPE_NONE. Compare the helper API
+            // here against the later SERVICE_SID_TYPE_RESTRICTED phase. This
+            // isolates whether the additional service restricting SID is the
+            // caller-context boundary; it does not alter either service token.
+            std::wstring bootstrap_api_report = L"bootstrap-create-appcontainer-token=not-run";
+            SECURITY_CAPABILITIES bootstrap_security{};
+            bootstrap_security.AppContainerSid = package_sid.value;
+            HMODULE bootstrap_kernelbase = GetModuleHandleW(L"kernelbase.dll");
+            using BootstrapCreateAppContainerTokenFn =
+                BOOL (WINAPI *)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+            auto bootstrap_create_appcontainer_token = bootstrap_kernelbase
+                ? reinterpret_cast<BootstrapCreateAppContainerTokenFn>(
+                    GetProcAddress(bootstrap_kernelbase, "CreateAppContainerToken"))
+                : nullptr;
+            if (!bootstrap_create_appcontainer_token) {
+                bootstrap_api_report = L"bootstrap-create-appcontainer-token=export-missing;win32=" +
+                    std::to_wstring(GetLastError());
+            } else {
+                ScopedTokenHandle bootstrap_source_token;
+                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                        &bootstrap_source_token.value)) {
+                    bootstrap_api_report = L"bootstrap-create-appcontainer-token=source-open-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                } else {
+                    const auto bootstrap_restricted_sids =
+                        TokenSidList(bootstrap_source_token.value, TokenRestrictedSids);
+                    HANDLE bootstrap_appcontainer_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL bootstrap_created = bootstrap_create_appcontainer_token(
+                        bootstrap_source_token.value, &bootstrap_security,
+                        &bootstrap_appcontainer_raw);
+                    const DWORD bootstrap_create_error =
+                        bootstrap_created ? ERROR_SUCCESS : GetLastError();
+                    ScopedTokenHandle bootstrap_appcontainer_token;
+                    bootstrap_appcontainer_token.value = bootstrap_appcontainer_raw;
+                    DWORD bootstrap_is_appcontainer = 0;
+                    DWORD bootstrap_returned = 0;
+                    const BOOL bootstrap_query_ok = bootstrap_created &&
+                        bootstrap_appcontainer_token.value &&
+                        GetTokenInformation(bootstrap_appcontainer_token.value,
+                            TokenIsAppContainer, &bootstrap_is_appcontainer,
+                            sizeof(bootstrap_is_appcontainer), &bootstrap_returned);
+                    bootstrap_api_report =
+                        L"bootstrap-create-appcontainer-token=" +
+                        std::wstring(bootstrap_created ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(bootstrap_create_error) +
+                        L";is-appcontainer=" +
+                        std::to_wstring(bootstrap_query_ok && bootstrap_is_appcontainer ? 1 : 0) +
+                        L";source-restricting-sid-count=" +
+                        std::to_wstring(bootstrap_restricted_sids.size()) +
+                        L";source-user=" +
+                        (TokenUserSid(bootstrap_source_token.value) == L"S-1-5-19"
+                            ? L"LocalService" : TokenUserSid(bootstrap_source_token.value));
+                }
+            }
+
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
             report << L"appcontainer-profile=ready\n"
                    << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
-                   << enumeration_report << L"\n";
+                   << enumeration_report << L"\n"
+                   << bootstrap_api_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
