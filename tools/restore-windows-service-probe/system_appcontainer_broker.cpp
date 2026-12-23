@@ -2251,8 +2251,12 @@ std::vector<BYTE> RunAppContainerWorker(
     diagnostic_command.push_back(L'\0');
     PROCESS_INFORMATION diagnostic_information{};
     SetLastError(ERROR_SUCCESS);
+    // Match the documented AppContainer launch form: let Windows derive
+    // the image from the quoted absolute executable path in the command line.
+// The preceding #280 control used a non-null lpApplicationName and failed
+    // with ERROR_FILE_NOT_FOUND despite the staged image existing.
     const BOOL diagnostic_created = CreateProcessAsUserW(source_token,
-        g_worker_path.c_str(), diagnostic_command.data(), nullptr, nullptr, FALSE,
+        nullptr, diagnostic_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
         g_staging_root.c_str(), &diagnostic_startup.StartupInfo,
         &diagnostic_information);
@@ -2282,9 +2286,9 @@ std::vector<BYTE> RunAppContainerWorker(
         if (WaitForSingleObject(diagnostic_process.value, 5000) != WAIT_OBJECT_0)
             throw std::runtime_error("Worker no-handle diagnostic did not terminate before resume");
         diagnostic_process.completed = true;
-        AppendReport(L"system-broker-worker-no-inherited-handles=created-suspended;job-contained=1;terminated-before-resume=1");
+        AppendReport(L"system-broker-worker-no-inherited-handles=created-suspended;application-name=null;job-contained=1;terminated-before-resume=1");
     } else {
-        AppendReport(L"system-broker-worker-no-inherited-handles=failed;win32=" +
+        AppendReport(L"system-broker-worker-no-inherited-handles=failed;application-name=null;win32=" +
             std::to_wstring(diagnostic_error));
     }
 
