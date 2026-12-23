@@ -3235,7 +3235,7 @@ std::vector<BYTE> RunAppContainerWorker(
         throw std::runtime_error("CreateProcessAsUserW(native LowBox AppContainer Rust Worker) failed;win32=" +
             std::to_string(GetLastError()));
     }
-    AppendReport(L"system-broker-production-worker-token=native-lowbox-primary;security-capabilities-attribute=not-used;explicit-stdio-handle-list=1");
+    AppendReport(L"system-broker-diagnostic-native-lowbox-token=native-lowbox-primary;security-capabilities-attribute=not-used;explicit-stdio-handle-list=1");
     ChildProcess worker_process;
     worker_process.value = information.hProcess;
     Handle worker_thread;
