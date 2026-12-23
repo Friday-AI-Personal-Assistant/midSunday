@@ -38,7 +38,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native Rust broker bridge tests failed." }
           cargo build --manifest-path tools/restore-native-bridge/Cargo.toml --release
           if ($LASTEXITCODE -ne 0) { throw "Native Rust broker bridge static library build failed." }
-          cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml -- --nocapture
+# Enable the crate's test-only fixture binaries: process_transport tests launch these
+          # executables by their CARGO_BIN_EXE paths (environment and launch-marker fixtures).
+          cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml --features test-fixtures -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Rust Restore Worker protocol tests failed." }
           cargo build --manifest-path tools/restore-worker-protocol/Cargo.toml --release --bin restore-worker
           if ($LASTEXITCODE -ne 0) { throw "Rust Restore Worker executable build failed." }
