@@ -6935,12 +6935,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         pipe_response_sent_count != 1 ||
         pipe_response_ack_count != 1 ||
         worker_cleanup_count != 1) {
-        std::wstringstream details;
-        details << L"SYSTEM broker response lifecycle counts: validated="
-            << worker_response_validated_count << L";sent=" << pipe_response_sent_count
-            << L";acknowledged=" << pipe_response_ack_count
-            << L";cleanup=" << worker_cleanup_count;
-        throw std::runtime_error(Utf8(details.str()));
+        throw std::runtime_error(
+            "SYSTEM broker response lifecycle counts: validated=" +
+            std::to_string(worker_response_validated_count) +
+            ";sent=" + std::to_string(pipe_response_sent_count) +
+            ";acknowledged=" + std::to_string(pipe_response_ack_count) +
+            ";cleanup=" + std::to_string(worker_cleanup_count));
     }
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
