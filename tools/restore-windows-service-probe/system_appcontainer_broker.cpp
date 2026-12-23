@@ -2368,7 +2368,7 @@ std::vector<BYTE> RunAppContainerWorker(
     fixture_startup.lpAttributeList = fixture_attributes.value;
     const std::wstring fixture_command = L"\"" + g_fixture_path + L"\"";
     std::vector<wchar_t> mutable_fixture_command(fixture_command.begin(), fixture_command.end());
-    mutable_fixture_command.push_back(L'\\0');
+    mutable_fixture_command.push_back(L'\0');
     PROCESS_INFORMATION fixture_information{};
     SetLastError(ERROR_SUCCESS);
     const BOOL fixture_created = CreateProcessAsUserW(source_token, nullptr,
