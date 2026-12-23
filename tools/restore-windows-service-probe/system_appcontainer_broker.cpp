@@ -2897,8 +2897,6 @@ std::vector<BYTE> RunAppContainerWorker(
                                             L";exit-code=0;job-contained-before-resume=1;job-active-processes-after-exit=0";
                                     }
                                 }
-
-                                }
                             }
 
                             // Diagnostic-only comparison: use the already-valid
