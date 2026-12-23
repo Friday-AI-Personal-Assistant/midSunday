@@ -1700,22 +1700,50 @@ AccessCheckOutcome EvaluateDaclWithServiceSid(PSECURITY_DESCRIPTOR descriptor, H
     PACL original_dacl = nullptr;
     Check(GetSecurityDescriptorDacl(descriptor, &present, &original_dacl, &defaulted),
         "GetSecurityDescriptorDacl(actual profile object)");
-    if (!present || !original_dacl)
-        throw std::runtime_error("actual profile object has no explicit DACL for read-only AccessCheck");
+    if (!present || !original_dacl || !IsValidAcl(original_dacl))
+        throw std::runtime_error("actual profile object has no valid explicit DACL for read-only AccessCheck");
 
-    EXPLICIT_ACCESSW service_entry{};
-    service_entry.grfAccessPermissions = desired_access;
-    service_entry.grfAccessMode = GRANT_ACCESS;
-    service_entry.grfInheritance = NO_INHERITANCE;
-    service_entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    service_entry.Trustee.TrusteeType = TRUSTEE_IS_USER;
-    service_entry.Trustee.ptstrName = static_cast<LPWSTR>(service_sid);
-
-    PACL augmented_dacl = nullptr;
-    const DWORD acl_status = SetEntriesInAclW(1, &service_entry, original_dacl, &augmented_dacl);
-    if (acl_status != ERROR_SUCCESS || !augmented_dacl)
-        throw std::runtime_error("SetEntriesInAclW(in-memory service SID comparison) failed;win32=" +
-            std::to_string(acl_status));
+    ACL_SIZE_INFORMATION acl_information{};
+    Check(GetAclInformation(original_dacl, &acl_information, sizeof(acl_information),
+        AclSizeInformation), "GetAclInformation(actual profile object DACL)");
+    const DWORD added_ace_bytes = static_cast<DWORD>(
+        sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + GetLengthSid(service_sid));
+    if (acl_information.AclBytesInUse > MAXDWORD - added_ace_bytes)
+        throw std::runtime_error("augmented profile DACL size would overflow");
+    const DWORD augmented_bytes = acl_information.AclBytesInUse + added_ace_bytes;
+    PACL augmented_dacl = static_cast<PACL>(LocalAlloc(LPTR, augmented_bytes));
+    if (!augmented_dacl)
+        throw std::runtime_error("LocalAlloc(in-memory augmented profile DACL) failed;win32=" +
+            std::to_string(GetLastError()));
+    if (!InitializeAcl(augmented_dacl, augmented_bytes, ACL_REVISION_DS)) {
+        const DWORD error = GetLastError();
+        LocalFree(augmented_dacl);
+        throw std::runtime_error("InitializeAcl(in-memory augmented profile DACL) failed;win32=" +
+            std::to_string(error));
+    }
+    for (DWORD index = 0; index < acl_information.AceCount; ++index) {
+        void* ace = nullptr;
+        if (!GetAce(original_dacl, index, &ace) || !ace) {
+            const DWORD error = GetLastError();
+            LocalFree(augmented_dacl);
+            throw std::runtime_error("GetAce(actual profile DACL copy) failed;win32=" +
+                std::to_string(error));
+        }
+        const auto* header = static_cast<const ACE_HEADER*>(ace);
+        if (!AddAce(augmented_dacl, ACL_REVISION_DS, MAXDWORD, ace, header->AceSize)) {
+            const DWORD error = GetLastError();
+            LocalFree(augmented_dacl);
+            throw std::runtime_error("AddAce(actual profile DACL copy) failed;win32=" +
+                std::to_string(error));
+        }
+    }
+    if (!AddAccessAllowedAceEx(augmented_dacl, ACL_REVISION_DS, 0,
+            desired_access, service_sid)) {
+        const DWORD error = GetLastError();
+        LocalFree(augmented_dacl);
+        throw std::runtime_error("AddAccessAllowedAceEx(in-memory service SID ACE) failed;win32=" +
+            std::to_string(error));
+    }
 
     SECURITY_DESCRIPTOR augmented_descriptor{};
     const BOOL initialized = InitializeSecurityDescriptor(&augmented_descriptor,
@@ -1733,7 +1761,6 @@ AccessCheckOutcome EvaluateDaclWithServiceSid(PSECURITY_DESCRIPTOR descriptor, H
     LocalFree(augmented_dacl);
     return outcome;
 }
-
 void VerifyActualProfileDaclAccessChecks(HANDLE local_service_token) {
     if (g_service_sid.empty() || g_package_sid.empty())
         throw std::runtime_error("actual profile DACL AccessCheck is missing a required SID");
