@@ -6522,6 +6522,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         // Surface the broker's actual source/child token snapshots. The
         // broker success marker alone does not reveal which launch path ran.
         L"token-snapshot-broker-source-scm-token=",
+        L"token-snapshot-broker-effective-caller-system=",
+        L"token-snapshot-broker-effective-caller-localservice=",
+        L"token-snapshot-broker-effective-caller-system-source=",
+        L"token-snapshot-broker-effective-caller-localservice-source=",
         L"token-snapshot-broker-child-appcontainer=",
         L"system-broker-lowbox-token-launch=",
         L"system-broker-impersonated-localservice-launch=",
