@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
+#include "../restore-native-bridge/include/midsunday_restore_native_bridge.h"
 #include <winsvc.h>
 #include <aclapi.h>
 #include <userenv.h>
@@ -2380,6 +2381,22 @@ void RunBroker() {
         throw std::runtime_error("SCM-reported LocalService source process is no longer active");
 
     AuthenticateSourceServicePipe(source_process.value, source_pid);
+
+    // ABI/link smoke test only: create protocol state after peer authentication.
+    // The fixed pipe handshake is not yet replaced, and this session is not
+    // used to authorize or launch a Restore operation.
+    uint64_t bridge_session_id = 0;
+    uint64_t bridge_nonce = 0;
+    void* native_bridge = midsunday_restore_bridge_create(
+        &bridge_session_id, &bridge_nonce);
+    if (!native_bridge || bridge_session_id == 0 || bridge_nonce == 0) {
+        if (native_bridge) midsunday_restore_bridge_destroy(native_bridge);
+        throw std::runtime_error("Rust native broker bridge session creation failed");
+    }
+    AppendReport(L"system-broker-rust-bridge-abi=linked;session-created;correlation-values=nonzero");
+    midsunday_restore_bridge_destroy(native_bridge);
+    AppendReport(L"system-broker-rust-bridge-abi=connection-state-destroyed");
+
 
     // Independently inspect the process's own primary token before trusting
     // the numeric handle supplied for cross-process duplication.
