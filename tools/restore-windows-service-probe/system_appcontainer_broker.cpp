@@ -2217,22 +2217,25 @@ std::vector<BYTE> RunAppContainerWorker(
             "OpenThreadToken(SYSTEM broker caller-context check) failed;win32=" +
             std::to_string(thread_token_error));
 
+    // The helper's ABI takes a mutable pointer. Pass a local copy so the
+    // caller's authenticated capability description remains unchanged.
+    SECURITY_CAPABILITIES api_security = security;
     HANDLE raw_appcontainer_token = nullptr;
     SetLastError(ERROR_SUCCESS);
     const BOOL appcontainer_created = create_appcontainer_token(
-        source_token, &security, &raw_appcontainer_token);
+        source_token, &api_security, &raw_appcontainer_token);
     const DWORD appcontainer_create_error =
         appcontainer_created ? ERROR_SUCCESS : GetLastError();
-    Handle lowbox_token;
-    lowbox_token.value = raw_appcontainer_token;
-    if (!appcontainer_created || !lowbox_token.value)
+    Handle appcontainer_primary_token;
+    appcontainer_primary_token.value = raw_appcontainer_token;
+    if (!appcontainer_created || !appcontainer_primary_token.value)
         throw std::runtime_error(
             "CreateAppContainerToken(SYSTEM broker; restricted LocalService source) failed;win32=" +
             std::to_string(appcontainer_create_error));
 
     TOKEN_TYPE appcontainer_type = TokenImpersonation;
     DWORD appcontainer_type_bytes = 0;
-    Check(GetTokenInformation(lowbox_token.value, TokenType, &appcontainer_type,
+    Check(GetTokenInformation(appcontainer_primary_token.value, TokenType, &appcontainer_type,
         sizeof(appcontainer_type), &appcontainer_type_bytes),
         "GetTokenInformation(CreateAppContainerToken TokenType)");
     if (appcontainer_type_bytes != sizeof(appcontainer_type) ||
@@ -2240,14 +2243,14 @@ std::vector<BYTE> RunAppContainerWorker(
         throw std::runtime_error("CreateAppContainerToken did not return a primary token");
 
     DWORD is_appcontainer = 0;
-    Check(GetTokenInformation(lowbox_token.value, TokenIsAppContainer,
+    Check(GetTokenInformation(appcontainer_primary_token.value, TokenIsAppContainer,
         &is_appcontainer, sizeof(is_appcontainer), &appcontainer_type_bytes),
         "GetTokenInformation(CreateAppContainerToken TokenIsAppContainer)");
     if (appcontainer_type_bytes != sizeof(is_appcontainer) || is_appcontainer != 1)
         throw std::runtime_error("CreateAppContainerToken did not return an AppContainer token");
 
     const auto appcontainer_sid_buffer =
-        TokenBuffer(lowbox_token.value, TokenAppContainerSid);
+        TokenBuffer(appcontainer_primary_token.value, TokenAppContainerSid);
     if (appcontainer_sid_buffer.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
         throw std::runtime_error("CreateAppContainerToken returned a truncated package SID");
     const auto* appcontainer_information =
@@ -3225,7 +3228,7 @@ std::vector<BYTE> RunAppContainerWorker(
     }
 
     PROCESS_INFORMATION information{};
-    if (!CreateProcessAsUserW(lowbox_token.value, g_worker_path.c_str(),
+    if (!CreateProcessAsUserW(appcontainer_primary_token.value, g_worker_path.c_str(),
             mutable_command.data(), nullptr, nullptr, TRUE,
             CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
             g_staging_root.c_str(), &startup.StartupInfo, &information)) {
