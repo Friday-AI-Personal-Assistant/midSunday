@@ -175,3 +175,14 @@
 - Native log path checks do not eliminate every parent-path time-of-check/time-of-use race.
 - Startup model readiness checks use file metadata and the GGUF header only; full registered-model SHA-256 verification remains in the user-triggered Diagnostics workflow.
 - CI verifies builds and automated tests on Windows, Linux, and macOS. Physical-device, microphone, GPU, installer, and operating-system permission behaviour still require real-device validation.
+
+## Windows Restore security probe — current evidence through #251
+
+- #240–#241 require the exact four enabled restricting SIDs and an enabled Restore service SID in the broker source token.
+- #242 limits the cross-process source-token handle to TOKEN_QUERY, TOKEN_DUPLICATE, and TOKEN_ASSIGN_PRIMARY.
+- #243–#244 bind the duplicated token handle to the active SCM-reported LocalService process by comparing the Windows TokenId.
+- #245–#246 initially failed because the probe required SERVICE_RUNNING while the source service was still in SERVICE_START_PENDING during the broker hand-off. #247 accepts only START_PENDING or RUNNING and verifies the exact SCM PID, own-process service type, and SERVICE_SID_TYPE_RESTRICTED configuration.
+- #248 exposed a Windows max macro collision in the strict numeric parser; #249 corrected it. #250–#251 verify and expose rejection of malformed, signed, non-decimal, and overflowing PID/token-handle arguments.
+- #251 passed the full Windows probe, including the DACL canary, broker worker identity and Job Object containment, and named-pipe hostile same-logon rejection.
+- Evidence boundary: this is a disposable CI LocalSystem broker, not production brokered IPC. The direct restricted LocalService CreateAppContainerToken call still returns Win32 error 5. Production peer authentication, request authorization, resource-handle grants, signed packaging, transaction safety, and physical Windows 10/11 validation remain open. Restore remains unavailable.
+
