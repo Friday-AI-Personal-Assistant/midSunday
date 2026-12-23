@@ -3260,9 +3260,70 @@ static int RunServiceAccessDeniedClient(const std::wstring& service_name,const s
     return 0;
 }
 
+
+static int RunBrokerPipeHostileClient(const std::wstring& pipe_name) {
+    if (!WaitNamedPipeW(pipe_name.c_str(), 10000)) return 31;
+    ScopedPipeHandle pipe;
+    pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
+        0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (pipe.value == INVALID_HANDLE_VALUE) return 32;
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    if (!SetNamedPipeHandleState(pipe.value, &mode, nullptr, nullptr)) return 33;
+    const BYTE request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
+    DWORD written = 0;
+    if (!WriteFile(pipe.value, request, sizeof(request), &written, nullptr) ||
+        written != sizeof(request)) return 34;
+    BYTE response[4]{};
+    DWORD received = 0;
+    if (ReadFile(pipe.value, response, sizeof(response), &received, nullptr))
+        return 35; // An unexpected acknowledgement means the broker accepted the wrong process.
+    const DWORD error = GetLastError();
+    if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+        return 0; // Expected: broker rejected this different process object.
+    return 36;
+}
+
 static void ConnectToSystemBrokerPipe() {
     const std::wstring pipe_name =
         L"\\\\.\\pipe\\midSundayRestoreBroker_" + g_service_name;
+
+    // Spawn a child with the same inherited LocalService service token. The
+    // broker pipe DACL therefore admits it, but SCM's process object must not.
+    DWORD module_capacity = MAX_PATH;
+    std::vector<wchar_t> module_buffer(module_capacity);
+    DWORD module_length = GetModuleFileNameW(nullptr, module_buffer.data(), module_capacity);
+    if (!module_length || module_length >= module_capacity)
+        throw std::runtime_error("GetModuleFileNameW(broker hostile child) failed or truncated");
+    const std::wstring module_path(module_buffer.data(), module_length);
+    std::wstring hostile_command = Quote(module_path) +
+        L" --broker-pipe-hostile-client " + Quote(pipe_name);
+    std::vector<wchar_t> hostile_command_buffer(hostile_command.begin(), hostile_command.end());
+    hostile_command_buffer.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION hostile_process{};
+    Check(CreateProcessW(nullptr, hostile_command_buffer.data(), nullptr, nullptr,
+        FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &hostile_process),
+        "CreateProcessW(same-service-token hostile broker pipe client)");
+    const DWORD hostile_wait = WaitForSingleObject(hostile_process.hProcess, 10000);
+    DWORD hostile_exit = ERROR_SUCCESS;
+    if (hostile_wait == WAIT_OBJECT_0) {
+        Check(GetExitCodeProcess(hostile_process.hProcess, &hostile_exit),
+            "GetExitCodeProcess(same-service-token hostile broker pipe client)");
+    } else {
+        (void)TerminateProcess(hostile_process.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(hostile_process.hProcess, 5000);
+        CloseHandle(hostile_process.hThread);
+        CloseHandle(hostile_process.hProcess);
+        throw std::runtime_error("same-service-token hostile broker pipe client did not exit before timeout");
+    }
+    CloseHandle(hostile_process.hThread);
+    CloseHandle(hostile_process.hProcess);
+    if (hostile_exit != 0)
+        throw std::runtime_error("same-service-token hostile broker pipe client was not rejected as expected;exit=" +
+            std::to_string(hostile_exit));
+    AppendServiceReport(L"broker-pipe-hostile-child=rejected;inherited-service-token;different-process-object");
+
     ScopedPipeHandle pipe;
     bool opened = false;
     const ULONGLONG connect_deadline = GetTickCount64() + 15000;
@@ -3311,6 +3372,7 @@ static void ConnectToSystemBrokerPipe() {
         throw std::runtime_error("SYSTEM broker pipe handshake response is malformed");
     AppendServiceReport(L"broker-pipe-client=connected;fixed-handshake=accepted");
 }
+
 
 static void RunPipeServer() {
     if(g_peer_sid.empty())throw std::runtime_error("expected pipe client SID is missing");
@@ -6662,6 +6724,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-source-process-token-binding=",
         L"system-broker-pipe-dacl=",
         L"system-broker-pipe-peer-authentication=",
+        L"system-broker-pipe-hostile-process-rejections=",
         L"system-broker-scm-source-service-validation=",
         L"system-broker-startup-argument-validation=",
         L"system-broker-actual-profile-dacl-accesscheck=",
@@ -7046,6 +7109,8 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(250);
             return 0;
         }
+        if (argc == 3 && std::wstring(argv[1]) == L"--broker-pipe-hostile-client")
+            return RunBrokerPipeHostileClient(argv[2]);
         if (argc >= 9) {
             // Record argument dispatch before any peer checks. This distinguishes
             // a child command-line parsing problem from a failure inside the probe.
