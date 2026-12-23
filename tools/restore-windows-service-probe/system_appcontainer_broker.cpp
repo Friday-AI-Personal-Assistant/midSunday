@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <climits>
+#include <limits>
 #include <cstring>
 
 namespace {
@@ -4061,14 +4062,53 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 }
 
+unsigned long long ParseUnsignedDecimal(const wchar_t* text,
+    unsigned long long maximum, const char* label) {
+    if (!text || *text == L'\0')
+        throw std::runtime_error(std::string(label) + " is empty");
+    unsigned long long value = 0;
+    for (const wchar_t* current = text; *current; ++current) {
+        if (*current < L'0' || *current > L'9')
+            throw std::runtime_error(std::string(label) + " must contain decimal digits only");
+        const unsigned long long digit = static_cast<unsigned long long>(*current - L'0');
+        if (value > (maximum - digit) / 10)
+            throw std::runtime_error(std::string(label) + " exceeds its permitted numeric range");
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+void VerifyStrictNumericArgumentParser() {
+    if (ParseUnsignedDecimal(L"0", ULLONG_MAX, "parser self-test") != 0 ||
+        ParseUnsignedDecimal(L"42", ULLONG_MAX, "parser self-test") != 42 ||
+        ParseUnsignedDecimal(L"18446744073709551615", ULLONG_MAX,
+            "parser self-test") != ULLONG_MAX)
+        throw std::runtime_error("strict numeric argument parser accepted the wrong valid value");
+    for (const wchar_t* invalid : {L"", L"-1", L"+1", L"12x", L" 12",
+            L"18446744073709551616"}) {
+        bool rejected = false;
+        try {
+            (void)ParseUnsignedDecimal(invalid, ULLONG_MAX, "parser self-test");
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        if (!rejected)
+            throw std::runtime_error("strict numeric argument parser accepted malformed input");
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
+    try {
+        VerifyStrictNumericArgumentParser();
+        g_target_pid = static_cast<DWORD>(ParseUnsignedDecimal(argv[4],
+            MAXDWORD, "source process ID"));
+        g_remote_token_handle = static_cast<ULONG_PTR>(ParseUnsignedDecimal(argv[5],
+            static_cast<unsigned long long>(std::numeric_limits<ULONG_PTR>::max()),
+            "remote source token handle"));
+    } catch (...) { return 2; }
     g_service_name = argv[2];
     g_report_path = argv[3];
-    try {
-        g_target_pid = static_cast<DWORD>(std::stoul(argv[4]));
-        g_remote_token_handle = static_cast<ULONG_PTR>(std::stoull(argv[5]));
-    } catch (...) { return 2; }
     g_package_sid = argv[6];
     g_service_sid = argv[7];
     g_fixture_path = argv[8];
@@ -4076,7 +4116,10 @@ int wmain(int argc, wchar_t** argv) {
     g_marker_path = argv[10];
     g_desktop_path = argv[11];
     g_source_service_name = argv[12];
-    if (g_source_service_name.empty() || g_target_pid == 0 || g_remote_token_handle == 0) return 2;
+    if (g_service_name.empty() || g_report_path.empty() ||
+        g_source_service_name.empty() || g_target_pid == 0 ||
+        g_remote_token_handle == 0)
+        return 2;
     SERVICE_TABLE_ENTRYW table[] = {
         { const_cast<LPWSTR>(g_service_name.c_str()), ServiceMain },
         { nullptr, nullptr }
