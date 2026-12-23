@@ -1,3 +1,12 @@
+## 2026-12-23 — Windows Restore investigation audit checkpoint (through probe #251)
+- Investigation duration is approximately 5–6 days. The user's run history records 120+ failed Cross-platform build workflow attempts before the focused Windows Restore security probe was separated; that probe has now reached 251 total runs (a mixture of passed and failed runs).
+- Audited the current probe broker, service harness, broker-protocol crate, and existing evidence documents before proposing further code changes.
+- Confirmed that #240–#251 work is already present: exact source-token SID validation (#240–#241), least-privilege source-token handle rights (#242), source-process primary-token identity binding (#243–#244), SCM source-service validation with the startup-state correction (#245–#247), and strict decimal startup argument validation (#248–#251).
+- Confirmed the test harness already has a separate named-pipe proof that distinguishes a registered trusted process from a hostile same-logon process. Do not recreate this test. It is not connected to the SYSTEM broker.
+- Confirmed the SYSTEM broker is still a disposable CI service launched by the harness. Its PID/remote-token-handle command-line hand-off is test scaffolding, not a production IPC design. The restore-broker-protocol crate remains an in-process framing/session contract with no transport I/O or peer authentication.
+- No new Windows diagnostic test or production code was added in this audit. The direct restricted LocalService CreateAppContainerToken failure (Win32 error 5) remains unresolved; Restore remains unavailable.
+- Next phase: design and threat-model the production broker transport and authorization boundary, explicitly reusing the existing pipe identity proof and protocol crate rather than duplicating their tests. No implementation change until the trust bootstrap, peer authentication, request allow-list, resource-handle transfer, service installation/configuration protection, and fail-closed lifecycle are specified.
+
 ## 2026-12-17 — Batch #1230: correlate named-pipe clients with OS process and session identity (verified)
 - All four CI jobs passed: Windows, Linux, macOS, and the full repository secret scan.
 - Capture the connected client PID and named-pipe session ID for each accepted Windows service connection.
