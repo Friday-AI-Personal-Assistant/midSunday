@@ -4,6 +4,7 @@
 #define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
+#include <winsvc.h>
 #include <aclapi.h>
 #include <userenv.h>
 #include <objbase.h>
@@ -21,6 +22,7 @@
 
 namespace {
 std::wstring g_service_name;
+std::wstring g_source_service_name;
 std::wstring g_report_path;
 DWORD g_target_pid = 0;
 ULONG_PTR g_remote_token_handle = 0;
@@ -32,6 +34,13 @@ std::wstring g_marker_path;
 std::wstring g_desktop_path;
 SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 
+struct ScHandle {
+    SC_HANDLE value = nullptr;
+    ~ScHandle() { if (value) CloseServiceHandle(value); }
+    ScHandle() = default;
+    ScHandle(const ScHandle&) = delete;
+    ScHandle& operator=(const ScHandle&) = delete;
+};
 struct Handle {
     HANDLE value = nullptr;
     ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
@@ -2081,7 +2090,51 @@ void PinStagingPaths(StagingPathPins& pins, const std::wstring& staging_root) {
 }
 
 
+void VerifyScmSourceService() {
+    ScHandle manager;
+    manager.value = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!manager.value)
+        throw std::runtime_error("OpenSCManagerW(source service identity) failed;win32=" +
+            std::to_string(GetLastError()));
+    ScHandle service;
+    service.value = OpenServiceW(manager.value, g_source_service_name.c_str(),
+        SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+    if (!service.value)
+        throw std::runtime_error("OpenServiceW(source LocalService service) failed;win32=" +
+            std::to_string(GetLastError()));
+
+    SERVICE_STATUS_PROCESS status{};
+    DWORD returned = 0;
+    if (!QueryServiceStatusEx(service.value, SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&status), sizeof(status), &returned))
+        throw std::runtime_error("QueryServiceStatusEx(source service) failed;win32=" +
+            std::to_string(GetLastError()));
+    if (returned < sizeof(status) || status.dwCurrentState != SERVICE_RUNNING ||
+        status.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
+        status.dwProcessId != g_target_pid)
+        throw std::runtime_error("SCM source service identity does not match the active own-process PID supplied to broker");
+
+    DWORD required = 0;
+    SetLastError(ERROR_SUCCESS);
+    QueryServiceConfig2W(service.value, SERVICE_CONFIG_SERVICE_SID_INFO,
+        nullptr, 0, &required);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || required < sizeof(SERVICE_SID_INFO))
+        throw std::runtime_error("QueryServiceConfig2W(source service SID sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    std::vector<BYTE> sid_info_buffer(required);
+    if (!QueryServiceConfig2W(service.value, SERVICE_CONFIG_SERVICE_SID_INFO,
+            sid_info_buffer.data(), required, &required))
+        throw std::runtime_error("QueryServiceConfig2W(source service SID info) failed;win32=" +
+            std::to_string(GetLastError()));
+    const auto* sid_info = reinterpret_cast<const SERVICE_SID_INFO*>(sid_info_buffer.data());
+    if (sid_info->dwServiceSidType != SERVICE_SID_TYPE_RESTRICTED)
+        throw std::runtime_error("SCM source service is not configured with SERVICE_SID_TYPE_RESTRICTED");
+
+    AppendReport(L"system-broker-scm-source-service-validation=service-running;own-process;pid-matches;restricted-service-sid");
+}
+
 void RunBroker() {
+    VerifyScmSourceService();
     Handle own_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &own_token.value),
         "OpenProcessToken(SYSTEM broker identity)");
@@ -4002,7 +4055,7 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 12 || std::wstring(argv[1]) != L"--service") return 2;
+    if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
     try {
@@ -4015,6 +4068,8 @@ int wmain(int argc, wchar_t** argv) {
     g_staging_root = argv[9];
     g_marker_path = argv[10];
     g_desktop_path = argv[11];
+    g_source_service_name = argv[12];
+    if (g_source_service_name.empty() || g_target_pid == 0 || g_remote_token_handle == 0) return 2;
     SERVICE_TABLE_ENTRYW table[] = {
         { const_cast<LPWSTR>(g_service_name.c_str()), ServiceMain },
         { nullptr, nullptr }
