@@ -2807,6 +2807,82 @@ std::vector<BYTE> RunAppContainerWorker(
                                             throw std::runtime_error(
                                                 "ResumeThread(native LowBox Worker e2e) failed;win32=" +
                                                 std::to_string(GetLastError()));
+                                        // The worker is now running but is blocked waiting for
+                                        // stdin. Sample the Job Object during this window so a
+                                        // short-lived startup descendant cannot disappear before
+                                        // the post-exit PID query.
+                                        std::wstring e2e_live_process_diagnostics =
+                                            L"worker-lowbox-e2e-live-process-samples=begin";
+                                        std::vector<DWORD> e2e_observed_pids;
+                                        for (unsigned sample = 0; sample < 10; ++sample) {
+                                            struct E2eLiveProcessIdList {
+                                                DWORD NumberOfAssignedProcesses;
+                                                DWORD NumberOfProcessIdsInList;
+                                                ULONG_PTR ProcessIdList[64];
+                                            } live_process_ids{};
+                                            if (!QueryInformationJobObject(e2e_job.value,
+                                                    JobObjectBasicProcessIdList,
+                                                    &live_process_ids, sizeof(live_process_ids),
+                                                    nullptr)) {
+                                                e2e_live_process_diagnostics +=
+                                                    L";sample-query-win32=" +
+                                                    std::to_wstring(GetLastError());
+                                                break;
+                                            }
+                                            e2e_live_process_diagnostics +=
+                                                L";sample-" + std::to_wstring(sample) +
+                                                L"-active-count=" +
+                                                std::to_wstring(live_process_ids.NumberOfProcessIdsInList);
+                                            for (DWORD pid_index = 0;
+                                                pid_index < live_process_ids.NumberOfProcessIdsInList &&
+                                                pid_index < 64; ++pid_index) {
+                                                const DWORD active_pid = static_cast<DWORD>(
+                                                    live_process_ids.ProcessIdList[pid_index]);
+                                                if (std::find(e2e_observed_pids.begin(),
+                                                        e2e_observed_pids.end(), active_pid) !=
+                                                    e2e_observed_pids.end())
+                                                    continue;
+                                                e2e_observed_pids.push_back(active_pid);
+                                                e2e_live_process_diagnostics +=
+                                                    L";observed-pid=" + std::to_wstring(active_pid);
+                                                Handle active_process;
+                                                active_process.value = OpenProcess(
+                                                    PROCESS_QUERY_LIMITED_INFORMATION, FALSE, active_pid);
+                                                if (!active_process.value) {
+                                                    e2e_live_process_diagnostics +=
+                                                        L";observed-open-win32=" +
+                                                        std::to_wstring(GetLastError());
+                                                    continue;
+                                                }
+                                                BOOL observed_in_job = FALSE;
+                                                if (IsProcessInJob(active_process.value,
+                                                        e2e_job.value, &observed_in_job)) {
+                                                    e2e_live_process_diagnostics +=
+                                                        L";observed-in-job=" +
+                                                        std::to_wstring(observed_in_job ? 1 : 0);
+                                                } else {
+                                                    e2e_live_process_diagnostics +=
+                                                        L";observed-membership-win32=" +
+                                                        std::to_wstring(GetLastError());
+                                                }
+                                                std::wstring observed_image(32768, L'\\0');
+                                                DWORD observed_image_length =
+                                                    static_cast<DWORD>(observed_image.size());
+                                                if (QueryFullProcessImageNameW(active_process.value,
+                                                        0, observed_image.data(),
+                                                        &observed_image_length)) {
+                                                    observed_image.resize(observed_image_length);
+                                                    e2e_live_process_diagnostics +=
+                                                        L";observed-image=" + observed_image;
+                                                } else {
+                                                    e2e_live_process_diagnostics +=
+                                                        L";observed-image-win32=" +
+                                                        std::to_wstring(GetLastError());
+                                                }
+                                            }
+                                            Sleep(10);
+                                        }
+                                        AppendReport(e2e_live_process_diagnostics);
                                         DWORD e2e_written = 0;
                                         Check(WriteFile(e2e_stdin_write.value, worker_request,
                                             static_cast<DWORD>(worker_request_bytes),
