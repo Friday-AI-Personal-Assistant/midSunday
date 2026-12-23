@@ -1670,6 +1670,185 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         throw std::runtime_error("profile-object DACL canary did not match the expected restricted-token access-check pattern");
 }
 
+
+struct AccessCheckOutcome {
+    bool api_ok = false;
+    bool allowed = false;
+    DWORD error = ERROR_SUCCESS;
+    DWORD granted = 0;
+};
+
+AccessCheckOutcome EvaluateDaclAccess(PSECURITY_DESCRIPTOR descriptor, HANDLE token,
+    DWORD desired_access, GENERIC_MAPPING mapping) {
+    AccessCheckOutcome outcome;
+    std::vector<BYTE> privileges(4096);
+    DWORD privilege_bytes = static_cast<DWORD>(privileges.size());
+    BOOL access_status = FALSE;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL ok = AccessCheck(descriptor, token, desired_access, &mapping,
+        reinterpret_cast<PPRIVILEGE_SET>(privileges.data()), &privilege_bytes,
+        &outcome.granted, &access_status);
+    outcome.api_ok = ok != FALSE;
+    outcome.allowed = ok && access_status;
+    outcome.error = ok ? (access_status ? ERROR_SUCCESS : ERROR_ACCESS_DENIED) : GetLastError();
+    return outcome;
+}
+
+AccessCheckOutcome EvaluateDaclWithServiceSid(PSECURITY_DESCRIPTOR descriptor, HANDLE token,
+    DWORD desired_access, GENERIC_MAPPING mapping, PSID service_sid) {
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL original_dacl = nullptr;
+    Check(GetSecurityDescriptorDacl(descriptor, &present, &original_dacl, &defaulted),
+        "GetSecurityDescriptorDacl(actual profile object)");
+    if (!present || !original_dacl)
+        throw std::runtime_error("actual profile object has no explicit DACL for read-only AccessCheck");
+
+    EXPLICIT_ACCESSW service_entry{};
+    service_entry.grfAccessPermissions = desired_access;
+    service_entry.grfAccessMode = GRANT_ACCESS;
+    service_entry.grfInheritance = NO_INHERITANCE;
+    service_entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    service_entry.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    service_entry.Trustee.ptstrName = static_cast<LPWSTR>(service_sid);
+
+    PACL augmented_dacl = nullptr;
+    const DWORD acl_status = SetEntriesInAclW(1, &service_entry, original_dacl, &augmented_dacl);
+    if (acl_status != ERROR_SUCCESS || !augmented_dacl)
+        throw std::runtime_error("SetEntriesInAclW(in-memory service SID comparison) failed;win32=" +
+            std::to_string(acl_status));
+
+    SECURITY_DESCRIPTOR augmented_descriptor{};
+    const BOOL initialized = InitializeSecurityDescriptor(&augmented_descriptor,
+        SECURITY_DESCRIPTOR_REVISION);
+    const BOOL attached = initialized && SetSecurityDescriptorDacl(
+        &augmented_descriptor, TRUE, augmented_dacl, FALSE);
+    if (!attached) {
+        const DWORD error = GetLastError();
+        LocalFree(augmented_dacl);
+        throw std::runtime_error("building in-memory augmented DACL descriptor failed;win32=" +
+            std::to_string(error));
+    }
+
+    const auto outcome = EvaluateDaclAccess(&augmented_descriptor, token, desired_access, mapping);
+    LocalFree(augmented_dacl);
+    return outcome;
+}
+
+void VerifyActualProfileDaclAccessChecks(HANDLE local_service_token) {
+    if (g_service_sid.empty() || g_package_sid.empty())
+        throw std::runtime_error("actual profile DACL AccessCheck is missing a required SID");
+
+    struct RevertGuard {
+        bool active = true;
+        ~RevertGuard() { if (active) (void)RevertToSelf(); }
+        void RevertChecked() {
+            if (!RevertToSelf())
+                throw std::runtime_error("RevertToSelf(actual profile DACL AccessCheck) failed;win32=" +
+                    std::to_string(GetLastError()));
+            active = false;
+        }
+    };
+    struct RegistryKey {
+        HKEY value = nullptr;
+        ~RegistryKey() { if (value) RegCloseKey(value); }
+    };
+
+    LocalDescriptor folder_descriptor;
+    std::vector<BYTE> registry_descriptor;
+    LocalSid service_sid;
+    PWSTR profile_path = nullptr;
+    Check(ConvertStringSidToSidW(g_service_sid.c_str(), &service_sid.value),
+        "ConvertStringSidToSidW(actual profile DACL AccessCheck)");
+
+    if (!ImpersonateLoggedOnUser(local_service_token))
+        throw std::runtime_error("ImpersonateLoggedOnUser(actual profile DACL AccessCheck) failed;win32=" +
+            std::to_string(GetLastError()));
+    RevertGuard revert;
+
+    const HRESULT folder_result = GetAppContainerFolderPath(g_package_sid.c_str(), &profile_path);
+    if (FAILED(folder_result) || !profile_path)
+        throw std::runtime_error("GetAppContainerFolderPath(actual DACL AccessCheck) failed;hr=0x" +
+            std::to_string(static_cast<unsigned long>(folder_result)));
+
+    const DWORD folder_status = GetNamedSecurityInfoW(profile_path, SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, nullptr, nullptr, &folder_descriptor.value);
+    if (folder_status != ERROR_SUCCESS || !folder_descriptor.value)
+        throw std::runtime_error("GetNamedSecurityInfoW(actual AppContainer profile folder) failed;win32=" +
+            std::to_string(folder_status));
+
+    RegistryKey current_user, mapping_root, profile_key;
+    LSTATUS status = RegOpenCurrentUser(KEY_READ, &current_user.value);
+    if (status != ERROR_SUCCESS)
+        throw std::runtime_error("RegOpenCurrentUser(actual profile DACL AccessCheck) failed;win32=" +
+            std::to_string(status));
+    const std::wstring mapping_path =
+        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+    status = RegOpenKeyExW(current_user.value, mapping_path.c_str(), 0, KEY_READ, &mapping_root.value);
+    if (status != ERROR_SUCCESS)
+        throw std::runtime_error("RegOpenKeyExW(actual AppContainer mapping root) failed;win32=" +
+            std::to_string(status));
+    status = RegOpenKeyExW(mapping_root.value, g_package_sid.c_str(), 0, KEY_READ, &profile_key.value);
+    if (status != ERROR_SUCCESS)
+        throw std::runtime_error("RegOpenKeyExW(actual AppContainer profile key) failed;win32=" +
+            std::to_string(status));
+
+    DWORD needed = 0;
+    status = RegGetKeySecurity(profile_key.value, DACL_SECURITY_INFORMATION, nullptr, &needed);
+    if (status != ERROR_INSUFFICIENT_BUFFER || needed == 0)
+        throw std::runtime_error("RegGetKeySecurity(actual AppContainer profile key sizing) failed;win32=" +
+            std::to_string(status));
+    registry_descriptor.resize(needed);
+    status = RegGetKeySecurity(profile_key.value, DACL_SECURITY_INFORMATION,
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(registry_descriptor.data()), &needed);
+    if (status != ERROR_SUCCESS)
+        throw std::runtime_error("RegGetKeySecurity(actual AppContainer profile key) failed;win32=" +
+            std::to_string(status));
+    revert.RevertChecked();
+    if (profile_path) {
+        CoTaskMemFree(profile_path);
+        profile_path = nullptr;
+    }
+
+    const GENERIC_MAPPING file_mapping{
+        FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS
+    };
+    const GENERIC_MAPPING registry_mapping{
+        KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS
+    };
+    const DWORD directory_rights = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+    const DWORD registry_rights = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+    const auto directory_original = EvaluateDaclAccess(folder_descriptor.value,
+        local_service_token, directory_rights, file_mapping);
+    const auto directory_augmented = EvaluateDaclWithServiceSid(folder_descriptor.value,
+        local_service_token, directory_rights, file_mapping, service_sid.value);
+    const auto registry_original = EvaluateDaclAccess(
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(registry_descriptor.data()),
+        local_service_token, registry_rights, registry_mapping);
+    const auto registry_augmented = EvaluateDaclWithServiceSid(
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(registry_descriptor.data()),
+        local_service_token, registry_rights, registry_mapping, service_sid.value);
+
+    const bool expected = directory_original.api_ok && !directory_original.allowed &&
+        directory_augmented.api_ok && directory_augmented.allowed &&
+        registry_original.api_ok && !registry_original.allowed &&
+        registry_augmented.api_ok && registry_augmented.allowed;
+    AppendReport(L"system-broker-actual-profile-dacl-accesscheck=directory-original-" +
+        std::wstring(directory_original.allowed ? L"allowed" : L"denied") +
+        L";directory-service-sid-augmented-" +
+        std::wstring(directory_augmented.allowed ? L"allowed" : L"denied") +
+        L";registry-original-" +
+        std::wstring(registry_original.allowed ? L"allowed" : L"denied") +
+        L";registry-service-sid-augmented-" +
+        std::wstring(registry_augmented.allowed ? L"allowed" : L"denied") +
+        L";errors=" + std::to_wstring(directory_original.error) + L"," +
+        std::to_wstring(directory_augmented.error) + L"," +
+        std::to_wstring(registry_original.error) + L"," +
+        std::to_wstring(registry_augmented.error));
+    if (!expected)
+        throw std::runtime_error("actual profile DACL AccessCheck did not match the expected read-only service-SID comparison");
+}
+
 struct RegistryCanaryCleanup {
     std::wstring path;
     bool created = false;
