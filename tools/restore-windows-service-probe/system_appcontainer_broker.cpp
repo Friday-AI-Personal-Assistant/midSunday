@@ -2292,6 +2292,54 @@ std::vector<BYTE> RunAppContainerWorker(
             std::to_wstring(diagnostic_error));
     }
 
+    // Diagnostic control: test whether Windows can load this exact staged
+    // Rust executable under the same restricted LocalService primary token
+    // when no AppContainer SECURITY_CAPABILITIES attribute is requested.
+    // The process remains suspended, is Job-contained, and is terminated
+    // before resume; this does not run the Worker outside its AppContainer.
+    STARTUPINFOW baseline_startup{};
+    baseline_startup.cb = sizeof(baseline_startup);
+    baseline_startup.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
+    std::vector<wchar_t> baseline_command(command.begin(), command.end());
+    baseline_command.push_back(L'\\0');
+    PROCESS_INFORMATION baseline_information{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL baseline_created = CreateProcessAsUserW(source_token,
+        g_worker_path.c_str(), baseline_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED, nullptr, g_staging_root.c_str(),
+        &baseline_startup, &baseline_information);
+    const DWORD baseline_error = baseline_created ? ERROR_SUCCESS : GetLastError();
+    if (baseline_created) {
+        ChildProcess baseline_process;
+        baseline_process.value = baseline_information.hProcess;
+        Handle baseline_thread;
+        baseline_thread.value = baseline_information.hThread;
+        Handle baseline_job;
+        baseline_job.value = CreateJobObjectW(nullptr, nullptr);
+        Check(baseline_job.value != nullptr, "CreateJobObjectW(Worker non-AppContainer baseline)");
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION baseline_limits{};
+        baseline_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        Check(SetInformationJobObject(baseline_job.value, JobObjectExtendedLimitInformation,
+            &baseline_limits, sizeof(baseline_limits)),
+            "SetInformationJobObject(Worker non-AppContainer baseline)");
+        Check(AssignProcessToJobObject(baseline_job.value, baseline_process.value),
+            "AssignProcessToJobObject(Worker non-AppContainer baseline)");
+        BOOL baseline_in_job = FALSE;
+        Check(IsProcessInJob(baseline_process.value, baseline_job.value, &baseline_in_job),
+            "IsProcessInJob(Worker non-AppContainer baseline)");
+        if (!baseline_in_job)
+            throw std::runtime_error("Worker non-AppContainer baseline escaped its Job Object");
+        Check(TerminateProcess(baseline_process.value, ERROR_PROCESS_ABORTED),
+            "TerminateProcess(Worker non-AppContainer baseline before resume)");
+        if (WaitForSingleObject(baseline_process.value, 5000) != WAIT_OBJECT_0)
+            throw std::runtime_error("Worker non-AppContainer baseline did not terminate before resume");
+        baseline_process.completed = true;
+        AppendReport(L"system-broker-worker-non-appcontainer-baseline=created-suspended;job-contained=1;terminated-before-resume=1");
+    } else {
+        AppendReport(L"system-broker-worker-non-appcontainer-baseline=failed;win32=" +
+            std::to_wstring(baseline_error));
+    }
+
     PROCESS_INFORMATION information{};
     if (!CreateProcessAsUserW(source_token, g_worker_path.c_str(),
             mutable_command.data(), nullptr, nullptr, TRUE,
