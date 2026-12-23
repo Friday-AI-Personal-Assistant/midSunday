@@ -64,6 +64,15 @@ struct LocalDescriptor {
     LocalDescriptor() = default;
     LocalDescriptor(const LocalDescriptor&) = delete;
     LocalDescriptor& operator=(const LocalDescriptor&) = delete;
+    LocalDescriptor(LocalDescriptor&& other) noexcept : value(other.value) { other.value = nullptr; }
+    LocalDescriptor& operator=(LocalDescriptor&& other) noexcept {
+        if (this != &other) {
+            if (value) LocalFree(value);
+            value = other.value;
+            other.value = nullptr;
+        }
+        return *this;
+    }
 };
 struct AttributeList {
     LPPROC_THREAD_ATTRIBUTE_LIST value = nullptr;
