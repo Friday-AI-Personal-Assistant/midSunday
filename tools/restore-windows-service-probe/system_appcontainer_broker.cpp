@@ -3308,15 +3308,62 @@ std::vector<BYTE> RunAppContainerWorker(
     if (worker_response.empty() || worker_response.size() > worker_message_limit)
         throw std::runtime_error("Rust AppContainer Worker returned an empty or oversized response");
 
+    // The Worker can exit just before its Windows console host. Wait for the
+    // entire Job Object to drain, but keep the original strict requirement:
+    // every process must be gone before cleanup is accepted.
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION after_exit{};
-    Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
-        &after_exit, sizeof(after_exit), nullptr),
-        "QueryInformationJobObject(Rust AppContainer Worker after exit)");
-    // TotalProcesses is a lifetime count. A console Worker may cause Windows
-    // to associate conhost.exe with the same Job Object, so it can legitimately
-    // exceed one even after every process has exited. Require zero active
-    // processes and at least the Worker itself; never weaken the containment
-    // checks performed before resume.
+    std::wstring final_job_processes;
+    const ULONGLONG job_drain_deadline = GetTickCount64() + 5000;
+    for (;;) {
+        Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
+            &after_exit, sizeof(after_exit), nullptr),
+            "QueryInformationJobObject(Rust AppContainer Worker after exit)");
+        if (after_exit.ActiveProcesses == 0) break;
+
+        const size_t pid_capacity = 32;
+        std::vector<BYTE> pid_buffer(
+            offsetof(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) +
+            pid_capacity * sizeof(ULONG_PTR));
+        auto* pid_list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(pid_buffer.data());
+        pid_list->NumberOfAssignedProcesses = 0;
+        pid_list->NumberOfProcessIdsInList = static_cast<ULONG>(pid_capacity);
+        if (QueryInformationJobObject(worker_job.value, JobObjectBasicProcessIdList,
+                pid_list, static_cast<DWORD>(pid_buffer.size()), nullptr)) {
+            const ULONG count = (std::min)(pid_list->NumberOfProcessIdsInList,
+                static_cast<ULONG>(pid_capacity));
+            std::wstringstream process_report;
+            process_report << L"system-broker-worker-job-drain-active=" << after_exit.ActiveProcesses
+                << L";total=" << after_exit.TotalProcesses << L";processes=";
+            for (ULONG i = 0; i < count; ++i) {
+                if (i) process_report << L",";
+                const DWORD pid = static_cast<DWORD>(pid_list->ProcessIdList[i]);
+                process_report << L"pid:" << pid;
+                Handle active_process;
+                active_process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                    FALSE, pid);
+                if (!active_process.value) {
+                    process_report << L":open-error:" << GetLastError();
+                    continue;
+                }
+                wchar_t image_path[32768]{};
+                DWORD image_length = static_cast<DWORD>(std::size(image_path));
+                if (QueryFullProcessImageNameW(active_process.value, 0,
+                        image_path, &image_length))
+                    process_report << L":image:" << image_path;
+                else
+                    process_report << L":image-error:" << GetLastError();
+            }
+            final_job_processes = process_report.str();
+        } else {
+            final_job_processes = L"system-broker-worker-job-drain-active=" +
+                std::to_wstring(after_exit.ActiveProcesses) + L";total=" +
+                std::to_wstring(after_exit.TotalProcesses) +
+                L";pid-query-error=" + std::to_wstring(GetLastError());
+        }
+        if (GetTickCount64() >= job_drain_deadline) break;
+        Sleep(20);
+    }
+    if (!final_job_processes.empty()) AppendReport(final_job_processes);
     if (after_exit.ActiveProcesses != 0 || after_exit.TotalProcesses < 1)
         throw std::runtime_error("Rust AppContainer Worker Job Object accounting is invalid;active=" +
             std::to_string(after_exit.ActiveProcesses) + ";total=" +
