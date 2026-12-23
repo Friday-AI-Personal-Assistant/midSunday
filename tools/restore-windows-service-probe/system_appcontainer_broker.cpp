@@ -2882,6 +2882,57 @@ std::vector<BYTE> RunAppContainerWorker(
                                             JobObjectBasicAccountingInformation,
                                             &e2e_after, sizeof(e2e_after), nullptr),
                                             "QueryInformationJobObject(native LowBox Worker e2e after exit)");
+                                        // Identify any process still counted by the Job Object.
+                                        // Do not relax the containment/accounting assertion: a
+                                        // surviving descendant must be understood before this
+                                        // diagnostic can be accepted.
+                                        struct E2eProcessIdList {
+                                            DWORD NumberOfAssignedProcesses;
+                                            DWORD NumberOfProcessIdsInList;
+                                            ULONG_PTR ProcessIdList[64];
+                                        } e2e_process_ids{};
+                                        if (QueryInformationJobObject(e2e_job.value,
+                                                JobObjectBasicProcessIdList,
+                                                &e2e_process_ids, sizeof(e2e_process_ids),
+                                                nullptr)) {
+                                            result += L";worker-lowbox-e2e-active-pid-count=" +
+                                                std::to_wstring(e2e_process_ids.NumberOfProcessIdsInList);
+                                            for (DWORD pid_index = 0;
+                                                pid_index < e2e_process_ids.NumberOfProcessIdsInList &&
+                                                pid_index < 64; ++pid_index) {
+                                                const DWORD active_pid = static_cast<DWORD>(
+                                                    e2e_process_ids.ProcessIdList[pid_index]);
+                                                result += L";worker-lowbox-e2e-active-pid-" +
+                                                    std::to_wstring(pid_index) + L"=" +
+                                                    std::to_wstring(active_pid);
+                                                Handle active_process;
+                                                active_process.value = OpenProcess(
+                                                    PROCESS_QUERY_LIMITED_INFORMATION, FALSE, active_pid);
+                                                if (active_process.value) {
+                                                    std::wstring active_image(32768, L'\\0');
+                                                    DWORD active_image_length =
+                                                        static_cast<DWORD>(active_image.size());
+                                                    if (QueryFullProcessImageNameW(active_process.value,
+                                                            0, active_image.data(),
+                                                            &active_image_length)) {
+                                                        active_image.resize(active_image_length);
+                                                        result += L";worker-lowbox-e2e-active-image-" +
+                                                            std::to_wstring(pid_index) + L"=" + active_image;
+                                                    } else {
+                                                        result += L";worker-lowbox-e2e-active-image-win32-" +
+                                                            std::to_wstring(pid_index) + L"=" +
+                                                            std::to_wstring(GetLastError());
+                                                    }
+                                                } else {
+                                                    result += L";worker-lowbox-e2e-active-open-win32-" +
+                                                        std::to_wstring(pid_index) + L"=" +
+                                                        std::to_wstring(GetLastError());
+                                                }
+                                            }
+                                        } else {
+                                            result += L";worker-lowbox-e2e-process-id-query-win32=" +
+                                                std::to_wstring(GetLastError());
+                                        }
                                         if (e2e_after.ActiveProcesses != 0 ||
                                             e2e_after.TotalProcesses != 1)
                                             throw std::runtime_error(
