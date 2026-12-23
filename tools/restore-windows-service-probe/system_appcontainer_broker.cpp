@@ -2851,7 +2851,12 @@ void RunBroker() {
                     diagnostic_token.value = diagnostic_token_raw;
                     diagnostic_result += L";" +
                         token_shape_probe(L"localservice-added-user-sid-restricting-clone-shape",
-                            diagnostic_token.value);
+                            diagnostic_token.value) +
+                        L";actual-restricting-sids=[" +
+                        FormatSidAttributes(diagnostic_token.value, TokenRestrictedSids) +
+                        L"];localservice-user-in-restricting-sids=" +
+                        (Contains(TokenSidList(diagnostic_token.value, TokenRestrictedSids),
+                            L"S-1-5-19") ? L"yes" : L"no");
 
                     if (ImpersonateLoggedOnUser(diagnostic_token.value)) {
                         HKEY current_user = nullptr;
@@ -2892,8 +2897,11 @@ void RunBroker() {
 
                         HANDLE diagnostic_appcontainer = nullptr;
                         SetLastError(ERROR_SUCCESS);
+                        // Use the diagnostic clone as the source token as well as
+                        // the impersonated caller. Testing the original source token
+                        // here would not test the added restricting SID at all.
                         const BOOL diagnostic_appcontainer_created =
-                            create_appcontainer_token(source_token.value, &security,
+                            create_appcontainer_token(diagnostic_token.value, &security,
                                 &diagnostic_appcontainer);
                         const DWORD diagnostic_appcontainer_error =
                             diagnostic_appcontainer_created ? ERROR_SUCCESS : GetLastError();
