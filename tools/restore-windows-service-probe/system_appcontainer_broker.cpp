@@ -1632,10 +1632,12 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     cleanup.registry_a = L"SOFTWARE\\midSunday_ProfileDacl_A" + suffix;
     cleanup.registry_b = L"SOFTWARE\\midSunday_ProfileDacl_B" + suffix;
 
-    auto make_descriptor = [](DWORD service_access) {
+    auto make_descriptor = [](DWORD service_access, bool grant_local_service = true) {
         LocalDescriptor descriptor;
-        std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GA;;;" +
-            g_package_sid + L")";
+        std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+        if (grant_local_service)
+            sddl += L"(A;;GA;;;LS)";
+        sddl += L"(A;;GA;;;" + g_package_sid + L")";
         if (service_access != 0) {
             std::wstringstream ace;
             ace << L"(A;;0x" << std::hex << service_access << L";;;" << g_service_sid << L")";
@@ -1647,8 +1649,9 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         return descriptor;
     };
 
-    auto create_directory = [&](const std::wstring& path, DWORD service_access) {
-        auto descriptor = make_descriptor(service_access);
+    auto create_directory = [&](const std::wstring& path, DWORD service_access,
+                                 bool grant_local_service = true) {
+        auto descriptor = make_descriptor(service_access, grant_local_service);
         SECURITY_ATTRIBUTES attributes{};
         attributes.nLength = sizeof(attributes);
         attributes.lpSecurityDescriptor = descriptor.value;
@@ -1687,7 +1690,12 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // traversal and creation but deliberately excludes FILE_DELETE_CHILD. This
     // prevents the ambient %TEMP% parent DACL from satisfying a child deletion
     // through the alternate parent-directory delete check.
-    create_directory(cleanup.parent_directory, parent_directory_service_rights);
+    // The parent must not grant LocalService broad DELETE/FILE_DELETE_CHILD
+    // rights: that would let child deletion succeed through the parent even
+    // when the child's own DACL correctly denies DELETE. Keep the parent
+    // limited to SYSTEM/Administrators/package access plus the narrow service
+    // SID traversal and child-creation rights.
+    create_directory(cleanup.parent_directory, parent_directory_service_rights, false);
     create_directory(cleanup.directory_a, 0);
     create_directory(cleanup.directory_b, directory_service_rights);
     create_registry_key(cleanup.registry_a, 0);
@@ -1971,11 +1979,6 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     AUTHZ_CLIENT_CONTEXT_HANDLE authz_client_context = nullptr;
     BOOL authz_context_initialized = FALSE;
     DWORD authz_context_error = ERROR_SUCCESS;
-    BOOL authz_check_succeeded = FALSE;
-    BOOL authz_allowed = FALSE;
-    ACCESS_MASK authz_granted_access = 0;
-    DWORD authz_result_error = ERROR_SUCCESS;
-    DWORD authz_check_error = ERROR_SUCCESS;
     if (authz_rm_initialized) {
         LUID authz_identifier{};
         authz_context_initialized = AuthzInitializeContextFromToken(
