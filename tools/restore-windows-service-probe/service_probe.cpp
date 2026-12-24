@@ -6793,6 +6793,95 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // and validates that SID before using it. Do not round-trip a SID through
     // a text report here: that adds a second, unrelated serialization failure
     // point and is not needed to establish profile identity.
+
+    // This workflow run owns a disposable LocalService AppContainer profile.
+    // Grant only the restricted service SID the exact profile-write rights
+    // Windows denied in the earlier read-only diagnostics. Never touch a
+    // machine/user profile outside this just-created probe profile.
+    ScopedLocalAllocation<PSID> restore_service_sid;
+    Check(ConvertStringSidToSidW(service_sid.c_str(), &restore_service_sid.value),
+        "ConvertStringSidToSidW(disposable Restore service SID)");
+    PWSTR disposable_profile_path_raw = nullptr;
+    const HRESULT disposable_profile_path_hr =
+        GetAppContainerFolderPath(package_sid_text.c_str(), &disposable_profile_path_raw);
+    if (FAILED(disposable_profile_path_hr) || !disposable_profile_path_raw)
+        throw std::runtime_error("GetAppContainerFolderPath(disposable profile ACL preparation) failed;hr=" +
+            std::to_string(static_cast<unsigned long>(disposable_profile_path_hr)));
+    const std::wstring disposable_profile_path(disposable_profile_path_raw);
+    CoTaskMemFree(disposable_profile_path_raw);
+
+    EXPLICIT_ACCESSW profile_access{};
+    profile_access.grfAccessPermissions = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+    profile_access.grfAccessMode = GRANT_ACCESS;
+    profile_access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    profile_access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    profile_access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
+    profile_access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(restore_service_sid.value);
+    PACL updated_profile_dacl = nullptr;
+    const DWORD profile_acl_status = SetEntriesInAclW(
+        1, &profile_access, nullptr, &updated_profile_dacl);
+    if (profile_acl_status != ERROR_SUCCESS)
+        throw std::runtime_error("SetEntriesInAclW(disposable profile service-SID grant) failed;win32=" +
+            std::to_string(profile_acl_status));
+    const DWORD profile_set_status = SetNamedSecurityInfoW(
+        const_cast<LPWSTR>(disposable_profile_path.c_str()), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_profile_dacl, nullptr);
+    LocalFree(updated_profile_dacl);
+    if (profile_set_status != ERROR_SUCCESS)
+        throw std::runtime_error("SetNamedSecurityInfoW(disposable profile service-SID grant) failed;win32=" +
+            std::to_string(profile_set_status));
+    {
+        std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
+        if (!report) throw std::runtime_error("cannot append disposable profile ACL report");
+        report << L"disposable-profile-service-sid-grant=directory;sid=" << service_sid
+               << L";rights=FILE_ADD_FILE|FILE_ADD_SUBDIRECTORY;status=0\n";
+        report.flush();
+        if (!report) throw std::runtime_error("cannot flush disposable profile ACL report");
+    }
+
+    // The AppContainer mapping root and this package's mapping key live in
+    // LocalService's HKU hive. Apply the same narrowly scoped rights there.
+    const std::wstring mapping_registry_path =
+        L"S-1-5-19\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+    HKEY disposable_mapping_root = nullptr;
+    Check(RegOpenKeyExW(HKEY_USERS, mapping_registry_path.c_str(), 0,
+        READ_CONTROL | WRITE_DAC | KEY_ENUMERATE_SUB_KEYS,
+        &disposable_mapping_root), "RegOpenKeyExW(disposable AppContainer mapping root for ACL)");
+    auto grant_registry_service_sid = [&](HKEY key, const wchar_t* label) {
+        EXPLICIT_ACCESSW access{};
+        access.grfAccessPermissions = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+        access.grfAccessMode = GRANT_ACCESS;
+        access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+        access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
+        access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(restore_service_sid.value);
+        PACL updated_dacl = nullptr;
+        const DWORD acl_status = SetEntriesInAclW(1, &access, nullptr, &updated_dacl);
+        if (acl_status != ERROR_SUCCESS)
+            throw std::runtime_error("SetEntriesInAclW(disposable registry service-SID grant) failed;win32=" +
+                std::to_string(acl_status));
+        const DWORD set_status = SetSecurityInfo(key, SE_REGISTRY_KEY,
+            DACL_SECURITY_INFORMATION, nullptr, nullptr, updated_dacl, nullptr);
+        LocalFree(updated_dacl);
+        if (set_status != ERROR_SUCCESS)
+            throw std::runtime_error("SetSecurityInfo(disposable registry service-SID grant) failed;win32=" +
+                std::to_string(set_status));
+        std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
+        if (!report) throw std::runtime_error("cannot append disposable registry ACL report");
+        report << L"disposable-profile-service-sid-grant=" << label
+               << L";sid=" << service_sid
+               << L";rights=KEY_SET_VALUE|KEY_CREATE_SUB_KEY;status=0\n";
+        report.flush();
+        if (!report) throw std::runtime_error("cannot flush disposable registry ACL report");
+    };
+    grant_registry_service_sid(disposable_mapping_root, L"mapping-root");
+    HKEY disposable_package_mapping = nullptr;
+    Check(RegOpenKeyExW(disposable_mapping_root, package_sid_text.c_str(), 0,
+        READ_CONTROL | WRITE_DAC, &disposable_package_mapping),
+        "RegOpenKeyExW(disposable package mapping key for ACL)");
+    grant_registry_service_sid(disposable_package_mapping, L"package-mapping-key");
+    RegCloseKey(disposable_package_mapping);
+    RegCloseKey(disposable_mapping_root);
     SERVICE_STATUS bootstrap_status{};
     for (int i = 0; i < 100; ++i) {
         Check(QueryServiceStatus(cleanup.service, &bootstrap_status),
