@@ -1829,9 +1829,25 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // already logged elsewhere, but impersonation can produce a distinct token;
     // its restricting SID list determines the second restricted-token check.
     ReportTokenSnapshot(L"profile-object-accesscheck-effective-thread", access_check_token.value);
+    // Verify that Windows itself classifies this exact impersonation token as
+    // restricted. A non-empty TokenRestrictedSids list alone is not treated as
+    // sufficient evidence for this diagnostic.
+    DWORD token_is_restricted = 0;
+    Check(GetTokenInformation(access_check_token.value, TokenIsRestricted,
+        &token_is_restricted, sizeof(token_is_restricted), &access_check_returned),
+        "GetTokenInformation(profile-object TokenIsRestricted)");
+    const BOOL api_token_is_restricted = IsTokenRestricted(access_check_token.value);
+    std::wstringstream restriction_state;
+    restriction_state << L"system-broker-profile-object-token-restriction-state"
+        << L"=token-is-restricted=" << (token_is_restricted ? 1 : 0)
+        << L";is-token-restricted-api=" << (api_token_is_restricted ? 1 : 0)
+        << L";restricted-sid-count="
+        << TokenSidList(access_check_token.value, TokenRestrictedSids).size()
+        << L";user-sid=" << TokenUserSid(access_check_token.value);
+    AppendReport(restriction_state.str());
     // Enumerate every ACE in the exact parent descriptor consumed by AccessCheck.
-    // Record trustee membership in both normal and restricting token SID sets so
-    // an unexpected grant can be traced to a specific ACE without changing ACLs.
+    // Include TokenUser separately: the user SID is not required to appear in
+    // TokenGroups, but it participates in the normal access-check SID set.
     if (parent_directory_security_status == ERROR_SUCCESS && parent_directory_descriptor.value) {
         BOOL dacl_present = FALSE;
         BOOL dacl_defaulted = FALSE;
@@ -1840,6 +1856,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
                 &parent_dacl, &dacl_defaulted) && dacl_present && parent_dacl) {
             const auto normal_sids = TokenSidList(access_check_token.value, TokenGroups);
             const auto restricted_sids = TokenSidList(access_check_token.value, TokenRestrictedSids);
+            const auto user_sid = TokenUserSid(access_check_token.value);
             ACL_SIZE_INFORMATION acl_info{};
             Check(GetAclInformation(parent_dacl, &acl_info, sizeof(acl_info), AclSizeInformation),
                 "GetAclInformation(parent DACL ACE enumeration)");
@@ -1862,10 +1879,12 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
                 }
                 std::wstring sid_text = L"<non-basic-ACE>";
                 bool normal_match = false;
+                bool user_match = false;
                 bool restricted_match = false;
                 if (ace_sid && IsValidSid(ace_sid)) {
                     sid_text = SidText(ace_sid);
                     normal_match = Contains(normal_sids, sid_text);
+                    user_match = _wcsicmp(user_sid.c_str(), sid_text.c_str()) == 0;
                     restricted_match = Contains(restricted_sids, sid_text);
                 }
                 std::wstringstream ace_line;
@@ -1875,6 +1894,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
                     << L";mask=0x" << ace_mask << std::dec
                     << L";sid=" << sid_text
                     << L";normal-token-match=" << (normal_match ? 1 : 0)
+                    << L";user-token-match=" << (user_match ? 1 : 0)
                     << L";restricted-token-match=" << (restricted_match ? 1 : 0);
                 AppendReport(ace_line.str());
             }
