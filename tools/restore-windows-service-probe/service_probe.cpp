@@ -3961,7 +3961,7 @@ static void RunPipeServer() {
             const size_t at = contents.find(key);
             if (at != std::wstring::npos) {
                 const size_t begin = at + key.size();
-                const size_t end = contents.find_first_of(L"\\r\\n", begin);
+                const size_t end = contents.find_first_of(L"\r\n", begin);
                 const std::wstring raw = contents.substr(begin, end == std::wstring::npos ? end : end - begin);
                 try { trusted_handle_value = static_cast<ULONG_PTR>(std::stoull(raw)); }
                 catch (...) { throw std::runtime_error("trusted process handle registration is malformed"); }
@@ -4590,9 +4590,9 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
 
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
-            report << L"appcontainer-profile=ready\\n"
-                   << L"appcontainer-profile-sid=" << package_sid_text << L"\\n"
-                   << L"appcontainer-profile-folder=" << profile_folder_path << L"\\n"
+            report << L"appcontainer-profile=ready\n"
+                   << L"appcontainer-profile-sid=" << package_sid_text << L"\n"
+                   << L"appcontainer-profile-folder=" << profile_folder_path << L"\n"
                    << enumeration_report << L"\\n"
                    << bootstrap_api_report << L"\\n";
             report.flush();
@@ -6820,7 +6820,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (profile_folder_start == std::wstring::npos)
         throw std::runtime_error("LocalService profile report omitted its account-scoped AppContainer folder path");
     const size_t profile_folder_value_start = profile_folder_start + profile_folder_key.size();
-    const size_t profile_folder_end = profile_report.find_first_of(L"\\r\\n", profile_folder_value_start);
+    const size_t profile_folder_end = profile_report.find_first_of(L"\r\n", profile_folder_value_start);
     const std::wstring disposable_profile_path = profile_report.substr(profile_folder_value_start,
         profile_folder_end == std::wstring::npos ? std::wstring::npos : profile_folder_end - profile_folder_value_start);
     if (disposable_profile_path.empty())
