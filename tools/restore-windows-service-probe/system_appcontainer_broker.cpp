@@ -1845,6 +1845,29 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         << TokenSidList(access_check_token.value, TokenRestrictedSids).size()
         << L";user-sid=" << TokenUserSid(access_check_token.value);
     AppendReport(restriction_state.str());
+    // Cross-check normal-versus-restricted SID membership through the Windows
+    // CheckTokenMembership API, independently of our TokenGroups parser.
+    auto report_restricted_membership = [&](const wchar_t* label,
+                                               const std::wstring& sid_text) {
+        PSID sid = nullptr;
+        Check(ConvertStringSidToSidW(sid_text.c_str(), &sid),
+            "ConvertStringSidToSidW(restricted membership cross-check)");
+        BOOL member = FALSE;
+        const BOOL checked = CheckTokenMembership(access_check_token.value, sid, &member);
+        const DWORD error = checked ? ERROR_SUCCESS : GetLastError();
+        LocalFree(sid);
+        std::wstringstream line;
+        line << L"system-broker-profile-object-token-membership=" << label
+            << L";api-success=" << (checked ? 1 : 0)
+            << L";member=" << (member ? 1 : 0)
+            << L";win32=" << error;
+        AppendReport(line.str());
+        if (!checked) throw std::runtime_error("CheckTokenMembership cross-check failed");
+    };
+    report_restricted_membership(L"localservice-user-sid", L"S-1-5-19");
+    report_restricted_membership(L"restore-service-sid", g_service_sid);
+    report_restricted_membership(L"everyone", L"S-1-1-0");
+    report_restricted_membership(L"write-restricted", L"S-1-5-33");
     // Enumerate every ACE in the exact parent descriptor consumed by AccessCheck.
     // Include TokenUser separately: the user SID is not required to appear in
     // TokenGroups, but it participates in the normal access-check SID set.
