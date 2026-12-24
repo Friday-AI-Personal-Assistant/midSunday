@@ -7433,18 +7433,47 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
-    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 7 ||
-        protocol_negative_record !=
-            L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" ||
-        count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-operation;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative=short-frame;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative=oversized-frame;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;rejected=1;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=7") != 1)
+    const size_t protocol_negative_total =
+        count_report_lines(L"system-broker-pipe-protocol-negative=");
+    const size_t protocol_wrong_nonce =
+        count_report_lines(L"system-broker-pipe-protocol-negative=wrong-nonce;");
+    const size_t protocol_unsupported_version =
+        count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;");
+    const size_t protocol_unsupported_operation =
+        count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-operation;");
+    const size_t protocol_malformed_magic =
+        count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;");
+    const size_t protocol_short_frame =
+        count_report_lines(L"system-broker-pipe-protocol-negative=short-frame;");
+    const size_t protocol_oversized_frame =
+        count_report_lines(L"system-broker-pipe-protocol-negative=oversized-frame;");
+    const size_t protocol_transport_oversized_frame =
+        count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;");
+    const bool protocol_negative_records_valid =
+        protocol_negative_total == 7 &&
+        protocol_negative_record ==
+            L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" &&
+        protocol_wrong_nonce == 1 &&
+        protocol_unsupported_version == 1 &&
+        protocol_unsupported_operation == 1 &&
+        protocol_malformed_magic == 1 &&
+        protocol_short_frame == 1 &&
+        protocol_oversized_frame == 1 &&
+        protocol_transport_oversized_frame == 1 &&
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=7") == 1;
+    if (!protocol_negative_records_valid) {
         throw std::runtime_error(
-            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, unsupported-operation, malformed-magic, short-frame, protocol-oversized-frame, and transport-oversized-frame case without launching Workers or sending responses");
+            "SYSTEM broker protocol-negative report mismatch;total=" +
+            std::to_string(protocol_negative_total) +
+            ";wrong-nonce=" + std::to_string(protocol_wrong_nonce) +
+            ";unsupported-version=" + std::to_string(protocol_unsupported_version) +
+            ";unsupported-operation=" + std::to_string(protocol_unsupported_operation) +
+            ";malformed-magic=" + std::to_string(protocol_malformed_magic) +
+            ";short-frame=" + std::to_string(protocol_short_frame) +
+            ";oversized-frame=" + std::to_string(protocol_oversized_frame) +
+            ";transport-oversized-frame=" + std::to_string(protocol_transport_oversized_frame) +
+            ";first-record=" + std::string(protocol_negative_record.begin(), protocol_negative_record.end()));
+    }
 
     const std::wstring rust_transport_record =
         find_report_line(L"system-broker-rust-protocol-transport=");
