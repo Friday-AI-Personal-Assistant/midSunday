@@ -7221,6 +7221,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-handshake-negative=",
         L"system-broker-pipe-handshake-negative-count=",
         L"system-broker-pipe-protocol-negative=",
+        L"system-broker-pipe-client-disconnect=",
         L"system-broker-pipe-protocol-negative-count=",
         L"system-broker-rust-protocol-transport=",
         L"system-broker-scm-source-service-validation=",
@@ -7278,6 +7279,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-handshake-negative=transport-oversized-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA") != 1 ||
         count_report_lines(L"system-broker-pipe-handshake-negative-count=3") != 1)
         throw std::runtime_error("SYSTEM broker did not reject exactly one short, malformed, and transport-oversized handshake before token creation or Worker launch");
+
+    if (count_report_lines(L"system-broker-pipe-client-disconnect=before-frame;rejected=1;worker-launches=0;worker-response-bytes=0") != 1)
+        throw std::runtime_error("SYSTEM broker did not reject exactly one authenticated client disconnect before a protocol frame without launching a Worker or sending a response");
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
