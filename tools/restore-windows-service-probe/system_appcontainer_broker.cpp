@@ -1608,16 +1608,18 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             std::to_string(GetLastError()));
 
     struct Cleanup {
-        std::wstring directory_a, directory_b, registry_a, registry_b;
+        std::wstring parent_directory, directory_a, directory_b, registry_a, registry_b;
         ~Cleanup() {
             if (!registry_a.empty()) (void)RegDeleteKeyW(HKEY_LOCAL_MACHINE, registry_a.c_str());
             if (!registry_b.empty()) (void)RegDeleteKeyW(HKEY_LOCAL_MACHINE, registry_b.c_str());
             if (!directory_a.empty()) (void)RemoveDirectoryW(directory_a.c_str());
             if (!directory_b.empty()) (void)RemoveDirectoryW(directory_b.c_str());
+            if (!parent_directory.empty()) (void)RemoveDirectoryW(parent_directory.c_str());
         }
     } cleanup;
-    cleanup.directory_a = std::wstring(temp_path) + L"midSunday_ProfileDacl_A" + suffix;
-    cleanup.directory_b = std::wstring(temp_path) + L"midSunday_ProfileDacl_B" + suffix;
+    cleanup.parent_directory = std::wstring(temp_path) + L"midSunday_ProfileDacl_Parent" + suffix;
+    cleanup.directory_a = cleanup.parent_directory + L"\\A";
+    cleanup.directory_b = cleanup.parent_directory + L"\\B";
     cleanup.registry_a = L"SOFTWARE\\midSunday_ProfileDacl_A" + suffix;
     cleanup.registry_b = L"SOFTWARE\\midSunday_ProfileDacl_B" + suffix;
 
@@ -1668,11 +1670,42 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // child-directory creation; the registry ACE grants only value and subkey
     // creation. This remains a disposable-object experiment, not a profile ACL edit.
     const DWORD directory_service_rights = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+    const DWORD parent_directory_service_rights =
+        FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE;
     const DWORD registry_service_rights = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+
+    // Put the test children under a parent whose restricted-token ACE permits
+    // traversal and creation but deliberately excludes FILE_DELETE_CHILD. This
+    // prevents the ambient %TEMP% parent DACL from satisfying a child deletion
+    // through the alternate parent-directory delete check.
+    create_directory(cleanup.parent_directory, parent_directory_service_rights);
     create_directory(cleanup.directory_a, 0);
     create_directory(cleanup.directory_b, directory_service_rights);
     create_registry_key(cleanup.registry_a, 0);
     create_registry_key(cleanup.registry_b, registry_service_rights);
+
+    // Read back the controlled parent descriptor as well as the child descriptor.
+    // Its service-SID ACE must not include FILE_DELETE_CHILD (0x40).
+    LocalDescriptor parent_directory_descriptor;
+    const DWORD parent_directory_security_status = GetNamedSecurityInfoW(
+        cleanup.parent_directory.c_str(), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, nullptr, nullptr, &parent_directory_descriptor.value);
+    std::wstring parent_directory_sddl;
+    if (parent_directory_security_status == ERROR_SUCCESS && parent_directory_descriptor.value) {
+        LPWSTR descriptor_text = nullptr;
+        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                parent_directory_descriptor.value, SDDL_REVISION_1,
+                OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &descriptor_text, nullptr)) {
+            parent_directory_sddl = descriptor_text;
+            LocalFree(descriptor_text);
+        }
+    }
+    AppendReport(L"system-broker-profile-object-parent-dacl-readback=status=" +
+        std::to_wstring(parent_directory_security_status) + L";expected-service-mask=" +
+        std::to_wstring(parent_directory_service_rights) + L";sddl=" +
+        (parent_directory_sddl.empty() ? L"<unavailable>" : parent_directory_sddl));
 
     // Read back the exact disposable directory descriptor before impersonation.
     // The DELETE probe unexpectedly succeeded in #324/#325; capture the actual
