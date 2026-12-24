@@ -1804,9 +1804,27 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // restricted LocalService token should receive from the captured parent
     // DACL. This is diagnostic only; it does not alter the descriptor or token.
     Handle access_check_token;
-    Check(DuplicateTokenEx(local_service_token, TOKEN_QUERY, nullptr,
-        SecurityImpersonation, TokenImpersonation, &access_check_token.value),
-        "DuplicateTokenEx(profile-object AccessCheck diagnostic)");
+    // ImpersonateLoggedOnUser has already installed the LocalService identity
+    // on this thread. Open that effective thread token directly rather than
+    // duplicating the primary source-token handle (which can itself be denied
+    // by the source token object's security descriptor).
+    Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+        &access_check_token.value),
+        "OpenThreadToken(profile-object AccessCheck diagnostic)");
+    TOKEN_TYPE access_check_token_type = TokenPrimary;
+    SECURITY_IMPERSONATION_LEVEL access_check_level = SecurityAnonymous;
+    DWORD access_check_returned = 0;
+    Check(GetTokenInformation(access_check_token.value, TokenType,
+        &access_check_token_type, sizeof(access_check_token_type), &access_check_returned),
+        "GetTokenInformation(AccessCheck token type)");
+    if (access_check_token_type != TokenImpersonation)
+        throw std::runtime_error("AccessCheck diagnostic thread token is not an impersonation token");
+    Check(GetTokenInformation(access_check_token.value, TokenImpersonationLevel,
+        &access_check_level, sizeof(access_check_level), &access_check_returned),
+        "GetTokenInformation(AccessCheck impersonation level)");
+    if (access_check_level < SecurityImpersonation)
+        throw std::runtime_error("AccessCheck diagnostic thread token is below SecurityImpersonation");
+    AppendReport(L"system-broker-profile-object-accesscheck-token=effective-thread-token;type=impersonation;level=SecurityImpersonation-or-higher");
     GENERIC_MAPPING directory_mapping{};
     directory_mapping.GenericRead = FILE_GENERIC_READ;
     directory_mapping.GenericWrite = FILE_GENERIC_WRITE;
