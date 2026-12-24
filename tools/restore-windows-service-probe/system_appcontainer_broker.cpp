@@ -1674,6 +1674,30 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     create_registry_key(cleanup.registry_a, 0);
     create_registry_key(cleanup.registry_b, registry_service_rights);
 
+    // Read back the exact disposable directory descriptor before impersonation.
+    // The DELETE probe unexpectedly succeeded in #324/#325; capture the actual
+    // owner and DACL so the next run can distinguish a test setup issue from
+    // a restricted-token access-check result. This does not modify any ACL.
+    LocalDescriptor directory_b_descriptor;
+    const DWORD directory_b_security_status = GetNamedSecurityInfoW(
+        cleanup.directory_b.c_str(), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, nullptr, nullptr, &directory_b_descriptor.value);
+    std::wstring directory_b_sddl;
+    if (directory_b_security_status == ERROR_SUCCESS && directory_b_descriptor.value) {
+        LPWSTR descriptor_text = nullptr;
+        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                directory_b_descriptor.value, SDDL_REVISION_1,
+                OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &descriptor_text, nullptr)) {
+            directory_b_sddl = descriptor_text;
+            LocalFree(descriptor_text);
+        }
+    }
+    AppendReport(L"system-broker-profile-object-directory-dacl-readback=status=" +
+        std::to_wstring(directory_b_security_status) + L";sddl=" +
+        (directory_b_sddl.empty() ? L"<unavailable>" : directory_b_sddl));
+
     if (!ImpersonateLoggedOnUser(local_service_token))
         throw std::runtime_error("ImpersonateLoggedOnUser(profile-object DACL canary) failed;win32=" +
             std::to_string(GetLastError()));
