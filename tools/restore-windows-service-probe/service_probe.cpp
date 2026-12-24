@@ -4575,12 +4575,26 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                 }
             }
 
+            // Resolve the profile folder while running as the same LocalService
+            // account that created the AppContainer profile. The SYSTEM harness
+            // must not resolve this account-scoped path from its own profile.
+            PWSTR profile_folder_raw = nullptr;
+            const std::wstring package_sid_text = SidText(package_sid.value);
+            const HRESULT profile_folder_result =
+                GetAppContainerFolderPath(package_sid_text.c_str(), &profile_folder_raw);
+            if (FAILED(profile_folder_result) || !profile_folder_raw)
+                throw std::runtime_error("GetAppContainerFolderPath(LocalService profile bootstrap) failed;hr=" +
+                    std::to_string(static_cast<unsigned long>(profile_folder_result)));
+            const std::wstring profile_folder_path(profile_folder_raw);
+            CoTaskMemFree(profile_folder_raw);
+
             std::wofstream report(std::filesystem::path(g_report_path), std::ios::trunc);
             if (!report) throw std::runtime_error("cannot create LocalService AppContainer profile report");
-            report << L"appcontainer-profile=ready\n"
-                   << L"appcontainer-profile-sid=" << SidText(package_sid.value) << L"\n"
-                   << enumeration_report << L"\n"
-                   << bootstrap_api_report << L"\n";
+            report << L"appcontainer-profile=ready\\n"
+                   << L"appcontainer-profile-sid=" << package_sid_text << L"\\n"
+                   << L"appcontainer-profile-folder=" << profile_folder_path << L"\\n"
+                   << enumeration_report << L"\\n"
+                   << bootstrap_api_report << L"\\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
@@ -6801,14 +6815,16 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     ScopedLocalAllocation<PSID> restore_service_sid;
     Check(ConvertStringSidToSidW(service_sid.c_str(), &restore_service_sid.value),
         "ConvertStringSidToSidW(disposable Restore service SID)");
-    PWSTR disposable_profile_path_raw = nullptr;
-    const HRESULT disposable_profile_path_hr =
-        GetAppContainerFolderPath(package_sid_text.c_str(), &disposable_profile_path_raw);
-    if (FAILED(disposable_profile_path_hr) || !disposable_profile_path_raw)
-        throw std::runtime_error("GetAppContainerFolderPath(disposable profile ACL preparation) failed;hr=" +
-            std::to_string(static_cast<unsigned long>(disposable_profile_path_hr)));
-    const std::wstring disposable_profile_path(disposable_profile_path_raw);
-    CoTaskMemFree(disposable_profile_path_raw);
+    const std::wstring profile_folder_key = L"appcontainer-profile-folder=";
+    const size_t profile_folder_start = profile_report.find(profile_folder_key);
+    if (profile_folder_start == std::wstring::npos)
+        throw std::runtime_error("LocalService profile report omitted its account-scoped AppContainer folder path");
+    const size_t profile_folder_value_start = profile_folder_start + profile_folder_key.size();
+    const size_t profile_folder_end = profile_report.find_first_of(L"\\r\\n", profile_folder_value_start);
+    const std::wstring disposable_profile_path = profile_report.substr(profile_folder_value_start,
+        profile_folder_end == std::wstring::npos ? std::wstring::npos : profile_folder_end - profile_folder_value_start);
+    if (disposable_profile_path.empty())
+        throw std::runtime_error("LocalService profile report contained an empty AppContainer folder path");
 
     EXPLICIT_ACCESSW profile_access{};
     profile_access.grfAccessPermissions = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
