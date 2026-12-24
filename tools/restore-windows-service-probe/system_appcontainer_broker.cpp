@@ -592,6 +592,104 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         if (sddl_ok && sddl) line << L";sddl=" << sddl;
         else line << L";sddl-error=" << GetLastError();
         AppendReport(line.str());
+
+        // Compare the real registry descriptor with an in-memory-only copy
+        // that adds exactly the Restore service SID and the requested rights.
+        // This is diagnostic: the actual registry key is never modified.
+        if (check_ok && client_context) {
+            BOOL owner_defaulted = FALSE;
+            BOOL group_defaulted = FALSE;
+            PSID descriptor_owner = nullptr;
+            PSID descriptor_group = nullptr;
+            Check(GetSecurityDescriptorOwner(
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                &descriptor_owner, &owner_defaulted),
+                "GetSecurityDescriptorOwner(registry comparison)");
+            Check(GetSecurityDescriptorGroup(
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                &descriptor_group, &group_defaulted),
+                "GetSecurityDescriptorGroup(registry comparison)");
+            BOOL dacl_present = FALSE;
+            BOOL dacl_defaulted = FALSE;
+            PACL original_dacl = nullptr;
+            Check(GetSecurityDescriptorDacl(
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                &dacl_present, &original_dacl, &dacl_defaulted),
+                "GetSecurityDescriptorDacl(registry comparison)");
+            if (!dacl_present || !original_dacl)
+                throw std::runtime_error("registry comparison descriptor has no present DACL");
+
+            PSID comparison_service_sid = nullptr;
+            Check(ConvertStringSidToSidW(g_service_sid.c_str(), &comparison_service_sid),
+                "ConvertStringSidToSidW(registry comparison service SID)");
+            const DWORD comparison_sid_bytes = GetLengthSid(comparison_service_sid);
+            const DWORD comparison_ace_bytes = static_cast<DWORD>(
+                sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + comparison_sid_bytes);
+            if (original_dacl->AclSize > MAXDWORD - comparison_ace_bytes - 64) {
+                LocalFree(comparison_service_sid);
+                throw std::runtime_error("registry comparison DACL size overflow");
+            }
+            std::vector<BYTE> comparison_acl_bytes(
+                static_cast<size_t>(original_dacl->AclSize) + comparison_ace_bytes + 64);
+            PACL comparison_acl = reinterpret_cast<PACL>(comparison_acl_bytes.data());
+            Check(InitializeAcl(comparison_acl,
+                static_cast<DWORD>(comparison_acl_bytes.size()), ACL_REVISION),
+                "InitializeAcl(registry comparison)");
+            ACL_SIZE_INFORMATION original_acl_info{};
+            Check(GetAclInformation(original_dacl, &original_acl_info,
+                sizeof(original_acl_info), AclSizeInformation),
+                "GetAclInformation(registry comparison)");
+            for (DWORD ace_index = 0; ace_index < original_acl_info.AceCount; ++ace_index) {
+                LPVOID original_ace = nullptr;
+                Check(GetAce(original_dacl, ace_index, &original_ace),
+                    "GetAce(registry comparison)");
+                if (!original_ace) {
+                    LocalFree(comparison_service_sid);
+                    throw std::runtime_error("registry comparison DACL contains a null ACE");
+                }
+                const auto* ace_header = static_cast<const ACE_HEADER*>(original_ace);
+                Check(AddAce(comparison_acl, ACL_REVISION, MAXDWORD,
+                    original_ace, ace_header->AceSize),
+                    "AddAce(registry comparison)");
+            }
+            Check(AddAccessAllowedAceEx(comparison_acl, ACL_REVISION, 0,
+                desired_access, comparison_service_sid),
+                "AddAccessAllowedAceEx(registry service-SID comparison)");
+            LocalFree(comparison_service_sid);
+
+            SECURITY_DESCRIPTOR comparison_descriptor{};
+            Check(InitializeSecurityDescriptor(&comparison_descriptor,
+                SECURITY_DESCRIPTOR_REVISION),
+                "InitializeSecurityDescriptor(registry comparison)");
+            Check(SetSecurityDescriptorOwner(&comparison_descriptor,
+                descriptor_owner, FALSE),
+                "SetSecurityDescriptorOwner(registry comparison)");
+            Check(SetSecurityDescriptorGroup(&comparison_descriptor,
+                descriptor_group, FALSE),
+                "SetSecurityDescriptorGroup(registry comparison)");
+            Check(SetSecurityDescriptorDacl(&comparison_descriptor,
+                TRUE, comparison_acl, FALSE),
+                "SetSecurityDescriptorDacl(registry comparison)");
+
+            ACCESS_MASK comparison_granted = 0;
+            DWORD comparison_result_error = ERROR_SUCCESS;
+            AUTHZ_ACCESS_REPLY comparison_reply{};
+            comparison_reply.ResultListLength = 1;
+            comparison_reply.GrantedAccessMask = &comparison_granted;
+            comparison_reply.Error = &comparison_result_error;
+            const BOOL comparison_ok = AuthzAccessCheck(0, client_context, &request,
+                nullptr, &comparison_descriptor, nullptr, 0, &comparison_reply, nullptr);
+            const DWORD comparison_api_error = comparison_ok ? ERROR_SUCCESS : GetLastError();
+            std::wstringstream comparison_line;
+            comparison_line << L"system-broker-profile-registry-authz-service-sid-comparison="
+                << label << L";api-success=" << (comparison_ok ? 1 : 0)
+                << L";allowed=" << (comparison_ok && comparison_result_error == ERROR_SUCCESS ? 1 : 0)
+                << L";desired=0x" << std::hex << desired_access
+                << L";granted=0x" << comparison_granted << std::dec
+                << L";result-error=" << comparison_result_error
+                << L";api-win32=" << comparison_api_error;
+            AppendReport(comparison_line.str());
+        }
         if (sddl) LocalFree(sddl);
         if (client_context) AuthzFreeContext(client_context);
         if (effective_thread_token) CloseHandle(effective_thread_token);
