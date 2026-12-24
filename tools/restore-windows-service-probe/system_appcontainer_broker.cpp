@@ -3532,6 +3532,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         BYTE request[8]{};
         DWORD received = 0;
         bool request_received = false;
+        bool handshake_rejected = false;
         const ULONGLONG read_deadline = GetTickCount64() + 5000;
         while (GetTickCount64() < read_deadline) {
             received = 0;
@@ -3541,6 +3542,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                         "DisconnectNamedPipe(SYSTEM broker after short handshake)");
                     ++handshake_short_frame_rejections;
                     AppendReport(L"system-broker-pipe-handshake-negative=short-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0");
+                    handshake_rejected = true;
                     request_received = false;
                     break;
                 }
@@ -3557,6 +3559,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                     "DisconnectNamedPipe(SYSTEM broker after transport-oversized handshake)");
                 ++handshake_transport_oversized_frame_rejections;
                 AppendReport(L"system-broker-pipe-handshake-negative=transport-oversized-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA");
+                handshake_rejected = true;
                 request_received = false;
                 break;
             }
@@ -3564,7 +3567,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 std::to_string(error));
         }
         if (!request_received) {
-            if (handshake_short_frame_rejections || handshake_transport_oversized_frame_rejections)
+            if (handshake_rejected)
                 continue;
             throw std::runtime_error("SYSTEM broker pipe handshake timed out");
         }
