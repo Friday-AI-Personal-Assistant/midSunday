@@ -522,15 +522,18 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     // changing registry permissions or writing any values.
     auto report_registry_authz = [&](HKEY key, const wchar_t* label, DWORD desired_access) {
         DWORD needed = 0;
+        constexpr SECURITY_INFORMATION registry_security_information =
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+            DACL_SECURITY_INFORMATION;
         LSTATUS security_status = RegGetKeySecurity(
-            key, DACL_SECURITY_INFORMATION, nullptr, &needed);
+            key, registry_security_information, nullptr, &needed);
         if (security_status != ERROR_INSUFFICIENT_BUFFER || needed == 0) {
             AppendReport(std::wstring(L"system-broker-profile-registry-authz=") + label +
                 L";descriptor=failed;win32=" + std::to_wstring(security_status));
             return;
         }
         std::vector<BYTE> descriptor_bytes(needed);
-        security_status = RegGetKeySecurity(key, DACL_SECURITY_INFORMATION,
+        security_status = RegGetKeySecurity(key, registry_security_information,
             reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()), &needed);
         if (security_status != ERROR_SUCCESS) {
             AppendReport(std::wstring(L"system-broker-profile-registry-authz=") + label +
@@ -571,7 +574,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         LPWSTR sddl = nullptr;
         const BOOL sddl_ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
             reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
-            SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &sddl, nullptr);
+            SDDL_REVISION_1, registry_security_information, &sddl, nullptr);
         std::wstringstream line;
         line << L"system-broker-profile-registry-authz=" << label
             << L";descriptor=ok;rm=" << (authz_rm_ok ? 1 : 0)
