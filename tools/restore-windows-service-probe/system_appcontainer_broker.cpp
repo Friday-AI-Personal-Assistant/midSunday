@@ -3500,7 +3500,8 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_nonce_rejections = 0;
     unsigned protocol_version_rejections = 0;
     unsigned protocol_operation_rejections = 0;
-    for (unsigned attempt = 0; attempt < 5 && !authenticated; ++attempt) {
+    unsigned protocol_magic_rejections = 0;
+    for (unsigned attempt = 0; attempt < 6 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -3696,10 +3697,12 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             const uint64_t frame_request_id = read_u64_le(frame + 12);
             const uint64_t frame_session_id = read_u64_le(frame + 20);
             const uint64_t frame_nonce = read_u64_le(frame + 28);
-            const bool common_shape =
-                memcmp(frame, "MSRB", 4) == 0 && payload_bytes == 0 &&
-                frame_request_id == 1 && frame_session_id == bridge_session_id &&
+            const bool common_fields =
+                payload_bytes == 0 && frame_request_id == 1 &&
+                frame_session_id == bridge_session_id &&
                 frame_nonce != 0 && worker_request_bytes == 0;
+            const bool common_shape =
+                common_fields && memcmp(frame, "MSRB", 4) == 0;
             const bool wrong_nonce =
                 common_shape && frame_operation == 1 && frame_version == 1 &&
                 frame_nonce != bridge_nonce && protocol_nonce_rejections == 0 &&
@@ -3712,9 +3715,15 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 common_shape && frame_operation == 0xFFFF && frame_version == 1 &&
                 frame_nonce == bridge_nonce && protocol_nonce_rejections == 1 &&
                 protocol_version_rejections == 1 && protocol_operation_rejections == 0;
-            if (!wrong_nonce && !unsupported_version && !unsupported_operation)
+            const bool malformed_magic =
+                common_fields && memcmp(frame, "MSRB", 4) != 0 &&
+                frame_operation == 1 && frame_version == 1 &&
+                frame_nonce == bridge_nonce && protocol_nonce_rejections == 1 &&
+                protocol_version_rejections == 1 && protocol_operation_rejections == 1 &&
+                protocol_magic_rejections == 0;
+            if (!wrong_nonce && !unsupported_version && !unsupported_operation && !malformed_magic)
                 throw std::runtime_error(
-                    "Rust broker rejected a frame outside the three explicitly expected negative protocol cases");
+                    "Rust broker rejected a frame outside the four explicitly expected negative protocol cases");
             Check(DisconnectNamedPipe(pipe.value),
                 "DisconnectNamedPipe(SYSTEM broker after protocol rejection)");
             if (wrong_nonce) {
@@ -3723,9 +3732,12 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             } else if (unsupported_version) {
                 ++protocol_version_rejections;
                 AppendReport(L"system-broker-pipe-protocol-negative=unsupported-version;rejected=1;worker-launches=0;response-bytes=0");
-            } else {
+            } else if (unsupported_operation) {
                 ++protocol_operation_rejections;
                 AppendReport(L"system-broker-pipe-protocol-negative=unsupported-operation;rejected=1;worker-launches=0;response-bytes=0");
+            } else {
+                ++protocol_magic_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=malformed-magic;rejected=1;worker-launches=0;response-bytes=0");
             }
             continue;
         }
@@ -3791,13 +3803,14 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     if (!authenticated)
         throw std::runtime_error("SYSTEM broker pipe did not authenticate the SCM Restore service process");
     if (hostile_processes_rejected != 1 || protocol_nonce_rejections != 1 ||
-        protocol_version_rejections != 1 || protocol_operation_rejections != 1)
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, wrong-nonce rejection, unsupported-version rejection, and unsupported-operation rejection");
+        protocol_version_rejections != 1 || protocol_operation_rejections != 1 ||
+        protocol_magic_rejections != 1)
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and each of the four expected protocol-negative cases");
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
         std::to_wstring(protocol_nonce_rejections + protocol_version_rejections +
-            protocol_operation_rejections));
+            protocol_operation_rejections + protocol_magic_rejections));
     AppendReport(L"system-broker-pipe-peer-authentication=accepted;scm-process-object-matched;localservice-token;service-sid-enabled;session-matched");
 }
 

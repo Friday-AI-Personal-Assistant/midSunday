@@ -3586,6 +3586,64 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-protocol-negative=unsupported-operation;connection-closed;response-bytes=0");
     }
 
+    // A valid-sized frame with a corrupted magic value must be rejected
+    // before the broker launches a Worker or writes a protocol response.
+    {
+        ScopedPipeHandle negative_pipe;
+        const auto [negative_session_id, negative_nonce] =
+            open_authenticated_pipe(negative_pipe);
+        void* negative_client = midsunday_restore_client_create(
+            negative_session_id, negative_nonce);
+        if (!negative_client)
+            throw std::runtime_error("Rust broker malformed-magic client creation failed");
+        struct MalformedMagicClientGuard {
+            void* value;
+            ~MalformedMagicClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } malformed_magic_client_guard{negative_client};
+        BYTE malformed_magic_frame[100]{};
+        size_t malformed_magic_frame_bytes = 0;
+        const int32_t negative_status = midsunday_restore_client_create_ping(
+            negative_client, malformed_magic_frame, sizeof(malformed_magic_frame),
+            &malformed_magic_frame_bytes);
+        if (negative_status != midsunday_restore_bridge_status_ok() ||
+            malformed_magic_frame_bytes != 36)
+            throw std::runtime_error("Rust broker could not encode the malformed-magic Ping frame");
+        malformed_magic_frame[0] ^= 0x01;
+        DWORD negative_written = 0;
+        Check(WriteFile(negative_pipe.value, malformed_magic_frame,
+            static_cast<DWORD>(malformed_magic_frame_bytes), &negative_written, nullptr),
+            "WriteFile(malformed-magic frame to authenticated SYSTEM broker)");
+        if (negative_written != malformed_magic_frame_bytes)
+            throw std::runtime_error("malformed-magic frame was partially written");
+        bool rejected_without_response = false;
+        const ULONGLONG negative_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < negative_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(negative_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(malformed-magic rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for malformed-magic frame");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close malformed-magic connection without a response");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=malformed-magic;connection-closed;response-bytes=0");
+    }
+
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
