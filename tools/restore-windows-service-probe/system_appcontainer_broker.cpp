@@ -3433,12 +3433,13 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT |
             PIPE_REJECT_REMOTE_CLIENTS,
-        1, 64, 64, 0, &attributes);
+        1, 64, 256, 0, &attributes);
     const DWORD create_error = GetLastError();
     if (pipe.value == INVALID_HANDLE_VALUE)
         throw std::runtime_error("CreateNamedPipeW(SYSTEM broker pipe) failed;win32=" +
             std::to_string(create_error));
     AppendReport(L"system-broker-pipe-dacl=protected;system-full;service-sid-read-write;remote-clients-rejected");
+    AppendReport(L"system-broker-pipe-input-buffer=256;protocol-read-buffer=100;oversized-transport-test-enabled");
 
     PACL actual_dacl = nullptr;
     PSECURITY_DESCRIPTOR actual_descriptor_raw = nullptr;
@@ -3503,7 +3504,8 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_magic_rejections = 0;
     unsigned protocol_short_frame_rejections = 0;
     unsigned protocol_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 8 && !authenticated; ++attempt) {
+    unsigned protocol_transport_oversized_frame_rejections = 0;
+    for (unsigned attempt = 0; attempt < 9 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -3660,8 +3662,13 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 Sleep(25);
                 continue;
             }
-            if (error == ERROR_MORE_DATA)
-                throw std::runtime_error("SYSTEM broker protocol frame exceeds the 100-byte transport bound");
+            if (error == ERROR_MORE_DATA) {
+                Check(DisconnectNamedPipe(pipe.value),
+                    "DisconnectNamedPipe(SYSTEM broker after transport-oversized frame)");
+                ++protocol_transport_oversized_frame_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=transport-oversized-frame;rejected=1;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA");
+                continue;
+            }
             if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
                 throw std::runtime_error("authenticated service disconnected before sending its protocol frame");
             throw std::runtime_error("ReadFile(SYSTEM broker protocol frame) failed;win32=" +
@@ -3818,14 +3825,16 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     if (hostile_processes_rejected != 1 || protocol_nonce_rejections != 1 ||
         protocol_version_rejections != 1 || protocol_operation_rejections != 1 ||
         protocol_magic_rejections != 1 || protocol_short_frame_rejections != 1 ||
-        protocol_oversized_frame_rejections != 1)
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and each of the six expected protocol-negative cases");
+        protocol_oversized_frame_rejections != 1 ||
+        protocol_transport_oversized_frame_rejections != 1)
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and each of the seven expected protocol-negative cases");
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
         std::to_wstring(protocol_nonce_rejections + protocol_version_rejections +
             protocol_operation_rejections + protocol_magic_rejections +
-            protocol_short_frame_rejections + protocol_oversized_frame_rejections));
+            protocol_short_frame_rejections + protocol_oversized_frame_rejections +
+            protocol_transport_oversized_frame_rejections));
     AppendReport(L"system-broker-pipe-peer-authentication=accepted;scm-process-object-matched;localservice-token;service-sid-enabled;session-matched");
 }
 
