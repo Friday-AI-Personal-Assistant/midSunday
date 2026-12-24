@@ -6870,9 +6870,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring mapping_registry_path =
         L"S-1-5-19\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
     HKEY disposable_mapping_root = nullptr;
-    Check(RegOpenKeyExW(HKEY_USERS, mapping_registry_path.c_str(), 0,
+    const LSTATUS mapping_root_open_status = RegOpenKeyExW(HKEY_USERS,
+        mapping_registry_path.c_str(), 0,
         READ_CONTROL | WRITE_DAC | KEY_ENUMERATE_SUB_KEYS,
-        &disposable_mapping_root), "RegOpenKeyExW(disposable AppContainer mapping root for ACL)");
+        &disposable_mapping_root);
+    if (mapping_root_open_status != ERROR_SUCCESS)
+        throw std::runtime_error("RegOpenKeyExW(disposable AppContainer mapping root for ACL) failed with Win32 error " +
+            std::to_string(mapping_root_open_status));
     auto grant_registry_service_sid = [&](HKEY key, const wchar_t* label) {
         EXPLICIT_ACCESSW access{};
         access.grfAccessPermissions = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
@@ -6911,9 +6915,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     };
     grant_registry_service_sid(disposable_mapping_root, L"mapping-root");
     HKEY disposable_package_mapping = nullptr;
-    Check(RegOpenKeyExW(disposable_mapping_root, package_sid_text.c_str(), 0,
-        READ_CONTROL | WRITE_DAC, &disposable_package_mapping),
-        "RegOpenKeyExW(disposable package mapping key for ACL)");
+    const LSTATUS package_mapping_open_status = RegOpenKeyExW(
+        disposable_mapping_root, package_sid_text.c_str(), 0,
+        READ_CONTROL | WRITE_DAC, &disposable_package_mapping);
+    if (package_mapping_open_status != ERROR_SUCCESS)
+        throw std::runtime_error("RegOpenKeyExW(disposable package mapping key for ACL) failed with Win32 error " +
+            std::to_string(package_mapping_open_status));
     grant_registry_service_sid(disposable_package_mapping, L"package-mapping-key");
     RegCloseKey(disposable_package_mapping);
     RegCloseKey(disposable_mapping_root);
