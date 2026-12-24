@@ -3685,6 +3685,7 @@ static void ConnectToSystemBrokerPipe() {
     };
     run_frame_length_negative_test(L"short-frame", 12);
     run_frame_length_negative_test(L"oversized-frame", 64);
+    run_frame_length_negative_test(L"transport-oversized-frame", 128);
 
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
@@ -7184,7 +7185,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
-    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 6 ||
+    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 7 ||
         protocol_negative_record !=
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" ||
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
@@ -7192,9 +7193,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
         count_report_lines(L"system-broker-pipe-protocol-negative=short-frame;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
         count_report_lines(L"system-broker-pipe-protocol-negative=oversized-frame;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=6") != 1)
+        count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;rejected=1;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA") != 1 ||
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=7") != 1)
         throw std::runtime_error(
-            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, unsupported-operation, malformed-magic, short-frame, and oversized-frame case without launching Workers or sending responses");
+            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, unsupported-operation, malformed-magic, short-frame, protocol-oversized-frame, and transport-oversized-frame case without launching Workers or sending responses");
 
     const std::wstring rust_transport_record =
         find_report_line(L"system-broker-rust-protocol-transport=");
