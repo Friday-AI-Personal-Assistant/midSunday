@@ -1864,6 +1864,40 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     report_access_check(L"add-file", FILE_ADD_FILE);
     report_access_check(L"add-subdirectory", FILE_ADD_SUBDIRECTORY);
 
+    // Cross-check AccessCheck's interpretation of the numeric service ACE
+    // mask using isolated in-memory descriptors. These controls contain no
+    // LocalService, SYSTEM, Administrators, or package ACEs, so only the
+    // restricted token's service SID can satisfy the restricted pass.
+    auto report_service_mask_control = [&](DWORD service_mask) {
+        std::wstringstream sddl;
+        sddl << L"D:P(A;;0x" << std::hex << service_mask << L";;;" << g_service_sid << L")";
+        LocalDescriptor control_descriptor;
+        Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.str().c_str(), SDDL_REVISION_1, &control_descriptor.value, nullptr),
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW(AccessCheck mask control)");
+        std::vector<BYTE> control_privileges(4096);
+        DWORD control_privilege_length = static_cast<DWORD>(control_privileges.size());
+        DWORD control_granted = 0;
+        BOOL control_allowed = FALSE;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL control_checked = AccessCheck(control_descriptor.value,
+            access_check_token.value, FILE_DELETE_CHILD, &directory_mapping,
+            reinterpret_cast<PPRIVILEGE_SET>(control_privileges.data()),
+            &control_privilege_length, &control_granted, &control_allowed);
+        const DWORD control_error = control_checked ? ERROR_SUCCESS : GetLastError();
+        std::wstringstream line;
+        line << L"system-broker-profile-object-accesscheck-mask-control=service-mask-0x"
+            << std::hex << service_mask << std::dec
+            << L";api-success=" << (control_checked ? 1 : 0)
+            << L";delete-child-allowed=" << (control_allowed ? 1 : 0)
+            << L";granted=0x" << std::hex << control_granted << std::dec
+            << L";win32=" << control_error;
+        AppendReport(line.str());
+    };
+    report_service_mask_control(0x27);
+    report_service_mask_control(directory_service_rights);
+    report_service_mask_control(FILE_DELETE_CHILD);
+
     Handle parent_delete_child, parent_delete;
     parent_delete_child.value = CreateFileW(cleanup.parent_directory.c_str(), FILE_DELETE_CHILD,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
