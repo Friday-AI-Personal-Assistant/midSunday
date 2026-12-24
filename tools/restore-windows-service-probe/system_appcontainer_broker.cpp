@@ -3198,6 +3198,146 @@ DWORD VerifyScmSourceService() {
 
 
 
+void RunBrokeredResourceHandleProbe(
+    HANDLE appcontainer_token, HANDLE source_token, PSID package_sid) {
+    const std::wstring resource_path =
+        g_staging_root + L"\\brokered-resource-handle-canary.bin";
+    const std::wstring marker_path =
+        g_staging_root + L"\\brokered-resource-handle-marker.bin";
+    const char expected_payload[] = "brokered-resource-handle";
+
+    LocalDescriptor descriptor;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;;FA;;;SY)", SDDL_REVISION_1, &descriptor.value, nullptr),
+        "ConvertStringSecurityDescriptorToSecurityDescriptorW(brokered resource handle)");
+    SECURITY_ATTRIBUTES resource_attributes{};
+    resource_attributes.nLength = sizeof(resource_attributes);
+    resource_attributes.lpSecurityDescriptor = descriptor.value;
+    resource_attributes.bInheritHandle = TRUE;
+
+    Handle resource;
+    resource.value = CreateFileW(resource_path.c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        &resource_attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(resource.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(SYSTEM-only brokered resource handle)");
+
+    const std::wstring command =
+        L"\"" + g_fixture_path + L"\" --write-brokered-handle " +
+        std::to_wstring(static_cast<unsigned long long>(
+            reinterpret_cast<ULONG_PTR>(resource.value))) +
+        L" \"" + resource_path + L"\" \"" + marker_path + L"\"";
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+
+    SIZE_T attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
+        throw std::runtime_error(
+            "InitializeProcThreadAttributeList(brokered resource handle sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    AttributeList attributes;
+    attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        HeapAlloc(GetProcessHeap(), 0, attribute_bytes));
+    if (!attributes.value)
+        throw std::runtime_error("HeapAlloc(brokered resource handle attributes) failed");
+    if (!InitializeProcThreadAttributeList(attributes.value, 1, 0, &attribute_bytes)) {
+        const DWORD error = GetLastError();
+        HeapFree(GetProcessHeap(), 0, attributes.value);
+        attributes.value = nullptr;
+        throw std::runtime_error(
+            "InitializeProcThreadAttributeList(brokered resource handle) failed;win32=" +
+            std::to_string(error));
+    }
+    HANDLE inherited_handles[] = { resource.value };
+    Check(UpdateProcThreadAttribute(attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
+        sizeof(inherited_handles), nullptr, nullptr),
+        "UpdateProcThreadAttribute(brokered resource handle allow-list)");
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
+    startup.lpAttributeList = attributes.value;
+    PROCESS_INFORMATION information{};
+    SetLastError(ERROR_SUCCESS);
+    const BOOL created = CreateProcessAsUserW(appcontainer_token, nullptr,
+        mutable_command.data(), nullptr, nullptr, TRUE,
+        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+        g_staging_root.c_str(), &startup.StartupInfo, &information);
+    const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+    if (!created)
+        throw std::runtime_error(
+            "CreateProcessAsUserW(brokered resource handle AppContainer fixture) failed;win32=" +
+            std::to_string(create_error));
+
+    ChildProcess child;
+    child.value = information.hProcess;
+    Handle thread;
+    thread.value = information.hThread;
+    VerifyChildToken(child.value, source_token, package_sid);
+
+    Handle job;
+    job.value = CreateJobObjectW(nullptr, nullptr);
+    Check(job.value != nullptr, "CreateJobObjectW(brokered resource handle fixture)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation,
+        &limits, sizeof(limits)),
+        "SetInformationJobObject(brokered resource handle fixture)");
+    Check(AssignProcessToJobObject(job.value, child.value),
+        "AssignProcessToJobObject(brokered resource handle fixture)");
+    BOOL in_job = FALSE;
+    Check(IsProcessInJob(child.value, job.value, &in_job),
+        "IsProcessInJob(brokered resource handle fixture)");
+    if (!in_job)
+        throw std::runtime_error("brokered resource handle fixture escaped its Job Object");
+
+    const DWORD resumed = ResumeThread(thread.value);
+    if (resumed == static_cast<DWORD>(-1))
+        throw std::runtime_error(
+            "ResumeThread(brokered resource handle fixture) failed;win32=" +
+            std::to_string(GetLastError()));
+    if (WaitForSingleObject(child.value, 10000) != WAIT_OBJECT_0)
+        throw std::runtime_error("brokered resource handle fixture exceeded its 10-second bound");
+    DWORD exit_code = ERROR_PROCESS_ABORTED;
+    Check(GetExitCodeProcess(child.value, &exit_code),
+        "GetExitCodeProcess(brokered resource handle fixture)");
+    child.completed = true;
+    if (exit_code != 0)
+        throw std::runtime_error(
+            "brokered resource handle fixture failed its direct-open or access-mask assertion;exit=" +
+            std::to_string(exit_code));
+
+    Handle reader;
+    reader.value = CreateFileW(resource_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(reader.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(read brokered resource handle canary)");
+    char observed[sizeof(expected_payload)]{};
+    DWORD read_bytes = 0;
+    Check(ReadFile(reader.value, observed, sizeof(observed) - 1,
+        &read_bytes, nullptr), "ReadFile(brokered resource handle canary)");
+    if (read_bytes != sizeof(expected_payload) - 1 ||
+        memcmp(observed, expected_payload, sizeof(expected_payload) - 1) != 0)
+        throw std::runtime_error("brokered resource handle canary contents did not match the expected append");
+
+    const DWORD marker_attributes = GetFileAttributesW(marker_path.c_str());
+    if (marker_attributes == INVALID_FILE_ATTRIBUTES ||
+        (marker_attributes & FILE_ATTRIBUTE_DIRECTORY))
+        throw std::runtime_error("brokered resource handle fixture did not create its AppContainer marker");
+
+    Check(CloseHandle(reader.value), "CloseHandle(brokered resource reader)");
+    reader.value = nullptr;
+    Check(CloseHandle(resource.value), "CloseHandle(brokered resource parent handle)");
+    resource.value = nullptr;
+    Check(DeleteFileW(resource_path.c_str()), "DeleteFileW(brokered resource handle canary)");
+    Check(DeleteFileW(marker_path.c_str()), "DeleteFileW(brokered resource handle marker)");
+    AppendReport(L"system-broker-resource-handle-grant=explicit-single-handle;rights=FILE_APPEND_DATA;direct-path-open=denied;write-through-handle=verified;truncate=denied;job-contained=1;cleanup=verified");
+}
+
 std::vector<BYTE> RunAppContainerWorker(
     HANDLE source_token, PSID package_sid,
     const SECURITY_CAPABILITIES& security,
@@ -3306,6 +3446,9 @@ std::vector<BYTE> RunAppContainerWorker(
         throw std::runtime_error(
             "CreateAppContainerToken returned an unexpected AppContainer package SID");
     AppendReport(L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer");
+
+    RunBrokeredResourceHandleProbe(
+        appcontainer_primary_token.value, source_token, package_sid);
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);

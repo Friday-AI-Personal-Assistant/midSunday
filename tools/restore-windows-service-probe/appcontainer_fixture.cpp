@@ -61,13 +61,41 @@ extern "C" void WINAPI FixtureEntry() {
     while (*operation && *probe == *operation) { ++operation; ++probe; }
     const bool verify_isolation = *operation == L'\0' &&
         (*probe == L' ' || *probe == L'\t');
+    bool write_brokered_handle = false;
     if (!verify_isolation) {
-        operation = L"--write-staging-marker";
+        operation = L"--write-brokered-handle";
         probe = command;
         while (*operation && *probe == *operation) { ++operation; ++probe; }
-        if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+        write_brokered_handle = *operation == L'\0' &&
+            (*probe == L' ' || *probe == L'\t');
+        if (!write_brokered_handle) {
+            operation = L"--write-staging-marker";
+            probe = command;
+            while (*operation && *probe == *operation) { ++operation; ++probe; }
+            if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+        }
     }
     command = SkipSpaces(probe);
+    HANDLE brokered_resource_handle = nullptr;
+    wchar_t* brokered_resource_path = nullptr;
+    if (write_brokered_handle) {
+        ULONG_PTR handle_value = 0;
+        bool has_digit = false;
+        while (*command >= L'0' && *command <= L'9') {
+            const ULONG_PTR digit = static_cast<ULONG_PTR>(*command - L'0');
+            if (handle_value > (static_cast<ULONG_PTR>(-1) - digit) / 10) ExitProcess(2);
+            handle_value = handle_value * 10 + digit;
+            has_digit = true;
+            ++command;
+        }
+        if (!has_digit || (*command != L' ' && *command != L'\t')) ExitProcess(2);
+        brokered_resource_handle = reinterpret_cast<HANDLE>(handle_value);
+        if (!brokered_resource_handle || brokered_resource_handle == INVALID_HANDLE_VALUE)
+            ExitProcess(2);
+        command = SkipSpaces(command);
+        if (!ReadQuotedPath(&command, &brokered_resource_path)) ExitProcess(2);
+        command = SkipSpaces(command);
+    }
 
     wchar_t* canary_path = nullptr;
     if (verify_isolation) {
@@ -164,6 +192,7 @@ extern "C" void WINAPI FixtureEntry() {
         ExitProcess(2);
     }
     command = SkipSpaces(command);
+    if (write_brokered_handle && *command != L'\0') ExitProcess(2);
     bool hold_open_for_job_close = false;
     if (*command != L'\0') {
         const wchar_t* hold_option = L"--hold-open";
@@ -368,6 +397,44 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(registry_write == ERROR_SUCCESS ? 14 : 15);
         }
+    }
+
+    if (write_brokered_handle) {
+        SetLastError(ERROR_SUCCESS);
+        HANDLE direct_open = CreateFileW(brokered_resource_path, FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const DWORD direct_open_error = direct_open == INVALID_HANDLE_VALUE
+            ? GetLastError() : ERROR_SUCCESS;
+        if (direct_open != INVALID_HANDLE_VALUE) CloseHandle(direct_open);
+        if (direct_open_error != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(direct_open_error == ERROR_SUCCESS ? 40 : 41);
+        }
+
+        const char payload[] = "brokered-resource-handle";
+        DWORD written = 0;
+        if (!WriteFile(brokered_resource_handle, payload,
+                static_cast<DWORD>(sizeof(payload) - 1), &written, nullptr) ||
+            written != sizeof(payload) - 1) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(42);
+        }
+
+        SetLastError(ERROR_SUCCESS);
+        if (SetEndOfFile(brokered_resource_handle)) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(43);
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(44);
+        }
+        HeapFree(GetProcessHeap(), 0, brokered_resource_path);
     }
 
     if (section_name) HeapFree(GetProcessHeap(), 0, section_name);
