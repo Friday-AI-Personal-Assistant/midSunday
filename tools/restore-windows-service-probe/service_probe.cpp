@@ -7221,6 +7221,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-source-process-token-binding=",
         L"system-broker-pipe-dacl=",
         L"system-broker-pipe-peer-authentication=",
+        L"system-broker-pipe-negative-counts=",
         L"system-broker-pipe-hostile-process-rejections=",
         L"system-broker-pipe-handshake-negative=",
         L"system-broker-pipe-handshake-negative-count=",
