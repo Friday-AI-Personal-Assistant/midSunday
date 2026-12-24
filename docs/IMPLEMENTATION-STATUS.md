@@ -1,3 +1,13 @@
+## Windows Restore broker — authenticated pipe protocol proof (#309–#315)
+
+- #310 verified that a wrong-nonce frame is rejected on the actual authenticated SYSTEM broker pipe with zero Worker launches and zero response bytes; a subsequent legitimate Ping still completed.
+- #311 exposed a test-order mismatch: the broker-side unsupported-version rejection occurred before the client-side negative test was ready. #312–#313 aligned the client and broker expectations and passed.
+- #314 added unsupported-operation rejection. All three negative frames were rejected without Worker launch or response, but the broker's four-attempt connection loop was exhausted before the legitimate service Ping.
+- #315 corrected the harness attempt bound from four to five. The hostile process and all three protocol-negative cases were rejected, then the legitimate LocalService connection authenticated and completed the AppContainer Worker Ping/response/ACK exchange. Rust native bridge tests passed 7/7, release build succeeded, and Worker protocol tests/build succeeded.
+- The #315 code change is limited to the disposable test broker's connection-attempt count. No privileges, restrictions, DACLs, token composition, or production permissions were changed.
+- Evidence boundary: the successful route is still a disposable LocalSystem CI broker creating a primary AppContainer token from the exact restricted LocalService source token. Direct restricted LocalService CreateAppContainerToken still fails with Win32 error 5. The token matrix is explicitly simulated diagnostic data, not a security proof. This does not authorize backup/restore operations or establish production broker installation, service/configuration protection, safe resource-handle grants, transaction safety, signed-package behaviour, or physical Windows 10/11 validation. Restore remains unavailable.
+- Next: test malformed and oversized frames, replay/duplicate requests, disconnects, and bounded timeout/cancellation over the actual authenticated pipe. Each rejected request must prove zero Worker launches and zero response bytes.
+
 ## Windows Restore service, AppContainer launch, and private staging
 
 - #1231–#1266 produced 36 consecutive Windows failures across the AppContainer/private-staging and disposable Restore-service proof. The failures exposed several distinct issues, including AppContainer staging access, service-profile/process startup, Session 0 window-station access, elevated-runner same-user assumptions, and abandoned-tree cleanup.
