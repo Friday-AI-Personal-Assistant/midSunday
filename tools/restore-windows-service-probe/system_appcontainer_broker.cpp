@@ -731,7 +731,9 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 // LocalService. Create the disposable parent as the SYSTEM broker,
                 // then apply the captured DACL so the test isolates the target
                 // access check rather than HKLM\\SOFTWARE parent creation rights.
+                AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-outer-revert;variant=") + variant);
                 const BOOL outer_reverted = RevertToSelf();
+                AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-outer-revert;variant=") + variant + L";ok=" + std::to_wstring(outer_reverted ? 1 : 0));
                 const DWORD outer_revert_error = outer_reverted ? ERROR_SUCCESS : GetLastError();
                 if (!outer_reverted)
                     throw std::runtime_error("RevertToSelf before registry write canary failed;win32=" +
@@ -739,9 +741,11 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
 
                 HKEY created_key = nullptr;
                 DWORD disposition = 0;
+                AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-system-create;variant=") + variant);
                 const LSTATUS create_status = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
                     canary_path.c_str(), 0, nullptr, REG_OPTION_VOLATILE,
                     KEY_ALL_ACCESS, &canary_attributes, &created_key, &disposition);
+                AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-system-create;variant=") + variant + L";status=" + std::to_wstring(create_status));
                 if (create_status != ERROR_SUCCESS) {
                     const DWORD restore_error = ImpersonateLoggedOnUser(impersonation_token)
                         ? ERROR_SUCCESS : GetLastError();
@@ -766,15 +770,21 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 LSTATUS set_value_open_status = ERROR_ACCESS_DENIED;
                 LSTATUS create_subkey_open_status = ERROR_ACCESS_DENIED;
                 bool child_created = false;
+                AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-localservice-impersonate;variant=") + variant);
                 const BOOL impersonated = ImpersonateLoggedOnUser(impersonation_token);
+                AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-localservice-impersonate;variant=") + variant + L";ok=" + std::to_wstring(impersonated ? 1 : 0));
                 const DWORD impersonate_error = impersonated ? ERROR_SUCCESS : GetLastError();
                 if (impersonated) {
                     HKEY value_key = nullptr;
+                    AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-set-value-open;variant=") + variant);
                     set_value_open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
                         canary_path.c_str(), 0, KEY_SET_VALUE, &value_key);
+                    AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-set-value-open;variant=") + variant + L";status=" + std::to_wstring(set_value_open_status));
                     if (set_value_open_status == ERROR_SUCCESS) {
                         const DWORD marker = 0x353;
+                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-set-value;variant=") + variant);
                         set_value_status = RegSetValueExW(value_key, L"WriteProbe",
+                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-set-value;variant=") + variant + L";status=" + std::to_wstring(set_value_status));
                             0, REG_DWORD, reinterpret_cast<const BYTE*>(&marker),
                             static_cast<DWORD>(sizeof(marker)));
                         RegCloseKey(value_key);
@@ -783,12 +793,16 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     }
 
                     HKEY parent_key = nullptr;
+                    AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-create-subkey-open;variant=") + variant);
                     create_subkey_open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
                         canary_path.c_str(), 0, KEY_CREATE_SUB_KEY, &parent_key);
+                    AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-create-subkey-open;variant=") + variant + L";status=" + std::to_wstring(create_subkey_open_status));
                     if (create_subkey_open_status == ERROR_SUCCESS) {
                         HKEY child_key = nullptr;
                         DWORD child_disposition = 0;
+                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-create-subkey;variant=") + variant);
                         create_subkey_status = RegCreateKeyExW(parent_key, L"Child",
+                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-create-subkey;variant=") + variant + L";status=" + std::to_wstring(create_subkey_status));
                             0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS,
                             nullptr, &child_key, &child_disposition);
                         if (create_subkey_status == ERROR_SUCCESS) {
