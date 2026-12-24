@@ -1854,11 +1854,11 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
                 if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
                     const auto* allowed = static_cast<const ACCESS_ALLOWED_ACE*>(ace_pointer);
                     ace_mask = allowed->Mask;
-                    ace_sid = const_cast<PSID>(reinterpret_cast<const SID*>(&allowed->SidStart));
+                    ace_sid = reinterpret_cast<PSID>(const_cast<DWORD*>(&allowed->SidStart));
                 } else if (header->AceType == ACCESS_DENIED_ACE_TYPE) {
                     const auto* denied = static_cast<const ACCESS_DENIED_ACE*>(ace_pointer);
                     ace_mask = denied->Mask;
-                    ace_sid = const_cast<PSID>(reinterpret_cast<const SID*>(&denied->SidStart));
+                    ace_sid = reinterpret_cast<PSID>(const_cast<DWORD*>(&denied->SidStart));
                 }
                 std::wstring sid_text = L"<non-basic-ACE>";
                 bool normal_match = false;
@@ -3269,7 +3269,7 @@ std::vector<BYTE> RunAppContainerWorker(
                                                         L";observed-membership-win32=" +
                                                         std::to_wstring(GetLastError());
                                                 }
-                                                std::wstring observed_image(32768, L'\\0');
+                                                std::wstring observed_image(32768, L'\0');
                                                 DWORD observed_image_length =
                                                     static_cast<DWORD>(observed_image.size());
                                                 if (QueryFullProcessImageNameW(active_process.value,
@@ -3389,7 +3389,7 @@ std::vector<BYTE> RunAppContainerWorker(
                                                 active_process.value = OpenProcess(
                                                     PROCESS_QUERY_LIMITED_INFORMATION, FALSE, active_pid);
                                                 if (active_process.value) {
-                                                    std::wstring active_image(32768, L'\\0');
+                                                    std::wstring active_image(32768, L'\0');
                                                     DWORD active_image_length =
                                                         static_cast<DWORD>(active_image.size());
                                                     if (QueryFullProcessImageNameW(active_process.value,
