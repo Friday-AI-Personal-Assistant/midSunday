@@ -3703,7 +3703,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 Check(DisconnectNamedPipe(pipe.value),
                     "DisconnectNamedPipe(SYSTEM broker after client disconnect before protocol frame)");
                 ++protocol_disconnect_rejections;
-                AppendReport(L"system-broker-pipe-protocol-negative=client-disconnect-before-frame;rejected=1;worker-launches=0;worker-response-bytes=0");
+                AppendReport(L"system-broker-pipe-client-disconnect=before-frame;rejected=1;worker-launches=0;worker-response-bytes=0");
                 client_disconnected = true;
                 break;
             }
