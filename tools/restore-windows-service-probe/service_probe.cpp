@@ -7142,14 +7142,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
-    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 3 ||
+    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 4 ||
         protocol_negative_record !=
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" ||
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-operation;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=3") != 1)
+        count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=4") != 1)
         throw std::runtime_error(
-            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, and unsupported-operation frame without launching Workers or sending responses");
+            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, unsupported-operation, and malformed-magic frame without launching Workers or sending responses");
 
     const std::wstring rust_transport_record =
         find_report_line(L"system-broker-rust-protocol-transport=");
