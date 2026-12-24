@@ -6817,9 +6817,19 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     profile_access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     profile_access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
     profile_access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(restore_service_sid.value);
+    PACL existing_profile_dacl = nullptr;
+    PSECURITY_DESCRIPTOR existing_profile_descriptor = nullptr;
+    const DWORD profile_query_status = GetNamedSecurityInfoW(
+        const_cast<LPWSTR>(disposable_profile_path.c_str()), SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION, nullptr, nullptr, &existing_profile_dacl,
+        nullptr, &existing_profile_descriptor);
+    if (profile_query_status != ERROR_SUCCESS)
+        throw std::runtime_error("GetNamedSecurityInfoW(disposable profile DACL) failed;win32=" +
+            std::to_string(profile_query_status));
     PACL updated_profile_dacl = nullptr;
     const DWORD profile_acl_status = SetEntriesInAclW(
-        1, &profile_access, nullptr, &updated_profile_dacl);
+        1, &profile_access, existing_profile_dacl, &updated_profile_dacl);
+    LocalFree(existing_profile_descriptor);
     if (profile_acl_status != ERROR_SUCCESS)
         throw std::runtime_error("SetEntriesInAclW(disposable profile service-SID grant) failed;win32=" +
             std::to_string(profile_acl_status));
@@ -6855,8 +6865,17 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
         access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
         access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(restore_service_sid.value);
+        PACL existing_dacl = nullptr;
+        PSECURITY_DESCRIPTOR existing_descriptor = nullptr;
+        const DWORD query_status = GetSecurityInfo(key, SE_REGISTRY_KEY,
+            DACL_SECURITY_INFORMATION, nullptr, nullptr, &existing_dacl, nullptr,
+            &existing_descriptor);
+        if (query_status != ERROR_SUCCESS)
+            throw std::runtime_error("GetSecurityInfo(disposable registry DACL) failed;win32=" +
+                std::to_string(query_status));
         PACL updated_dacl = nullptr;
-        const DWORD acl_status = SetEntriesInAclW(1, &access, nullptr, &updated_dacl);
+        const DWORD acl_status = SetEntriesInAclW(1, &access, existing_dacl, &updated_dacl);
+        LocalFree(existing_descriptor);
         if (acl_status != ERROR_SUCCESS)
             throw std::runtime_error("SetEntriesInAclW(disposable registry service-SID grant) failed;win32=" +
                 std::to_string(acl_status));
