@@ -502,6 +502,14 @@ void ReportProfileFolderContexts(HANDLE local_service_token) {
             std::to_string(GetLastError()));
 }
 void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
+    // Initialize Authz under the broker's SYSTEM identity before impersonation.
+    // Build the client context later from the effective restricted thread token.
+    AUTHZ_RESOURCE_MANAGER_HANDLE authz_resource_manager = nullptr;
+    const BOOL authz_rm_ok = AuthzInitializeResourceManager(
+        AUTHZ_RM_FLAG_NO_AUDIT, nullptr, nullptr, nullptr,
+        L"midSunday AppContainer registry diagnostic", &authz_resource_manager);
+    const DWORD authz_rm_error = authz_rm_ok ? ERROR_SUCCESS : GetLastError();
+
     if (!ImpersonateLoggedOnUser(impersonation_token)) {
         AppendReport(L"system-broker-localservice-appcontainer-registry=impersonation-failed;win32=" +
             std::to_wstring(GetLastError()));
@@ -530,18 +538,17 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             return;
         }
 
-        AUTHZ_RESOURCE_MANAGER_HANDLE resource_manager = nullptr;
         AUTHZ_CLIENT_CONTEXT_HANDLE client_context = nullptr;
-        const BOOL rm_ok = AuthzInitializeResourceManager(
-            AUTHZ_RM_FLAG_NO_AUDIT, nullptr, nullptr, nullptr,
-            L"midSunday AppContainer registry diagnostic", &resource_manager);
-        DWORD rm_error = rm_ok ? ERROR_SUCCESS : GetLastError();
+        HANDLE effective_thread_token = nullptr;
+        const BOOL thread_token_ok = OpenThreadToken(
+            GetCurrentThread(), TOKEN_QUERY, TRUE, &effective_thread_token);
+        const DWORD thread_token_error = thread_token_ok ? ERROR_SUCCESS : GetLastError();
         BOOL context_ok = FALSE;
         DWORD context_error = ERROR_SUCCESS;
-        if (rm_ok) {
+        if (authz_rm_ok && thread_token_ok) {
             LUID identifier{};
             context_ok = AuthzInitializeContextFromToken(
-                0, impersonation_token, resource_manager, nullptr,
+                0, effective_thread_token, authz_resource_manager, nullptr,
                 identifier, nullptr, &client_context);
             context_error = context_ok ? ERROR_SUCCESS : GetLastError();
         }
@@ -567,8 +574,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &sddl, nullptr);
         std::wstringstream line;
         line << L"system-broker-profile-registry-authz=" << label
-            << L";descriptor=ok;rm=" << (rm_ok ? 1 : 0)
-            << L";rm-win32=" << rm_error
+            << L";descriptor=ok;rm=" << (authz_rm_ok ? 1 : 0)
+            << L";rm-win32=" << authz_rm_error
+            << L";thread-token=" << (thread_token_ok ? 1 : 0)
+            << L";thread-token-win32=" << thread_token_error
             << L";context=" << (context_ok ? 1 : 0)
             << L";context-win32=" << context_error
             << L";api-success=" << (check_ok ? 1 : 0)
@@ -582,7 +591,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         AppendReport(line.str());
         if (sddl) LocalFree(sddl);
         if (client_context) AuthzFreeContext(client_context);
-        if (resource_manager) AuthzFreeResourceManager(resource_manager);
+        if (effective_thread_token) CloseHandle(effective_thread_token);
     };
 
     HKEY current_user = nullptr;
@@ -663,6 +672,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
     AppendReport(L"system-broker-localservice-appcontainer-registry-revert=" +
         std::to_wstring(reverted ? 1 : 0) + L";win32=" + std::to_wstring(revert_error));
+    if (authz_resource_manager) AuthzFreeResourceManager(authz_resource_manager);
     if (!reverted)
         throw std::runtime_error("RevertToSelf after LocalService AppContainer registry probe failed;win32=" +
             std::to_string(revert_error));
