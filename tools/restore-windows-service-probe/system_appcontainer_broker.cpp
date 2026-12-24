@@ -689,6 +689,122 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 << L";result-error=" << comparison_result_error
                 << L";api-win32=" << comparison_api_error;
             AppendReport(comparison_line.str());
+
+            // Validate the DACL hypothesis with real Win32 registry operations
+            // against disposable HKLM keys. Only the DACL is copied; the source
+            // AppContainer mapping key is never modified or opened for writing.
+            auto run_registry_write_canary = [&](const wchar_t* variant, PACL canary_dacl,
+                                                  bool expect_allowed) {
+                const std::wstring canary_path =
+                    L"SOFTWARE\\midSunday_RestoreRegistryDaclCanary_" +
+                    std::to_wstring(GetCurrentProcessId()) + L"_" +
+                    std::to_wstring(GetTickCount64()) + L"_" + variant;
+                SECURITY_DESCRIPTOR canary_descriptor{};
+                Check(InitializeSecurityDescriptor(&canary_descriptor,
+                    SECURITY_DESCRIPTOR_REVISION),
+                    "InitializeSecurityDescriptor(registry write canary)");
+                Check(SetSecurityDescriptorDacl(&canary_descriptor, TRUE,
+                    canary_dacl, FALSE),
+                    "SetSecurityDescriptorDacl(registry write canary)");
+                SECURITY_ATTRIBUTES canary_attributes{};
+                canary_attributes.nLength = sizeof(canary_attributes);
+                canary_attributes.lpSecurityDescriptor = &canary_descriptor;
+
+                HKEY created_key = nullptr;
+                DWORD disposition = 0;
+                const LSTATUS create_status = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
+                    canary_path.c_str(), 0, nullptr, REG_OPTION_VOLATILE,
+                    KEY_ALL_ACCESS, &canary_attributes, &created_key, &disposition);
+                if (create_status != ERROR_SUCCESS)
+                    throw std::runtime_error("RegCreateKeyExW(registry write canary) failed;win32=" +
+                        std::to_string(create_status));
+                if (disposition != REG_CREATED_NEW_KEY) {
+                    RegCloseKey(created_key);
+                    (void)RegDeleteKeyW(HKEY_LOCAL_MACHINE, canary_path.c_str());
+                    throw std::runtime_error("registry write canary unexpectedly reused a key");
+                }
+                RegCloseKey(created_key);
+
+                LSTATUS set_value_status = ERROR_ACCESS_DENIED;
+                LSTATUS create_subkey_status = ERROR_ACCESS_DENIED;
+                LSTATUS set_value_open_status = ERROR_ACCESS_DENIED;
+                LSTATUS create_subkey_open_status = ERROR_ACCESS_DENIED;
+                bool child_created = false;
+                const BOOL impersonated = ImpersonateLoggedOnUser(impersonation_token);
+                const DWORD impersonate_error = impersonated ? ERROR_SUCCESS : GetLastError();
+                if (impersonated) {
+                    HKEY value_key = nullptr;
+                    set_value_open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                        canary_path.c_str(), 0, KEY_SET_VALUE, &value_key);
+                    if (set_value_open_status == ERROR_SUCCESS) {
+                        const DWORD marker = 0x353;
+                        set_value_status = RegSetValueExW(value_key, L"WriteProbe",
+                            0, REG_DWORD, reinterpret_cast<const BYTE*>(&marker),
+                            static_cast<DWORD>(sizeof(marker)));
+                        RegCloseKey(value_key);
+                    } else {
+                        set_value_status = set_value_open_status;
+                    }
+
+                    HKEY parent_key = nullptr;
+                    create_subkey_open_status = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                        canary_path.c_str(), 0, KEY_CREATE_SUB_KEY, &parent_key);
+                    if (create_subkey_open_status == ERROR_SUCCESS) {
+                        HKEY child_key = nullptr;
+                        DWORD child_disposition = 0;
+                        create_subkey_status = RegCreateKeyExW(parent_key, L"Child",
+                            0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS,
+                            nullptr, &child_key, &child_disposition);
+                        if (create_subkey_status == ERROR_SUCCESS) {
+                            child_created = child_disposition == REG_CREATED_NEW_KEY;
+                            RegCloseKey(child_key);
+                        }
+                        RegCloseKey(parent_key);
+                    } else {
+                        create_subkey_status = create_subkey_open_status;
+                    }
+                }
+
+                const BOOL reverted = impersonated ? RevertToSelf() : TRUE;
+                const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                if (child_created) {
+                    const std::wstring child_path = canary_path + L"\\Child";
+                    (void)RegDeleteKeyW(HKEY_LOCAL_MACHINE, child_path.c_str());
+                }
+                const LSTATUS cleanup_status = RegDeleteKeyW(
+                    HKEY_LOCAL_MACHINE, canary_path.c_str());
+
+                const bool operations_allowed =
+                    set_value_status == ERROR_SUCCESS &&
+                    create_subkey_status == ERROR_SUCCESS;
+                const bool operations_denied =
+                    set_value_status == ERROR_ACCESS_DENIED &&
+                    create_subkey_status == ERROR_ACCESS_DENIED;
+                const bool passed = impersonated && reverted &&
+                    (expect_allowed ? operations_allowed : operations_denied) &&
+                    cleanup_status == ERROR_SUCCESS;
+
+                std::wstringstream canary_line;
+                canary_line << L"system-broker-profile-registry-write-canary="
+                    << variant
+                    << L";expected=" << (expect_allowed ? L"allowed" : L"denied")
+                    << L";impersonated=" << (impersonated ? 1 : 0)
+                    << L";impersonate-win32=" << impersonate_error
+                    << L";set-value-open-win32=" << set_value_open_status
+                    << L";set-value-win32=" << set_value_status
+                    << L";create-subkey-open-win32=" << create_subkey_open_status
+                    << L";create-subkey-win32=" << create_subkey_status
+                    << L";reverted=" << (reverted ? 1 : 0)
+                    << L";revert-win32=" << revert_error
+                    << L";cleanup-win32=" << cleanup_status
+                    << L";passed=" << (passed ? 1 : 0);
+                AppendReport(canary_line.str());
+                if (!passed)
+                    throw std::runtime_error("disposable registry DACL write canary did not match the expected result");
+            };
+
+            run_registry_write_canary(L"actual-dacl", original_dacl, false);
+            run_registry_write_canary(L"service-sid-dacl", comparison_acl, true);
         }
         if (sddl) LocalFree(sddl);
         if (client_context) AuthzFreeContext(client_context);
