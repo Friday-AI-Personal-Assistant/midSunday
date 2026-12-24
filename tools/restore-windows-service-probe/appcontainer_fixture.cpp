@@ -78,21 +78,28 @@ extern "C" void WINAPI FixtureEntry() {
     command = SkipSpaces(probe);
     HANDLE brokered_resource_handle = nullptr;
     wchar_t* brokered_resource_path = nullptr;
+    HANDLE brokered_read_handle = nullptr;
     if (write_brokered_handle) {
-        ULONG_PTR handle_value = 0;
-        bool has_digit = false;
-        while (*command >= L'0' && *command <= L'9') {
-            const ULONG_PTR digit = static_cast<ULONG_PTR>(*command - L'0');
-            if (handle_value > (static_cast<ULONG_PTR>(-1) - digit) / 10) ExitProcess(2);
-            handle_value = handle_value * 10 + digit;
-            has_digit = true;
-            ++command;
-        }
-        if (!has_digit || (*command != L' ' && *command != L'\t')) ExitProcess(2);
-        brokered_resource_handle = reinterpret_cast<HANDLE>(handle_value);
-        if (!brokered_resource_handle || brokered_resource_handle == INVALID_HANDLE_VALUE)
+        auto read_handle_value = [&command]() -> ULONG_PTR {
+            ULONG_PTR value = 0;
+            bool has_digit = false;
+            while (*command >= L'0' && *command <= L'9') {
+                const ULONG_PTR digit = static_cast<ULONG_PTR>(*command - L'0');
+                if (value > (static_cast<ULONG_PTR>(-1) - digit) / 10) ExitProcess(2);
+                value = value * 10 + digit;
+                has_digit = true;
+                ++command;
+            }
+            if (!has_digit || (*command != L' ' && *command != L'\\t')) ExitProcess(2);
+            command = SkipSpaces(command);
+            return value;
+        };
+        brokered_resource_handle = reinterpret_cast<HANDLE>(read_handle_value());
+        brokered_read_handle = reinterpret_cast<HANDLE>(read_handle_value());
+        if (!brokered_resource_handle || brokered_resource_handle == INVALID_HANDLE_VALUE ||
+            !brokered_read_handle || brokered_read_handle == INVALID_HANDLE_VALUE ||
+            brokered_read_handle == brokered_resource_handle)
             ExitProcess(2);
-        command = SkipSpaces(command);
         if (!ReadQuotedPath(&command, &brokered_resource_path)) ExitProcess(2);
         command = SkipSpaces(command);
     }
@@ -423,16 +430,40 @@ extern "C" void WINAPI FixtureEntry() {
             ExitProcess(42);
         }
 
-        SetLastError(ERROR_SUCCESS);
-        if (SetEndOfFile(brokered_resource_handle)) {
+        char observed[sizeof(payload)]{};
+        DWORD read_bytes = 0;
+        if (!ReadFile(brokered_read_handle, observed, sizeof(observed) - 1,
+                &read_bytes, nullptr) ||
+            read_bytes != sizeof(payload) - 1 ||
+            memcmp(observed, payload, sizeof(payload) - 1) != 0) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(43);
         }
-        if (GetLastError() != ERROR_ACCESS_DENIED) {
+
+        SetLastError(ERROR_SUCCESS);
+        if (WriteFile(brokered_read_handle, payload,
+                static_cast<DWORD>(sizeof(payload) - 1), &written, nullptr)) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(44);
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(45);
+        }
+
+        SetLastError(ERROR_SUCCESS);
+        if (SetEndOfFile(brokered_resource_handle)) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(46);
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(47);
         }
         HeapFree(GetProcessHeap(), 0, brokered_resource_path);
     }
