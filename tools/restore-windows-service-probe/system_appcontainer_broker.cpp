@@ -706,6 +706,11 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 Check(SetSecurityDescriptorDacl(&canary_descriptor, TRUE,
                     canary_dacl, FALSE),
                     "SetSecurityDescriptorDacl(registry write canary)");
+                // Prevent inherited HKLM\\SOFTWARE ACEs from changing the
+                // DACL under test; preserve only the captured source DACL.
+                Check(SetSecurityDescriptorControl(&canary_descriptor,
+                    SE_DACL_PROTECTED, SE_DACL_PROTECTED),
+                    "SetSecurityDescriptorControl(registry write canary)");
                 SECURITY_ATTRIBUTES canary_attributes{};
                 canary_attributes.nLength = sizeof(canary_attributes);
                 canary_attributes.lpSecurityDescriptor = &canary_descriptor;
