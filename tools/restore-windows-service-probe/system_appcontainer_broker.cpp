@@ -1684,6 +1684,8 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         nullptr, nullptr, nullptr, nullptr, &directory_b_descriptor.value);
     std::wstring directory_b_sddl;
+    std::wstring directory_b_service_ace_mask = L"<missing>";
+    DWORD directory_b_expected_service_mask = directory_service_rights;
     if (directory_b_security_status == ERROR_SUCCESS && directory_b_descriptor.value) {
         LPWSTR descriptor_text = nullptr;
         if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
@@ -1693,9 +1695,43 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             directory_b_sddl = descriptor_text;
             LocalFree(descriptor_text);
         }
+
+        BOOL dacl_present = FALSE;
+        BOOL dacl_defaulted = FALSE;
+        PACL directory_b_dacl = nullptr;
+        if (GetSecurityDescriptorDacl(directory_b_descriptor.value, &dacl_present,
+                &directory_b_dacl, &dacl_defaulted) && dacl_present && directory_b_dacl) {
+            PSID service_sid_binary = nullptr;
+            if (ConvertStringSidToSidW(g_service_sid.c_str(), &service_sid_binary)) {
+                ACL_SIZE_INFORMATION acl_info{};
+                if (GetAclInformation(directory_b_dacl, &acl_info, sizeof(acl_info),
+                        AclSizeInformation)) {
+                    for (DWORD ace_index = 0; ace_index < acl_info.AceCount; ++ace_index) {
+                        LPVOID ace_pointer = nullptr;
+                        if (!GetAce(directory_b_dacl, ace_index, &ace_pointer) || !ace_pointer)
+                            continue;
+                        auto* header = static_cast<ACE_HEADER*>(ace_pointer);
+                        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE)
+                            continue;
+                        auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace_pointer);
+                        if (!EqualSid(&allowed->SidStart, service_sid_binary))
+                            continue;
+                        std::wstringstream mask_text;
+                        mask_text << L"0x" << std::hex << allowed->Mask;
+                        directory_b_service_ace_mask = mask_text.str();
+                        break;
+                    }
+                }
+                LocalFree(service_sid_binary);
+            }
+        }
     }
+    std::wstringstream expected_service_mask_text;
+    expected_service_mask_text << L"0x" << std::hex << directory_b_expected_service_mask;
     AppendReport(L"system-broker-profile-object-directory-dacl-readback=status=" +
-        std::to_wstring(directory_b_security_status) + L";sddl=" +
+        std::to_wstring(directory_b_security_status) + L";expected-service-mask=" +
+        expected_service_mask_text.str() + L";service-ace-mask=" +
+        directory_b_service_ace_mask + L";sddl=" +
         (directory_b_sddl.empty() ? L"<unavailable>" : directory_b_sddl));
 
     if (!ImpersonateLoggedOnUser(local_service_token))
