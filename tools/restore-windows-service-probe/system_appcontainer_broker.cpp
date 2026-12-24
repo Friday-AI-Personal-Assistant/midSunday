@@ -3505,10 +3505,11 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_short_frame_rejections = 0;
     unsigned protocol_oversized_frame_rejections = 0;
     unsigned protocol_transport_oversized_frame_rejections = 0;
+    unsigned protocol_disconnect_rejections = 0;
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 12 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 13 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -3675,6 +3676,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         DWORD frame_bytes = 0;
         bool frame_received = false;
         bool transport_oversized_frame = false;
+        bool client_disconnected = false;
         const ULONGLONG frame_deadline = GetTickCount64() + 5000;
         while (GetTickCount64() < frame_deadline) {
             frame_bytes = 0;
@@ -3697,12 +3699,18 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 transport_oversized_frame = true;
                 break;
             }
-            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
-                throw std::runtime_error("authenticated service disconnected before sending its protocol frame");
+            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                Check(DisconnectNamedPipe(pipe.value),
+                    "DisconnectNamedPipe(SYSTEM broker after client disconnect before protocol frame)");
+                ++protocol_disconnect_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=client-disconnect-before-frame;rejected=1;worker-launches=0;worker-response-bytes=0");
+                client_disconnected = true;
+                break;
+            }
             throw std::runtime_error("ReadFile(SYSTEM broker protocol frame) failed;win32=" +
                 std::to_string(error));
         }
-        if (transport_oversized_frame)
+        if (transport_oversized_frame || client_disconnected)
             continue;
         if (!frame_received)
             throw std::runtime_error("authenticated service protocol frame timed out");
@@ -3859,6 +3867,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_magic_rejections != 1 || protocol_short_frame_rejections != 1 ||
         protocol_oversized_frame_rejections != 1 ||
         protocol_transport_oversized_frame_rejections != 1 ||
+        protocol_disconnect_rejections != 1 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
         handshake_transport_oversized_frame_rejections != 1) {
@@ -3873,8 +3882,9 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(protocol_magic_rejections) + L";protocol-short:" +
             std::to_wstring(protocol_short_frame_rejections) + L";protocol-oversized:" +
             std::to_wstring(protocol_oversized_frame_rejections) + L";protocol-transport-oversized:" +
-            std::to_wstring(protocol_transport_oversized_frame_rejections));
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the seven protocol-negative cases, and each of the three handshake-negative cases");
+            std::to_wstring(protocol_transport_oversized_frame_rejections) + L";protocol-disconnect:" +
+            std::to_wstring(protocol_disconnect_rejections));
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the seven protocol-negative cases, one pre-frame client disconnect, and each of the three handshake-negative cases");
     }
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
@@ -3883,6 +3893,8 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             protocol_operation_rejections + protocol_magic_rejections +
             protocol_short_frame_rejections + protocol_oversized_frame_rejections +
             protocol_transport_oversized_frame_rejections));
+    AppendReport(L"system-broker-pipe-protocol-disconnect-rejections=" +
+        std::to_wstring(protocol_disconnect_rejections));
     AppendReport(L"system-broker-pipe-handshake-negative-count=" +
         std::to_wstring(handshake_short_frame_rejections +
             handshake_malformed_frame_rejections +
