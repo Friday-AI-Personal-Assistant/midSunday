@@ -1621,28 +1621,31 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     cleanup.registry_a = L"SOFTWARE\\midSunday_ProfileDacl_A" + suffix;
     cleanup.registry_b = L"SOFTWARE\\midSunday_ProfileDacl_B" + suffix;
 
-    auto make_descriptor = [](bool include_service_sid) {
+    auto make_descriptor = [](DWORD service_access) {
         LocalDescriptor descriptor;
         std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GA;;;" +
             g_package_sid + L")";
-        if (include_service_sid)
-            sddl += L"(A;;GA;;;" + g_service_sid + L")";
+        if (service_access != 0) {
+            std::wstringstream ace;
+            ace << L"(A;;0x" << std::hex << service_access << L";;;" << g_service_sid << L")";
+            sddl += ace.str();
+        }
         Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.c_str(), SDDL_REVISION_1, &descriptor.value, nullptr),
             "ConvertStringSecurityDescriptorToSecurityDescriptorW(profile-object DACL canary)");
         return descriptor;
     };
 
-    auto create_directory = [&](const std::wstring& path, bool include_service_sid) {
-        auto descriptor = make_descriptor(include_service_sid);
+    auto create_directory = [&](const std::wstring& path, DWORD service_access) {
+        auto descriptor = make_descriptor(service_access);
         SECURITY_ATTRIBUTES attributes{};
         attributes.nLength = sizeof(attributes);
         attributes.lpSecurityDescriptor = descriptor.value;
         Check(CreateDirectoryW(path.c_str(), &attributes),
             "CreateDirectoryW(profile-object DACL canary)");
     };
-    auto create_registry_key = [&](const std::wstring& path, bool include_service_sid) {
-        auto descriptor = make_descriptor(include_service_sid);
+    auto create_registry_key = [&](const std::wstring& path, DWORD service_access) {
+        auto descriptor = make_descriptor(service_access);
         SECURITY_ATTRIBUTES attributes{};
         attributes.nLength = sizeof(attributes);
         attributes.lpSecurityDescriptor = descriptor.value;
@@ -1658,37 +1661,64 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             throw std::runtime_error("RegCreateKeyExW(profile-object DACL canary) reused an existing key");
     };
 
-    create_directory(cleanup.directory_a, false);
-    create_directory(cleanup.directory_b, true);
-    create_registry_key(cleanup.registry_a, false);
-    create_registry_key(cleanup.registry_b, true);
+    // Compare the profile-like trustee set with a narrowly scoped service-SID
+    // ACE. The service SID is present in both TokenGroups and TokenRestrictedSids,
+    // so this single explicit trustee can satisfy both restricted-token checks.
+    // Do not grant GENERIC_ALL: the directory ACE grants only child-file and
+    // child-directory creation; the registry ACE grants only value and subkey
+    // creation. This remains a disposable-object experiment, not a profile ACL edit.
+    const DWORD directory_service_rights = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+    const DWORD registry_service_rights = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+    create_directory(cleanup.directory_a, 0);
+    create_directory(cleanup.directory_b, directory_service_rights);
+    create_registry_key(cleanup.registry_a, 0);
+    create_registry_key(cleanup.registry_b, registry_service_rights);
 
     if (!ImpersonateLoggedOnUser(local_service_token))
         throw std::runtime_error("ImpersonateLoggedOnUser(profile-object DACL canary) failed;win32=" +
             std::to_string(GetLastError()));
 
-    Handle directory_a, directory_b;
+    Handle directory_a, directory_b, directory_delete, directory_write_dac;
     directory_a.value = CreateFileW(cleanup.directory_a.c_str(),
-        FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        directory_service_rights, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     const DWORD directory_a_error = directory_a.value == INVALID_HANDLE_VALUE
         ? GetLastError() : ERROR_SUCCESS;
     if (directory_a.value == INVALID_HANDLE_VALUE) directory_a.value = nullptr;
 
     directory_b.value = CreateFileW(cleanup.directory_b.c_str(),
-        FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        directory_service_rights, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     const DWORD directory_b_error = directory_b.value == INVALID_HANDLE_VALUE
         ? GetLastError() : ERROR_SUCCESS;
     if (directory_b.value == INVALID_HANDLE_VALUE) directory_b.value = nullptr;
 
-    HKEY registry_a = nullptr, registry_b = nullptr;
+    directory_delete.value = CreateFileW(cleanup.directory_b.c_str(), DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const DWORD directory_delete_error = directory_delete.value == INVALID_HANDLE_VALUE
+        ? GetLastError() : ERROR_SUCCESS;
+    if (directory_delete.value == INVALID_HANDLE_VALUE) directory_delete.value = nullptr;
+    directory_write_dac.value = CreateFileW(cleanup.directory_b.c_str(), WRITE_DAC,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const DWORD directory_write_dac_error = directory_write_dac.value == INVALID_HANDLE_VALUE
+        ? GetLastError() : ERROR_SUCCESS;
+    if (directory_write_dac.value == INVALID_HANDLE_VALUE) directory_write_dac.value = nullptr;
+
+    HKEY registry_a = nullptr, registry_b = nullptr, registry_delete = nullptr, registry_write_dac = nullptr;
     const LSTATUS registry_a_error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, cleanup.registry_a.c_str(), 0,
         KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &registry_a);
     const LSTATUS registry_b_error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, cleanup.registry_b.c_str(), 0,
         KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &registry_b);
+    const LSTATUS registry_delete_error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, cleanup.registry_b.c_str(), 0,
+        DELETE, &registry_delete);
+    const LSTATUS registry_write_dac_error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, cleanup.registry_b.c_str(), 0,
+        WRITE_DAC, &registry_write_dac);
     if (registry_a) RegCloseKey(registry_a);
     if (registry_b) RegCloseKey(registry_b);
+    if (registry_delete) RegCloseKey(registry_delete);
+    if (registry_write_dac) RegCloseKey(registry_write_dac);
 
     const BOOL reverted = RevertToSelf();
     const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
@@ -1700,22 +1730,31 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         directory_a_error == ERROR_ACCESS_DENIED &&
         directory_b_error == ERROR_SUCCESS &&
         registry_a_error == ERROR_ACCESS_DENIED &&
-        registry_b_error == ERROR_SUCCESS;
+        registry_b_error == ERROR_SUCCESS &&
+        directory_delete_error == ERROR_ACCESS_DENIED &&
+        directory_write_dac_error == ERROR_ACCESS_DENIED &&
+        registry_delete_error == ERROR_ACCESS_DENIED &&
+        registry_write_dac_error == ERROR_ACCESS_DENIED;
     AppendReport(L"system-broker-profile-object-dacl-canary=directory-profile-" +
         std::wstring(directory_a_error == ERROR_ACCESS_DENIED ? L"denied" : L"not-denied") +
-        L";directory-service-sid-" +
+        L";directory-service-sid-minimal-" +
         std::wstring(directory_b_error == ERROR_SUCCESS ? L"allowed" : L"denied") +
         L";registry-profile-" +
         std::wstring(registry_a_error == ERROR_ACCESS_DENIED ? L"denied" : L"not-denied") +
-        L";registry-service-sid-" +
+        L";registry-service-sid-minimal-" +
         std::wstring(registry_b_error == ERROR_SUCCESS ? L"allowed" : L"denied") +
+        L";delete-denied=" + std::to_wstring(
+            directory_delete_error == ERROR_ACCESS_DENIED && registry_delete_error == ERROR_ACCESS_DENIED ? 1 : 0) +
+        L";write-dac-denied=" + std::to_wstring(
+            directory_write_dac_error == ERROR_ACCESS_DENIED && registry_write_dac_error == ERROR_ACCESS_DENIED ? 1 : 0) +
         L";errors=" + std::to_wstring(directory_a_error) + L"," +
         std::to_wstring(directory_b_error) + L"," +
-        std::to_wstring(registry_a_error) + L"," + std::to_wstring(registry_b_error));
+        std::to_wstring(registry_a_error) + L"," + std::to_wstring(registry_b_error) + L"," +
+        std::to_wstring(directory_delete_error) + L"," + std::to_wstring(directory_write_dac_error) +
+        L"," + std::to_wstring(registry_delete_error) + L"," + std::to_wstring(registry_write_dac_error));
     if (!expected)
-        throw std::runtime_error("profile-object DACL canary did not match the expected restricted-token access-check pattern");
+        throw std::runtime_error("profile-object DACL canary did not match the least-privilege restricted-token access-check pattern");
 }
-
 
 struct RegistryCanaryCleanup {
     std::wstring path;
