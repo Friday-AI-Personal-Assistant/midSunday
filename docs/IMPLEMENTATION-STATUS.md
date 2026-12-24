@@ -305,3 +305,21 @@ The #308 log explicitly records the production token marker with caller=LocalSys
 **What is solved:** the disposable CI broker has demonstrated one complete authenticated, sandboxed Ping request/response round trip with the restricted LocalService source token and contained Worker cleanup. **What is not solved:** direct CreateAppContainerToken under restricted LocalService still returns Win32 error 5; the broker is not installed as a production service; no backup/restore operation is authorized; production resource-handle grants, transaction/recovery behaviour, installer/configuration protection, and physical Windows 10/11 validation remain open. Restore remains unavailable.
 
 **Next:** add adversarial protocol cases over the actual authenticated pipe (malformed/oversized frames, invalid session/nonce, replay/duplicate requests, unsupported operations, disconnect and timeout/cancellation). Rejected requests must fail closed, launch no Worker, and produce no fabricated response. Then complete the production broker installation and lifecycle threat model before any production-service implementation.
+
+
+## Exact AppContainer profile authorization evidence (#345–#346, 2026-12-24)
+
+#345 exposed the exact profile diagnostics but failed the mandatory Windows security proof (native proof exit code 1). Rust bridge tests/build completed. The run captured the actual profile descriptor and ProcMon access denials, but the available log does not identify the exact failing assertion; do not infer that the profile DACL experiment itself caused the failure.
+
+#346 passed the full focused Windows Restore probe. Its new Authz output is now visible and establishes:
+
+- The real LocalService AppContainer profile directory can be opened/listed, but adding a file and adding a subdirectory are denied (Win32 error 5).
+- Authz initialized successfully from the restricted LocalService token and evaluated the actual profile DACL. `FILE_ADD_FILE` (0x2) and `FILE_ADD_SUBDIRECTORY` (0x4) were both denied with result error 5.
+- A temporary, in-memory copy of that same descriptor with only the minimal Restore service SID ACE allowed those exact requested rights. This was an authorization calculation only: no actual profile DACL was modified.
+- The actual descriptor contains full-access ACEs for the AppContainer package SID, SYSTEM, Administrators, and LocalService. The restricted token's separate restricting-SID check explains why the ordinary LocalService ACE alone does not grant these writes in the Authz evaluation.
+
+This is strong evidence that restricted-token authorization against the profile directory is a real blocker for profile writes. It is not yet proof that this is the only operation causing `CreateAppContainerToken` to fail. Direct creation while impersonating restricted LocalService still returns Win32 error 5; the SYSTEM broker remains disposable CI diagnostic infrastructure; Restore remains unavailable.
+
+The #346 source also adds read-only Authz checks for the actual AppContainer registry mapping root and package key. However, no `system-broker-profile-registry-authz` records appeared in the visible #346 report, so those new checks are not yet verified as executed/reported.
+
+**Next:** forward the registry Authz diagnostic prefix through `service_probe.cpp`, rerun the probe, and inspect the exact mapping-root/package-key access masks and results. Keep real registry/profile ACLs, token privileges, and restricting SIDs unchanged. Only after identifying the precise required registry rights should a narrowly scoped design be considered.
