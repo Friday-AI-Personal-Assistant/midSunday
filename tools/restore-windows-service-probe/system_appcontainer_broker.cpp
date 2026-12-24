@@ -559,9 +559,9 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         DWORD result_error = ERROR_SUCCESS;
         DWORD api_error = ERROR_SUCCESS;
         BOOL check_ok = FALSE;
+        AUTHZ_ACCESS_REQUEST request{};
+        request.DesiredAccess = desired_access;
         if (context_ok) {
-            AUTHZ_ACCESS_REQUEST request{};
-            request.DesiredAccess = desired_access;
             AUTHZ_ACCESS_REPLY reply{};
             reply.ResultListLength = 1;
             reply.GrantedAccessMask = &granted;
