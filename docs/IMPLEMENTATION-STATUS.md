@@ -307,19 +307,59 @@ The #308 log explicitly records the production token marker with caller=LocalSys
 **Next:** add adversarial protocol cases over the actual authenticated pipe (malformed/oversized frames, invalid session/nonce, replay/duplicate requests, unsupported operations, disconnect and timeout/cancellation). Rejected requests must fail closed, launch no Worker, and produce no fabricated response. Then complete the production broker installation and lifecycle threat model before any production-service implementation.
 
 
-## Exact AppContainer profile authorization evidence (#345–#346, 2026-12-24)
+## Windows Restore security probe — complete run audit (#316–#350, 2026-12-24)
 
-#345 exposed the exact profile diagnostics but failed the mandatory Windows security proof (native proof exit code 1). Rust bridge tests/build completed. The run captured the actual profile descriptor and ProcMon access denials, but the available log does not identify the exact failing assertion; do not infer that the profile DACL experiment itself caused the failure.
+This fills the missing history after #315. Workflow success means the focused CI proof passed; it does not mean direct restricted-LocalService AppContainer token creation is fixed.
 
-#346 passed the full focused Windows Restore probe. Its new Authz output is now visible and establishes:
+### Authenticated-pipe adversarial protocol checks (#316–#323)
+- #316 failed — commit 547d94d added malformed broker-protocol magic rejection; mandatory proof did not pass.
+- #317 passed — commit 16d8194 aligned service-side verification with malformed-frame rejection; malformed-magic negative case passed.
+- #318 passed — commit 44a9a20 added short-frame and oversized protocol-frame tests; both rejected without token creation, Worker launch, or response bytes.
+- #319 passed — commit 928deea added named-pipe transport-overflow rejection; oversized transport message rejected with ERROR_MORE_DATA, no Worker launch or response.
+- #320 failed — commit 6dab034 began tracking malformed-handshake rejection per connection; mandatory proof still failed.
+- #321 passed — commit dbe9b05 added frame-length and negative-test counter diagnostics; malformed/short/oversized rejection checks passed.
+- #322 failed — commit 4525bc1 added authenticated client-disconnect handling; disconnect proof did not pass.
+- #323 passed — commit 354f4c0 independently verified a disconnect before any protocol frame; broker rejected it with no Worker launch or response bytes.
+These runs expanded disposable broker protocol rejection coverage, not AppContainer profile or registry authorization.
 
-- The real LocalService AppContainer profile directory can be opened/listed, but adding a file and adding a subdirectory are denied (Win32 error 5).
-- Authz initialized successfully from the restricted LocalService token and evaluated the actual profile DACL. `FILE_ADD_FILE` (0x2) and `FILE_ADD_SUBDIRECTORY` (0x4) were both denied with result error 5.
-- A temporary, in-memory copy of that same descriptor with only the minimal Restore service SID ACE allowed those exact requested rights. This was an authorization calculation only: no actual profile DACL was modified.
-- The actual descriptor contains full-access ACEs for the AppContainer package SID, SYSTEM, Administrators, and LocalService. The restricted token's separate restricting-SID check explains why the ordinary LocalService ACE alone does not grant these writes in the Authz evaluation.
+### Restricted-token profile DACL canary and AccessCheck investigation (#324–#331)
+- #324 failed — commit 9c54094 added a minimal Restore service-SID rights comparison. The profile DACL canary still failed its least-privilege pattern; real LocalService profile directory listing worked, but file/subdirectory creation returned error 5.
+- #325 failed — commit 9e0aa2b narrowed the package-SID grant in the disposable canary; mismatch remained.
+- #326 failed — commit 419c65b captured the disposable directory DACL before restricted access probes; evidence improved, canary still failed.
+- #327 failed — commit c03db1d logged the raw service-SID ACE mask; canary still failed.
+- #328 failed — commit 1b3e0f3 isolated the canary from temporary-parent delete rights; canary still failed.
+- #329 failed — commit d078d1d added restricted parent DELETE/DELETE_CHILD diagnostics; parent-rights interaction was exposed, but no fix.
+- #330 failed — commit 0609755 added independent restricted-token parent AccessCheck diagnostics; DuplicateTokenEx failed with Win32 error 5, so no valid new access decision.
+- #331 failed — commit fc23329 switched to the effective LocalService thread token. AccessCheck executed, but the overall profile-object canary still failed.
+No actual profile DACL was changed.
 
-This is strong evidence that restricted-token authorization against the profile directory is a real blocker for profile writes. It is not yet proof that this is the only operation causing `CreateAppContainerToken` to fail. Direct creation while impersonating restricted LocalService still returns Win32 error 5; the SYSTEM broker remains disposable CI diagnostic infrastructure; Restore remains unavailable.
+### Token-composition and restricted-SID diagnosis (#332–#339)
+- #332 failed — commit 94666cc logged the effective token used by profile AccessCheck. The authoritative SCM restricted-token CreateProcessAsUserW attempt failed with error 5; a diagnostic attempt to disable Write Restricted as an ordinary group failed with error 1310. Restricting SIDs were not changed.
+- #333 failed — commit b0aaba3 added isolated AccessCheck service-mask controls; authoritative restricted-token launch still failed with error 5.
+- #334 failed — commit 614a8dc gave isolated AccessCheck controls a complete security descriptor; matrix and profile-canary failures remained.
+- #335 failed — commit 3fcd0ac reported parent DACL ACEs against enabled/restricting SID sets; evidence improved, proof still failed.
+- #336 failed — commit 23c9922 corrected SID ACE diagnostic pointer casts; run still failed.
+- #337 failed — commit 88f20fc isolated parent DACL ACE AccessCheck results; profile-object canary still failed.
+- #338 failed — commit f94cb7c reported effective token restriction state; no token restriction was removed, run still failed.
+- #339 failed — commit f80ac00 cross-checked restricted-SID membership with CheckTokenMembership. It reported LocalService membership true although the captured restricting-SID list did not contain the LocalService user SID. This contradiction remains unresolved; it is not proof LocalService is a restricting SID.
+The token matrix is diagnostic only and does not justify removing restricting SIDs or broadening permissions.
 
-The #346 source also adds read-only Authz checks for the actual AppContainer registry mapping root and package key. However, no `system-broker-profile-registry-authz` records appeared in the visible #346 report, so those new checks are not yet verified as executed/reported.
+### Authz cross-checks and exact profile DACL evidence (#340–#346)
+- #340 failed — commit 9f0b950 linked Authz for the profile DACL cross-check; existing profile-object canary still failed its mandatory access-pattern assertion.
+- #341 failed — commit 4a9e36d initialized Authz before LocalService impersonation; resource-manager context issue was addressed, but canary still failed.
+- #342 failed — commit 8eca522 added exact child-directory authorization cross-checks; expected canary pattern was still not correctly isolated.
+- #343 passed — commit 7ac84bd fixed the synthetic canary DACL: broad LocalService ACE is included only when explicitly requested, not unconditionally on the parent. Profile-shaped directory/registry descriptors were denied and minimal Restore service-SID comparison allowed. Rust bridge tests (31) and Worker protocol tests (7) passed. This fixed the canary flaw, not token creation.
+- #344 passed — commit 9f863aa added actual AppContainer profile DACL capture and Authz checks for file/subdirectory creation plus an in-memory minimal service-SID comparison. New exact-profile records were not yet forwarded by the service-probe allow-list, so those checks were not verified in this run.
+- #345 failed — commit b8ba24f forwarded actual-profile DACL/Authz report prefixes through service_probe.cpp. Rust bridge tests/build completed, but native proof exited 1; available logs did not identify the exact failing assertion.
+- #346 passed — commit 45cffe1 exposed exact profile evidence. Real LocalService profile directory listing worked, but adding a file (0x2) and subdirectory (0x4) was denied with error 5; Authz independently denied both. An in-memory descriptor copy with only the minimal Restore service-SID ACE allowed them. Real profile ACL unchanged. This strongly identifies a profile-write blocker but does not prove it is the only cause of token-creation failure.
 
-**Next:** forward the registry Authz diagnostic prefix through `service_probe.cpp`, rerun the probe, and inspect the exact mapping-root/package-key access masks and results. Keep real registry/profile ACLs, token privileges, and restricting SIDs unchanged. Only after identifying the precise required registry rights should a narrowly scoped design be considered.
+### Registry mapping-key diagnostics (#347–#350)
+- #347 passed — commit 34d11a8 forwarded registry Authz output. LocalService could read mapping root/package key but could not open either for required write rights (error 5); actual registry SDDL captured. Authz resource-manager initialization failed with error 5 under restricted impersonation, so allowed=0 was not a valid authorization decision.
+- #348 failed — commit 1ea0ca9 moved Authz resource-manager initialization before impersonation and created context from effective restricted thread token. Both initializations succeeded, but AuthzAccessCheck returned error 87; workflow also failed a protocol-negative assertion. No valid registry authorization decision.
+- #349 passed — commit 7d776b1 exposed protocol-negative evidence. All seven negative cases rejected exactly once before Worker launch and without response bytes. Authz resource manager, thread token, and context initialized, but AuthzAccessCheck still returned error 87; actual registry write opens remained denied with error 5.
+- #350 passed — commit bab2a70 captured registry owner, group, and DACL. AuthzAccessCheck executed successfully and returned a real denial (result error 5) for mapping root and package mapping key for KEY_SET_VALUE | KEY_CREATE_SUB_KEY (0x6). Ordinary DACL grants LocalService full access, but restricted token's separate restricting-SID access check denies writes. Verified authorization finding; no permission change and no fix to CreateAppContainerToken.
+
+### Verified position at #350
+The disposable CI broker's authenticated protocol, Worker round trip, Job Object containment/cleanup, and resource canaries remain diagnostic evidence. #343 corrected the synthetic profile DACL canary; #346 established actual profile write denials; #350 established actual registry mapping-key write denials.
+
+Direct CreateAppContainerToken while impersonating restricted LocalService still fails Win32 error 5. SYSTEM broker token creation is disposable CI diagnostic infrastructure, not an installed production broker. No real profile/registry ACL, token privilege, or restricting SID was changed. Production resource-handle grants, transaction/recovery safety, signed installation/configuration protection, and physical Windows 10/11 validation remain open. Restore remains unavailable.
