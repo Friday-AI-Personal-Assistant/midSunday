@@ -6496,15 +6496,21 @@ L"localservice-create-appcontainer-token=",
             L"system-broker-appcontainer-canary-cleanup=",
             L"system-broker-localservice-window-station-open=",
             L"system-broker-localservice-desktop-open="}) {
-        const size_t marker_position = report.find(marker);
+        size_t marker_position = report.find(marker);
         if (marker_position == std::wstring::npos) {
             std::wcout << L"DIAGNOSTIC: broker access marker missing: " << marker << std::endl;
             continue;
         }
-        const size_t marker_end = report.find_first_of(L"\r\n", marker_position);
-        std::wcout << L"DIAGNOSTIC: "
-            << report.substr(marker_position, marker_end == std::wstring::npos
-                ? std::wstring::npos : marker_end - marker_position) << std::endl;
+        // Several diagnostic phases share one prefix. Print every matching
+        // line instead of hiding all later phases behind the first "begin".
+        while (marker_position != std::wstring::npos) {
+            const size_t marker_end = report.find_first_of(L"\\r\\n", marker_position);
+            std::wcout << L"DIAGNOSTIC: "
+                << report.substr(marker_position, marker_end == std::wstring::npos
+                    ? std::wstring::npos : marker_end - marker_position) << std::endl;
+            if (marker_end == std::wstring::npos) break;
+            marker_position = report.find(marker, marker_end + 1);
+        }
     }
     const bool passed = report.find(L"system-broker=passed") != std::wstring::npos &&
         report.find(L"system-broker-worker-artifact=validated;exists=1;staged=1;stdio-protocol=1") != std::wstring::npos;
