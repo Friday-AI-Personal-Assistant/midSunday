@@ -1983,38 +1983,76 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             authz_identifier, nullptr, &authz_client_context);
         authz_context_error = authz_context_initialized ? ERROR_SUCCESS : GetLastError();
         if (authz_context_initialized) {
-            AUTHZ_ACCESS_REQUEST authz_request{};
-            authz_request.DesiredAccess = FILE_DELETE_CHILD;
-            AUTHZ_ACCESS_REPLY authz_reply{};
-            authz_reply.ResultListLength = 1;
-            authz_reply.GrantedAccessMask = &authz_granted_access;
-            authz_reply.SaclEvaluationResults = nullptr;
-            authz_reply.Error = &authz_result_error;
-            authz_check_succeeded = AuthzAccessCheck(
-                0, authz_client_context, &authz_request, nullptr,
-                parent_directory_descriptor.value, nullptr, 0,
-                &authz_reply, nullptr);
-            authz_check_error = authz_check_succeeded ? ERROR_SUCCESS : GetLastError();
-            authz_allowed = authz_check_succeeded && authz_result_error == ERROR_SUCCESS;
+            auto report_authz_access = [&](const wchar_t* label, PSECURITY_DESCRIPTOR descriptor,
+                                           DWORD desired_access) {
+                ACCESS_MASK granted_access = 0;
+                DWORD result_error = ERROR_SUCCESS;
+                DWORD api_error = ERROR_SUCCESS;
+                AUTHZ_ACCESS_REQUEST request{};
+                request.DesiredAccess = desired_access;
+                AUTHZ_ACCESS_REPLY reply{};
+                reply.ResultListLength = 1;
+                reply.GrantedAccessMask = &granted_access;
+                reply.SaclEvaluationResults = nullptr;
+                reply.Error = &result_error;
+                const BOOL succeeded = AuthzAccessCheck(
+                    0, authz_client_context, &request, nullptr,
+                    descriptor, nullptr, 0, &reply, nullptr);
+                if (!succeeded) api_error = GetLastError();
+                const BOOL allowed = succeeded && result_error == ERROR_SUCCESS;
+                std::wstringstream line;
+                line << L"system-broker-profile-object-authz-crosscheck=" << label
+                    << L";api-success=" << (succeeded ? 1 : 0)
+                    << L";allowed=" << (allowed ? 1 : 0)
+                    << L";desired=0x" << std::hex << desired_access
+                    << L";granted=0x" << granted_access << std::dec
+                    << L";result-error=" << result_error
+                    << L";api-win32=" << api_error;
+                AppendReport(line.str());
+            };
+            report_authz_access(L"parent-file-delete-child",
+                parent_directory_descriptor.value, FILE_DELETE_CHILD);
+            if (directory_b_security_status != ERROR_SUCCESS || !directory_b_descriptor.value)
+                throw std::runtime_error("Authz child-directory cross-check has no valid captured descriptor");
+            report_authz_access(L"child-directory-delete",
+                directory_b_descriptor.value, DELETE);
         }
     }
     std::wstringstream authz_line;
-    authz_line << L"system-broker-profile-object-authz-crosscheck"
+    authz_line << L"system-broker-profile-object-authz-initialization"
         << L";resource-manager=" << (authz_rm_initialized ? 1 : 0)
         << L";resource-manager-win32=" << authz_init_error
         << L";context=" << (authz_context_initialized ? 1 : 0)
-        << L";context-win32=" << authz_context_error
-        << L";api-success=" << (authz_check_succeeded ? 1 : 0)
-        << L";allowed=" << (authz_allowed ? 1 : 0)
-        << L";desired=0x" << std::hex << FILE_DELETE_CHILD
-        << L";granted=0x" << authz_granted_access << std::dec
-        << L";result-error=" << authz_result_error
-        << L";api-win32=" << authz_check_error;
+        << L";context-win32=" << authz_context_error;
     AppendReport(authz_line.str());
     if (authz_client_context) AuthzFreeContext(authz_client_context);
     if (authz_resource_manager) AuthzFreeResourceManager(authz_resource_manager);
 
     report_access_check(L"delete", DELETE);
+    // Compare AccessCheck against Authz and the real CreateFileW operation on
+    // the exact child-directory descriptor, not just the parent descriptor.
+    if (directory_b_security_status != ERROR_SUCCESS || !directory_b_descriptor.value)
+        throw std::runtime_error("AccessCheck child-directory cross-check has no valid captured descriptor");
+    {
+        std::vector<BYTE> child_privileges(4096);
+        DWORD child_privilege_length = static_cast<DWORD>(child_privileges.size());
+        DWORD child_granted = 0;
+        BOOL child_allowed = FALSE;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL child_checked = AccessCheck(directory_b_descriptor.value,
+            access_check_token.value, DELETE, &directory_mapping,
+            reinterpret_cast<PPRIVILEGE_SET>(child_privileges.data()),
+            &child_privilege_length, &child_granted, &child_allowed);
+        const DWORD child_error = child_checked ? ERROR_SUCCESS : GetLastError();
+        std::wstringstream child_line;
+        child_line << L"system-broker-profile-object-accesscheck=child-directory-delete"
+            << L";api-success=" << (child_checked ? 1 : 0)
+            << L";allowed=" << (child_allowed ? 1 : 0)
+            << L";desired=0x" << std::hex << DELETE
+            << L";granted=0x" << child_granted << std::dec
+            << L";win32=" << child_error;
+        AppendReport(child_line.str());
+    }
     report_access_check(L"add-file", FILE_ADD_FILE);
     report_access_check(L"add-subdirectory", FILE_ADD_SUBDIRECTORY);
 
