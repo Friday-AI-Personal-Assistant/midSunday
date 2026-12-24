@@ -1541,7 +1541,7 @@ void VerifyProfileDaclShapeCanary(HANDLE local_service_token) {
         // AppContainer package SID. None is in this restricted token's
         // restricting-SID list. The comparison object adds only the Restore
         // service SID, without changing the real profile or its ACL.
-        std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GA;;;" +
+        std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GRGX;;;" +
             g_package_sid + L")";
         if (include_service_sid)
             sddl += L"(A;;GA;;;" + g_service_sid + L")";
