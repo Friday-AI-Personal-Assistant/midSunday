@@ -90,7 +90,7 @@ extern "C" void WINAPI FixtureEntry() {
                 has_digit = true;
                 ++command;
             }
-            if (!has_digit || (*command != L' ' && *command != L'\\t')) ExitProcess(2);
+            if (!has_digit || (*command != L' ' && *command != L'\t')) ExitProcess(2);
             command = SkipSpaces(command);
             return value;
         };
@@ -433,12 +433,17 @@ extern "C" void WINAPI FixtureEntry() {
         char observed[sizeof(payload)]{};
         DWORD read_bytes = 0;
         if (!ReadFile(brokered_read_handle, observed, sizeof(observed) - 1,
-                &read_bytes, nullptr) ||
-            read_bytes != sizeof(payload) - 1 ||
-            memcmp(observed, payload, sizeof(payload) - 1) != 0) {
+                &read_bytes, nullptr) || read_bytes != sizeof(payload) - 1) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(43);
+        }
+        for (DWORD i = 0; i < read_bytes; ++i) {
+            if (observed[i] != payload[i]) {
+                HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+                HeapFree(GetProcessHeap(), 0, marker_path);
+                ExitProcess(43);
+            }
         }
 
         SetLastError(ERROR_SUCCESS);
