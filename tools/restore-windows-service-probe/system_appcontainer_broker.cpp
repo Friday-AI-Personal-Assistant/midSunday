@@ -1829,6 +1829,57 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // already logged elsewhere, but impersonation can produce a distinct token;
     // its restricting SID list determines the second restricted-token check.
     ReportTokenSnapshot(L"profile-object-accesscheck-effective-thread", access_check_token.value);
+    // Enumerate every ACE in the exact parent descriptor consumed by AccessCheck.
+    // Record trustee membership in both normal and restricting token SID sets so
+    // an unexpected grant can be traced to a specific ACE without changing ACLs.
+    if (parent_directory_security_status == ERROR_SUCCESS && parent_directory_descriptor.value) {
+        BOOL dacl_present = FALSE;
+        BOOL dacl_defaulted = FALSE;
+        PACL parent_dacl = nullptr;
+        if (GetSecurityDescriptorDacl(parent_directory_descriptor.value, &dacl_present,
+                &parent_dacl, &dacl_defaulted) && dacl_present && parent_dacl) {
+            const auto normal_sids = TokenSidList(access_check_token.value, TokenGroups);
+            const auto restricted_sids = TokenSidList(access_check_token.value, TokenRestrictedSids);
+            ACL_SIZE_INFORMATION acl_info{};
+            Check(GetAclInformation(parent_dacl, &acl_info, sizeof(acl_info), AclSizeInformation),
+                "GetAclInformation(parent DACL ACE enumeration)");
+            for (DWORD ace_index = 0; ace_index < acl_info.AceCount; ++ace_index) {
+                LPVOID ace_pointer = nullptr;
+                Check(GetAce(parent_dacl, ace_index, &ace_pointer),
+                    "GetAce(parent DACL ACE enumeration)");
+                if (!ace_pointer) throw std::runtime_error("parent DACL contains a null ACE");
+                const auto* header = static_cast<const ACE_HEADER*>(ace_pointer);
+                DWORD ace_mask = 0;
+                PSID ace_sid = nullptr;
+                if (header->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+                    const auto* allowed = static_cast<const ACCESS_ALLOWED_ACE*>(ace_pointer);
+                    ace_mask = allowed->Mask;
+                    ace_sid = const_cast<PSID>(reinterpret_cast<const SID*>(&allowed->SidStart));
+                } else if (header->AceType == ACCESS_DENIED_ACE_TYPE) {
+                    const auto* denied = static_cast<const ACCESS_DENIED_ACE*>(ace_pointer);
+                    ace_mask = denied->Mask;
+                    ace_sid = const_cast<PSID>(reinterpret_cast<const SID*>(&denied->SidStart));
+                }
+                std::wstring sid_text = L"<non-basic-ACE>";
+                bool normal_match = false;
+                bool restricted_match = false;
+                if (ace_sid && IsValidSid(ace_sid)) {
+                    sid_text = SidText(ace_sid);
+                    normal_match = Contains(normal_sids, sid_text);
+                    restricted_match = Contains(restricted_sids, sid_text);
+                }
+                std::wstringstream ace_line;
+                ace_line << L"system-broker-profile-object-parent-dacl-ace=index=" << ace_index
+                    << L";type=" << static_cast<unsigned>(header->AceType)
+                    << L";flags=0x" << std::hex << static_cast<unsigned>(header->AceFlags)
+                    << L";mask=0x" << ace_mask << std::dec
+                    << L";sid=" << sid_text
+                    << L";normal-token-match=" << (normal_match ? 1 : 0)
+                    << L";restricted-token-match=" << (restricted_match ? 1 : 0);
+                AppendReport(ace_line.str());
+            }
+        }
+    }
     GENERIC_MAPPING directory_mapping{};
     directory_mapping.GenericRead = FILE_GENERIC_READ;
     directory_mapping.GenericWrite = FILE_GENERIC_WRITE;
