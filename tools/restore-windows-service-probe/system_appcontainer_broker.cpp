@@ -3648,6 +3648,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         BYTE frame[100]{};
         DWORD frame_bytes = 0;
         bool frame_received = false;
+        bool transport_oversized_frame = false;
         const ULONGLONG frame_deadline = GetTickCount64() + 5000;
         while (GetTickCount64() < frame_deadline) {
             frame_bytes = 0;
@@ -3667,13 +3668,16 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                     "DisconnectNamedPipe(SYSTEM broker after transport-oversized frame)");
                 ++protocol_transport_oversized_frame_rejections;
                 AppendReport(L"system-broker-pipe-protocol-negative=transport-oversized-frame;rejected=1;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA");
-                continue;
+                transport_oversized_frame = true;
+                break;
             }
             if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
                 throw std::runtime_error("authenticated service disconnected before sending its protocol frame");
             throw std::runtime_error("ReadFile(SYSTEM broker protocol frame) failed;win32=" +
                 std::to_string(error));
         }
+        if (transport_oversized_frame)
+            continue;
         if (!frame_received)
             throw std::runtime_error("authenticated service protocol frame timed out");
         if (frame_bytes != 36) {
