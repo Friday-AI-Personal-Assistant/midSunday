@@ -1632,7 +1632,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     cleanup.registry_a = L"SOFTWARE\\midSunday_ProfileDacl_A" + suffix;
     cleanup.registry_b = L"SOFTWARE\\midSunday_ProfileDacl_B" + suffix;
 
-    auto make_descriptor = [](DWORD service_access, bool grant_local_service = true) {
+    auto make_descriptor = [](DWORD service_access, bool grant_local_service) {
         LocalDescriptor descriptor;
         std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
         if (grant_local_service)
@@ -1650,7 +1650,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     };
 
     auto create_directory = [&](const std::wstring& path, DWORD service_access,
-                                 bool grant_local_service = true) {
+                                 bool grant_local_service) {
         auto descriptor = make_descriptor(service_access, grant_local_service);
         SECURITY_ATTRIBUTES attributes{};
         attributes.nLength = sizeof(attributes);
@@ -1659,7 +1659,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             "CreateDirectoryW(profile-object DACL canary)");
     };
     auto create_registry_key = [&](const std::wstring& path, DWORD service_access) {
-        auto descriptor = make_descriptor(service_access);
+        auto descriptor = make_descriptor(service_access, true);
         SECURITY_ATTRIBUTES attributes{};
         attributes.nLength = sizeof(attributes);
         attributes.lpSecurityDescriptor = descriptor.value;
@@ -1696,8 +1696,8 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // limited to SYSTEM/Administrators/package access plus the narrow service
     // SID traversal and child-creation rights.
     create_directory(cleanup.parent_directory, parent_directory_service_rights, false);
-    create_directory(cleanup.directory_a, 0);
-    create_directory(cleanup.directory_b, directory_service_rights);
+    create_directory(cleanup.directory_a, 0, true);
+    create_directory(cleanup.directory_b, directory_service_rights, true);
     create_registry_key(cleanup.registry_a, 0);
     create_registry_key(cleanup.registry_b, registry_service_rights);
 
