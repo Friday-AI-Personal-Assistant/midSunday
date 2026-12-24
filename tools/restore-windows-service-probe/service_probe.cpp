@@ -6504,7 +6504,7 @@ L"localservice-create-appcontainer-token=",
         // Several diagnostic phases share one prefix. Print every matching
         // line instead of hiding all later phases behind the first "begin".
         while (marker_position != std::wstring::npos) {
-            const size_t marker_end = report.find_first_of(L"\\r\\n", marker_position);
+            const size_t marker_end = report.find_first_of(L"\r\n", marker_position);
             std::wcout << L"DIAGNOSTIC: "
                 << report.substr(marker_position, marker_end == std::wstring::npos
                     ? std::wstring::npos : marker_end - marker_position) << std::endl;
