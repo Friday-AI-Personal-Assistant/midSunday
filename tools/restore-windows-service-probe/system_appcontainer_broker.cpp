@@ -523,19 +523,25 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     auto report_registry_authz = [&](HKEY key, const wchar_t* label, DWORD desired_access) {
         AppendReport(std::wstring(L"system-broker-registry-authz-phase=begin;label=") + label);
         DWORD needed = 0;
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-security-size-query;label=") + label);
         constexpr SECURITY_INFORMATION registry_security_information =
             OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
             DACL_SECURITY_INFORMATION;
         LSTATUS security_status = RegGetKeySecurity(
             key, registry_security_information, nullptr, &needed);
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=after-security-size-query;label=") + label +
+            L";status=" + std::to_wstring(security_status) + L";needed=" + std::to_wstring(needed));
         if (security_status != ERROR_INSUFFICIENT_BUFFER || needed == 0) {
             AppendReport(std::wstring(L"system-broker-profile-registry-authz=") + label +
                 L";descriptor=failed;win32=" + std::to_wstring(security_status));
             return;
         }
         std::vector<BYTE> descriptor_bytes(needed);
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-security-descriptor-query;label=") + label);
         security_status = RegGetKeySecurity(key, registry_security_information,
             reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()), &needed);
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=after-security-descriptor-query;label=") + label +
+            L";status=" + std::to_wstring(security_status) + L";needed=" + std::to_wstring(needed));
         if (security_status != ERROR_SUCCESS) {
             AppendReport(std::wstring(L"system-broker-profile-registry-authz=") + label +
                 L";descriptor=failed;win32=" + std::to_wstring(security_status));
@@ -544,8 +550,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
 
         AUTHZ_CLIENT_CONTEXT_HANDLE client_context = nullptr;
         HANDLE effective_thread_token = nullptr;
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-open-thread-token;label=") + label);
         const BOOL thread_token_ok = OpenThreadToken(
             GetCurrentThread(), TOKEN_QUERY, TRUE, &effective_thread_token);
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=after-open-thread-token;label=") + label);
         const DWORD thread_token_error = thread_token_ok ? ERROR_SUCCESS : GetLastError();
         BOOL context_ok = FALSE;
         DWORD context_error = ERROR_SUCCESS;
@@ -567,10 +575,12 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             reply.ResultListLength = 1;
             reply.GrantedAccessMask = &granted;
             reply.Error = &result_error;
+            AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-authz-access-check;label=") + label);
             check_ok = AuthzAccessCheck(0, client_context, &request, nullptr,
                 reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
                 nullptr, 0, &reply, nullptr);
             if (!check_ok) api_error = GetLastError();
+            AppendReport(std::wstring(L"system-broker-registry-authz-phase=after-authz-access-check;label=") + label);
         }
         LPWSTR sddl = nullptr;
         const BOOL sddl_ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
