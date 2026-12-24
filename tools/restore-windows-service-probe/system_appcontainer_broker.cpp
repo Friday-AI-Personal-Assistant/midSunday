@@ -3501,7 +3501,9 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_version_rejections = 0;
     unsigned protocol_operation_rejections = 0;
     unsigned protocol_magic_rejections = 0;
-    for (unsigned attempt = 0; attempt < 6 && !authenticated; ++attempt) {
+    unsigned protocol_short_frame_rejections = 0;
+    unsigned protocol_oversized_frame_rejections = 0;
+    for (unsigned attempt = 0; attempt < 8 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -3667,8 +3669,19 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         }
         if (!frame_received)
             throw std::runtime_error("authenticated service protocol frame timed out");
-        if (frame_bytes != 36)
-            throw std::runtime_error("SYSTEM broker Ping frame has an unexpected byte length");
+        if (frame_bytes != 36) {
+            const bool short_frame = frame_bytes < 36;
+            Check(DisconnectNamedPipe(pipe.value),
+                "DisconnectNamedPipe(SYSTEM broker after invalid-length frame)");
+            if (short_frame) {
+                ++protocol_short_frame_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=short-frame;rejected=1;worker-launches=0;response-bytes=0");
+            } else {
+                ++protocol_oversized_frame_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=oversized-frame;rejected=1;worker-launches=0;response-bytes=0");
+            }
+            continue;
+        }
 
         BYTE worker_request[256]{};
         size_t worker_request_bytes = 0;
@@ -3804,13 +3817,15 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         throw std::runtime_error("SYSTEM broker pipe did not authenticate the SCM Restore service process");
     if (hostile_processes_rejected != 1 || protocol_nonce_rejections != 1 ||
         protocol_version_rejections != 1 || protocol_operation_rejections != 1 ||
-        protocol_magic_rejections != 1)
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and each of the four expected protocol-negative cases");
+        protocol_magic_rejections != 1 || protocol_short_frame_rejections != 1 ||
+        protocol_oversized_frame_rejections != 1)
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and each of the six expected protocol-negative cases");
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
         std::to_wstring(protocol_nonce_rejections + protocol_version_rejections +
-            protocol_operation_rejections + protocol_magic_rejections));
+            protocol_operation_rejections + protocol_magic_rejections +
+            protocol_short_frame_rejections + protocol_oversized_frame_rejections));
     AppendReport(L"system-broker-pipe-peer-authentication=accepted;scm-process-object-matched;localservice-token;service-sid-enabled;session-matched");
 }
 
