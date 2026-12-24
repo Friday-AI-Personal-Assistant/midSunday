@@ -3706,6 +3706,8 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             continue;
         if (!frame_received)
             throw std::runtime_error("authenticated service protocol frame timed out");
+        AppendReport(L"system-broker-pipe-frame-observed=attempt=" +
+            std::to_wstring(attempt + 1) + L";bytes=" + std::to_wstring(frame_bytes));
         if (frame_bytes != 36) {
             const bool short_frame = frame_bytes < 36;
             Check(DisconnectNamedPipe(pipe.value),
@@ -3859,8 +3861,21 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_transport_oversized_frame_rejections != 1 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
-        handshake_transport_oversized_frame_rejections != 1)
+        handshake_transport_oversized_frame_rejections != 1) {
+        AppendReport(L"system-broker-pipe-negative-counts=hostile:" +
+            std::to_wstring(hostile_processes_rejected) + L";handshake-short:" +
+            std::to_wstring(handshake_short_frame_rejections) + L";handshake-malformed:" +
+            std::to_wstring(handshake_malformed_frame_rejections) + L";handshake-transport-oversized:" +
+            std::to_wstring(handshake_transport_oversized_frame_rejections) + L";protocol-nonce:" +
+            std::to_wstring(protocol_nonce_rejections) + L";protocol-version:" +
+            std::to_wstring(protocol_version_rejections) + L";protocol-operation:" +
+            std::to_wstring(protocol_operation_rejections) + L";protocol-magic:" +
+            std::to_wstring(protocol_magic_rejections) + L";protocol-short:" +
+            std::to_wstring(protocol_short_frame_rejections) + L";protocol-oversized:" +
+            std::to_wstring(protocol_oversized_frame_rejections) + L";protocol-transport-oversized:" +
+            std::to_wstring(protocol_transport_oversized_frame_rejections));
         throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the seven protocol-negative cases, and each of the three handshake-negative cases");
+    }
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
