@@ -551,6 +551,27 @@ mod tests {
         ))));
     }
 
+    // These panic-classification tests exercise joining already-completed
+    // helpers. Wait for the synthetic threads to finish before starting the
+    // production 500 ms cleanup grace, so Windows runner scheduling cannot
+    // consume that grace before the test reaches the join operation. The
+    // separate bounded-grace test below still covers helpers that finish
+    // while the cleanup function is waiting.
+    fn wait_for_test_helpers_to_finish(
+        writer: &std::thread::JoinHandle<()>,
+        reader: &std::thread::JoinHandle<()>,
+    ) {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (!writer.is_finished() || !reader.is_finished()) && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(
+            writer.is_finished() && reader.is_finished(),
+            "synthetic helper threads must finish before panic classification is tested"
+        );
+    }
+
     #[test]
     fn successful_helper_threads_share_a_bounded_cleanup_grace() {
         use std::time::Duration;
@@ -563,6 +584,7 @@ mod tests {
     fn successful_helper_cleanup_reports_writer_and_reader_panics() {
         let writer = std::thread::spawn(|| panic!("synthetic writer panic"));
         let reader = std::thread::spawn(|| {});
+        wait_for_test_helpers_to_finish(&writer, &reader);
         assert_eq!(
             join_success_threads_bounded(writer, reader),
             Err(SuccessfulHelperJoinError::WriterPanicked)
@@ -570,6 +592,7 @@ mod tests {
 
         let writer = std::thread::spawn(|| {});
         let reader = std::thread::spawn(|| panic!("synthetic reader panic"));
+        wait_for_test_helpers_to_finish(&writer, &reader);
         assert_eq!(
             join_success_threads_bounded(writer, reader),
             Err(SuccessfulHelperJoinError::ReaderPanicked)
@@ -585,6 +608,7 @@ mod tests {
         let reader = std::thread::spawn(move || {
             reader_marker.store(true, Ordering::Release);
         });
+        wait_for_test_helpers_to_finish(&writer, &reader);
         assert_eq!(
             join_success_threads_bounded(writer, reader),
             Err(SuccessfulHelperJoinError::WriterPanicked)
@@ -597,6 +621,7 @@ mod tests {
     fn successful_helper_cleanup_collects_both_panics() {
         let writer = std::thread::spawn(|| panic!("synthetic writer panic"));
         let reader = std::thread::spawn(|| panic!("synthetic reader panic"));
+        wait_for_test_helpers_to_finish(&writer, &reader);
         assert_eq!(
             join_success_threads_bounded(writer, reader),
             Err(SuccessfulHelperJoinError::WriterPanicked)
