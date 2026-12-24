@@ -521,6 +521,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     // capture their DACLs and evaluate the exact requested rights without
     // changing registry permissions or writing any values.
     auto report_registry_authz = [&](HKEY key, const wchar_t* label, DWORD desired_access) {
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=begin;label=") + label);
         DWORD needed = 0;
         constexpr SECURITY_INFORMATION registry_security_information =
             OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
@@ -592,6 +593,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         if (sddl_ok && sddl) line << L";sddl=" << sddl;
         else line << L";sddl-error=" << GetLastError();
         AppendReport(line.str());
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=access-check-complete;label=") + label);
 
         // Compare the real registry descriptor with an in-memory-only copy
         // that adds exactly the Restore service SID and the requested rights.
@@ -833,9 +835,13 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     throw std::runtime_error("disposable registry DACL write canary did not match the expected result");
             };
 
+            AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-actual-canary;label=") + label);
             run_registry_write_canary(L"actual-dacl", original_dacl, false);
+            AppendReport(std::wstring(L"system-broker-registry-authz-phase=actual-canary-complete;label=") + label);
             run_registry_write_canary(L"service-sid-dacl", comparison_acl, true);
+            AppendReport(std::wstring(L"system-broker-registry-authz-phase=service-sid-canary-complete;label=") + label);
         }
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=cleanup;label=") + label);
         if (sddl) LocalFree(sddl);
         if (client_context) AuthzFreeContext(client_context);
         if (effective_thread_token) CloseHandle(effective_thread_token);
