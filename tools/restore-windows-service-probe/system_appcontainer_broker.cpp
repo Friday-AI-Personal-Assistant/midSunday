@@ -3203,7 +3203,8 @@ void RunBrokeredResourceHandleProbe(
     const std::wstring resource_path =
         g_staging_root + L"\\brokered-resource-handle-canary.bin";
     const std::wstring marker_path =
-        g_staging_root + L"\\brokered-resource-handle-marker.bin";
+        std::filesystem::path(g_marker_path).parent_path().wstring() +
+        L"\\brokered-resource-handle-marker.bin";
     const char expected_payload[] = "brokered-resource-handle";
 
     LocalDescriptor descriptor;
