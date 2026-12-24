@@ -43,13 +43,13 @@ static bool WriteMarker(const wchar_t* marker_path) {
 
 extern "C" void WINAPI FixtureEntry() {
     const wchar_t* command = GetCommandLineW();
-    if (!command) ExitProcess(2);
+    if (!command) ExitProcess(50);
 
     // Skip argv[0], which CreateProcessW supplies as the quoted executable path.
     if (*command == L'"') {
         ++command;
         while (*command && *command != L'"') ++command;
-        if (*command != L'"') ExitProcess(2);
+        if (*command != L'"') ExitProcess(51);
         ++command;
     } else {
         while (*command && *command != L' ' && *command != L'\t') ++command;
@@ -72,7 +72,7 @@ extern "C" void WINAPI FixtureEntry() {
             operation = L"--write-staging-marker";
             probe = command;
             while (*operation && *probe == *operation) { ++operation; ++probe; }
-            if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(2);
+            if (*operation != L'\0' || (*probe != L' ' && *probe != L'\t')) ExitProcess(52);
         }
     }
     command = SkipSpaces(probe);
@@ -85,12 +85,12 @@ extern "C" void WINAPI FixtureEntry() {
             bool has_digit = false;
             while (*command >= L'0' && *command <= L'9') {
                 const ULONG_PTR digit = static_cast<ULONG_PTR>(*command - L'0');
-                if (value > (static_cast<ULONG_PTR>(-1) - digit) / 10) ExitProcess(2);
+                if (value > (static_cast<ULONG_PTR>(-1) - digit) / 10) ExitProcess(53);
                 value = value * 10 + digit;
                 has_digit = true;
                 ++command;
             }
-            if (!has_digit || (*command != L' ' && *command != L'\t')) ExitProcess(2);
+            if (!has_digit || (*command != L' ' && *command != L'\t')) ExitProcess(54);
             command = SkipSpaces(command);
             return value;
         };
@@ -99,8 +99,8 @@ extern "C" void WINAPI FixtureEntry() {
         if (!brokered_resource_handle || brokered_resource_handle == INVALID_HANDLE_VALUE ||
             !brokered_read_handle || brokered_read_handle == INVALID_HANDLE_VALUE ||
             brokered_read_handle == brokered_resource_handle)
-            ExitProcess(2);
-        if (!ReadQuotedPath(&command, &brokered_resource_path)) ExitProcess(2);
+            ExitProcess(55);
+        if (!ReadQuotedPath(&command, &brokered_resource_path)) ExitProcess(56);
         command = SkipSpaces(command);
     }
 
@@ -196,10 +196,10 @@ extern "C" void WINAPI FixtureEntry() {
         if (semaphore_name) HeapFree(GetProcessHeap(), 0, semaphore_name);
         if (waitable_timer_name) HeapFree(GetProcessHeap(), 0, waitable_timer_name);
         if (job_object_name) HeapFree(GetProcessHeap(), 0, job_object_name);
-        ExitProcess(2);
+        ExitProcess(58);
     }
     command = SkipSpaces(command);
-    if (write_brokered_handle && *command != L'\0') ExitProcess(2);
+    if (write_brokered_handle && *command != L'\0') ExitProcess(57);
     bool hold_open_for_job_close = false;
     if (*command != L'\0') {
         const wchar_t* hold_option = L"--hold-open";
