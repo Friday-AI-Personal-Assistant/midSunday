@@ -3353,6 +3353,37 @@ static void ConnectToSystemBrokerPipe() {
             std::to_string(hostile_exit));
     AppendServiceReport(L"broker-pipe-hostile-child=rejected;inherited-service-token;different-process-object");
 
+    const auto open_raw_broker_pipe = [&](ScopedPipeHandle& pipe) {
+        bool opened = false;
+        const ULONGLONG connect_deadline = GetTickCount64() + 15000;
+        while (GetTickCount64() < connect_deadline) {
+            if (!WaitNamedPipeW(pipe_name.c_str(), 250)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_SEM_TIMEOUT || error == ERROR_FILE_NOT_FOUND ||
+                    error == ERROR_PIPE_BUSY)
+                    continue;
+                throw std::runtime_error("WaitNamedPipeW(raw SYSTEM broker test) failed;win32=" +
+                    std::to_string(error));
+            }
+            pipe.value = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE,
+                0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (pipe.value != INVALID_HANDLE_VALUE) {
+                opened = true;
+                break;
+            }
+            const DWORD error = GetLastError();
+            if (error == ERROR_PIPE_BUSY || error == ERROR_FILE_NOT_FOUND)
+                continue;
+            throw std::runtime_error("CreateFileW(raw SYSTEM broker test) failed;win32=" +
+                std::to_string(error));
+        }
+        if (!opened)
+            throw std::runtime_error("timed out connecting to raw SYSTEM broker test pipe");
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        Check(SetNamedPipeHandleState(pipe.value, &mode, nullptr, nullptr),
+            "SetNamedPipeHandleState(raw SYSTEM broker test)");
+    };
+
     const auto open_authenticated_pipe = [&](ScopedPipeHandle& pipe) {
         bool opened = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
@@ -3409,6 +3440,52 @@ static void ConnectToSystemBrokerPipe() {
             throw std::runtime_error("SYSTEM broker returned zero Rust protocol session values");
         return std::pair<uint64_t, uint64_t>{session_id, nonce};
     };
+
+    // Handshake framing is checked before the broker authenticates a peer or
+    // creates a Rust session. Malformed, short, and transport-oversized setup
+    // messages must be disconnected without token creation, Worker launch, or
+    // response bytes; the broker must remain available for the next attempt.
+    const auto reject_bad_handshake = [&](const BYTE* request, DWORD request_bytes,
+            const wchar_t* label) {
+        ScopedPipeHandle bad_pipe;
+        open_raw_broker_pipe(bad_pipe);
+        DWORD written = 0;
+        Check(WriteFile(bad_pipe.value, request, request_bytes, &written, nullptr),
+            "WriteFile(invalid SYSTEM broker handshake)");
+        if (written != request_bytes)
+            throw std::runtime_error("invalid SYSTEM broker handshake was partially written");
+        bool disconnected = false;
+        const ULONGLONG deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(bad_pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    disconnected = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(invalid broker handshake) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker responded to an invalid handshake");
+            Sleep(10);
+        }
+        if (!disconnected)
+            throw std::runtime_error("SYSTEM broker did not disconnect an invalid handshake");
+        AppendServiceReport(std::wstring(L"broker-pipe-client-handshake-negative=") +
+            label + L";connection-closed;response-bytes=0");
+    };
+    const BYTE short_handshake[4] = {'M', 'S', 'B', 'R'};
+    reject_bad_handshake(short_handshake, sizeof(short_handshake), L"short-frame");
+    const BYTE malformed_handshake[8] = {'B', 'A', 'D', '!', 1, 0, 1, 0};
+    reject_bad_handshake(malformed_handshake, sizeof(malformed_handshake), L"malformed-frame");
+    const BYTE oversized_handshake[12] = {'M', 'S', 'B', 'R', 1, 0, 1, 0, 0xAA, 0xBB, 0xCC, 0xDD};
+    reject_bad_handshake(oversized_handshake, sizeof(oversized_handshake), L"transport-oversized-frame");
 
     // First, prove the authenticated pipe rejects a well-formed Ping carrying
     // a deliberately incorrect nonce. The broker must close this connection
@@ -7131,6 +7208,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-dacl=",
         L"system-broker-pipe-peer-authentication=",
         L"system-broker-pipe-hostile-process-rejections=",
+        L"system-broker-pipe-handshake-negative=",
+        L"system-broker-pipe-handshake-negative-count=",
         L"system-broker-pipe-protocol-negative=",
         L"system-broker-pipe-protocol-negative-count=",
         L"system-broker-rust-protocol-transport=",
@@ -7182,6 +7261,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-pipe-hostile-process-rejections=") != 1 ||
         broker_hostile_rejections != L"system-broker-pipe-hostile-process-rejections=1")
         throw std::runtime_error("SYSTEM broker did not record exactly one hostile same-token process-object rejection");
+
+    if (count_report_lines(L"system-broker-pipe-handshake-negative=") != 3 ||
+        count_report_lines(L"system-broker-pipe-handshake-negative=short-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-handshake-negative=malformed-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-handshake-negative=transport-oversized-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA") != 1 ||
+        count_report_lines(L"system-broker-pipe-handshake-negative-count=3") != 1)
+        throw std::runtime_error("SYSTEM broker did not reject exactly one short, malformed, and transport-oversized handshake before token creation or Worker launch");
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
