@@ -3644,6 +3644,48 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-protocol-negative=malformed-magic;connection-closed;response-bytes=0");
     }
 
+    // Reject protocol frames shorter or longer than the fixed 36-byte format.
+    // The 64-byte case is above the protocol limit but within the broker's
+    // 100-byte read buffer, preserving a single complete pipe message.
+    const auto run_frame_length_negative_test = [&](const wchar_t* label, DWORD frame_size) {
+        ScopedPipeHandle negative_pipe;
+        (void)open_authenticated_pipe(negative_pipe);
+        std::vector<BYTE> invalid_frame(frame_size, 0x41);
+        DWORD negative_written = 0;
+        Check(WriteFile(negative_pipe.value, invalid_frame.data(), frame_size,
+            &negative_written, nullptr), "WriteFile(invalid-length frame to authenticated SYSTEM broker)");
+        if (negative_written != frame_size)
+            throw std::runtime_error("invalid-length protocol frame was partially written");
+        bool rejected_without_response = false;
+        const ULONGLONG negative_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < negative_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(negative_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(invalid-length rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for an invalid-length frame");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close an invalid-length connection without a response");
+        AppendServiceReport(std::wstring(L"broker-pipe-client-protocol-negative=") +
+            label + L";connection-closed;response-bytes=0");
+    };
+    run_frame_length_negative_test(L"short-frame", 12);
+    run_frame_length_negative_test(L"oversized-frame", 64);
+
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
@@ -7142,15 +7184,17 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
     const std::wstring protocol_negative_record =
         find_report_line(L"system-broker-pipe-protocol-negative=");
-    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 4 ||
+    if (count_report_lines(L"system-broker-pipe-protocol-negative=") != 6 ||
         protocol_negative_record !=
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" ||
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-operation;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
         count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=4") != 1)
+        count_report_lines(L"system-broker-pipe-protocol-negative=short-frame;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-protocol-negative=oversized-frame;rejected=1;worker-launches=0;response-bytes=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=6") != 1)
         throw std::runtime_error(
-            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, unsupported-operation, and malformed-magic frame without launching Workers or sending responses");
+            "SYSTEM broker did not fail closed on exactly one wrong-nonce, unsupported-version, unsupported-operation, malformed-magic, short-frame, and oversized-frame case without launching Workers or sending responses");
 
     const std::wstring rust_transport_record =
         find_report_line(L"system-broker-rust-protocol-transport=");
