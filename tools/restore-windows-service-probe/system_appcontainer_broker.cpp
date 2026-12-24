@@ -508,6 +508,83 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         return;
     }
 
+    // Read-only Authz cross-checks for the real per-user AppContainer
+    // registry mapping keys. ProcMon shows these write opens are denied too;
+    // capture their DACLs and evaluate the exact requested rights without
+    // changing registry permissions or writing any values.
+    auto report_registry_authz = [&](HKEY key, const wchar_t* label, DWORD desired_access) {
+        DWORD needed = 0;
+        LSTATUS security_status = RegGetKeySecurity(
+            key, DACL_SECURITY_INFORMATION, nullptr, &needed);
+        if (security_status != ERROR_INSUFFICIENT_BUFFER || needed == 0) {
+            AppendReport(std::wstring(L"system-broker-profile-registry-authz=") + label +
+                L";descriptor=failed;win32=" + std::to_wstring(security_status));
+            return;
+        }
+        std::vector<BYTE> descriptor_bytes(needed);
+        security_status = RegGetKeySecurity(key, DACL_SECURITY_INFORMATION,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()), &needed);
+        if (security_status != ERROR_SUCCESS) {
+            AppendReport(std::wstring(L"system-broker-profile-registry-authz=") + label +
+                L";descriptor=failed;win32=" + std::to_wstring(security_status));
+            return;
+        }
+
+        AUTHZ_RESOURCE_MANAGER_HANDLE resource_manager = nullptr;
+        AUTHZ_CLIENT_CONTEXT_HANDLE client_context = nullptr;
+        const BOOL rm_ok = AuthzInitializeResourceManager(
+            AUTHZ_RM_FLAG_NO_AUDIT, nullptr, nullptr, nullptr,
+            L"midSunday AppContainer registry diagnostic", &resource_manager);
+        DWORD rm_error = rm_ok ? ERROR_SUCCESS : GetLastError();
+        BOOL context_ok = FALSE;
+        DWORD context_error = ERROR_SUCCESS;
+        if (rm_ok) {
+            LUID identifier{};
+            context_ok = AuthzInitializeContextFromToken(
+                0, impersonation_token, resource_manager, nullptr,
+                identifier, nullptr, &client_context);
+            context_error = context_ok ? ERROR_SUCCESS : GetLastError();
+        }
+        ACCESS_MASK granted = 0;
+        DWORD result_error = ERROR_SUCCESS;
+        DWORD api_error = ERROR_SUCCESS;
+        BOOL check_ok = FALSE;
+        if (context_ok) {
+            AUTHZ_ACCESS_REQUEST request{};
+            request.DesiredAccess = desired_access;
+            AUTHZ_ACCESS_REPLY reply{};
+            reply.ResultListLength = 1;
+            reply.GrantedAccessMask = &granted;
+            reply.Error = &result_error;
+            check_ok = AuthzAccessCheck(0, client_context, &request, nullptr,
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                nullptr, 0, &reply, nullptr);
+            if (!check_ok) api_error = GetLastError();
+        }
+        LPWSTR sddl = nullptr;
+        const BOOL sddl_ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+            SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &sddl, nullptr);
+        std::wstringstream line;
+        line << L"system-broker-profile-registry-authz=" << label
+            << L";descriptor=ok;rm=" << (rm_ok ? 1 : 0)
+            << L";rm-win32=" << rm_error
+            << L";context=" << (context_ok ? 1 : 0)
+            << L";context-win32=" << context_error
+            << L";api-success=" << (check_ok ? 1 : 0)
+            << L";allowed=" << (check_ok && result_error == ERROR_SUCCESS ? 1 : 0)
+            << L";desired=0x" << std::hex << desired_access
+            << L";granted=0x" << granted << std::dec
+            << L";result-error=" << result_error
+            << L";api-win32=" << api_error;
+        if (sddl_ok && sddl) line << L";sddl=" << sddl;
+        else line << L";sddl-error=" << GetLastError();
+        AppendReport(line.str());
+        if (sddl) LocalFree(sddl);
+        if (client_context) AuthzFreeContext(client_context);
+        if (resource_manager) AuthzFreeResourceManager(resource_manager);
+    };
+
     HKEY current_user = nullptr;
     const LSTATUS root_status = RegOpenCurrentUser(KEY_READ, &current_user);
     AppendReport(L"system-broker-localservice-appcontainer-registry-hkcu=" +
@@ -522,6 +599,9 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         AppendReport(L"system-broker-localservice-appcontainer-mapping-root=" +
             std::wstring(mapping_status == ERROR_SUCCESS ? L"opened" : L"failed") +
             L";win32=" + std::to_wstring(mapping_status));
+        if (mapping_status == ERROR_SUCCESS)
+            report_registry_authz(mapping_root, L"mapping-root-set-value-create-subkey",
+                KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
         HKEY mapping_write_key = nullptr;
         const LSTATUS mapping_write_status = RegOpenKeyExW(current_user, mapping_path.c_str(),
             0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping_write_key);
@@ -537,6 +617,8 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 std::wstring(read_status == ERROR_SUCCESS ? L"opened" : L"failed") +
                 L";win32=" + std::to_wstring(read_status));
             if (read_status == ERROR_SUCCESS) {
+                report_registry_authz(profile_key, L"package-mapping-set-value-create-subkey",
+                    KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
                 DWORD needed = 0;
                 LSTATUS security_status = RegGetKeySecurity(profile_key,
                     DACL_SECURITY_INFORMATION, nullptr, &needed);
