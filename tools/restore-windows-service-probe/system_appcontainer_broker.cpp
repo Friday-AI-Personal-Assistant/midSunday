@@ -1702,9 +1702,38 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             LocalFree(descriptor_text);
         }
     }
+    std::wstring parent_directory_service_ace_mask = L"<missing>";
+    if (parent_directory_security_status == ERROR_SUCCESS && parent_directory_descriptor.value) {
+        BOOL dacl_present = FALSE;
+        BOOL dacl_defaulted = FALSE;
+        PACL parent_dacl = nullptr;
+        if (GetSecurityDescriptorDacl(parent_directory_descriptor.value, &dacl_present,
+                &parent_dacl, &dacl_defaulted) && dacl_present && parent_dacl) {
+            PSID service_sid_binary = nullptr;
+            if (ConvertStringSidToSidW(g_service_sid.c_str(), &service_sid_binary)) {
+                ACL_SIZE_INFORMATION acl_info{};
+                if (GetAclInformation(parent_dacl, &acl_info, sizeof(acl_info), AclSizeInformation)) {
+                    for (DWORD ace_index = 0; ace_index < acl_info.AceCount; ++ace_index) {
+                        LPVOID ace_pointer = nullptr;
+                        if (!GetAce(parent_dacl, ace_index, &ace_pointer) || !ace_pointer) continue;
+                        auto* header = static_cast<ACE_HEADER*>(ace_pointer);
+                        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) continue;
+                        auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace_pointer);
+                        if (!EqualSid(&allowed->SidStart, service_sid_binary)) continue;
+                        std::wstringstream mask_text;
+                        mask_text << L"0x" << std::hex << allowed->Mask;
+                        parent_directory_service_ace_mask = mask_text.str();
+                        break;
+                    }
+                }
+                LocalFree(service_sid_binary);
+            }
+        }
+    }
     AppendReport(L"system-broker-profile-object-parent-dacl-readback=status=" +
         std::to_wstring(parent_directory_security_status) + L";expected-service-mask=" +
-        std::to_wstring(parent_directory_service_rights) + L";sddl=" +
+        std::to_wstring(parent_directory_service_rights) + L";service-ace-mask=" +
+        parent_directory_service_ace_mask + L";sddl=" +
         (parent_directory_sddl.empty() ? L"<unavailable>" : parent_directory_sddl));
 
     // Read back the exact disposable directory descriptor before impersonation.
@@ -1771,6 +1800,20 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         throw std::runtime_error("ImpersonateLoggedOnUser(profile-object DACL canary) failed;win32=" +
             std::to_string(GetLastError()));
 
+    Handle parent_delete_child, parent_delete;
+    parent_delete_child.value = CreateFileW(cleanup.parent_directory.c_str(), FILE_DELETE_CHILD,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const DWORD parent_delete_child_error = parent_delete_child.value == INVALID_HANDLE_VALUE
+        ? GetLastError() : ERROR_SUCCESS;
+    if (parent_delete_child.value == INVALID_HANDLE_VALUE) parent_delete_child.value = nullptr;
+    parent_delete.value = CreateFileW(cleanup.parent_directory.c_str(), DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const DWORD parent_delete_error = parent_delete.value == INVALID_HANDLE_VALUE
+        ? GetLastError() : ERROR_SUCCESS;
+    if (parent_delete.value == INVALID_HANDLE_VALUE) parent_delete.value = nullptr;
+
     Handle directory_a, directory_b, directory_delete, directory_write_dac;
     directory_a.value = CreateFileW(cleanup.directory_a.c_str(),
         directory_service_rights, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -1828,6 +1871,10 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         directory_write_dac_error == ERROR_ACCESS_DENIED &&
         registry_delete_error == ERROR_ACCESS_DENIED &&
         registry_write_dac_error == ERROR_ACCESS_DENIED;
+    AppendReport(L"system-broker-profile-object-parent-delete-diagnostic=delete-child-open-win32=" +
+        std::to_wstring(parent_delete_child_error) + L";delete-open-win32=" +
+        std::to_wstring(parent_delete_error) + L";parent-service-ace-mask=" +
+        parent_directory_service_ace_mask);
     AppendReport(L"system-broker-profile-object-dacl-canary=directory-profile-" +
         std::wstring(directory_a_error == ERROR_ACCESS_DENIED ? L"denied" : L"not-denied") +
         L";directory-service-sid-minimal-" +
