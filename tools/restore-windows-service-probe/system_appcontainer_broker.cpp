@@ -2019,6 +2019,125 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
                 throw std::runtime_error("Authz child-directory cross-check has no valid captured descriptor");
             report_authz_access(L"child-directory-delete",
                 directory_b_descriptor.value, DELETE);
+
+            // Inspect the exact Windows AppContainer profile-folder DACL while
+            // impersonating the restricted LocalService token. Run Authz only
+            // against the captured descriptor and an in-memory comparison copy
+            // with a narrowly scoped Restore service-SID ACE. Never write the
+            // real profile ACL or change the token.
+            PWSTR actual_profile_path = nullptr;
+            const HRESULT actual_profile_path_hr =
+                GetAppContainerFolderPath(g_package_sid.c_str(), &actual_profile_path);
+            DWORD actual_profile_dacl_status = ERROR_INVALID_DATA;
+            LocalDescriptor actual_profile_descriptor;
+            if (SUCCEEDED(actual_profile_path_hr) && actual_profile_path) {
+                actual_profile_dacl_status = GetNamedSecurityInfoW(
+                    actual_profile_path, SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                    nullptr, nullptr, nullptr, nullptr, &actual_profile_descriptor.value);
+            }
+            std::wstringstream actual_profile_capture;
+            actual_profile_capture
+                << L"system-broker-actual-profile-dacl-capture=hr=0x"
+                << std::hex << static_cast<unsigned long>(actual_profile_path_hr)
+                << std::dec << L";security-descriptor-status=" << actual_profile_dacl_status
+                << L";path=" << (actual_profile_path ? actual_profile_path : L"<unavailable>");
+            if (actual_profile_dacl_status == ERROR_SUCCESS && actual_profile_descriptor.value) {
+                LPWSTR actual_profile_sddl = nullptr;
+                if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                        actual_profile_descriptor.value, SDDL_REVISION_1,
+                        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &actual_profile_sddl, nullptr)) {
+                    actual_profile_capture << L";sddl=" << actual_profile_sddl;
+                    LocalFree(actual_profile_sddl);
+                } else {
+                    actual_profile_capture << L";sddl-conversion-win32=" << GetLastError();
+                }
+            }
+            AppendReport(actual_profile_capture.str());
+
+            if (actual_profile_dacl_status == ERROR_SUCCESS && actual_profile_descriptor.value) {
+                report_authz_access(L"actual-profile-add-file",
+                    actual_profile_descriptor.value, FILE_ADD_FILE);
+                report_authz_access(L"actual-profile-add-subdirectory",
+                    actual_profile_descriptor.value, FILE_ADD_SUBDIRECTORY);
+
+                BOOL actual_owner_defaulted = FALSE;
+                BOOL actual_group_defaulted = FALSE;
+                BOOL actual_dacl_present = FALSE;
+                BOOL actual_dacl_defaulted = FALSE;
+                PSID actual_owner = nullptr;
+                PSID actual_group = nullptr;
+                PACL actual_dacl = nullptr;
+                Check(GetSecurityDescriptorOwner(actual_profile_descriptor.value,
+                    &actual_owner, &actual_owner_defaulted),
+                    "GetSecurityDescriptorOwner(actual AppContainer profile)");
+                Check(GetSecurityDescriptorGroup(actual_profile_descriptor.value,
+                    &actual_group, &actual_group_defaulted),
+                    "GetSecurityDescriptorGroup(actual AppContainer profile)");
+                Check(GetSecurityDescriptorDacl(actual_profile_descriptor.value,
+                    &actual_dacl_present, &actual_dacl, &actual_dacl_defaulted),
+                    "GetSecurityDescriptorDacl(actual AppContainer profile)");
+                if (!actual_dacl_present || !actual_dacl)
+                    throw std::runtime_error("actual AppContainer profile descriptor has no present DACL");
+
+                PSID actual_service_sid = nullptr;
+                Check(ConvertStringSidToSidW(g_service_sid.c_str(), &actual_service_sid),
+                    "ConvertStringSidToSidW(actual profile comparison service SID)");
+                const DWORD service_sid_bytes = GetLengthSid(actual_service_sid);
+                const DWORD service_ace_bytes = static_cast<DWORD>(
+                    sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + service_sid_bytes);
+                if (actual_dacl->AclSize > MAXDWORD - service_ace_bytes - 64) {
+                    LocalFree(actual_service_sid);
+                    throw std::runtime_error("actual profile comparison DACL size overflow");
+                }
+                std::vector<BYTE> augmented_acl_bytes(
+                    static_cast<size_t>(actual_dacl->AclSize) + service_ace_bytes + 64);
+                PACL augmented_acl = reinterpret_cast<PACL>(augmented_acl_bytes.data());
+                Check(InitializeAcl(augmented_acl,
+                    static_cast<DWORD>(augmented_acl_bytes.size()), ACL_REVISION),
+                    "InitializeAcl(actual profile comparison)");
+                ACL_SIZE_INFORMATION actual_acl_info{};
+                Check(GetAclInformation(actual_dacl, &actual_acl_info,
+                    sizeof(actual_acl_info), AclSizeInformation),
+                    "GetAclInformation(actual AppContainer profile)");
+                for (DWORD ace_index = 0; ace_index < actual_acl_info.AceCount; ++ace_index) {
+                    LPVOID actual_ace = nullptr;
+                    Check(GetAce(actual_dacl, ace_index, &actual_ace),
+                        "GetAce(actual AppContainer profile)");
+                    if (!actual_ace) {
+                        LocalFree(actual_service_sid);
+                        throw std::runtime_error("actual AppContainer profile contains a null ACE");
+                    }
+                    const auto* actual_ace_header = static_cast<const ACE_HEADER*>(actual_ace);
+                    Check(AddAce(augmented_acl, ACL_REVISION, MAXDWORD,
+                        actual_ace, actual_ace_header->AceSize),
+                        "AddAce(actual AppContainer profile comparison)");
+                }
+                Check(AddAccessAllowedAceEx(augmented_acl, ACL_REVISION, 0,
+                    FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, actual_service_sid),
+                    "AddAccessAllowedAceEx(actual profile service-SID comparison)");
+                LocalFree(actual_service_sid);
+
+                SECURITY_DESCRIPTOR augmented_profile_descriptor{};
+                Check(InitializeSecurityDescriptor(&augmented_profile_descriptor,
+                    SECURITY_DESCRIPTOR_REVISION),
+                    "InitializeSecurityDescriptor(actual profile comparison)");
+                Check(SetSecurityDescriptorOwner(&augmented_profile_descriptor,
+                    actual_owner, FALSE),
+                    "SetSecurityDescriptorOwner(actual profile comparison)");
+                Check(SetSecurityDescriptorGroup(&augmented_profile_descriptor,
+                    actual_group, FALSE),
+                    "SetSecurityDescriptorGroup(actual profile comparison)");
+                Check(SetSecurityDescriptorDacl(&augmented_profile_descriptor,
+                    TRUE, augmented_acl, FALSE),
+                    "SetSecurityDescriptorDacl(actual profile comparison)");
+                report_authz_access(L"actual-profile-with-minimal-service-sid-add-file",
+                    &augmented_profile_descriptor, FILE_ADD_FILE);
+                report_authz_access(L"actual-profile-with-minimal-service-sid-add-subdirectory",
+                    &augmented_profile_descriptor, FILE_ADD_SUBDIRECTORY);
+            }
+            if (actual_profile_path) CoTaskMemFree(actual_profile_path);
         }
     }
     std::wstringstream authz_line;
