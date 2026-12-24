@@ -784,9 +784,9 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                         const DWORD marker = 0x353;
                         AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-set-value;variant=") + variant);
                         set_value_status = RegSetValueExW(value_key, L"WriteProbe",
-                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-set-value;variant=") + variant + L";status=" + std::to_wstring(set_value_status));
                             0, REG_DWORD, reinterpret_cast<const BYTE*>(&marker),
                             static_cast<DWORD>(sizeof(marker)));
+                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-set-value;variant=") + variant + L";status=" + std::to_wstring(set_value_status));
                         RegCloseKey(value_key);
                     } else {
                         set_value_status = set_value_open_status;
@@ -802,9 +802,9 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                         DWORD child_disposition = 0;
                         AppendReport(std::wstring(L"system-broker-registry-canary-phase=before-create-subkey;variant=") + variant);
                         create_subkey_status = RegCreateKeyExW(parent_key, L"Child",
-                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-create-subkey;variant=") + variant + L";status=" + std::to_wstring(create_subkey_status));
                             0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS,
                             nullptr, &child_key, &child_disposition);
+                        AppendReport(std::wstring(L"system-broker-registry-canary-phase=after-create-subkey;variant=") + variant + L";status=" + std::to_wstring(create_subkey_status));
                         if (create_subkey_status == ERROR_SUCCESS) {
                             child_created = child_disposition == REG_CREATED_NEW_KEY;
                             RegCloseKey(child_key);
