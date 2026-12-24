@@ -2,13 +2,17 @@
 
 **Status:** Engineering design and proof plan; this document does not enable Restore.
 
-## Evidence update through #1267
+## Evidence update through focused probe #372 (2026-12-24)
 
-The test-only Windows probe now has a successful LocalService-to-AppContainer differential launch. Run #1267 passed all four CI jobs and verified the child token's LocalService user identity, exact AppContainer package SID, empty capability list, kill-on-close Job Object assignment before resume, staging-marker write, abrupt-exit marker retention, and abandoned-tree cleanup.
+The earlier #1267 differential launch remains historical evidence only: it used `SERVICE_SID_TYPE_UNRESTRICTED` and did not prove the intended restricted-service configuration. It must not be treated as a production launch solution.
 
-The successful launch uses `SERVICE_SID_TYPE_UNRESTRICTED`. It is not evidence that the same launch works with `SERVICE_SID_TYPE_RESTRICTED`; the restricted configuration remains unverified. The service temporarily adjusts the existing Session 0 window-station DACL so the AppContainer can initialize its private desktop. Batch #1268 adds an RAII capture/restore guard for that shared DACL and no-follow, reparse-point-rejecting cleanup for the disposable crash fixture. Those hardening changes are pending CI verification.
+The focused probe has since established a separate disposable SYSTEM-broker route. In #372, the broker created a LocalService+AppContainer child from the restricted LocalService source token, retained the source token's restricting SIDs, verified Job Object containment and the staging marker, and confirmed that the AppContainer child was denied access to the disposable read/write canaries. The source LocalService control could access the corresponding canaries.
 
-The probe still does not authenticate same-SID named-pipe peers, establish production brokered IPC, verify complete network/handle isolation, validate a signed installer, or implement transaction-safe Restore. Restore remains disabled.
+#372 also completed the disposable AppContainer registry mapping canary: the mapping root and package mapping key could be opened/written under LocalService impersonation (Win32 0), and Authz allowed the requested `KEY_SET_VALUE | KEY_CREATE_SUB_KEY` rights (`allowed=1`, `granted=0x6`, `result-error=0`). This supersedes the earlier #350–#353 denial result as the latest disposable-canary observation; those earlier denials applied to the earlier descriptor/canary state. No production profile or registry ACL was modified.
+
+**The direct restricted-LocalService `CreateAppContainerToken` call remains unresolved and still returns Win32 error 5.** The same API also fails with error 5 when attempted by the disposable SYSTEM broker while impersonating LocalService. The successful broker-created child is a diagnostic route only; it is not an installed production broker and does not enable Restore.
+
+The remaining stop gates are unchanged: production broker installation and authenticated transport, narrowly authorized resource-handle transfer, service/configuration protection, transaction-safe Restore and recovery, signed-package validation, and physical Windows 10/11 validation. Restore remains disabled.
 
 ## 1. Objective and security boundary
 

@@ -1,3 +1,10 @@
+## Windows Restore Worker helper-cleanup tests — deterministic panic classification (#1354, #1380, #1381)
+
+- #1354 and #1380 failed the same two Windows protocol tests: `successful_helper_cleanup_joins_reader_even_when_writer_panics` and `successful_helper_cleanup_collects_both_panics`. Both observed `Err(TimedOut)` instead of the expected `Err(WriterPanicked)`; synthetic test threads could be delayed by Windows CI scheduling before the production helper's 500 ms bounded cleanup deadline.
+- Commit `e06a4e1c45e474d06054988be3d75f9f4f4502bc` adds test-only `wait_for_test_helpers_to_finish` synchronization before those panic-classification calls. Its five-second deadline is only for the synthetic test threads. The production 500 ms cleanup deadline, bounded-timeout regression, reader join, and panic classification remain unchanged.
+- #1381 Windows verification: Restore Worker protocol tests 31 passed, 0 failed, 1 ignored; both previously failing tests passed. Windows core tests passed 663/663. Linux and the repository history secret scan passed. macOS was still queued at the last check; do not mark the full cross-platform workflow complete until that job finishes.
+- Result: the repeated Windows test failure is corrected in the observed run; another Windows run is still useful to confirm the fix is no longer intermittent. No production cleanup behavior changed, and this work is independent of the AppContainer error-5 investigation.
+
 ## Windows Restore broker — authenticated pipe protocol proof (#309–#315)
 
 - #310 verified that a wrong-nonce frame is rejected on the actual authenticated SYSTEM broker pipe with zero Worker launches and zero response bytes; a subsequent legitimate Ping still completed.
@@ -55,9 +62,9 @@
 
 # Implementation status
 
-**Audit date:** 2026-12-19  
+**Audit date:** 2026-12-24  
 **Audited branch:** `main`  
-**Latest fully verified workflow:** Run #1308 — Windows, Linux, macOS, and the repository secret scan passed. #1308 verifies the #1307 station-DACL lifecycle correction under the unrestricted service-SID diagnostic configuration. The intended restricted-service AppContainer launch remains unverified.
+**Latest checked cross-platform run:** #1381 — Windows, Linux, and the repository history secret scan passed; macOS was still queued at the last check. The Windows Restore Worker protocol tests passed 31/31 (one ignored), and the Windows core suite passed 663/663. This test-only correction does not change Restore readiness. The latest focused Windows Restore security probe, #372, passed its disposable SYSTEM-broker proof, but direct restricted-LocalService `CreateAppContainerToken` still fails with Win32 error 5. Restore remains unavailable.
 
 ## Restore Worker process transport
 
@@ -307,7 +314,7 @@ The #308 log explicitly records the production token marker with caller=LocalSys
 **Next:** add adversarial protocol cases over the actual authenticated pipe (malformed/oversized frames, invalid session/nonce, replay/duplicate requests, unsupported operations, disconnect and timeout/cancellation). Rejected requests must fail closed, launch no Worker, and produce no fabricated response. Then complete the production broker installation and lifecycle threat model before any production-service implementation.
 
 
-## Windows Restore security probe — complete run audit (#316–#350, 2026-12-24)
+## Windows Restore security probe — complete run audit (#316–#372, 2026-12-24)
 
 This fills the missing history after #315. Workflow success means the focused CI proof passed; it does not mean direct restricted-LocalService AppContainer token creation is fixed.
 
@@ -369,3 +376,25 @@ The token matrix is diagnostic only and does not justify removing restricting SI
 The disposable CI broker's authenticated protocol, Worker round trip, Job Object containment/cleanup, and resource canaries remain diagnostic evidence. #343 corrected the synthetic profile DACL canary; #346 established actual profile write denials and an in-memory minimal service-SID comparison; #350 established actual registry mapping-key write denials; #353 confirmed that an in-memory minimal Restore service-SID ACE allows the same registry write rights that the actual descriptors deny.
 
 Direct `CreateAppContainerToken` while impersonating restricted LocalService still fails Win32 error 5. SYSTEM broker token creation is disposable CI diagnostic infrastructure, not an installed production broker. No real profile/registry ACL, token privilege, or restricting SID was changed. Production resource-handle grants, transaction/recovery safety, signed installation/configuration protection, and physical Windows 10/11 validation remain open. Restore remains unavailable.
+
+
+### Disposable registry/profile canary follow-up (#354–#372)
+- #354 failed — commit 140863c added a real disposable registry DACL write canary, but the canary failed before a valid LocalService comparison was produced.
+- #355 failed — commit 3205867 attempted to forward the canary results; required broker access markers were absent.
+- #356 failed — commit d9e9a41 protected the disposable registry DACL canary from inherited ACEs, but the restricted access proof still failed.
+- #357 passed — commit 29968fc creates the registry DACL canary as SYSTEM before LocalService access checks. The focused broker proof passed; profile-shaped directory and registry canaries denied access under the base descriptor and allowed the minimal Restore service-SID comparison. This is disposable test evidence only.
+- #358 failed — commit 4ae7fb4 attempted minimal service-SID rights on the disposable AppContainer profile; profile-folder resolution failed with HRESULT 0x80070002.
+- #359 failed — commit e0e855e preserved existing disposable profile ACLs while adding the service SID; profile-folder resolution still failed with HRESULT 0x80070002.
+- #360 failed — commit ade91e9 moved the disposable AppContainer folder resolution under LocalService; opening the disposable mapping root failed with Win32 error 183 (already exists).
+- #361 failed — commit 03ce2c0 corrected registry open-status handling to use LSTATUS; opening the package mapping key still failed with Win32 error 87.
+- #362 failed — commit 2691f91 corrected LocalService profile report line delimiters; the focused proof still failed.
+- #363–#367 failed — commits 6f05826, d5b6aa8, 623525b, d1f6f89, and 2d623bf progressively traced, forwarded, and exposed registry Authz/security-descriptor phase markers. These were instrumentation/reporting attempts; the required registry evidence was not yet reliably reaching the service report.
+- #368 failed — commit 67b07a2 corrected registry phase report-line parsing; the mandatory proof still failed.
+- #369 failed — commit 0099393 traced actual disposable registry canary operations. This produced useful phase evidence but the overall proof and cleanup still failed.
+- #370 failed — commit 541f134 corrected registry canary instrumentation but the native C++ build failed on syntax errors (C2143/C2059).
+- #371 failed — commit cc59300 forwarded the phase diagnostics. The trace showed actual LocalService-impersonated registry canary open/write/create-subkey operations returning status 0, but the service report omitted required registry result markers and the disposable service timed out during cleanup. This was not a valid completed proof.
+- #372 passed — commit c5e184c aligned the canary with the observed Win32 operations and completed the focused proof. The disposable SYSTEM broker successfully opened/wrote the LocalService AppContainer mapping root and package mapping key (Win32 0). Authz allowed `KEY_SET_VALUE | KEY_CREATE_SUB_KEY` (`allowed=1`, `granted=0x6`, `result-error=0`). The broker-created LocalService+AppContainer child retained the source token's restricting SIDs, was Job Object-contained, verified the staging marker, and remained denied read/write access to the AppContainer canaries.
+- Interpretation: #350–#353 were valid denials for the earlier registry descriptors/canary state; #372's disposable registry canary now succeeds. The earlier denial must not be presented as the proven remaining cause of the direct token-creation error.
+- Still unresolved: direct restricted-LocalService `CreateAppContainerToken` returns Win32 error 5; attempting the same API while the SYSTEM broker impersonates LocalService also returns error 5. #372's passing route is a disposable CI broker, not a production broker. No production profile/registry ACL, token privilege, or restricting SID was changed. Restore remains unavailable.
+- [Focused Windows Restore probe #372](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/51608080189)
+
