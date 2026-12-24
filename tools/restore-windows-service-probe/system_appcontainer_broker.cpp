@@ -1825,6 +1825,10 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     if (access_check_level < SecurityImpersonation)
         throw std::runtime_error("AccessCheck diagnostic thread token is below SecurityImpersonation");
     AppendReport(L"system-broker-profile-object-accesscheck-token=effective-thread-token;type=impersonation;level=SecurityImpersonation-or-higher");
+    // Capture the exact token consumed by AccessCheck. The source SCM token is
+    // already logged elsewhere, but impersonation can produce a distinct token;
+    // its restricting SID list determines the second restricted-token check.
+    ReportTokenSnapshot(L"profile-object-accesscheck-effective-thread", access_check_token.value);
     GENERIC_MAPPING directory_mapping{};
     directory_mapping.GenericRead = FILE_GENERIC_READ;
     directory_mapping.GenericWrite = FILE_GENERIC_WRITE;
@@ -1849,7 +1853,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
             << L";granted=0x" << granted_access << std::dec
             << L";win32=" << error
             << L";privilege-buffer-length=" << privilege_length
-            << L";token=duplicate-restricted-localservice-impersonation";
+            << L";token=effective-thread-localservice-impersonation";
         AppendReport(result.str());
     };
     if (parent_directory_security_status != ERROR_SUCCESS ||
