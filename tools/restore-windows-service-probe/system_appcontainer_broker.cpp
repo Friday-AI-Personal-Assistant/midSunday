@@ -3237,7 +3237,7 @@ void RunBrokeredResourceHandleProbe(
             reinterpret_cast<ULONG_PTR>(read_resource.value))) +
         L" \"" + resource_path + L"\" \"" + marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
-    mutable_command.push_back(L'\\0');
+    mutable_command.push_back(L'\0');
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
