@@ -1870,7 +1870,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // restricted token's service SID can satisfy the restricted pass.
     auto report_service_mask_control = [&](DWORD service_mask) {
         std::wstringstream sddl;
-        sddl << L"D:P(A;;0x" << std::hex << service_mask << L";;;" << g_service_sid << L")";
+        sddl << L"O:SYG:SYD:P(A;;0x" << std::hex << service_mask << L";;;" << g_service_sid << L")";
         LocalDescriptor control_descriptor;
         Check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.str().c_str(), SDDL_REVISION_1, &control_descriptor.value, nullptr),
