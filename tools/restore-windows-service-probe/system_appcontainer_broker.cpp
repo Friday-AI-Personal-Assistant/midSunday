@@ -860,7 +860,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             };
 
             AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-actual-canary;label=") + label);
-            run_registry_write_canary(L"actual-dacl", original_dacl, false);
+            run_registry_write_canary(L"actual-dacl", original_dacl, true);
             AppendReport(std::wstring(L"system-broker-registry-authz-phase=actual-canary-complete;label=") + label);
             run_registry_write_canary(L"service-sid-dacl", comparison_acl, true);
             AppendReport(std::wstring(L"system-broker-registry-authz-phase=service-sid-canary-complete;label=") + label);
