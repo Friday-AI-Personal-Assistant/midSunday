@@ -1915,6 +1915,90 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     report_access_check(L"add-file", FILE_ADD_FILE);
     report_access_check(L"add-subdirectory", FILE_ADD_SUBDIRECTORY);
 
+    // Isolate each ACE from the captured parent DACL, then test cumulative
+    // prefixes. This determines whether one trustee or an ACE interaction
+    // explains the unexpected FILE_DELETE_CHILD grant. All descriptors are
+    // in-memory copies; the real filesystem ACL is never changed.
+    BOOL parent_owner_defaulted = FALSE;
+    BOOL parent_group_defaulted = FALSE;
+    PSID parent_owner = nullptr;
+    PSID parent_group = nullptr;
+    Check(GetSecurityDescriptorOwner(parent_directory_descriptor.value,
+        &parent_owner, &parent_owner_defaulted), "GetSecurityDescriptorOwner(parent DACL isolation)");
+    Check(GetSecurityDescriptorGroup(parent_directory_descriptor.value,
+        &parent_group, &parent_group_defaulted), "GetSecurityDescriptorGroup(parent DACL isolation)");
+    BOOL parent_dacl_present = FALSE;
+    BOOL parent_dacl_defaulted = FALSE;
+    PACL isolated_source_dacl = nullptr;
+    Check(GetSecurityDescriptorDacl(parent_directory_descriptor.value,
+        &parent_dacl_present, &isolated_source_dacl, &parent_dacl_defaulted),
+        "GetSecurityDescriptorDacl(parent DACL isolation)");
+    if (!parent_dacl_present || !isolated_source_dacl)
+        throw std::runtime_error("parent DACL isolation requires a present, non-null DACL");
+    ACL_SIZE_INFORMATION isolated_acl_info{};
+    Check(GetAclInformation(isolated_source_dacl, &isolated_acl_info,
+        sizeof(isolated_acl_info), AclSizeInformation),
+        "GetAclInformation(parent DACL isolation)");
+    auto run_isolated_parent_acl_check = [&](const std::vector<DWORD>& ace_indexes,
+                                               const std::wstring& label) {
+        size_t required_acl_bytes = sizeof(ACL);
+        for (DWORD index : ace_indexes) {
+            LPVOID source_ace = nullptr;
+            Check(GetAce(isolated_source_dacl, index, &source_ace),
+                "GetAce(parent DACL isolation)");
+            if (!source_ace) throw std::runtime_error("parent DACL isolation found a null ACE");
+            required_acl_bytes += static_cast<const ACE_HEADER*>(source_ace)->AceSize;
+        }
+        if (required_acl_bytes > MAXDWORD)
+            throw std::runtime_error("isolated parent DACL size overflow");
+        std::vector<BYTE> acl_bytes(required_acl_bytes);
+        auto* isolated_acl = reinterpret_cast<PACL>(acl_bytes.data());
+        Check(InitializeAcl(isolated_acl, static_cast<DWORD>(acl_bytes.size()), ACL_REVISION),
+            "InitializeAcl(parent DACL isolation)");
+        for (DWORD index : ace_indexes) {
+            LPVOID source_ace = nullptr;
+            Check(GetAce(isolated_source_dacl, index, &source_ace),
+                "GetAce(parent DACL isolation copy)");
+            const auto* header = static_cast<const ACE_HEADER*>(source_ace);
+            Check(AddAce(isolated_acl, ACL_REVISION, MAXDWORD, source_ace, header->AceSize),
+                "AddAce(parent DACL isolation copy)");
+        }
+        SECURITY_DESCRIPTOR isolated_descriptor{};
+        Check(InitializeSecurityDescriptor(&isolated_descriptor, SECURITY_DESCRIPTOR_REVISION),
+            "InitializeSecurityDescriptor(parent DACL isolation)");
+        Check(SetSecurityDescriptorOwner(&isolated_descriptor, parent_owner, FALSE),
+            "SetSecurityDescriptorOwner(parent DACL isolation)");
+        Check(SetSecurityDescriptorGroup(&isolated_descriptor, parent_group, FALSE),
+            "SetSecurityDescriptorGroup(parent DACL isolation)");
+        Check(SetSecurityDescriptorDacl(&isolated_descriptor, TRUE, isolated_acl, FALSE),
+            "SetSecurityDescriptorDacl(parent DACL isolation)");
+        std::vector<BYTE> privilege_storage(4096);
+        DWORD privilege_length = static_cast<DWORD>(privilege_storage.size());
+        DWORD granted_access = 0;
+        BOOL access_status = FALSE;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL checked = AccessCheck(&isolated_descriptor, access_check_token.value,
+            FILE_DELETE_CHILD, &directory_mapping,
+            reinterpret_cast<PPRIVILEGE_SET>(privilege_storage.data()),
+            &privilege_length, &granted_access, &access_status);
+        const DWORD error = checked ? ERROR_SUCCESS : GetLastError();
+        std::wstringstream result;
+        result << L"system-broker-profile-object-parent-dacl-isolation=" << label
+            << L";api-success=" << (checked ? 1 : 0)
+            << L";allowed=" << (access_status ? 1 : 0)
+            << L";desired=0x" << std::hex << FILE_DELETE_CHILD
+            << L";granted=0x" << granted_access << std::dec
+            << L";win32=" << error;
+        AppendReport(result.str());
+    };
+    for (DWORD ace_index = 0; ace_index < isolated_acl_info.AceCount; ++ace_index) {
+        run_isolated_parent_acl_check({ace_index}, L"single-ace-" + std::to_wstring(ace_index));
+        std::vector<DWORD> prefix_indexes;
+        for (DWORD prefix = 0; prefix <= ace_index; ++prefix)
+            prefix_indexes.push_back(prefix);
+        run_isolated_parent_acl_check(prefix_indexes, L"prefix-through-" + std::to_wstring(ace_index));
+    }
+
     // Cross-check AccessCheck's interpretation of the numeric service ACE
     // mask using isolated in-memory descriptors. These controls contain no
     // LocalService, SYSTEM, Administrators, or package ACEs, so only the
