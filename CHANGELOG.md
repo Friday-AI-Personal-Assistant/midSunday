@@ -1,3 +1,10 @@
+## 2026-12-24 — Authenticated SYSTEM broker protocol rejection sequence verified (#314–#315)
+- #314 correctly rejected wrong-nonce, unsupported-version, and unsupported-operation frames, each with zero Worker launches and zero response bytes, but exhausted the broker's four connection attempts before the legitimate LocalService Ping could connect.
+- #315 changes only the disposable broker harness authentication-attempt bound from four to five, allowing the hostile-process rejection, all three protocol-negative cases, and the final legitimate request to run in sequence. No token privileges, service restrictions, DACLs, or security boundaries were relaxed.
+- #315 passed the Rust native bridge tests (7/7), release build, Worker protocol tests/build, and Windows broker proof. The actual authenticated pipe rejected all three invalid frames, then completed the legitimate Ping through SYSTEM-created primary AppContainer token, Worker stdio exchange, validated broker response, client acknowledgement, and zero-active-process Job Object cleanup.
+- Evidence remains test-only: the broker is disposable CI scaffolding, not an installed production broker. Direct restricted LocalService CreateAppContainerToken still fails with Win32 error 5; Restore remains disabled. The token-matrix harness explicitly labels simulated cases as diagnostics, not security proof.
+- Next: extend actual authenticated-pipe adversarial coverage to malformed/oversized frames, replay/duplicate requests, disconnects, and bounded timeout/cancellation. Preserve zero-Worker/zero-response assertions for rejected requests and do not weaken token restrictions.
+
 ## 2026-12-23 — Windows Restore investigation audit checkpoint (through probe #251)
 - Investigation duration is approximately 5–6 days. The user's run history records 120+ failed Cross-platform build workflow attempts before the focused Windows Restore security probe was separated; that probe has now reached 251 total runs (a mixture of passed and failed runs).
 - Audited the current probe broker, service harness, broker-protocol crate, and existing evidence documents before proposing further code changes.
