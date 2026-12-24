@@ -1597,6 +1597,14 @@ void VerifyProfileDaclShapeCanary(HANDLE local_service_token) {
 
 
 void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
+    // Initialize Authz while the broker is still running under its SYSTEM
+    // process identity. The restricted LocalService impersonation token is
+    // installed later for the actual access-check experiments.
+    AUTHZ_RESOURCE_MANAGER_HANDLE authz_resource_manager = nullptr;
+    BOOL authz_rm_initialized = AuthzInitializeResourceManager(
+        AUTHZ_RM_FLAG_NO_AUDIT, nullptr, nullptr, nullptr,
+        L"midSunday profile-object DACL diagnostic", &authz_resource_manager);
+    DWORD authz_init_error = authz_rm_initialized ? ERROR_SUCCESS : GetLastError();
     if (g_service_sid.empty() || g_package_sid.empty())
         throw std::runtime_error("profile-object DACL canary is missing a required SID");
 
@@ -1960,12 +1968,7 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
     // engine using a client context created from the same effective restricted
     // impersonation token. This is diagnostic only: it does not alter the
     // token, descriptor, ACL, or canary pass criteria.
-    AUTHZ_RESOURCE_MANAGER_HANDLE authz_resource_manager = nullptr;
     AUTHZ_CLIENT_CONTEXT_HANDLE authz_client_context = nullptr;
-    BOOL authz_rm_initialized = AuthzInitializeResourceManager(
-        AUTHZ_RM_FLAG_NO_AUDIT, nullptr, nullptr, nullptr,
-        L"midSunday profile-object DACL diagnostic", &authz_resource_manager);
-    DWORD authz_init_error = authz_rm_initialized ? ERROR_SUCCESS : GetLastError();
     BOOL authz_context_initialized = FALSE;
     DWORD authz_context_error = ERROR_SUCCESS;
     BOOL authz_check_succeeded = FALSE;
