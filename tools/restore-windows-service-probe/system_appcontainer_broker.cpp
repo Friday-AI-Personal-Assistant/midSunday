@@ -1800,6 +1800,48 @@ void VerifyProfileObjectDaclCanary(HANDLE local_service_token) {
         throw std::runtime_error("ImpersonateLoggedOnUser(profile-object DACL canary) failed;win32=" +
             std::to_string(GetLastError()));
 
+    // Independently ask the Windows access-check engine what this exact
+    // restricted LocalService token should receive from the captured parent
+    // DACL. This is diagnostic only; it does not alter the descriptor or token.
+    Handle access_check_token;
+    Check(DuplicateTokenEx(local_service_token, TOKEN_QUERY, nullptr,
+        SecurityImpersonation, TokenImpersonation, &access_check_token.value),
+        "DuplicateTokenEx(profile-object AccessCheck diagnostic)");
+    GENERIC_MAPPING directory_mapping{};
+    directory_mapping.GenericRead = FILE_GENERIC_READ;
+    directory_mapping.GenericWrite = FILE_GENERIC_WRITE;
+    directory_mapping.GenericExecute = FILE_GENERIC_EXECUTE;
+    directory_mapping.GenericAll = FILE_ALL_ACCESS;
+    auto report_access_check = [&](const wchar_t* label, DWORD desired_access) {
+        std::vector<BYTE> privilege_storage(4096);
+        DWORD privilege_length = static_cast<DWORD>(privilege_storage.size());
+        DWORD granted_access = 0;
+        BOOL access_status = FALSE;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL checked = AccessCheck(parent_directory_descriptor.value,
+            access_check_token.value, desired_access, &directory_mapping,
+            reinterpret_cast<PPRIVILEGE_SET>(privilege_storage.data()),
+            &privilege_length, &granted_access, &access_status);
+        const DWORD error = checked ? ERROR_SUCCESS : GetLastError();
+        std::wstringstream result;
+        result << L"system-broker-profile-object-accesscheck=" << label
+            << L";api-success=" << (checked ? 1 : 0)
+            << L";allowed=" << (access_status ? 1 : 0)
+            << L";desired=0x" << std::hex << desired_access
+            << L";granted=0x" << granted_access << std::dec
+            << L";win32=" << error
+            << L";privilege-buffer-length=" << privilege_length
+            << L";token=duplicate-restricted-localservice-impersonation";
+        AppendReport(result.str());
+    };
+    if (parent_directory_security_status != ERROR_SUCCESS ||
+        !parent_directory_descriptor.value)
+        throw std::runtime_error("AccessCheck diagnostic has no valid captured parent security descriptor");
+    report_access_check(L"delete-child", FILE_DELETE_CHILD);
+    report_access_check(L"delete", DELETE);
+    report_access_check(L"add-file", FILE_ADD_FILE);
+    report_access_check(L"add-subdirectory", FILE_ADD_SUBDIRECTORY);
+
     Handle parent_delete_child, parent_delete;
     parent_delete_child.value = CreateFileW(cleanup.parent_directory.c_str(), FILE_DELETE_CHILD,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
