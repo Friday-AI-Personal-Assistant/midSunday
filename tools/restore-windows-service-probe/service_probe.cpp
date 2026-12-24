@@ -3764,6 +3764,16 @@ static void ConnectToSystemBrokerPipe() {
     run_frame_length_negative_test(L"oversized-frame", 64);
     run_frame_length_negative_test(L"transport-oversized-frame", 128);
 
+    // Authenticate a real LocalService pipe peer, then disconnect before sending
+    // any protocol frame. The broker must discard this incomplete session and
+    // remain available without launching a Worker or writing a Worker response.
+    {
+        ScopedPipeHandle disconnect_pipe;
+        (void)open_authenticated_pipe(disconnect_pipe);
+        disconnect_pipe.CloseChecked("CloseHandle(pre-frame disconnect test)");
+        AppendServiceReport(L"broker-pipe-client-disconnect=after-session-setup;protocol-frame=not-sent;worker-response-bytes=0");
+    }
+
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
