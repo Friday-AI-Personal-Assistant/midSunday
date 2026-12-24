@@ -3505,7 +3505,10 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_short_frame_rejections = 0;
     unsigned protocol_oversized_frame_rejections = 0;
     unsigned protocol_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 9 && !authenticated; ++attempt) {
+    unsigned handshake_short_frame_rejections = 0;
+    unsigned handshake_malformed_frame_rejections = 0;
+    unsigned handshake_transport_oversized_frame_rejections = 0;
+    for (unsigned attempt = 0; attempt < 12 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -3533,8 +3536,14 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         while (GetTickCount64() < read_deadline) {
             received = 0;
             if (ReadFile(pipe.value, request, sizeof(request), &received, nullptr)) {
-                if (received != sizeof(request))
-                    throw std::runtime_error("SYSTEM broker pipe handshake has an unexpected frame length");
+                if (received != sizeof(request)) {
+                    Check(DisconnectNamedPipe(pipe.value),
+                        "DisconnectNamedPipe(SYSTEM broker after short handshake)");
+                    ++handshake_short_frame_rejections;
+                    AppendReport(L"system-broker-pipe-handshake-negative=short-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0");
+                    request_received = false;
+                    break;
+                }
                 request_received = true;
                 break;
             }
@@ -3543,16 +3552,30 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 Sleep(25);
                 continue;
             }
-            if (error == ERROR_MORE_DATA)
-                throw std::runtime_error("SYSTEM broker pipe handshake exceeded its fixed frame size");
+            if (error == ERROR_MORE_DATA) {
+                Check(DisconnectNamedPipe(pipe.value),
+                    "DisconnectNamedPipe(SYSTEM broker after transport-oversized handshake)");
+                ++handshake_transport_oversized_frame_rejections;
+                AppendReport(L"system-broker-pipe-handshake-negative=transport-oversized-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA");
+                request_received = false;
+                break;
+            }
             throw std::runtime_error("ReadFile(SYSTEM broker pipe handshake) failed;win32=" +
                 std::to_string(error));
         }
-        if (!request_received)
+        if (!request_received) {
+            if (handshake_short_frame_rejections || handshake_transport_oversized_frame_rejections)
+                continue;
             throw std::runtime_error("SYSTEM broker pipe handshake timed out");
+        }
         const BYTE expected_request[8] = {'M', 'S', 'B', 'R', 1, 0, 1, 0};
-        if (memcmp(request, expected_request, sizeof(expected_request)) != 0)
-            throw std::runtime_error("SYSTEM broker pipe handshake frame is malformed");
+        if (memcmp(request, expected_request, sizeof(expected_request)) != 0) {
+            Check(DisconnectNamedPipe(pipe.value),
+                "DisconnectNamedPipe(SYSTEM broker after malformed handshake)");
+            ++handshake_malformed_frame_rejections;
+            AppendReport(L"system-broker-pipe-handshake-negative=malformed-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0");
+            continue;
+        }
 
         DWORD client_pid = 0, pipe_session_id = 0;
         Check(GetNamedPipeClientProcessId(pipe.value, &client_pid),
@@ -3830,8 +3853,11 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_version_rejections != 1 || protocol_operation_rejections != 1 ||
         protocol_magic_rejections != 1 || protocol_short_frame_rejections != 1 ||
         protocol_oversized_frame_rejections != 1 ||
-        protocol_transport_oversized_frame_rejections != 1)
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection and each of the seven expected protocol-negative cases");
+        protocol_transport_oversized_frame_rejections != 1 ||
+        handshake_short_frame_rejections != 1 ||
+        handshake_malformed_frame_rejections != 1 ||
+        handshake_transport_oversized_frame_rejections != 1)
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the seven protocol-negative cases, and each of the three handshake-negative cases");
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
@@ -3839,6 +3865,10 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             protocol_operation_rejections + protocol_magic_rejections +
             protocol_short_frame_rejections + protocol_oversized_frame_rejections +
             protocol_transport_oversized_frame_rejections));
+    AppendReport(L"system-broker-pipe-handshake-negative-count=" +
+        std::to_wstring(handshake_short_frame_rejections +
+            handshake_malformed_frame_rejections +
+            handshake_transport_oversized_frame_rejections));
     AppendReport(L"system-broker-pipe-peer-authentication=accepted;scm-process-object-matched;localservice-token;service-sid-enabled;session-matched");
 }
 
