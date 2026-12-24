@@ -715,17 +715,36 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 canary_attributes.nLength = sizeof(canary_attributes);
                 canary_attributes.lpSecurityDescriptor = &canary_descriptor;
 
+                // The surrounding registry probe is impersonating restricted
+                // LocalService. Create the disposable parent as the SYSTEM broker,
+                // then apply the captured DACL so the test isolates the target
+                // access check rather than HKLM\\SOFTWARE parent creation rights.
+                const BOOL outer_reverted = RevertToSelf();
+                const DWORD outer_revert_error = outer_reverted ? ERROR_SUCCESS : GetLastError();
+                if (!outer_reverted)
+                    throw std::runtime_error("RevertToSelf before registry write canary failed;win32=" +
+                        std::to_string(outer_revert_error));
+
                 HKEY created_key = nullptr;
                 DWORD disposition = 0;
                 const LSTATUS create_status = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
                     canary_path.c_str(), 0, nullptr, REG_OPTION_VOLATILE,
                     KEY_ALL_ACCESS, &canary_attributes, &created_key, &disposition);
-                if (create_status != ERROR_SUCCESS)
+                if (create_status != ERROR_SUCCESS) {
+                    const DWORD restore_error = ImpersonateLoggedOnUser(impersonation_token)
+                        ? ERROR_SUCCESS : GetLastError();
                     throw std::runtime_error("RegCreateKeyExW(registry write canary) failed;win32=" +
-                        std::to_string(create_status));
+                        std::to_string(create_status) + ";restore-impersonation-win32=" +
+                        std::to_string(restore_error));
+                }
                 if (disposition != REG_CREATED_NEW_KEY) {
                     RegCloseKey(created_key);
                     (void)RegDeleteKeyW(HKEY_LOCAL_MACHINE, canary_path.c_str());
+                    const BOOL restored = ImpersonateLoggedOnUser(impersonation_token);
+                    const DWORD restore_error = restored ? ERROR_SUCCESS : GetLastError();
+                    if (!restored)
+                        throw std::runtime_error("registry write canary reused a key and outer impersonation restore failed;win32=" +
+                            std::to_string(restore_error));
                     throw std::runtime_error("registry write canary unexpectedly reused a key");
                 }
                 RegCloseKey(created_key);
@@ -778,6 +797,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 }
                 const LSTATUS cleanup_status = RegDeleteKeyW(
                     HKEY_LOCAL_MACHINE, canary_path.c_str());
+                // Restore the caller's original restricted LocalService
+                // impersonation before the surrounding read-only probe resumes.
+                const BOOL outer_restored = ImpersonateLoggedOnUser(impersonation_token);
+                const DWORD outer_restore_error = outer_restored ? ERROR_SUCCESS : GetLastError();
 
                 const bool operations_allowed =
                     set_value_status == ERROR_SUCCESS &&
@@ -785,7 +808,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 const bool operations_denied =
                     set_value_status == ERROR_ACCESS_DENIED &&
                     create_subkey_status == ERROR_ACCESS_DENIED;
-                const bool passed = impersonated && reverted &&
+                const bool passed = impersonated && reverted && outer_restored &&
                     (expect_allowed ? operations_allowed : operations_denied) &&
                     cleanup_status == ERROR_SUCCESS;
 
@@ -802,6 +825,8 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     << L";reverted=" << (reverted ? 1 : 0)
                     << L";revert-win32=" << revert_error
                     << L";cleanup-win32=" << cleanup_status
+                    << L";outer-impersonation-restored=" << (outer_restored ? 1 : 0)
+                    << L";outer-restore-win32=" << outer_restore_error
                     << L";passed=" << (passed ? 1 : 0);
                 AppendReport(canary_line.str());
                 if (!passed)
