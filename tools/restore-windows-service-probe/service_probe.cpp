@@ -7625,6 +7625,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         worker_job_close != L"system-broker-worker-job-close=marker-verified=1;job-handle-closed=1;worker-terminated=1;exit-not-still-active=1")
         throw std::runtime_error("actual worker KILL_ON_JOB_CLOSE termination proof is missing or unsuccessful");
 
+    const std::wstring resource_handle_grant =
+        find_report_line(L"system-broker-resource-handle-grant=");
+    if (count_report_lines(L"system-broker-resource-handle-grant=") != 1 ||
+        resource_handle_grant != L"system-broker-resource-handle-grant=explicit-two-handles;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;job-contained=1;cleanup=verified")
+        throw std::runtime_error("explicit per-handle AppContainer resource grant proof is missing or unsuccessful");
+
     const std::wstring staging_pin_before =
         find_report_line(L"system-broker-staging-path-pin-before-child=");
     const std::wstring staging_pin_after =
