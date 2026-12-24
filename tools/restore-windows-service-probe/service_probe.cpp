@@ -7217,6 +7217,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-profile-object-authz-initialization",
         L"system-broker-profile-registry-authz=",
         L"system-broker-profile-registry-authz-service-sid-comparison=",
+        L"system-broker-profile-registry-write-canary=",
         L"system-broker-source-token-validation=",
         L"system-broker-source-token-acquisition=",
         L"system-broker-source-process-token-binding=",
