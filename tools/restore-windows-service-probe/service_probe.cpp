@@ -7215,6 +7215,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-actual-profile-dacl-capture=",
         L"system-broker-profile-object-authz-crosscheck=",
         L"system-broker-profile-object-authz-initialization",
+        L"system-broker-profile-registry-authz=",
         L"system-broker-source-token-validation=",
         L"system-broker-source-token-acquisition=",
         L"system-broker-source-process-token-binding=",
