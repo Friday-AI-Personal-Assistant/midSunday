@@ -3130,3 +3130,11 @@ Direct `CreateAppContainerToken` while impersonating restricted LocalService sti
 - [#423](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52276595508) · [#425](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52277772322) · [#427](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52278333981)
 - Cross-platform verification: #1408 failed on the same temporary Unix-only parser import; #1409 passed Windows, macOS, Linux, and the Gitleaks history scan. [#1409](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52276595422)
 - Evidence boundary: this proves the disposable CI SYSTEM broker's actual Rust Restore Worker process is terminated when the broker's final Job handle closes. It is not proof of the installed production broker, production service recovery, or physical Windows 10/11 behavior. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5; Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
+
+
+## 2026-12-28 — Authenticated pipe stale-session replay rejection (#428)
+
+- #428 passed after adding an end-to-end stale-session replay case to the disposable SYSTEM broker pipe test. The client creates a valid Rust Ping frame under one authenticated session, disconnects before sending it, then replays the preserved frame over a fresh authenticated session.
+- The broker rejects the old session tuple, closes the replay connection, launches zero Workers, and sends zero response bytes. The next fresh legitimate Ping still completes; the Worker request/response exchange is validated and acknowledged.
+- The focused Windows job passed the Rust bridge/Worker build and tests, all eight authenticated-pipe protocol-negative cases, all three handshake-negative cases, the disposable SYSTEM broker proof, and teardown. [#428](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52293884095)
+- Evidence boundary: this proves stale-session replay rejection in the disposable CI broker transport. It does not establish installed production broker readiness or production crash recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
