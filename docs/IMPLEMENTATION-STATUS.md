@@ -470,3 +470,13 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - Both focused runs passed the native Rust broker bridge tests (7/7), Worker protocol suite (31 passed, 0 failed, 1 ignored), and all seven authenticated-pipe protocol-negative checks, including oversized-frame rejection with ERROR_MORE_DATA and no Worker launch or response bytes.
 - Evidence boundary: controlled exception cleanup in disposable CI only. It does not establish cleanup after abrupt process termination, power loss, filesystem failure, production broker installation/authorization, or physical Windows 10/11 validation. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. No production ACLs, permissions, token privileges, or restricting SIDs were changed. Restore remains unavailable.
 - [#403](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52268889306) · [#404](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52268911912)
+
+
+## Windows Restore — running AppContainer child cleanup (#405–#408, 2026-12-28)
+
+- #405 failed during C++ compilation because the added fixture command string had invalid escaping and an unterminated literal. No runtime proof ran in this attempt.
+- #406 passed after correcting the quoted fixture command. It verified the resumed AppContainer child published its readiness marker and remained active before the injected exception; ChildProcess cleanup terminated it while the Job handle remained open.
+- #407 passed after adding an exact mandatory assertion for the running-child cleanup report.
+- #408 passed after arming the marker cleanup guard before launch. The focused job passed with the complete running-child assertion, seven authenticated-pipe protocol-negative cases, and the SYSTEM broker proof.
+- The independent process witness observed ERROR_PROCESS_ABORTED, and the readiness marker was removed. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. These are controlled disposable-CI tests, not production readiness or abrupt broker-termination validation. No production permissions, ACLs, token privileges, or restricting SIDs were changed; Restore remains unavailable.
+- [#405](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52269924419) · [#406](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52269980751) · [#407](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52270028362) · [#408](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52270092003)
