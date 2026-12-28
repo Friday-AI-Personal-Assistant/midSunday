@@ -398,3 +398,15 @@ Direct `CreateAppContainerToken` while impersonating restricted LocalService sti
 - Still unresolved: direct restricted-LocalService `CreateAppContainerToken` returns Win32 error 5; attempting the same API while the SYSTEM broker impersonates LocalService also returns error 5. #372's passing route is a disposable CI broker, not a production broker. No production profile/registry ACL, token privilege, or restricting SID was changed. Restore remains unavailable.
 - [Focused Windows Restore probe #372](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/51608080189)
 
+## Windows Restore — brokered resource-handle allow-list proof (#373–#388, 2026-12-28)
+
+The focused Windows probe now verifies a two-handle resource grant with distinct rights and a third inheritable decoy excluded from the explicit process handle list. The child can append only through FILE_APPEND_DATA, read through FILE_READ_DATA, cannot write through the read-only handle, cannot truncate, and cannot open the protected resource by path. Job Object containment and cleanup are mandatory.
+
+#373 failed while placing the marker in a SYSTEM-protected staging directory; #374 passed after moving the marker into an AppContainer-writable location. #375–#377 exposed a no-CRT linker/fixture-argument issue; #378 identified the trailing-argument parser failure; #379 corrected the null terminator but exposed a protocol assertion mismatch; #380 passed after adding precise protocol-negative diagnostics and completed the two-handle proof.
+
+#381–#387 were attempts to prove that an inheritable decoy handle omitted from PROC_THREAD_ATTRIBUTE_HANDLE_LIST was unavailable to the child. #381 and #387 reached the native fixture but failed with STATUS_INVALID_HANDLE. #382–#385 were unsuccessful SEH/compiler attempts; #386 compiled but failed linking because SEH introduced the unavailable __C_specific_handler dependency in the minimal no-CRT fixture. No security boundary was relaxed.
+
+#388 passed after replacing the SEH/direct-invalid-handle approach with DuplicateHandle followed by file-identity inspection when a numeric handle exists. The full mandatory assertion passed, covering the two allowed handles, excluded inheritable decoy, least-privilege append/read operations, denied path open and truncation, Job Object containment, and cleanup. This resolves the diagnostic test failures from #381–#387.
+
+**Evidence boundary:** The proof demonstrates explicit handle-list behavior in a disposable CI fixture. It does not establish production Restore resource authorization, installed broker security, transaction/recovery safety, or physical Windows 10/11 validation. Direct restricted-LocalService CreateAppContainerToken continues to return Win32 error 5. Restore remains unavailable.
+

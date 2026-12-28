@@ -3003,3 +3003,25 @@ The token matrix is diagnostic only and does not justify removing restricting SI
 The disposable CI broker's authenticated protocol, Worker round trip, Job Object containment/cleanup, and resource canaries remain diagnostic evidence. #343 corrected the synthetic profile DACL canary; #346 established actual profile write denials and an in-memory minimal service-SID comparison; #350 established actual registry mapping-key write denials; #353 confirmed that an in-memory minimal Restore service-SID ACE allows the same registry write rights that the actual descriptors deny.
 
 Direct `CreateAppContainerToken` while impersonating restricted LocalService still fails Win32 error 5. SYSTEM broker token creation is disposable CI diagnostic infrastructure, not an installed production broker. No real profile/registry ACL, token privilege, or restricting SID was changed. Production resource-handle grants, transaction/recovery safety, signed installation/configuration protection, and physical Windows 10/11 validation remain open. Restore remains unavailable.
+
+## 2026-12-28 — Brokered resource-handle allow-list proof (#373–#388)
+
+- #373 failed — commit ec45519 added the first explicit resource-handle transfer proof. The fixture could not create its marker inside the SYSTEM-protected staging directory.
+- #374 passed — commit 523ff48 moved the marker into an AppContainer-writable staging location. The child appended through a FILE_APPEND_DATA-only handle, could not open the protected resource by path, could not truncate it, and remained Job Object-contained with cleanup verified.
+- #375 failed — commit 086b987 added separate append-only and read-only handles; native linking failed because the no-CRT fixture referenced memcmp.
+- #376 failed — commit ab5d17a removed the CRT dependency, but the fixture exited during argument parsing (exit code 2).
+- #377 failed — commit 35f7ace added the mandatory exact two-handle assertion; the same fixture argument failure prevented the assertion from being reached.
+- #378 failed — commit ca18f95 assigned distinct parser exit codes; the diagnostic identified unexpected trailing command-line arguments (exit 57).
+- #379 failed — commit 711189c corrected the command-line null terminator. The fixture advanced past parsing, but the broker protocol-negative assertion failed before the two-handle proof.
+- #380 passed — commit 4cb3f12 added per-case protocol-negative mismatch diagnostics without relaxing the assertion. The protocol checks and mandatory two-handle proof passed: append succeeded through the append-only handle, read succeeded through the read-only handle, writes through the read-only handle and truncation were denied, path opening was denied, and Job Object containment/cleanup passed.
+- #381 failed — commit c6214fc added a third inheritable decoy handle omitted from PROC_THREAD_ATTRIBUTE_HANDLE_LIST and attempted to query its stale numeric value in the child. The fixture terminated with STATUS_INVALID_HANDLE; the excluded-handle assertion did not pass.
+- #382 failed — commit 52c0685 attempted to catch the expected invalid-handle exception with SEH; MSVC rejected the helper (C2064).
+- #383 failed — commit 86d05b2 moved exception-code capture into an SEH filter expression. The run failed; a reliable detailed failure record was not retained in the audit.
+- #384 failed — commit 3d799c0 tried another SEH filter-expression form. The run failed; a reliable detailed failure record was not retained in the audit.
+- #385 failed — commit af04313 inlined the SEH filter; MSVC again reported C2064.
+- #386 failed — commit bb125be used EXCEPTION_POINTERS and compiled the fixture, but linking failed because the minimal no-CRT executable could not resolve __C_specific_handler.
+- #387 failed — commit fa5031c removed SEH and restored native compilation/linking, but directly querying the stale handle still caused STATUS_INVALID_HANDLE.
+- #388 passed — commit cdd308e changed the child probe to call DuplicateHandle first, then inspect the duplicate's file identity if the numeric handle exists. The full focused Windows job passed, including the mandatory exact assertion for two allowed handles, the excluded inheritable decoy, append/read access limits, denied path open/truncation, Job Object containment, and cleanup. This closes the #381–#387 diagnostic implementation failures.
+- Evidence boundary: this is a disposable CI proof of explicit handle-list behavior, not production Restore resource authorization or an installed broker. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. No production permissions, token restrictions, or ACLs were relaxed or changed. Restore remains unavailable.
+- [Focused Windows Restore probe #388](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52256746534)
+
