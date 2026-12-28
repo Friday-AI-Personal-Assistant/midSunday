@@ -6509,7 +6509,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
 
     // Wait for the broker to publish an independently verifiable live-worker
     // boundary. Do not accept a normal service exit as the owner-crash proof.
-    const std::wstring ready_prefix = L"system-broker-worker-owner-crash-ready=";
+    const std::wstring ready_prefix = L"system-broker-rust-worker-owner-crash-ready=";
     std::wstring report;
     std::wstring ready_line;
     SERVICE_STATUS_PROCESS broker_status{};
@@ -6565,7 +6565,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     worker_process.value = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
         FALSE, reported_worker_pid);
     Check(worker_process.value != nullptr,
-        "OpenProcess(reported AppContainer Worker witness)");
+        "OpenProcess(reported Rust AppContainer Worker witness)");
 
     auto process_image = [&](HANDLE process, const char* label) {
         std::wstring image_path(32768, L'\0');
@@ -6577,37 +6577,37 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     const std::wstring broker_image = process_image(broker_process.value,
         "QueryFullProcessImageNameW(SYSTEM broker)");
     const std::wstring worker_image = process_image(worker_process.value,
-        "QueryFullProcessImageNameW(AppContainer Worker)");
+        "QueryFullProcessImageNameW(Rust AppContainer Worker)");
     if (_wcsicmp(broker_image.c_str(), cleanup.system_broker_executable.c_str()) != 0)
         throw std::runtime_error("SCM broker PID does not identify the expected disposable broker executable");
-    if (_wcsicmp(worker_image.c_str(), fixture_path.c_str()) != 0)
-        throw std::runtime_error("reported Worker PID does not identify the expected AppContainer fixture executable");
+    if (_wcsicmp(worker_image.c_str(), worker_path.c_str()) != 0)
+        throw std::runtime_error("reported Worker PID does not identify the staged Rust Restore Worker executable");
 
     DWORD broker_exit_before = 0;
     DWORD worker_exit_before = 0;
     Check(GetExitCodeProcess(broker_process.value, &broker_exit_before),
         "GetExitCodeProcess(SYSTEM broker before forced termination)");
     Check(GetExitCodeProcess(worker_process.value, &worker_exit_before),
-        "GetExitCodeProcess(AppContainer Worker before broker termination)");
+        "GetExitCodeProcess(Rust AppContainer Worker before broker termination)");
     if (broker_exit_before != STILL_ACTIVE || worker_exit_before != STILL_ACTIVE)
-        throw std::runtime_error("broker or AppContainer Worker was not alive immediately before forced broker termination");
+        throw std::runtime_error("broker or Rust AppContainer Worker was not alive immediately before forced broker termination");
 
     ScopedTokenHandle worker_token;
     Check(OpenProcessToken(worker_process.value, TOKEN_QUERY, &worker_token.value),
-        "OpenProcessToken(AppContainer Worker owner-crash witness)");
+        "OpenProcessToken(Rust AppContainer Worker owner-crash witness)");
     BOOL worker_is_appcontainer = FALSE;
     DWORD worker_token_bytes = 0;
     Check(GetTokenInformation(worker_token.value, TokenIsAppContainer,
         &worker_is_appcontainer, sizeof(worker_is_appcontainer), &worker_token_bytes),
-        "GetTokenInformation(TokenIsAppContainer owner-crash witness)");
+        "GetTokenInformation(TokenIsAppContainer Rust Worker owner-crash witness)");
     if (worker_token_bytes != sizeof(worker_is_appcontainer) || !worker_is_appcontainer)
-        throw std::runtime_error("independently opened Worker process does not have an AppContainer token");
+        throw std::runtime_error("independently opened Rust Worker process does not have an AppContainer token");
 
-    std::wcout << L"DIAGNOSTIC: system-broker-worker-owner-crash-observed=SCM-PID-matched=1;broker-image-verified=1;worker-image-verified=1;worker-appcontainer-token-verified=1;broker-live=1;worker-live=1" << std::endl;
+    std::wcout << L"DIAGNOSTIC: system-broker-rust-worker-owner-crash-observed=SCM-PID-matched=1;broker-image-verified=1;worker-image-verified=1;worker-appcontainer-token-verified=1;broker-live=1;worker-live=1" << std::endl;
     // The controller owns no Job handle and does not duplicate it. Terminating
     // only the SCM-identified broker must close the broker's final Job handle.
     Check(TerminateProcess(broker_process.value, ERROR_PROCESS_ABORTED),
-        "TerminateProcess(disposable SYSTEM broker owner-crash test)");
+        "TerminateProcess(disposable SYSTEM broker Rust Worker owner-crash test)");
     const DWORD broker_wait = WaitForSingleObject(broker_process.value, 5000);
     if (broker_wait != WAIT_OBJECT_0)
         throw std::runtime_error("disposable SYSTEM broker did not terminate within five seconds;wait=" +
@@ -6633,10 +6633,10 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     Check(GetExitCodeProcess(worker_process.value, &worker_exit_after),
         "GetExitCodeProcess(AppContainer Worker after broker termination)");
     if (worker_wait != WAIT_OBJECT_0 || worker_exit_after == STILL_ACTIVE)
-        throw std::runtime_error("terminating the actual SYSTEM broker did not terminate its live AppContainer Worker;wait=" +
+        throw std::runtime_error("terminating the actual SYSTEM broker did not terminate its live Rust AppContainer Worker;wait=" +
             std::to_string(worker_wait) + ";exit-code=" + std::to_string(worker_exit_after));
     g_system_broker_owner_crash_verified = true;
-    std::wcout << L"DIAGNOSTIC: system-broker-worker-job-close=broker-terminated=1;broker-pid=" +
+    std::wcout << L"DIAGNOSTIC: system-broker-rust-worker-job-close=broker-terminated=1;broker-pid=" +
         std::to_wstring(reported_broker_pid) + L";worker-pid=" +
         std::to_wstring(reported_worker_pid) + L";worker-was-live-before=1;worker-terminated-on-broker-job-close=1;worker-exit=" +
         std::to_wstring(worker_exit_after) + L";controller-held-no-job-handle=1;verified" << std::endl;
@@ -6688,7 +6688,7 @@ L"localservice-create-appcontainer-token=",
             L"system-broker-localservice-canary-read=",
             L"system-broker-appcontainer-canary=",
             L"system-broker-appcontainer-canary-cleanup=",
-            L"system-broker-worker-owner-crash-ready=",
+            L"system-broker-rust-worker-owner-crash-ready=",
             L"system-broker-localservice-window-station-open=",
             L"system-broker-localservice-desktop-open="}) {
         size_t marker_position = report.find(marker);
@@ -7807,8 +7807,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-appcontainer-job-object-canary-cleanup=",
         L"system-broker-staging-path-pin-before-child=",
         L"system-broker-staging-path-pin-after-child=",
-        L"system-broker-worker-job-before-resume=",
-        L"system-broker-worker-owner-crash-ready=",
+        L"system-broker-appcontainer-fixture-job-before-resume=",
+        L"system-broker-appcontainer-fixture-launch=",
+        L"system-broker-appcontainer-fixture-job-close=",
+        L"system-broker-worker-held-open=",
+        L"system-broker-rust-worker-owner-crash-ready=",
         L"system-broker-worker-stdio=",
         L"system-broker-production-worker-token=",
         L"system-broker-worker-response=validated;",
@@ -7925,8 +7928,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-worker-stdio=") != 1 ||
         worker_stdio_record.rfind(worker_stdio_prefix, 0) != 0 ||
         worker_stdio_record.find(L";response-bytes=") == std::wstring::npos ||
-        worker_stdio_record.find(L";exit-code=0") == std::wstring::npos)
-        throw std::runtime_error("AppContainer Rust Worker did not complete its bounded stdio exchange successfully");
+        worker_stdio_record.find(L";worker-live=1;hold-open-for-owner-crash=1") == std::wstring::npos)
+        throw std::runtime_error("AppContainer Rust Worker did not complete its bounded stdio exchange and remain live for broker owner-crash proof");
     // The AppContainer Worker must use the higher-level token-construction
     // route from the SYSTEM broker, with the authenticated restricted
     // LocalService token as its source. A successful generic broker marker
@@ -8065,24 +8068,24 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
 
 
     const std::wstring worker_job_before =
-        find_report_line(L"system-broker-worker-job-before-resume=");
-    if (count_report_lines(L"system-broker-worker-job-before-resume=") != 1 ||
-        worker_job_before != L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified") {
-        throw std::runtime_error("actual worker Job Object pre-resume proof is missing or unsuccessful");
+        find_report_line(L"system-broker-appcontainer-fixture-job-before-resume=");
+    if (count_report_lines(L"system-broker-appcontainer-fixture-job-before-resume=") != 1 ||
+        worker_job_before != L"system-broker-appcontainer-fixture-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified") {
+        throw std::runtime_error("AppContainer fixture Job Object pre-resume proof is missing or unsuccessful");
     }
     const std::wstring worker_launch =
-        find_report_line(L"system-broker-worker-launch=");
-    if (count_report_lines(L"system-broker-worker-launch=") != 1 ||
-        worker_launch != L"system-broker-worker-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1")
-        throw std::runtime_error("actual worker Job Object configuration and pre-resume membership proof is missing or unsuccessful");
+        find_report_line(L"system-broker-appcontainer-fixture-launch=");
+    if (count_report_lines(L"system-broker-appcontainer-fixture-launch=") != 1 ||
+        worker_launch != L"system-broker-appcontainer-fixture-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1")
+        throw std::runtime_error("AppContainer fixture Job Object configuration and pre-resume membership proof is missing or unsuccessful");
 
     const std::wstring worker_owner_crash_ready =
-        find_report_line(L"system-broker-worker-owner-crash-ready=");
-    if (count_report_lines(L"system-broker-worker-owner-crash-ready=") != 1 ||
+        find_report_line(L"system-broker-rust-worker-owner-crash-ready=");
+    if (count_report_lines(L"system-broker-rust-worker-owner-crash-ready=") != 1 ||
         worker_owner_crash_ready.find(L";worker-active=1;appcontainer-token-verified=1;job-contained=1;") == std::wstring::npos ||
-        worker_owner_crash_ready.find(L";job-kill-on-close=1") == std::wstring::npos ||
+        worker_owner_crash_ready.find(L";job-kill-on-close=1;rust-worker-image=1;explicit-stdio-handle-list=3;broker-owns-final-job-handle=1") == std::wstring::npos ||
         !g_system_broker_owner_crash_verified)
-        throw std::runtime_error("actual SYSTEM broker owner-termination proof did not verify that its live AppContainer Worker exited on broker Job Object closure");
+        throw std::runtime_error("actual SYSTEM broker owner-termination proof did not verify that its live Rust AppContainer Worker exited on broker Job Object closure");
 
     const std::wstring resource_handle_grant =
         find_report_line(L"system-broker-resource-handle-grant=");

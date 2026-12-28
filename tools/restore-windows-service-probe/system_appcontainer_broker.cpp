@@ -62,6 +62,12 @@ struct ChildProcess {
         CloseHandle(value);
     }
 };
+struct BrokerWorkerOwnership {
+    // The Job handle closes before the process wrapper is destroyed.
+    ChildProcess process;
+    Handle job;
+};
+
 struct LocalSid {
     PSID value = nullptr;
     ~LocalSid() { if (value) LocalFree(value); }
@@ -3902,10 +3908,21 @@ void RunBrokeredResourceHandleProbe(
 std::vector<BYTE> RunAppContainerWorker(
     HANDLE source_token, PSID package_sid,
     const SECURITY_CAPABILITIES& security,
-    const BYTE* worker_request, size_t worker_request_bytes) {
+    const BYTE* worker_request, size_t worker_request_bytes,
+    BrokerWorkerOwnership& owner_crash_worker) {
     constexpr size_t worker_message_limit = 4 * 1024;
     if (!worker_request || worker_request_bytes == 0 || worker_request_bytes > 256)
         throw std::runtime_error("AppContainer Worker request is outside its native transport bound");
+    if (owner_crash_worker.process.value || owner_crash_worker.job.value)
+        throw std::runtime_error("Rust Worker owner-crash ownership output was already populated");
+    const std::wstring worker_ready_marker_path = g_marker_path + L".rust-worker-ready";
+    SetLastError(ERROR_SUCCESS);
+    const DWORD existing_worker_marker = GetFileAttributesW(worker_ready_marker_path.c_str());
+    if (existing_worker_marker != INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("Rust Worker owner-crash readiness marker already exists");
+    if (GetLastError() != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("Rust Worker owner-crash readiness marker path is unavailable;win32=" +
+            std::to_string(GetLastError()));
 
     SECURITY_ATTRIBUTES inheritable{};
     inheritable.nLength = sizeof(inheritable);
@@ -4040,7 +4057,8 @@ std::vector<BYTE> RunAppContainerWorker(
     startup.StartupInfo.hStdError = child_stderr.value;
     startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
     startup.lpAttributeList = worker_attributes.value;
-    const std::wstring command = L"\"" + g_worker_path + L"\"";
+    const std::wstring command = L"\"" + g_worker_path +
+        L"\" --test-hold-open-after-response \"" + worker_ready_marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
 
@@ -5038,130 +5056,123 @@ std::vector<BYTE> RunAppContainerWorker(
     Check(CloseHandle(parent_stdin_write.value), "CloseHandle(Rust Worker stdin EOF)");
     parent_stdin_write.value = nullptr;
 
+    // The test-fixtures Worker writes this marker only after its complete
+    // response has been flushed. It then stays alive until the broker's Job
+    // Object closes, allowing the controller to test abrupt owner termination.
+    bool worker_ready = false;
+    const ULONGLONG worker_ready_deadline = GetTickCount64() + 5000;
+    while (GetTickCount64() < worker_ready_deadline) {
+        SetLastError(ERROR_SUCCESS);
+        const DWORD marker_attributes = GetFileAttributesW(worker_ready_marker_path.c_str());
+        if (marker_attributes != INVALID_FILE_ATTRIBUTES &&
+            !(marker_attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            worker_ready = true;
+            break;
+        }
+        const DWORD marker_error = GetLastError();
+        if (marker_error != ERROR_FILE_NOT_FOUND && marker_error != ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error("GetFileAttributesW(Rust Worker ready marker) failed;win32=" +
+                std::to_string(marker_error));
+        if (WaitForSingleObject(worker_process.value, 0) == WAIT_OBJECT_0) {
+            DWORD early_exit = STILL_ACTIVE;
+            Check(GetExitCodeProcess(worker_process.value, &early_exit),
+                "GetExitCodeProcess(Rust Worker before ready marker)");
+            throw std::runtime_error("Rust AppContainer Worker exited before publishing its flushed-response marker;exit=" +
+                std::to_string(early_exit));
+        }
+        Sleep(10);
+    }
+    if (!worker_ready)
+        throw std::runtime_error("Rust AppContainer Worker did not publish its post-response hold marker within five seconds");
+
     std::vector<BYTE> worker_response;
-    const ULONGLONG deadline = GetTickCount64() + 5000;
+    const ULONGLONG response_deadline = GetTickCount64() + 1000;
     for (;;) {
         DWORD available = 0;
         if (!PeekNamedPipe(parent_stdout_read.value, nullptr, 0, nullptr,
                 &available, nullptr)) {
-            const DWORD error = GetLastError();
-            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
-                break;
-            throw std::runtime_error("PeekNamedPipe(Rust Worker stdout) failed;win32=" +
-                std::to_string(error));
-        }
-        if (available != 0) {
-            if (worker_response.size() + available > worker_message_limit)
-                throw std::runtime_error("Rust Worker stdout exceeded the 4096-byte response bound");
-            BYTE chunk[512]{};
-            const DWORD requested = (std::min)(available,
-                static_cast<DWORD>(sizeof(chunk)));
-            DWORD received = 0;
-            Check(ReadFile(parent_stdout_read.value, chunk, requested, &received, nullptr),
-                "ReadFile(Rust Worker stdout)");
-            if (received == 0)
-                throw std::runtime_error("Rust Worker stdout returned an empty read before process completion");
-            worker_response.insert(worker_response.end(), chunk, chunk + received);
-            continue;
-        }
-        const DWORD process_state = WaitForSingleObject(worker_process.value, 0);
-        if (process_state == WAIT_OBJECT_0)
-            break;
-        if (process_state != WAIT_TIMEOUT)
-            throw std::runtime_error("WaitForSingleObject(Rust Worker) failed;win32=" +
+            throw std::runtime_error("PeekNamedPipe(Rust Worker stdout after ready marker) failed;win32=" +
                 std::to_string(GetLastError()));
-        if (GetTickCount64() >= deadline)
-            throw std::runtime_error("Rust AppContainer Worker exceeded its five-second execution deadline");
-        Sleep(10);
-    }
-
-    if (WaitForSingleObject(worker_process.value, 5000) != WAIT_OBJECT_0)
-        throw std::runtime_error("Rust AppContainer Worker did not exit after its bounded response");
-    DWORD worker_exit_code = STILL_ACTIVE;
-    Check(GetExitCodeProcess(worker_process.value, &worker_exit_code),
-        "GetExitCodeProcess(Rust AppContainer Worker)");
-    if (worker_exit_code != 0)
-        throw std::runtime_error("Rust AppContainer Worker exited unsuccessfully;exit=" +
-            std::to_string(worker_exit_code));
-    if (worker_response.empty() || worker_response.size() > worker_message_limit)
-        throw std::runtime_error("Rust AppContainer Worker returned an empty or oversized response");
-
-    // The Worker can exit just before its Windows console host. Wait for the
-    // entire Job Object to drain, but keep the original strict requirement:
-    // every process must be gone before cleanup is accepted.
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION after_exit{};
-    std::wstring final_job_processes;
-    const ULONGLONG job_drain_deadline = GetTickCount64() + 5000;
-    for (;;) {
-        Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
-            &after_exit, sizeof(after_exit), nullptr),
-            "QueryInformationJobObject(Rust AppContainer Worker after exit)");
-        if (after_exit.ActiveProcesses == 0) break;
-
-        const size_t pid_capacity = 32;
-        std::vector<BYTE> pid_buffer(
-            offsetof(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) +
-            pid_capacity * sizeof(ULONG_PTR));
-        auto* pid_list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(pid_buffer.data());
-        pid_list->NumberOfAssignedProcesses = 0;
-        pid_list->NumberOfProcessIdsInList = static_cast<ULONG>(pid_capacity);
-        if (QueryInformationJobObject(worker_job.value, JobObjectBasicProcessIdList,
-                pid_list, static_cast<DWORD>(pid_buffer.size()), nullptr)) {
-            const ULONG count = (std::min)(pid_list->NumberOfProcessIdsInList,
-                static_cast<ULONG>(pid_capacity));
-            std::wstringstream process_report;
-            process_report << L"system-broker-worker-job-drain-active=" << after_exit.ActiveProcesses
-                << L";total=" << after_exit.TotalProcesses << L";processes=";
-            for (ULONG i = 0; i < count; ++i) {
-                if (i) process_report << L",";
-                const DWORD pid = static_cast<DWORD>(pid_list->ProcessIdList[i]);
-                process_report << L"pid:" << pid;
-                Handle active_process;
-                active_process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
-                    FALSE, pid);
-                if (!active_process.value) {
-                    process_report << L":open-error:" << GetLastError();
-                    continue;
-                }
-                wchar_t image_path[32768]{};
-                DWORD image_length = static_cast<DWORD>(std::size(image_path));
-                if (QueryFullProcessImageNameW(active_process.value, 0,
-                        image_path, &image_length))
-                    process_report << L":image:" << image_path;
-                else
-                    process_report << L":image-error:" << GetLastError();
-            }
-            final_job_processes = process_report.str();
-        } else {
-            final_job_processes = L"system-broker-worker-job-drain-active=" +
-                std::to_wstring(after_exit.ActiveProcesses) + L";total=" +
-                std::to_wstring(after_exit.TotalProcesses) +
-                L";pid-query-error=" + std::to_wstring(GetLastError());
         }
-        if (GetTickCount64() >= job_drain_deadline) break;
-        Sleep(20);
+        if (available == 0) {
+            if (worker_response.empty() && GetTickCount64() < response_deadline) {
+                Sleep(10);
+                continue;
+            }
+            break;
+        }
+        if (worker_response.size() + available > worker_message_limit)
+            throw std::runtime_error("Rust Worker stdout exceeded the 4096-byte response bound");
+        BYTE chunk[512]{};
+        const DWORD requested = (std::min)(available,
+            static_cast<DWORD>(sizeof(chunk)));
+        DWORD received = 0;
+        Check(ReadFile(parent_stdout_read.value, chunk, requested, &received, nullptr),
+            "ReadFile(Rust Worker stdout after ready marker)");
+        if (received == 0)
+            throw std::runtime_error("Rust Worker stdout returned an empty read after its ready marker");
+        worker_response.insert(worker_response.end(), chunk, chunk + received);
     }
-    if (!final_job_processes.empty()) AppendReport(final_job_processes);
-    if (after_exit.ActiveProcesses != 0 || after_exit.TotalProcesses < 1)
-        throw std::runtime_error("Rust AppContainer Worker Job Object accounting is invalid;active=" +
-            std::to_string(after_exit.ActiveProcesses) + ";total=" +
-            std::to_string(after_exit.TotalProcesses));
-    AppendReport(L"system-broker-worker-job-after-exit=active-processes=" +
-        std::to_wstring(after_exit.ActiveProcesses) + L";total-processes=" +
-        std::to_wstring(after_exit.TotalProcesses) + L";worker-exit-code=0");
-    Check(CloseHandle(worker_job.value), "CloseHandle(Rust AppContainer Worker Job Object)");
-    worker_job.value = nullptr;
+    if (worker_response.empty() || worker_response.size() > worker_message_limit)
+        throw std::runtime_error("Rust AppContainer Worker returned an empty or oversized response before entering hold mode");
+
+    if (WaitForSingleObject(worker_process.value, 0) != WAIT_TIMEOUT)
+        throw std::runtime_error("Rust AppContainer Worker did not remain alive after its validated response");
+    DWORD worker_exit_code = 0;
+    Check(GetExitCodeProcess(worker_process.value, &worker_exit_code),
+        "GetExitCodeProcess(Rust AppContainer Worker after response)");
+    if (worker_exit_code != STILL_ACTIVE)
+        throw std::runtime_error("Rust AppContainer Worker exited instead of entering test hold mode;exit=" +
+            std::to_string(worker_exit_code));
+
+    BOOL worker_in_job = FALSE;
+    Check(IsProcessInJob(worker_process.value, worker_job.value, &worker_in_job),
+        "IsProcessInJob(Rust Worker held open for broker owner-crash test)");
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION held_accounting{};
+    Check(QueryInformationJobObject(worker_job.value, JobObjectBasicAccountingInformation,
+        &held_accounting, sizeof(held_accounting), nullptr),
+        "QueryInformationJobObject(Rust Worker held-open owner-crash state)");
+    if (!worker_in_job || held_accounting.ActiveProcesses == 0 ||
+        held_accounting.TotalProcesses < held_accounting.ActiveProcesses)
+        throw std::runtime_error("Rust Worker did not remain in its broker-owned Job Object;in-job=" +
+            std::to_string(worker_in_job ? 1 : 0) + ";active=" +
+            std::to_string(held_accounting.ActiveProcesses) + ";total=" +
+            std::to_string(held_accounting.TotalProcesses));
+
+    Check(DeleteFileW(worker_ready_marker_path.c_str()),
+        "DeleteFileW(Rust Worker owner-crash readiness marker)");
+    SetLastError(ERROR_SUCCESS);
+    const DWORD marker_after_delete = GetFileAttributesW(worker_ready_marker_path.c_str());
+    const DWORD marker_delete_error = marker_after_delete == INVALID_FILE_ATTRIBUTES
+        ? GetLastError() : ERROR_SUCCESS;
+    if (marker_after_delete != INVALID_FILE_ATTRIBUTES ||
+        marker_delete_error != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error("Rust Worker owner-crash readiness marker remained after cleanup;win32=" +
+            std::to_string(marker_delete_error));
+
+    owner_crash_worker.process.value = worker_process.value;
+    owner_crash_worker.process.completed = false;
+    worker_process.value = nullptr;
     worker_process.completed = true;
+    owner_crash_worker.job.value = worker_job.value;
+    worker_job.value = nullptr;
+
+    AppendReport(L"system-broker-worker-held-open=pid=" +
+        std::to_wstring(GetProcessId(owner_crash_worker.process.value)) +
+        L";marker-verified=1;appcontainer-token-verified=1;job-contained=1;job-active-processes=" +
+        std::to_wstring(held_accounting.ActiveProcesses) + L";job-total-processes=" +
+        std::to_wstring(held_accounting.TotalProcesses) + L";job-kill-on-close=1");
     AppendReport(L"system-broker-worker-stdio=accepted;request-bytes=" +
         std::to_wstring(worker_request_bytes) + L";response-bytes=" +
-        std::to_wstring(worker_response.size()) + L";exit-code=0");
-    AppendReport(L"system-broker-worker-cleanup=stdin-closed=1;stderr-nul=1;job-active-processes=0;job-closed=1;process-exited=1");
+        std::to_wstring(worker_response.size()) + L";worker-live=1;hold-open-for-owner-crash=1");
+    AppendReport(L"system-broker-worker-cleanup=stdin-closed=1;stderr-nul=1;job-held-open=1;worker-live=1;owner-crash-pending=1");
     return worker_response;
 }
 
 void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     HANDLE source_token, PSID package_sid,
-    const SECURITY_CAPABILITIES& security) {
+    const SECURITY_CAPABILITIES& security,
+    BrokerWorkerOwnership& owner_crash_worker) {
     const std::wstring pipe_name =
         L"\\\\.\\pipe\\midSundayRestoreBroker_" + g_source_service_name;
     const std::wstring pipe_sddl =
@@ -5558,7 +5569,8 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(worker_request_bytes));
 
         const std::vector<BYTE> worker_response = RunAppContainerWorker(
-            source_token, package_sid, security, worker_request, worker_request_bytes);
+            source_token, package_sid, security, worker_request, worker_request_bytes,
+            owner_crash_worker);
         BYTE broker_response[100]{};
         size_t broker_response_bytes = 0;
         const int32_t completion_status = midsunday_restore_bridge_complete_worker(
@@ -5757,8 +5769,9 @@ void RunBroker() {
     StagingPathPins staging_path_pins;
     PinStagingPaths(staging_path_pins, g_staging_root);
     VerifyStagingPathPins(staging_path_pins, L"before-child");
+    BrokerWorkerOwnership rust_worker_ownership;
     AuthenticateSourceServicePipe(source_process.value, source_pid,
-        source_token.value, package_sid.value, security);
+        source_token.value, package_sid.value, security, rust_worker_ownership);
     std::wstring canary_path;
     CreateAndVerifyIsolationCanary(local_service_impersonation_token.value,
         package_sid.value, canary_path);
@@ -7406,8 +7419,8 @@ void RunBroker() {
     if (before_resume_accounting.ActiveProcesses != 1 ||
         before_resume_accounting.TotalProcesses != 1)
         throw std::runtime_error("actual worker Job Object process accounting is unexpected before resume");
-    AppendReport(L"system-broker-worker-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified");
-    AppendReport(L"system-broker-worker-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1");
+    AppendReport(L"system-broker-appcontainer-fixture-job-before-resume=kill-on-job-close=1;breakaway-disabled=1;active-processes=1;membership=verified");
+    AppendReport(L"system-broker-appcontainer-fixture-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1");
 
     if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
         throw std::runtime_error("ResumeThread(SYSTEM broker AppContainer child);win32=" +
@@ -7429,11 +7442,17 @@ void RunBroker() {
         throw std::runtime_error("AppContainer worker did not publish its staging marker before timeout");
     VerifyMarker();
     if (WaitForSingleObject(child_process.value, 0) != WAIT_TIMEOUT)
-        throw std::runtime_error("AppContainer worker was not alive before broker-owner termination proof");
-
-    // Keep the real broker-owned Job handle open while the remaining isolation
-    // canaries are checked. The controller will later terminate this service
-    // process itself; kernel handle closure must then terminate this live child.
+        throw std::runtime_error("AppContainer fixture worker was not alive before its normal fixture Job cleanup");
+    Check(CloseHandle(job.value), "CloseHandle(AppContainer fixture Job Object after canary checks)");
+    job.value = nullptr;
+    const DWORD fixture_worker_wait = WaitForSingleObject(child_process.value, 5000);
+    DWORD fixture_worker_exit = STILL_ACTIVE;
+    Check(GetExitCodeProcess(child_process.value, &fixture_worker_exit),
+        "GetExitCodeProcess(AppContainer fixture after normal Job cleanup)");
+    if (fixture_worker_wait != WAIT_OBJECT_0 || fixture_worker_exit == STILL_ACTIVE)
+        throw std::runtime_error("AppContainer fixture worker did not terminate after its normal Job Object close");
+    child_process.completed = true;
+    AppendReport(L"system-broker-appcontainer-fixture-job-close=marker-verified=1;job-handle-closed=1;fixture-terminated=1;exit-not-still-active=1");
     VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5");
@@ -7533,35 +7552,49 @@ void RunBroker() {
         throw std::runtime_error("AppContainer isolation canary remained after cleanup;win32=" +
             std::to_string(canary_attributes_error));
     AppendReport(L"system-broker-appcontainer-canary-cleanup=verified");
-    if (WaitForSingleObject(child_process.value, 0) != WAIT_TIMEOUT)
-        throw std::runtime_error("AppContainer worker was not alive at the broker-owner termination boundary");
-    BOOL worker_still_in_job = FALSE;
-    Check(IsProcessInJob(child_process.value, job.value, &worker_still_in_job),
-        "IsProcessInJob(worker at broker-owner termination boundary)");
+    if (!rust_worker_ownership.process.value || !rust_worker_ownership.job.value)
+        throw std::runtime_error("Rust Worker ownership was not retained for broker owner-crash proof");
+    if (WaitForSingleObject(rust_worker_ownership.process.value, 0) != WAIT_TIMEOUT)
+        throw std::runtime_error("Rust AppContainer Worker was not alive at the broker-owner termination boundary");
+    BOOL rust_worker_still_in_job = FALSE;
+    Check(IsProcessInJob(rust_worker_ownership.process.value, rust_worker_ownership.job.value,
+        &rust_worker_still_in_job),
+        "IsProcessInJob(Rust Worker at broker-owner termination boundary)");
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION owner_crash_accounting{};
-    Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
-        &owner_crash_accounting, sizeof(owner_crash_accounting), nullptr),
-        "QueryInformationJobObject(owner termination boundary)");
-    if (!worker_still_in_job || owner_crash_accounting.ActiveProcesses == 0 ||
-        owner_crash_accounting.TotalProcesses < owner_crash_accounting.ActiveProcesses)
-        throw std::runtime_error("broker-owned Worker Job Object membership changed before owner termination;in-job=" +
-            std::to_string(worker_still_in_job ? 1 : 0) + ";active-processes=" +
+    Check(QueryInformationJobObject(rust_worker_ownership.job.value,
+        JobObjectBasicAccountingInformation, &owner_crash_accounting,
+        sizeof(owner_crash_accounting), nullptr),
+        "QueryInformationJobObject(Rust Worker owner termination boundary)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION rust_worker_job_limits{};
+    Check(QueryInformationJobObject(rust_worker_ownership.job.value,
+        JobObjectExtendedLimitInformation, &rust_worker_job_limits,
+        sizeof(rust_worker_job_limits), nullptr),
+        "QueryInformationJobObject(Rust Worker owner termination limits)");
+    if (!rust_worker_still_in_job || owner_crash_accounting.ActiveProcesses == 0 ||
+        owner_crash_accounting.TotalProcesses < owner_crash_accounting.ActiveProcesses ||
+        rust_worker_job_limits.BasicLimitInformation.LimitFlags != JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        throw std::runtime_error("Rust Worker did not remain in its broker-owned kill-on-close Job Object;in-job=" +
+            std::to_string(rust_worker_still_in_job ? 1 : 0) + ";active-processes=" +
             std::to_string(owner_crash_accounting.ActiveProcesses) + ";total-processes=" +
             std::to_string(owner_crash_accounting.TotalProcesses));
+    const DWORD rust_worker_pid = GetProcessId(rust_worker_ownership.process.value);
+    if (rust_worker_pid == 0)
+        throw std::runtime_error("GetProcessId(Rust Worker owner-crash witness) returned zero");
     AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-read-write-denied;staging-marker=verified");
-    AppendReport(L"system-broker-worker-owner-crash-ready=broker-pid=" +
+    AppendReport(L"system-broker-rust-worker-owner-crash-ready=broker-pid=" +
         std::to_wstring(GetCurrentProcessId()) + L";worker-pid=" +
-        std::to_wstring(GetProcessId(child_process.value)) +
+        std::to_wstring(rust_worker_pid) +
         L";worker-active=1;appcontainer-token-verified=1;job-contained=1;job-active-processes=" +
         std::to_wstring(owner_crash_accounting.ActiveProcesses) + L";job-total-processes=" +
-        std::to_wstring(owner_crash_accounting.TotalProcesses) + L";job-kill-on-close=1");
+        std::to_wstring(owner_crash_accounting.TotalProcesses) +
+        L";job-kill-on-close=1;rust-worker-image=1;explicit-stdio-handle-list=3;broker-owns-final-job-handle=1");
     // The controller has a bounded window to terminate this exact SCM-owned
-    // broker process. If it does not, fail closed; ChildProcess/Job RAII then
-    // terminates the disposable child during ordinary error unwinding.
-    const DWORD owner_crash_wait = WaitForSingleObject(child_process.value, 20000);
+    // broker process. If it does not, fail closed; RAII closes the Job handle
+    // and terminates the disposable Rust Worker during ordinary error unwinding.
+    const DWORD owner_crash_wait = WaitForSingleObject(rust_worker_ownership.process.value, 20000);
     if (owner_crash_wait == WAIT_TIMEOUT)
-        throw std::runtime_error("controller did not terminate the SYSTEM broker before the owner-crash test deadline");
-    throw std::runtime_error("AppContainer worker exited before the controller terminated its SYSTEM broker");
+        throw std::runtime_error("controller did not terminate the SYSTEM broker before the Rust Worker owner-crash deadline");
+    throw std::runtime_error("Rust AppContainer Worker exited before the controller terminated its SYSTEM broker");
 }
 
 void WINAPI ServiceMain(DWORD, LPWSTR*) {
