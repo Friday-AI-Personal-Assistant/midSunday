@@ -5308,7 +5308,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 21 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 22 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -5749,7 +5749,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_disconnect_rejections != 1 ||
         protocol_frame_timeout_rejections != 2 ||
         protocol_response_ack_timeout_rejections != 1 ||
-        protocol_response_ack_malformed_rejections != 3 ||
+        protocol_response_ack_malformed_rejections != 4 ||
         protocol_response_ack_disconnect_rejections != 1 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
