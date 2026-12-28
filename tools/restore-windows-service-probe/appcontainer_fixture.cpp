@@ -30,9 +30,9 @@ static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
 
 // GetExceptionCode is only valid in an SEH filter expression. Capture it
 // there and handle only STATUS_INVALID_HANDLE; let other exceptions propagate.
-static int FilterExpectedInvalidHandle(DWORD* exception_code) {
-    *exception_code = GetExceptionCode();
-    return *exception_code == 0xC0000008u
+static int FilterExpectedInvalidHandle(DWORD* exception_code, DWORD code) {
+    *exception_code = code;
+    return code == 0xC0000008u
         ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -48,7 +48,7 @@ static bool TryGetFileInformation(HANDLE handle,
         const BOOL queried = GetFileInformationByHandle(handle, information);
         if (!queried) *error_code = GetLastError();
         return queried != FALSE;
-    } __except (FilterExpectedInvalidHandle(exception_code)) {
+    } __except (FilterExpectedInvalidHandle(exception_code, GetExceptionCode())) {
         return false;
     }
 }
