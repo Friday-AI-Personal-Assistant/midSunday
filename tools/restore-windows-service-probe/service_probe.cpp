@@ -8663,7 +8663,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-production-worker-token=") != 5 ||
         production_worker_token_record != expected_production_worker_token_record)
         throw std::runtime_error(
-            "SYSTEM broker did not prove four CreateAppContainerToken Worker tokens from the restricted LocalService source");
+            "SYSTEM broker did not prove five CreateAppContainerToken Worker tokens from the restricted LocalService source");
 
     const size_t worker_response_validated_count =
         count_report_lines(L"system-broker-worker-response=validated;");
@@ -8689,7 +8689,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=4;retry=0") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=1;retry=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0") != 1) {
+        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0") != 1 ||
+        count_report_lines(L"broker-pipe-client-response-ack-wrong-content=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
