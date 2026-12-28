@@ -6492,7 +6492,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             reinterpret_cast<BYTE*>(&broker_status), sizeof(broker_status), &needed),
             "QueryServiceStatusEx(wait for live SYSTEM broker Worker)");
         if (ready_position != std::wstring::npos) {
-            const size_t ready_end = report.find_first_of(L"\\r\\n", ready_position);
+            const size_t ready_end = report.find_first_of(L"\r\n", ready_position);
             ready_line = report.substr(ready_position,
                 ready_end == std::wstring::npos ? std::wstring::npos : ready_end - ready_position);
             ready = true;
@@ -6538,7 +6538,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         "OpenProcess(reported AppContainer Worker witness)");
 
     auto process_image = [&](HANDLE process, const char* label) {
-        std::wstring image_path(32768, L'\\0');
+        std::wstring image_path(32768, L'\0');
         DWORD image_length = static_cast<DWORD>(image_path.size());
         Check(QueryFullProcessImageNameW(process, 0, image_path.data(), &image_length), label);
         image_path.resize(image_length);
