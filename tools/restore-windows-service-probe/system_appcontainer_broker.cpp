@@ -5305,6 +5305,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_response_ack_timeout_rejections = 0;
     unsigned protocol_response_ack_malformed_rejections = 0;
     unsigned protocol_response_ack_disconnect_rejections = 0;
+    bool owner_crash_worker_retention_assigned = false;
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
@@ -5626,8 +5627,11 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
 
         BrokerWorkerOwnership connection_worker;
         const bool retain_worker_for_owner_crash =
+            !owner_crash_worker_retention_assigned &&
             protocol_response_ack_timeout_rejections +
                 protocol_response_ack_malformed_rejections >= 4;
+        if (retain_worker_for_owner_crash)
+            owner_crash_worker_retention_assigned = true;
         const std::vector<BYTE> worker_response = RunAppContainerWorker(
             source_token, package_sid, security, worker_request, worker_request_bytes,
             retain_worker_for_owner_crash, connection_worker);
