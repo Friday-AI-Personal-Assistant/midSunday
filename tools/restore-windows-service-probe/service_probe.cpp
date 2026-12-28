@@ -4146,6 +4146,122 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-response-ack-timeout=connection-closed;extra-response-bytes=0;worker-terminated=1");
     }
 
+    {
+        // A client that receives a valid response but sends a malformed ACKR
+        // must be rejected without terminating the broker or retaining a Worker.
+        ScopedPipeHandle malformed_ack_pipe;
+        const auto [malformed_ack_session_id, malformed_ack_nonce] =
+            open_authenticated_pipe(malformed_ack_pipe);
+        void* malformed_ack_client = midsunday_restore_client_create(
+            malformed_ack_session_id, malformed_ack_nonce);
+        if (!malformed_ack_client)
+            throw std::runtime_error("Rust malformed-response-ACK client creation failed");
+        struct MalformedAckClientGuard {
+            void* value;
+            ~MalformedAckClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } malformed_ack_client_guard{malformed_ack_client};
+
+        BYTE malformed_ack_ping[100]{};
+        size_t malformed_ack_ping_bytes = 0;
+        const int32_t malformed_ack_ping_status =
+            midsunday_restore_client_create_ping(malformed_ack_client,
+                malformed_ack_ping, sizeof(malformed_ack_ping), &malformed_ack_ping_bytes);
+        if (malformed_ack_ping_status != midsunday_restore_bridge_status_ok() ||
+            malformed_ack_ping_bytes != 36)
+            throw std::runtime_error("Rust client could not create Ping for malformed response-ACK test");
+        DWORD malformed_ack_ping_written = 0;
+        Check(WriteFile(malformed_ack_pipe.value, malformed_ack_ping,
+            static_cast<DWORD>(malformed_ack_ping_bytes), &malformed_ack_ping_written, nullptr),
+            "WriteFile(Ping for malformed response-ACK test)");
+        if (malformed_ack_ping_written != malformed_ack_ping_bytes)
+            throw std::runtime_error("malformed response-ACK Ping frame was partially written");
+
+        BYTE malformed_ack_response[100]{};
+        DWORD malformed_ack_response_bytes = 0;
+        bool malformed_ack_response_received = false;
+        const ULONGLONG malformed_ack_response_deadline = GetTickCount64() + 10000;
+        while (GetTickCount64() < malformed_ack_response_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(malformed_ack_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                    throw std::runtime_error("broker closed malformed-ACK connection before sending its response");
+                throw std::runtime_error("PeekNamedPipe(malformed response-ACK response) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available == 0) {
+                Sleep(10);
+                continue;
+            }
+            Check(ReadFile(malformed_ack_pipe.value, malformed_ack_response,
+                sizeof(malformed_ack_response), &malformed_ack_response_bytes, nullptr),
+                "ReadFile(malformed response-ACK broker response)");
+            if (malformed_ack_response_bytes == 0)
+                throw std::runtime_error("broker returned an empty response in malformed response-ACK test");
+            malformed_ack_response_received = true;
+            break;
+        }
+        if (!malformed_ack_response_received)
+            throw std::runtime_error("broker did not return response before malformed response-ACK test deadline");
+        const int32_t malformed_ack_accept_status =
+            midsunday_restore_client_accept_response(malformed_ack_client,
+                malformed_ack_response, malformed_ack_response_bytes);
+        if (malformed_ack_accept_status != midsunday_restore_bridge_status_ok())
+            throw std::runtime_error("Rust client rejected valid response before malformed ACK injection;status=" +
+                std::to_string(malformed_ack_accept_status));
+
+        const BYTE malformed_ack[] = { 'N', 'O', 'P', 'E' };
+        DWORD malformed_ack_written = 0;
+        Check(WriteFile(malformed_ack_pipe.value, malformed_ack,
+            sizeof(malformed_ack), &malformed_ack_written, nullptr),
+            "WriteFile(malformed broker response ACK)");
+        if (malformed_ack_written != sizeof(malformed_ack))
+            throw std::runtime_error("malformed response ACK was partially written");
+
+        const std::wstring malformed_ack_prefix =
+            L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0";
+        bool malformed_ack_observed = false;
+        const ULONGLONG malformed_ack_record_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < malformed_ack_record_deadline) {
+            if (ReadFile(g_report_path).find(malformed_ack_prefix) != std::wstring::npos) {
+                malformed_ack_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!malformed_ack_observed)
+            throw std::runtime_error("broker did not record rejection of malformed response ACK");
+
+        bool malformed_ack_connection_closed = false;
+        const ULONGLONG malformed_ack_close_deadline = GetTickCount64() + 3000;
+        while (GetTickCount64() < malformed_ack_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(malformed_ack_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    malformed_ack_connection_closed = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(malformed response-ACK closure) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("broker sent unexpected data after malformed response ACK");
+            Sleep(10);
+        }
+        if (!malformed_ack_connection_closed)
+            throw std::runtime_error("broker did not close malformed response-ACK connection");
+        AppendServiceReport(L"broker-pipe-client-response-ack-malformed=connection-closed;extra-response-bytes=0;worker-terminated=1");
+    }
+
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
