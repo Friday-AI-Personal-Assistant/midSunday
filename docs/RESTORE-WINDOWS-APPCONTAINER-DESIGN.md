@@ -307,3 +307,13 @@ A disposable helper-process test now exercises the Windows kernel Job Object fal
 **Evidence boundary:** #409 proves the kernel Job-close behavior in a disposable same-user helper fixture. It does not yet prove the production SYSTEM broker's actual AppContainer Worker ownership, job configuration, or production crash recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production permissions, ACLs, token privileges, or restricting SIDs were relaxed.
 
 **Next proof slice:** Add an unrelated decoy process that is deliberately not assigned to the helper's Job. When the helper is forcibly terminated, require the Job member to exit while the decoy remains active. Then explicitly terminate and reap the decoy. This verifies that KILL_ON_JOB_CLOSE is limited to the intended Job members and does not terminate an unrelated process.
+
+## 21. Job Object owner termination isolation (#410–#411, 2026-12-28)
+
+#410 extended the disposable helper test with an unassigned decoy process. The Job member was terminated when the helper was forcibly stopped, while the unrelated decoy correctly remained running. The run then failed during explicit decoy cleanup because the controller's OpenProcess witness handle did not include PROCESS_TERMINATE; TerminateProcess returned Win32 error 5. This was a controller-rights defect after the isolation behavior had already been observed.
+
+#411 added PROCESS_TERMINATE to both controller witness handles while retaining the synchronization and query rights required by the test. The complete focused Windows job passed. Its mandatory report confirms helper termination, Job-handle non-inheritance/non-duplication, assigned-child termination, unassigned-decoy survival, and explicit decoy reaping.
+
+**Evidence boundary:** This validates Job Object member isolation in a disposable same-user helper fixture. It does not prove abrupt termination of the actual SYSTEM broker while its AppContainer Worker is running, installed production broker ownership, or production crash recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production permissions, ACLs, token privileges, or restricting SIDs were relaxed.
+
+**Next proof slice:** Exercise abrupt termination at the actual disposable SYSTEM broker/Worker boundary. The controller must observe a live AppContainer Worker before terminating only the broker owner, then independently verify that the broker's real Job handle closure terminates that Worker. Keep staging cleanup bounded and independently verified, and preserve the authenticated-pipe negative assertions. Do not infer production crash recovery from the CI harness.
