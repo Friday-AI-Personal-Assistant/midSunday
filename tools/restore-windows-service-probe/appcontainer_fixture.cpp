@@ -28,10 +28,17 @@ static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
     return true;
 }
 
-// An unlisted inheritable handle should be absent in the child. On some
-// Windows configurations, querying a stale numeric handle can raise the
-// STATUS_INVALID_HANDLE exception instead of returning FALSE. Contain that
-// expected invalid-handle condition, while preserving any other exception.
+// GetExceptionCode is only valid in an SEH filter expression. Capture it
+// there and handle only STATUS_INVALID_HANDLE; let other exceptions propagate.
+static int FilterExpectedInvalidHandle(DWORD* exception_code) {
+    *exception_code = GetExceptionCode();
+    return *exception_code == 0xC0000008u
+        ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+// An unlisted inheritable handle should be absent in the child. Querying its
+// stale numeric value may raise STATUS_INVALID_HANDLE on Windows, which is the
+// expected outcome. Unexpected exceptions remain fatal to the probe.
 static bool TryGetFileInformation(HANDLE handle,
     BY_HANDLE_FILE_INFORMATION* information, DWORD* exception_code,
     DWORD* error_code) {
@@ -41,8 +48,7 @@ static bool TryGetFileInformation(HANDLE handle,
         const BOOL queried = GetFileInformationByHandle(handle, information);
         if (!queried) *error_code = GetLastError();
         return queried != FALSE;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        *exception_code = GetExceptionCode();
+    } __except (FilterExpectedInvalidHandle(exception_code)) {
         return false;
     }
 }
