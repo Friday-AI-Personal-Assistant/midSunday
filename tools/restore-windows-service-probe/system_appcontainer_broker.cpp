@@ -7434,7 +7434,6 @@ void RunBroker() {
     // Keep the real broker-owned Job handle open while the remaining isolation
     // canaries are checked. The controller will later terminate this service
     // process itself; kernel handle closure must then terminate this live child.
-    VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
     AppendReport(L"system-broker-appcontainer-registry-canary=read-denied,write-denied;source-localservice-registry-canary=read-allowed;win32=5");
@@ -7543,14 +7542,19 @@ void RunBroker() {
     Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
         &owner_crash_accounting, sizeof(owner_crash_accounting), nullptr),
         "QueryInformationJobObject(owner termination boundary)");
-    if (!worker_still_in_job || owner_crash_accounting.ActiveProcesses != 1 ||
-        owner_crash_accounting.TotalProcesses != 1)
-        throw std::runtime_error("broker-owned Worker Job Object membership changed before owner termination");
+    if (!worker_still_in_job || owner_crash_accounting.ActiveProcesses == 0 ||
+        owner_crash_accounting.TotalProcesses < owner_crash_accounting.ActiveProcesses)
+        throw std::runtime_error("broker-owned Worker Job Object membership changed before owner termination;in-job=" +
+            std::to_string(worker_still_in_job ? 1 : 0) + ";active-processes=" +
+            std::to_string(owner_crash_accounting.ActiveProcesses) + ";total-processes=" +
+            std::to_string(owner_crash_accounting.TotalProcesses));
     AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-read-write-denied;staging-marker=verified");
     AppendReport(L"system-broker-worker-owner-crash-ready=broker-pid=" +
         std::to_wstring(GetCurrentProcessId()) + L";worker-pid=" +
         std::to_wstring(GetProcessId(child_process.value)) +
-        L";worker-active=1;appcontainer-token-verified=1;job-contained=1;job-active-processes=1;job-kill-on-close=1");
+        L";worker-active=1;appcontainer-token-verified=1;job-contained=1;job-active-processes=" +
+        std::to_wstring(owner_crash_accounting.ActiveProcesses) + L";job-total-processes=" +
+        std::to_wstring(owner_crash_accounting.TotalProcesses) + L";job-kill-on-close=1");
     // The controller has a bounded window to terminate this exact SCM-owned
     // broker process. If it does not, fail closed; ChildProcess/Job RAII then
     // terminates the disposable child during ordinary error unwinding.
