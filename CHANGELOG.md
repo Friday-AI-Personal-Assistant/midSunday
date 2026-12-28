@@ -3138,3 +3138,11 @@ Direct `CreateAppContainerToken` while impersonating restricted LocalService sti
 - The broker rejects the old session tuple, closes the replay connection, launches zero Workers, and sends zero response bytes. The next fresh legitimate Ping still completes; the Worker request/response exchange is validated and acknowledged.
 - The focused Windows job passed the Rust bridge/Worker build and tests, all eight authenticated-pipe protocol-negative cases, all three handshake-negative cases, the disposable SYSTEM broker proof, and teardown. [#428](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52293884095)
 - Evidence boundary: this proves stale-session replay rejection in the disposable CI broker transport. It does not establish installed production broker readiness or production crash recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
+
+
+## 2026-12-28 — Repeated authenticated pipe frame-timeout recovery (#429–#430)
+
+- #429 passed after the disposable SYSTEM broker began treating an authenticated peer's missing protocol frame as a bounded per-connection timeout: it records the rejection, closes that connection, and continues instead of terminating the broker.
+- #430 extended the test to two consecutive authenticated peers that each withhold the protocol frame. Both connections must close without response data; the broker must record exactly two timeout rejections with zero Worker launches and zero response bytes, then continue through stale-session replay rejection and a fresh legitimate Ping/Worker exchange.
+- The focused Windows job passed the Rust bridge build/tests, disposable broker proof, and teardown. [#429](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52304359160) · [#430](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52305376244)
+- Evidence boundary: repeated timeout recovery is proven only in the disposable CI broker. It is not installed production-broker or physical Windows 10/11 proof. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
