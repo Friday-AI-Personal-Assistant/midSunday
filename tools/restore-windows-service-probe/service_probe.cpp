@@ -6140,7 +6140,9 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             Check(QueryServiceStatusEx(cleanup.system_broker_service, SC_STATUS_PROCESS_INFO,
                 reinterpret_cast<BYTE*>(&process_status), sizeof(process_status), &needed),
                 "QueryServiceStatusEx(final LocalSystem broker)");
-            if (process_status.dwCurrentState == SERVICE_STOPPED) return;
+            const bool broker_already_stopped =
+                process_status.dwCurrentState == SERVICE_STOPPED;
+            if (!broker_already_stopped) {
             if (process_status.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
                 process_status.dwProcessId == 0)
                 throw std::runtime_error("SCM did not identify an own-process disposable LocalSystem broker for cleanup");
@@ -6178,6 +6180,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             }
             if (!stopped)
                 throw std::runtime_error("SCM did not confirm disposable LocalSystem broker STOPPED during cleanup");
+            }
 
             // Release the waiting LocalService fixture even when the broker
             // test aborts before its normal result handoff. Its report decides
