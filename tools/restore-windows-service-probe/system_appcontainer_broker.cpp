@@ -5304,6 +5304,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_frame_timeout_rejections = 0;
     unsigned protocol_response_ack_timeout_rejections = 0;
     unsigned protocol_response_ack_malformed_rejections = 0;
+    unsigned protocol_response_ack_disconnect_rejections = 0;
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
@@ -5655,6 +5656,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         BYTE client_ack[4]{};
         bool client_ack_received = false;
         bool client_ack_malformed = false;
+        bool client_ack_disconnected = false;
         const ULONGLONG ack_deadline = GetTickCount64() + 5000;
         while (GetTickCount64() < ack_deadline) {
             DWORD ack_bytes = 0;
@@ -5689,6 +5691,15 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 Sleep(10);
                 continue;
             }
+            if (ack_error == ERROR_BROKEN_PIPE || ack_error == ERROR_PIPE_NOT_CONNECTED) {
+                Check(DisconnectNamedPipe(pipe.value),
+                    "DisconnectNamedPipe(SYSTEM broker after client response-ACK disconnect)");
+                ++protocol_response_ack_disconnect_rejections;
+                client_ack_disconnected = true;
+                AppendReport(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;win32=" +
+                    std::to_wstring(ack_error) + L";retry=0");
+                break;
+            }
             throw std::runtime_error("ReadFile(LocalService broker response acknowledgement) failed;win32=" +
                 std::to_string(ack_error));
         }
@@ -5697,6 +5708,11 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 // This connection was already closed after its malformed ACK.
                 // Do not misclassify it as an ACK timeout, regardless of the
                 // order in which hostile ACK cases arrive.
+                continue;
+            }
+            if (client_ack_disconnected) {
+                // The peer closed after receiving the response. Connection
+                // ownership cleanup reaps the Worker; this is not a timeout.
                 continue;
             }
             Check(DisconnectNamedPipe(pipe.value),
@@ -5734,6 +5750,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_frame_timeout_rejections != 2 ||
         protocol_response_ack_timeout_rejections != 1 ||
         protocol_response_ack_malformed_rejections != 3 ||
+        protocol_response_ack_disconnect_rejections != 1 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
         handshake_transport_oversized_frame_rejections != 1) {
@@ -5753,8 +5770,9 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(protocol_disconnect_rejections) + L";protocol-frame-timeout:" +
             std::to_wstring(protocol_frame_timeout_rejections) + L";response-ack-timeout:" +
             std::to_wstring(protocol_response_ack_timeout_rejections) + L";response-ack-malformed:" +
-            std::to_wstring(protocol_response_ack_malformed_rejections));
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the eight protocol-negative cases, one pre-frame disconnect, two authenticated frame timeouts, and each of the three handshake-negative cases");
+            std::to_wstring(protocol_response_ack_malformed_rejections) + L";response-ack-disconnect:" +
+             std::to_wstring(protocol_response_ack_disconnect_rejections));
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the eight protocol-negative cases, one pre-frame disconnect, two authenticated frame timeouts, one response-ACK disconnect, and each of the three handshake-negative cases");
     }
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
