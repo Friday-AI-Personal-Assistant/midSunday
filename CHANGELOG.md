@@ -3085,3 +3085,14 @@ Direct `CreateAppContainerToken` while impersonating restricted LocalService sti
 - Both runs passed the native Rust broker tests (7/7), Worker protocol tests (31 passed, 0 failed, 1 ignored), and the seven authenticated-pipe protocol-negative checks. The broker continues to reject oversized transport frames with ERROR_MORE_DATA and zero Worker launches/response bytes.
 - Direct restricted-LocalService CreateAppContainerToken still fails with Win32 error 5. These are disposable CI lifecycle tests, not proof of production broker installation, production resource authorization, abrupt process/power-loss cleanup, or physical Windows 10/11 readiness. No production permissions, ACLs, token privileges, or restricting SIDs were relaxed. Restore remains unavailable.
 - [#403](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52268889306) · [#404](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52268911912)
+
+
+## 2026-12-28 — Running AppContainer child cleanup and compile correction (#405–#408)
+
+- #405 failed at C++ compilation because the new fixture command string contained invalid escape sequences and an unterminated string. No runtime security assertion was reached.
+- #406 passed after correcting the command-line quoting. It built and ran the disposable Windows proof, including the running-child cleanup path.
+- #407 passed after adding the exact mandatory service-probe assertion for the running-child report.
+- #408 passed after arming the readiness-marker cleanup guard before child launch, so exceptional setup failures cannot leave the marker behind.
+- The running-child case verifies that the AppContainer process is assigned to the Job Object, resumed, publishes its readiness marker, and remains active before the injected exception. The ChildProcess destructor then terminates it while the Job handle remains open; the independent witness observes ERROR_PROCESS_ABORTED and the marker is removed. All three passing runs retained the seven authenticated-pipe protocol-negative cases and the SYSTEM broker proof.
+- Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. These are controlled disposable-CI lifecycle tests, not production broker installation or abrupt broker-termination proof. No production permissions, ACLs, token privileges, or restricting SIDs were relaxed. Restore remains unavailable.
+- [#405](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52269924419) · [#406](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52269980751) · [#407](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52270028362) · [#408](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52270092003)
