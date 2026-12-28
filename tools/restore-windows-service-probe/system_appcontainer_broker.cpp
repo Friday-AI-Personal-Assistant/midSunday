@@ -5271,7 +5271,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 15 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 16 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -5648,7 +5648,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_oversized_frame_rejections != 1 ||
         protocol_transport_oversized_frame_rejections != 1 ||
         protocol_disconnect_rejections != 1 ||
-        protocol_frame_timeout_rejections != 1 ||
+        protocol_frame_timeout_rejections != 2 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
         handshake_transport_oversized_frame_rejections != 1) {
@@ -5667,7 +5667,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(protocol_transport_oversized_frame_rejections) + L";protocol-disconnect:" +
             std::to_wstring(protocol_disconnect_rejections) + L";protocol-frame-timeout:" +
             std::to_wstring(protocol_frame_timeout_rejections));
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the eight protocol-negative cases, one pre-frame disconnect, one authenticated frame timeout, and each of the three handshake-negative cases");
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the eight protocol-negative cases, one pre-frame disconnect, two authenticated frame timeouts, and each of the three handshake-negative cases");
     }
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
