@@ -6859,9 +6859,9 @@ static void VerifyJobOwnerAbruptExitCleanup(const std::wstring& executable) {
     }
 
     HANDLE assigned_witness = OpenProcess(
-        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, assigned_pid);
+        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, assigned_pid);
     HANDLE decoy_witness = OpenProcess(
-        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, decoy_pid);
+        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, decoy_pid);
     if (!assigned_witness || !decoy_witness) {
         const DWORD error = GetLastError();
         (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
