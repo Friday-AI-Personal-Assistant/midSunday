@@ -8,6 +8,7 @@ on:
       - ".github/workflows/windows-restore-security-probe.yml"
       - "tools/restore-windows-service-probe/**"
       - "tools/restore-native-bridge/**"
+      - "tools/restore-worker-protocol/**"
   workflow_dispatch:
 
 permissions:
@@ -42,7 +43,7 @@ jobs:
           # executables by their CARGO_BIN_EXE paths (environment and launch-marker fixtures).
           cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml --features test-fixtures -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Rust Restore Worker protocol tests failed." }
-          cargo build --manifest-path tools/restore-worker-protocol/Cargo.toml --release --bin restore-worker
+          cargo build --manifest-path tools/restore-worker-protocol/Cargo.toml --release --features test-fixtures --bin restore-worker
           if ($LASTEXITCODE -ne 0) { throw "Rust Restore Worker executable build failed." }
           Copy-Item "tools/restore-worker-protocol/target/release/restore-worker.exe" (Join-Path $env:RUNNER_TEMP "midsunday-restore-worker.exe") -Force
           if (-not (Test-Path (Join-Path $env:RUNNER_TEMP "midsunday-restore-worker.exe"))) { throw "Rust Restore Worker executable was not staged for the native proof." }
