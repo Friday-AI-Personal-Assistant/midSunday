@@ -5307,7 +5307,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 18 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 19 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -5626,7 +5626,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         BrokerWorkerOwnership connection_worker;
         const bool retain_worker_for_owner_crash =
             protocol_response_ack_timeout_rejections +
-                protocol_response_ack_malformed_rejections >= 2;
+                protocol_response_ack_malformed_rejections >= 3;
         const std::vector<BYTE> worker_response = RunAppContainerWorker(
             source_token, package_sid, security, worker_request, worker_request_bytes,
             retain_worker_for_owner_crash, connection_worker);
@@ -5733,7 +5733,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_disconnect_rejections != 1 ||
         protocol_frame_timeout_rejections != 2 ||
         protocol_response_ack_timeout_rejections != 1 ||
-        protocol_response_ack_malformed_rejections != 1 ||
+        protocol_response_ack_malformed_rejections != 2 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
         handshake_transport_oversized_frame_rejections != 1) {
