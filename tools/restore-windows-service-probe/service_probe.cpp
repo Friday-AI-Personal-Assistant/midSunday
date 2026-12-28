@@ -3790,18 +3790,39 @@ static void ConnectToSystemBrokerPipe() {
     run_frame_length_negative_test(L"oversized-frame", 64);
     run_frame_length_negative_test(L"transport-oversized-frame", 128);
 
-    // Authenticate a real LocalService pipe peer, then disconnect before sending
-    // any protocol frame. The broker must discard this incomplete session and
-    // remain available without launching a Worker or writing a Worker response.
+    // Preserve a valid Ping from a prior authenticated session, then disconnect
+    // before sending it. The next authenticated connection must reject this
+    // stale session tuple without launching a Worker or fabricating a response.
+    BYTE stale_session_ping_frame[100]{};
+    size_t stale_session_ping_frame_bytes = 0;
+    uint64_t stale_session_id = 0;
+    uint64_t stale_session_nonce = 0;
     {
         ScopedPipeHandle disconnect_pipe;
-        (void)open_authenticated_pipe(disconnect_pipe);
-        disconnect_pipe.CloseChecked("CloseHandle(pre-frame disconnect test)");
+        const auto [old_session_id, old_nonce] = open_authenticated_pipe(disconnect_pipe);
+        stale_session_id = old_session_id;
+        stale_session_nonce = old_nonce;
+        void* replay_source_client = midsunday_restore_client_create(
+            old_session_id, old_nonce);
+        if (!replay_source_client)
+            throw std::runtime_error("Rust stale-session replay source client creation failed");
+        struct ReplaySourceClientGuard {
+            void* value;
+            ~ReplaySourceClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } replay_source_client_guard{replay_source_client};
+        const int32_t replay_source_status = midsunday_restore_client_create_ping(
+            replay_source_client, stale_session_ping_frame,
+            sizeof(stale_session_ping_frame), &stale_session_ping_frame_bytes);
+        if (replay_source_status != midsunday_restore_bridge_status_ok() ||
+            stale_session_ping_frame_bytes != 36)
+            throw std::runtime_error("Rust client could not create the prior-session Ping frame");
+        disconnect_pipe.CloseChecked("CloseHandle(pre-frame stale-session source disconnect)");
 
         // The client-side close is not synchronous with the broker's
-        // server-side ReadFile. Wait until the broker records the disconnect
-        // before opening the next session, so the next connection cannot race
-        // the server's disconnect accounting.
+        // server-side ReadFile. Wait for its authoritative record before
+        // opening the replay connection.
         const std::wstring expected_disconnect_record =
             L"system-broker-pipe-client-disconnect=before-frame;rejected=1;worker-launches=0;worker-response-bytes=0";
         bool disconnect_observed = false;
@@ -3817,6 +3838,58 @@ static void ConnectToSystemBrokerPipe() {
         if (!disconnect_observed)
             throw std::runtime_error("SYSTEM broker did not observe the authenticated pre-frame client disconnect within the bounded wait");
         AppendServiceReport(L"broker-pipe-client-disconnect=after-session-setup;protocol-frame=not-sent;worker-response-bytes=0");
+    }
+
+    {
+        ScopedPipeHandle replay_pipe;
+        const auto [new_session_id, new_nonce] = open_authenticated_pipe(replay_pipe);
+        if (new_session_id == stale_session_id || new_nonce == stale_session_nonce)
+            throw std::runtime_error("fresh broker session reused a stale replay correlation value");
+        DWORD replay_written = 0;
+        Check(WriteFile(replay_pipe.value, stale_session_ping_frame,
+            static_cast<DWORD>(stale_session_ping_frame_bytes), &replay_written, nullptr),
+            "WriteFile(stale authenticated-session Ping replay)");
+        if (replay_written != stale_session_ping_frame_bytes)
+            throw std::runtime_error("stale authenticated-session Ping replay was partially written");
+
+        const std::wstring expected_replay_record =
+            L"system-broker-pipe-protocol-negative=stale-session-replay;rejected=1;worker-launches=0;response-bytes=0";
+        bool replay_observed = false;
+        const ULONGLONG replay_record_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < replay_record_deadline) {
+            if (ReadFile(g_report_path).find(expected_replay_record) != std::wstring::npos) {
+                replay_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!replay_observed)
+            throw std::runtime_error("SYSTEM broker did not record stale-session replay rejection within the bounded wait");
+
+        bool rejected_without_response = false;
+        const ULONGLONG replay_close_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < replay_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(replay_pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(stale-session replay rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for a stale-session Ping replay");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close the stale-session replay connection without a response");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=stale-session-replay;connection-closed;response-bytes=0");
     }
 
     ScopedPipeHandle pipe;
@@ -7907,22 +7980,24 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const size_t protocol_transport_oversized_frame =
         count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;");
     const bool protocol_negative_records_valid =
-        protocol_negative_total == 7 &&
+        protocol_negative_total == 8 &&
         protocol_negative_record ==
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" &&
         protocol_wrong_nonce == 1 &&
+        count_report_lines(L"system-broker-pipe-protocol-negative=stale-session-replay;rejected=1;worker-launches=0;response-bytes=0") == 1 &&
         protocol_unsupported_version == 1 &&
         protocol_unsupported_operation == 1 &&
         protocol_malformed_magic == 1 &&
         protocol_short_frame == 1 &&
         protocol_oversized_frame == 1 &&
         protocol_transport_oversized_frame == 1 &&
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=7") == 1;
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=8") == 1;
     if (!protocol_negative_records_valid) {
         throw std::runtime_error(
             "SYSTEM broker protocol-negative report mismatch;total=" +
             std::to_string(protocol_negative_total) +
             ";wrong-nonce=" + std::to_string(protocol_wrong_nonce) +
+            ";stale-session-replay=" + std::to_string(count_report_lines(L"system-broker-pipe-protocol-negative=stale-session-replay;")) +
             ";unsupported-version=" + std::to_string(protocol_unsupported_version) +
             ";unsupported-operation=" + std::to_string(protocol_unsupported_operation) +
             ";malformed-magic=" + std::to_string(protocol_malformed_magic) +
