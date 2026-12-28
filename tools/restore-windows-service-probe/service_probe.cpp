@@ -3733,16 +3733,30 @@ static void ConnectToSystemBrokerPipe() {
             &negative_written, nullptr), "WriteFile(invalid-length frame to authenticated SYSTEM broker)");
         if (negative_written != frame_size)
             throw std::runtime_error("invalid-length protocol frame was partially written");
-        // Ensure the broker has consumed the complete message before treating
-        // its disconnect as proof of rejection. This is especially important
-        // for the transport-oversized case, where ReadFile returns
-        // ERROR_MORE_DATA and the server must discard the remainder.
-        if (!FlushFileBuffers(negative_pipe.value)) {
-            const DWORD error = GetLastError();
-            throw std::runtime_error(
-                "invalid-length protocol frame delivery flush failed;win32=" +
-                std::to_string(error));
+        // The broker disconnects before appending its rejection record.
+        // Wait for that authoritative server-side record rather than flushing
+        // the client pipe: FlushFileBuffers can itself return
+        // ERROR_PIPE_NOT_CONNECTED after the broker correctly rejects and
+        // closes a transport-oversized message (ERROR_MORE_DATA).
+        const std::wstring expected_broker_record =
+            frame_size > 100
+                ? L"system-broker-pipe-protocol-negative=transport-oversized-frame;rejected=1;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA"
+                : (frame_size < 36
+                    ? L"system-broker-pipe-protocol-negative=short-frame;rejected=1;worker-launches=0;response-bytes=0"
+                    : L"system-broker-pipe-protocol-negative=oversized-frame;rejected=1;worker-launches=0;response-bytes=0");
+        bool broker_rejection_observed = false;
+        const ULONGLONG broker_rejection_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < broker_rejection_deadline) {
+            if (ReadFile(g_report_path).find(expected_broker_record) != std::wstring::npos) {
+                broker_rejection_observed = true;
+                break;
+            }
+            Sleep(25);
         }
+        if (!broker_rejection_observed)
+            throw std::runtime_error(
+                "SYSTEM broker did not record invalid-length frame rejection within the bounded wait;frame-bytes=" +
+                std::to_string(frame_size));
         bool rejected_without_response = false;
         const ULONGLONG negative_deadline = GetTickCount64() + 7000;
         while (GetTickCount64() < negative_deadline) {
