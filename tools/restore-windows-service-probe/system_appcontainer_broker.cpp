@@ -5673,6 +5673,18 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 break;
             }
             const DWORD ack_error = GetLastError();
+            if (ack_error == ERROR_MORE_DATA) {
+                // A message longer than the four-byte ACK buffer is malformed.
+                // Disconnect immediately; do not drain attacker-controlled
+                // trailing bytes or reinterpret this framing error as a timeout.
+                Check(DisconnectNamedPipe(pipe.value),
+                    "DisconnectNamedPipe(SYSTEM broker after oversized response ACK)");
+                ++protocol_response_ack_malformed_rejections;
+                client_ack_malformed = true;
+                AppendReport(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=" +
+                    std::to_wstring(ack_bytes) + L";retry=0");
+                break;
+            }
             if (ack_error == ERROR_NO_DATA) {
                 Sleep(10);
                 continue;
