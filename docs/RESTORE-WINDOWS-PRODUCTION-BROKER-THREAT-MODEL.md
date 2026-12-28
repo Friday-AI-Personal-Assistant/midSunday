@@ -173,7 +173,7 @@ Cross-platform protocol unit tests, the disposable SYSTEM broker probe, and simu
 
 ## 11. Current status
 
-- The disposable CI SYSTEM broker's actual Rust Worker owner-crash proof passed in #427. #428 also passed an authenticated-pipe stale-session replay test: an old valid Ping frame was rejected on a fresh session with zero Worker launches and zero response bytes, and a subsequent fresh Ping succeeded.
+- The disposable CI SYSTEM broker's actual Rust Worker owner-crash proof passed in #427. #428 passed authenticated-pipe stale-session replay rejection: an old valid Ping frame was rejected on a fresh session with zero Worker launches and zero response bytes, and a subsequent fresh Ping succeeded. #429–#430 passed authenticated frame-timeout recovery, including two consecutive timed-out connections that were closed without responses while the broker continued to reject stale replay and process a fresh Ping.
 - Cross-platform #1409 passed Windows, macOS, Linux, and the Gitleaks history scan. Documentation-only verification runs #1410–#1412 are still in progress or queued.
 - The direct restricted-LocalService `CreateAppContainerToken` call still returns Win32 error 5.
 - The protocol crate remains an in-process contract; it does not itself provide transport I/O, peer authentication, or Restore authority.
