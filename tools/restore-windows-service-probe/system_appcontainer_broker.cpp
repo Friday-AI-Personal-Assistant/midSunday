@@ -5552,7 +5552,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             if (!wrong_nonce && !unsupported_version && !unsupported_operation &&
                 !malformed_magic && !stale_session_replay)
                 throw std::runtime_error(
-                    "Rust broker rejected a frame outside the four explicitly expected negative protocol cases");
+                    "Rust broker rejected a frame outside the five explicitly expected negative protocol cases");
             Check(DisconnectNamedPipe(pipe.value),
                 "DisconnectNamedPipe(SYSTEM broker after protocol rejection)");
             if (wrong_nonce) {
