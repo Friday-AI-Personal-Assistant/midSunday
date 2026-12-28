@@ -4057,9 +4057,10 @@ std::vector<BYTE> RunAppContainerWorker(
     startup.StartupInfo.hStdError = child_stderr.value;
     startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
     startup.lpAttributeList = worker_attributes.value;
-    const std::wstring command = L"\"" + g_worker_path +
+    const std::wstring command = L"\"" + g_worker_path + L"\"";
+    const std::wstring owner_crash_command = L"\"" + g_worker_path +
         L"\" --test-hold-open-after-response \"" + worker_ready_marker_path + L"\"";
-    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    std::vector<wchar_t> mutable_command(owner_crash_command.begin(), owner_crash_command.end());
     mutable_command.push_back(L'\0');
 
     // Diagnostic control: launch the exact same Worker image with the same
