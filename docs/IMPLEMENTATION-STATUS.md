@@ -440,3 +440,13 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - #393's success also validates the corrected mutable cleanup paths and mandatory exception-cleanup check. The proof covers deliberate C++ exception unwinding for three disposable files only; it does not establish cleanup after abrupt process termination, power loss, filesystem failure, or production deployment.
 - Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. The broker is still disposable CI infrastructure, not an installed production broker. No production permissions, ACLs, token privileges, or restricting SIDs were changed. Restore remains unavailable.
 - [Focused Windows Restore probe #393](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52259679269)
+
+
+## Windows Restore — partial resource acquisition and cleanup ownership (#394–#397, 2026-12-28)
+
+- #394 passed — added partial exception-unwinding stages after acquiring one, two, or three disposable resource files. The test checks that handles close before cleanup guards delete acquired files.
+- #395 passed — forced CreateFileW to fail after one or two successful acquisitions. It requires the expected missing-parent error and verifies cleanup of earlier files plus absence of the failed target.
+- #396 passed — tested a CREATE_NEW collision against a pre-existing sentinel. The collision must not arm cleanup ownership; the original sentinel and its contents must survive.
+- #397 passed — added explicit braces to ensure partial-acquisition cleanup guards are armed only after each corresponding CreateFileW succeeds.
+- Evidence boundary: these tests cover controlled C++ exception unwinding and acquisition-failure cleanup in disposable CI files. They do not cover abrupt process termination, power loss, filesystem failure, production resource authorization, or installed broker behavior. No production permissions, ACLs, token privileges, or restricting SIDs were changed. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5; Restore remains unavailable.
+- [#394](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52262820313) · [#395](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52263537481) · [#396](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52264437635) · [#397](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52265104161)
