@@ -521,3 +521,11 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - The next legitimate Ping completed successfully, including the validated Worker response and client acknowledgement. All eight pipe protocol-negative cases and all three handshake-negative cases passed in the focused Windows job.
 - [#428](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52293884095)
 - Evidence boundary: disposable CI transport proof only, not installed production broker or production recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. Restore remains unavailable; no security boundary was relaxed.
+
+
+### Windows Restore — repeated authenticated pipe frame-timeout recovery (#429–#430, 2026-12-28)
+
+- #429 verified that an authenticated LocalService peer that sends no protocol frame is rejected after the bounded frame deadline; the connection closes and the disposable broker continues.
+- #430 repeated the case with a second consecutive authenticated connection. The broker required exactly two timeout rejections, each recording zero Worker launches and zero response bytes; the client verified both timed-out connections closed without response data. Stale-session replay rejection and the subsequent legitimate Ping/Worker exchange also passed.
+- The focused Windows job passed. [#429](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52304359160) · [#430](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52305376244)
+- Evidence boundary: disposable CI transport proof only, not installed production broker or physical Windows 10/11 validation. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. Restore remains unavailable; no security boundary was relaxed.
