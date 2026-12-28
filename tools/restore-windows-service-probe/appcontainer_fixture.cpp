@@ -439,6 +439,23 @@ extern "C" void WINAPI FixtureEntry() {
     }
 
     if (write_brokered_handle) {
+        // Positive control: the same DuplicateHandle helper must recognize a
+        // known-valid inherited handle before it is used to test the omitted
+        // decoy. This prevents an always-failing probe from looking successful.
+        HANDLE positive_control_duplicate = nullptr;
+        DWORD positive_control_error = ERROR_SUCCESS;
+        if (!TryDuplicateHandleForInspection(brokered_read_handle,
+                &positive_control_duplicate, &positive_control_error)) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(59);
+        }
+        if (!CloseHandle(positive_control_duplicate)) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(60);
+        }
+
         // A matching file identity means the deliberately unlisted handle
         // crossed the process boundary despite the explicit handle allow-list.
         HANDLE excluded_handle_duplicate = nullptr;
