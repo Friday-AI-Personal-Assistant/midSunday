@@ -5628,11 +5628,12 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         BrokerWorkerOwnership connection_worker;
         const bool retain_worker_for_owner_crash =
             !owner_crash_worker_retention_assigned &&
-            protocol_response_ack_timeout_rejections +
-                protocol_response_ack_malformed_rejections >= 4;
-        // Reserve the single retention slot while this candidate is alive.
-        // If its ACK is rejected, release the slot after local Worker cleanup
-        // so the next authenticated client can become the owner-crash witness.
+            protocol_response_ack_timeout_rejections == 1 &&
+            protocol_response_ack_malformed_rejections == 4 &&
+            protocol_response_ack_disconnect_rejections == 1;
+        // Reserve the single retention slot only after every expected hostile
+        // ACK case has been rejected. The next Worker is the final legitimate
+        // owner-crash witness; a failed ACK must not release/reuse this slot.
         if (retain_worker_for_owner_crash)
             owner_crash_worker_retention_assigned = true;
         const std::vector<BYTE> worker_response = RunAppContainerWorker(
@@ -5715,15 +5716,11 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 // This connection was already closed after its malformed ACK.
                 // Do not misclassify it as an ACK timeout, regardless of the
                 // order in which hostile ACK cases arrive.
-                if (retain_worker_for_owner_crash)
-                    owner_crash_worker_retention_assigned = false;
                 continue;
             }
             if (client_ack_disconnected) {
                 // The peer closed after receiving the response. Connection
                 // ownership cleanup reaps the Worker; this is not a timeout.
-                if (retain_worker_for_owner_crash)
-                    owner_crash_worker_retention_assigned = false;
                 continue;
             }
             Check(DisconnectNamedPipe(pipe.value),
@@ -5731,12 +5728,10 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             ++protocol_response_ack_timeout_rejections;
             AppendReport(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;response-bytes=" +
                 std::to_wstring(broker_response_bytes) + L";retry=0");
-            if (retain_worker_for_owner_crash)
-                owner_crash_worker_retention_assigned = false;
             continue;
         }
-        // The candidate reserved the one-shot slot before launch and kept it
-        // only after receiving a valid ACKR. Invalid ACK paths release it above.
+        // The final candidate reserved the one-shot slot before launch. Only
+        // its valid ACKR promotes the retained Worker into owner-crash proof.
         if (!retain_worker_for_owner_crash ||
             !owner_crash_worker_retention_assigned ||
             owner_crash_worker.process.value || owner_crash_worker.job.value)
