@@ -3219,16 +3219,18 @@ void RunBrokeredResourceHandleProbe(
     DeleteFileOnExit marker_cleanup{ &marker_path };
     DeleteFileOnExit excluded_handle_cleanup{ &excluded_handle_path };
 
-    // Exercise exception unwinding with three open files. The file handles do
-    // not grant FILE_SHARE_DELETE, so cleanup can succeed only after Handle
-    // destructors have closed them and the scope guards then delete the files.
-    const auto run_exception_cleanup_probe = [&]() {
+    // Exercise partial-acquisition rollback at each stage. The handles do
+    // not grant FILE_SHARE_DELETE, so scope guards can delete created files
+    // only after the corresponding Handle objects unwind and close.
+    const auto run_partial_exception_cleanup_probe = [&](int acquired_count) {
+        const std::wstring stem =
+            L"brokered-resource-cleanup-partial-" + std::to_wstring(acquired_count);
         std::wstring cleanup_a =
-            (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-a.tmp").wstring();
+            (std::filesystem::path(g_staging_root) / (stem + L"-a.tmp")).wstring();
         std::wstring cleanup_b =
-            (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-b.tmp").wstring();
+            (std::filesystem::path(g_staging_root) / (stem + L"-b.tmp")).wstring();
         std::wstring cleanup_c =
-            (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-c.tmp").wstring();
+            (std::filesystem::path(g_staging_root) / (stem + L"-c.tmp")).wstring();
         bool expected_exception_observed = false;
         try {
             [&]() {
@@ -3236,31 +3238,33 @@ void RunBrokeredResourceHandleProbe(
                 DeleteFileOnExit cleanup_b_on_exit{ &cleanup_b };
                 DeleteFileOnExit cleanup_c_on_exit{ &cleanup_c };
                 Handle cleanup_a_handle, cleanup_b_handle, cleanup_c_handle;
-                cleanup_a_handle.value = CreateFileW(cleanup_a.c_str(),
-                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
-                Check(cleanup_a_handle.value != INVALID_HANDLE_VALUE,
-                    "CreateFileW(exception cleanup canary A)");
-                cleanup_b_handle.value = CreateFileW(cleanup_b.c_str(),
-                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
-                Check(cleanup_b_handle.value != INVALID_HANDLE_VALUE,
-                    "CreateFileW(exception cleanup canary B)");
-                cleanup_c_handle.value = CreateFileW(cleanup_c.c_str(),
-                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
-                Check(cleanup_c_handle.value != INVALID_HANDLE_VALUE,
-                    "CreateFileW(exception cleanup canary C)");
-                throw std::runtime_error("expected brokered-resource cleanup exception");
+                const auto create_cleanup_file = [](const std::wstring& path, const char* label) {
+                    HANDLE handle = CreateFileW(path.c_str(),
+                        GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                    if (handle == INVALID_HANDLE_VALUE)
+                        Check(FALSE, label);
+                    return handle;
+                };
+                if (acquired_count >= 1)
+                    cleanup_a_handle.value = create_cleanup_file(cleanup_a,
+                        "CreateFileW(partial exception cleanup canary A)");
+                if (acquired_count >= 2)
+                    cleanup_b_handle.value = create_cleanup_file(cleanup_b,
+                        "CreateFileW(partial exception cleanup canary B)");
+                if (acquired_count >= 3)
+                    cleanup_c_handle.value = create_cleanup_file(cleanup_c,
+                        "CreateFileW(partial exception cleanup canary C)");
+                throw std::runtime_error("expected partial brokered-resource cleanup exception");
             }();
         } catch (const std::runtime_error& error) {
             if (std::string(error.what()) !=
-                "expected brokered-resource cleanup exception")
+                "expected partial brokered-resource cleanup exception")
                 throw;
             expected_exception_observed = true;
         }
         if (!expected_exception_observed)
-            throw std::runtime_error("exception cleanup probe did not observe its deliberate exception");
+            throw std::runtime_error("partial exception cleanup probe did not observe its deliberate exception");
 
         const std::wstring* paths[] = { &cleanup_a, &cleanup_b, &cleanup_c };
         for (const auto* path : paths) {
@@ -3271,12 +3275,13 @@ void RunBrokeredResourceHandleProbe(
             if (attributes != INVALID_FILE_ATTRIBUTES ||
                 (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND))
                 throw std::runtime_error(
-                    "exception cleanup probe left a temporary file or could not verify deletion;win32=" +
+                    "partial exception cleanup probe left a temporary file or could not verify deletion;win32=" +
                     std::to_string(error));
         }
-        AppendReport(L"system-broker-resource-handle-exception-cleanup=deliberate-exception-observed;three-handles-closed;three-files-deleted;verified");
     };
-    run_exception_cleanup_probe();
+    for (int acquired_count = 1; acquired_count <= 3; ++acquired_count)
+        run_partial_exception_cleanup_probe(acquired_count);
+    AppendReport(L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;handles-closed-before-delete;all-created-files-absent;verified");
 
     const char expected_payload[] = "brokered-resource-handle";
 
