@@ -1,0 +1,13 @@
+[package]
+name = "restore-native-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+restore-broker-protocol = { path = "../restore-broker-protocol" }
+restore-worker-bridge = { path = "../restore-worker-bridge" }
+midsunday-restore-worker-protocol = { path = "../restore-worker-protocol" }

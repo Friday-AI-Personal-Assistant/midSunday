@@ -1,0 +1,187 @@
+name: midSunday — Windows Restore security probe
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/windows-restore-security-probe.yml"
+      - "tools/restore-windows-service-probe/**"
+      - "tools/restore-native-bridge/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restricted-service-appcontainer:
+    name: Restricted LocalService AppContainer proof
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out midSunday source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Rust for the native broker bridge
+        shell: pwsh
+        run: |
+          $rustup = Join-Path $env:RUNNER_TEMP "rustup-init.exe"
+          Invoke-WebRequest "https://win.rustup.rs/x86_64" -OutFile $rustup
+          & $rustup -y --profile minimal --default-host x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "Rust installation failed; native broker bridge tests cannot be skipped." }
+          ($env:USERPROFILE + '\\.cargo\\bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Test and build the native Rust broker bridge
+        shell: pwsh
+        run: |
+          cargo test --manifest-path tools/restore-native-bridge/Cargo.toml -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Native Rust broker bridge tests failed." }
+          cargo build --manifest-path tools/restore-native-bridge/Cargo.toml --release
+          if ($LASTEXITCODE -ne 0) { throw "Native Rust broker bridge static library build failed." }
+          # Enable the crate's test-only fixture binaries: process_transport tests launch these
+          # executables by their CARGO_BIN_EXE paths (environment and launch-marker fixtures).
+          cargo test --manifest-path tools/restore-worker-protocol/Cargo.toml --features test-fixtures -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Rust Restore Worker protocol tests failed." }
+          cargo build --manifest-path tools/restore-worker-protocol/Cargo.toml --release --bin restore-worker
+          if ($LASTEXITCODE -ne 0) { throw "Rust Restore Worker executable build failed." }
+          Copy-Item "tools/restore-worker-protocol/target/release/restore-worker.exe" (Join-Path $env:RUNNER_TEMP "midsunday-restore-worker.exe") -Force
+          if (-not (Test-Path (Join-Path $env:RUNNER_TEMP "midsunday-restore-worker.exe"))) { throw "Rust Restore Worker executable was not staged for the native proof." }
+
+      - name: Build and run disposable Windows Restore service identity and protected-staging proof
+        shell: pwsh
+        run: |
+          $fixtureForService = Join-Path $env:RUNNER_TEMP "midsunday-appcontainer-fixture.exe"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe was not found; native service proof cannot be skipped." }
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual C++ x64 build tools were not found; native service proof cannot be skipped." }
+          $devCmd = Join-Path $vsPath "Common7/Tools/VsDevCmd.bat"
+          $exe = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.exe"
+          $systemBrokerExe = Join-Path $env:RUNNER_TEMP "midsunday-restore-system-appcontainer-broker.exe"
+          $minimalObj = Join-Path $env:RUNNER_TEMP "midsunday-restricted-peer-minimal.obj"
+          $minimalExe = Join-Path $env:RUNNER_TEMP "midsunday-restricted-peer-minimal.exe"
+          $cmd = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.cmd"
+          @"
+          @echo off
+          call "$devCmd" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b %errorlevel%
+          cl.exe /nologo /c /GS- /Zl /O1 "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\minimal_peer.cpp" /Fo:"$minimalObj"
+          if errorlevel 1 exit /b %errorlevel%
+          cl.exe /nologo /c /GS- /Zl /O1 "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\appcontainer_fixture.cpp" /Fo:"$env:RUNNER_TEMP\\midsunday-appcontainer-fixture.obj"
+          if errorlevel 1 exit /b %errorlevel%
+          link.exe /nologo /NODEFAULTLIB /ENTRY:FixtureEntry /SUBSYSTEM:CONSOLE /OUT:"$fixtureForService" "$env:RUNNER_TEMP\\midsunday-appcontainer-fixture.obj" kernel32.lib
+          if errorlevel 1 exit /b %errorlevel%
+          link.exe /nologo /NODEFAULTLIB /ENTRY:PeerEntry /SUBSYSTEM:CONSOLE /OUT:"$minimalExe" "$minimalObj" kernel32.lib
+          if errorlevel 1 exit /b %errorlevel%
+          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\system_appcontainer_broker.cpp" "$env:GITHUB_WORKSPACE\\tools\\restore-native-bridge\\target\\release\\restore_native_bridge.lib" /Fe:"$systemBrokerExe" /link Advapi32.lib Authz.lib User32.lib Userenv.lib Ole32.lib Bcrypt.lib Kernel32.lib Ntdll.lib Ws2_32.lib Synchronization.lib
+          if errorlevel 1 exit /b %errorlevel%
+          cl.exe /nologo /std:c++17 /EHsc /W4 /MT "$env:GITHUB_WORKSPACE\\tools\\restore-windows-service-probe\\service_probe.cpp" "$env:GITHUB_WORKSPACE\\tools\\restore-native-bridge\\target\\release\\restore_native_bridge.lib" /Fe:"$exe" /link Advapi32.lib Netapi32.lib User32.lib Kernel32.lib Ntdll.lib Ws2_32.lib Synchronization.lib Bcrypt.lib
+          if errorlevel 1 exit /b %errorlevel%
+          "@ | Set-Content -Path $cmd -Encoding ascii
+          & cmd.exe /d /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw "Native Windows Restore proof build failed with exit code $LASTEXITCODE." }
+
+          # Capture the exact ACCESS DENIED operation generated by the real
+          # LocalService CreateProcessW attempt. ProcMon is downloaded from
+          # Microsoft's Sysinternals distribution and is diagnostic-only.
+          $procmonZip = Join-Path $env:RUNNER_TEMP "ProcessMonitor.zip"
+          $procmonDir = Join-Path $env:RUNNER_TEMP "ProcessMonitor"
+          $procmonExe = Join-Path $procmonDir "Procmon64.exe"
+          $procmonTrace = Join-Path $env:RUNNER_TEMP "midsunday-restore-procmon.pml"
+          $procmonCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-procmon.csv"
+          $deniedCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-access-denied.csv"
+          $serviceDeniedCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-access-denied.csv"
+          $procmonStarted = $false
+          try {
+            Invoke-WebRequest -Uri "https://download.sysinternals.com/files/ProcessMonitor.zip" -OutFile $procmonZip
+            Expand-Archive -LiteralPath $procmonZip -DestinationPath $procmonDir -Force
+            if (-not (Test-Path $procmonExe)) { throw "Procmon64.exe was not found in the Microsoft Sysinternals archive." }
+            Start-Process -FilePath $procmonExe -ArgumentList @("/AcceptEula", "/Quiet", "/Minimized", "/NoFilter", "/BackingFile", $procmonTrace) | Out-Null
+            $procmonStarted = $true
+            & $procmonExe /WaitForIdle
+            if ($LASTEXITCODE -ne 0) { throw "ProcMon did not become ready (exit code $LASTEXITCODE)." }
+          } catch {
+            Write-Warning "ProcMon capture could not be started; the authoritative security proof will still run: $($_.Exception.Message)"
+          }
+
+          $proofExitCode = 0
+          try {
+            & $exe $minimalExe $fixtureForService
+            $proofExitCode = $LASTEXITCODE
+          } finally {
+            if ($procmonStarted) {
+              & $procmonExe /Terminate /Quiet
+              if ($LASTEXITCODE -ne 0) { Write-Warning "ProcMon termination returned exit code $LASTEXITCODE." }
+              $terminateDeadline = (Get-Date).AddSeconds(10)
+              do {
+                $remainingProcmon = Get-Process -Name "Procmon64" -ErrorAction SilentlyContinue
+                if (-not $remainingProcmon) { break }
+                Start-Sleep -Milliseconds 250
+              } while ((Get-Date) -lt $terminateDeadline)
+              if ($remainingProcmon) { Write-Warning "ProcMon did not exit before CSV export." }
+              if (Test-Path $procmonTrace) {
+                $exportProcess = Start-Process -FilePath $procmonExe -ArgumentList @("/OpenLog", $procmonTrace, "/SaveAs", $procmonCsv, "/Quiet") -Wait -PassThru
+                if ($exportProcess.ExitCode -ne 0) { Write-Warning "ProcMon CSV export returned exit code $($exportProcess.ExitCode)." }
+                if (Test-Path $procmonCsv) {
+                  $allEvents = Import-Csv -LiteralPath $procmonCsv
+                  $denied = @($allEvents | Where-Object { $_.Result -eq "ACCESS DENIED" })
+                  Write-Output "ProcMon ACCESS DENIED event count: $($denied.Count)"
+                  $denied | Select-Object -First 150 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" | Format-Table -Wrap
+                  $denied | Export-Csv -LiteralPath $deniedCsv -NoTypeInformation
+                  $probeNames = @("midsunday-restore-service-probe.exe", "midsunday-restore-system-appcontainer-broker.exe")
+                  $probeEvents = @($allEvents | Where-Object { $_."Process Name" -in $probeNames })
+                  $probeEventsCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-probe-events.csv"
+                  $serviceDenied = @($probeEvents | Where-Object {
+                    $_."Process Name" -eq "midsunday-restore-service-probe.exe" -and $_.Result -eq "ACCESS DENIED"
+                  })
+                  $brokerDenied = @($probeEvents | Where-Object {
+                    $_."Process Name" -eq "midsunday-restore-system-appcontainer-broker.exe" -and $_.Result -eq "ACCESS DENIED"
+                  })
+                  Write-Output "ProcMon Restore probe process event count: $($probeEvents.Count)"
+                  Write-Output "ProcMon LocalService probe ACCESS DENIED event count: $($serviceDenied.Count)"
+                  Write-Output "ProcMon SYSTEM broker ACCESS DENIED event count: $($brokerDenied.Count)"
+                  $serviceDenied |
+                    Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                    ConvertTo-Json -Depth 4 -Compress
+                  $brokerDenied |
+                    Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                    ConvertTo-Json -Depth 4 -Compress
+                  $serviceDenied | Export-Csv -LiteralPath $serviceDeniedCsv -NoTypeInformation
+                  $probeEvents | Where-Object { $_.Operation -match "Process|CreateFile|RegOpenKey" } |
+                    Select-Object -First 250 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
+                    Format-Table -Wrap
+                  $probeEvents | Export-Csv -LiteralPath $probeEventsCsv -NoTypeInformation
+                } else {
+                  Write-Warning "ProcMon did not produce the requested CSV export."
+                }
+              }
+            }
+          }
+          if ($proofExitCode -ne 0) { throw "Restricted Windows Restore security proof failed with exit code $proofExitCode." }
+      - name: Upload ProcMon access-denied trace
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-restore-procmon-access-denied
+          path: |
+            ${{ runner.temp }}/midsunday-restore-procmon.pml
+            ${{ runner.temp }}/midsunday-restore-access-denied.csv
+            ${{ runner.temp }}/midsunday-restore-service-access-denied.csv
+            ${{ runner.temp }}/midsunday-restore-probe-events.csv
+          if-no-files-found: ignore
+          retention-days: 2
+
+      - name: Token-composition diagnostic matrix (simulated results are NOT a security proof)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          # Diagnostic only. This step never replaces or masks the authoritative proof above:
+          # it runs after it (even when it failed), does not mask any failure, and its exit code
+          # never reflects a simulated result or the outcome of the SCM-created restricted token.
+          $exe = Join-Path $env:RUNNER_TEMP "midsunday-restore-service-probe.exe"
+          $fixture = Join-Path $env:RUNNER_TEMP "midsunday-appcontainer-fixture.exe"
+          if (-not (Test-Path $exe)) { throw "Probe executable is missing (the previous step failed before building it); the matrix cannot run." }
+          if (-not (Test-Path $fixture)) { throw "AppContainer fixture is missing; the matrix cannot run." }
+          & $exe --token-matrix $fixture
+          if ($LASTEXITCODE -ne 0) { throw "Token-composition matrix harness failed (exit code $LASTEXITCODE). This is a harness, control or cleanup failure, not a security result." }
