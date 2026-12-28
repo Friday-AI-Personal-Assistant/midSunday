@@ -8515,15 +8515,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-rust-protocol-transport=");
     const std::wstring rust_transport_prefix =
         L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=";
-    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 3 ||
+    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 4 ||
         rust_transport_record.rfind(rust_transport_prefix, 0) != 0 ||
         rust_transport_record.size() <= rust_transport_prefix.size() ||
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
         std::stoul(rust_transport_record.substr(rust_transport_prefix.size())) == 0)
-        throw std::runtime_error("SYSTEM broker did not accept exactly three Rust-generated Ping frames and produce bounded Worker requests");
+        throw std::runtime_error("SYSTEM broker did not accept exactly four Rust-generated Ping frames and produce bounded Worker requests");
     const std::wstring worker_launch_record =
         find_report_line(L"system-broker-worker-native-launch=");
-    if (count_report_lines(L"system-broker-worker-native-launch=") != 3 ||
+    if (count_report_lines(L"system-broker-worker-native-launch=") != 4 ||
         worker_launch_record != L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1")
         throw std::runtime_error("Rust Worker was not created suspended with an explicit three-handle list and verified Job Object containment");
     const std::wstring worker_stdio_record =
