@@ -3281,7 +3281,100 @@ void RunBrokeredResourceHandleProbe(
     };
     for (int acquired_count = 1; acquired_count <= 3; ++acquired_count)
         run_partial_exception_cleanup_probe(acquired_count);
-    AppendReport(L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;handles-closed-before-delete;all-created-files-absent;verified");
+
+    // Also force CreateFileW itself to fail after earlier acquisitions. The
+    // missing parent is checked first, making PATH_NOT_FOUND a deterministic
+    // fixture failure rather than an access-denied or sharing-mode result.
+    const auto run_partial_acquisition_failure_probe = [&](int acquired_count) {
+        const std::wstring stem =
+            L"brokered-resource-acquire-failure-" + std::to_wstring(acquired_count);
+        std::wstring cleanup_a =
+            (std::filesystem::path(g_staging_root) / (stem + L"-a.tmp")).wstring();
+        std::wstring cleanup_b =
+            (std::filesystem::path(g_staging_root) / (stem + L"-b.tmp")).wstring();
+        std::wstring cleanup_c =
+            (std::filesystem::path(g_staging_root) / (stem + L"-c.tmp")).wstring();
+        const std::wstring missing_parent =
+            (std::filesystem::path(g_staging_root) / (stem + L"-missing-parent")).wstring();
+        const std::wstring failed_path =
+            (std::filesystem::path(missing_parent) / L"must-not-exist.tmp").wstring();
+        const DWORD parent_attributes = GetFileAttributesW(missing_parent.c_str());
+        if (parent_attributes != INVALID_FILE_ATTRIBUTES ||
+            (GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND))
+            throw std::runtime_error("partial acquisition failure fixture parent unexpectedly exists or cannot be checked");
+
+        bool expected_failure_observed = false;
+        try {
+            [&]() {
+                DeleteFileOnExit cleanup_a_on_exit{ &cleanup_a };
+                DeleteFileOnExit cleanup_b_on_exit{ &cleanup_b };
+                DeleteFileOnExit cleanup_c_on_exit{ &cleanup_c };
+                Handle cleanup_a_handle, cleanup_b_handle, cleanup_c_handle;
+                const auto create_cleanup_file = [](const std::wstring& path, const char* label) {
+                    HANDLE handle = CreateFileW(path.c_str(),
+                        GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                    if (handle == INVALID_HANDLE_VALUE)
+                        Check(FALSE, label);
+                    return handle;
+                };
+                if (acquired_count >= 1)
+                    cleanup_a_handle.value = create_cleanup_file(cleanup_a,
+                        "CreateFileW(acquisition failure canary A)");
+                if (acquired_count >= 2)
+                    cleanup_b_handle.value = create_cleanup_file(cleanup_b,
+                        "CreateFileW(acquisition failure canary B)");
+                if (acquired_count >= 3)
+                    cleanup_c_handle.value = create_cleanup_file(cleanup_c,
+                        "CreateFileW(acquisition failure canary C)");
+
+                SetLastError(ERROR_SUCCESS);
+                HANDLE failed_handle = CreateFileW(failed_path.c_str(),
+                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                if (failed_handle != INVALID_HANDLE_VALUE) {
+                    CloseHandle(failed_handle);
+                    DeleteFileW(failed_path.c_str());
+                    throw std::runtime_error("partial acquisition failure fixture unexpectedly created a file");
+                }
+                const DWORD failure_error = GetLastError();
+                if (failure_error != ERROR_PATH_NOT_FOUND)
+                    throw std::runtime_error("partial acquisition failure fixture returned unexpected Win32 error " +
+                        std::to_string(failure_error));
+                throw std::runtime_error("expected partial acquisition CreateFileW failure");
+            }();
+        } catch (const std::runtime_error& error) {
+            if (std::string(error.what()) !=
+                "expected partial acquisition CreateFileW failure")
+                throw;
+            expected_failure_observed = true;
+        }
+        if (!expected_failure_observed)
+            throw std::runtime_error("partial acquisition failure probe did not observe its expected CreateFileW failure");
+
+        const std::wstring* paths[] = { &cleanup_a, &cleanup_b, &cleanup_c };
+        for (const auto* path : paths) {
+            SetLastError(ERROR_SUCCESS);
+            const DWORD attributes = GetFileAttributesW(path->c_str());
+            const DWORD error = attributes == INVALID_FILE_ATTRIBUTES ?
+                GetLastError() : ERROR_SUCCESS;
+            if (attributes != INVALID_FILE_ATTRIBUTES ||
+                (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND))
+                throw std::runtime_error(
+                    "partial acquisition failure cleanup left a temporary file or could not verify deletion;win32=" +
+                    std::to_string(error));
+        }
+        SetLastError(ERROR_SUCCESS);
+        const DWORD failed_attributes = GetFileAttributesW(failed_path.c_str());
+        const DWORD failed_error = failed_attributes == INVALID_FILE_ATTRIBUTES ?
+            GetLastError() : ERROR_SUCCESS;
+        if (failed_attributes != INVALID_FILE_ATTRIBUTES ||
+            (failed_error != ERROR_FILE_NOT_FOUND && failed_error != ERROR_PATH_NOT_FOUND))
+            throw std::runtime_error("partial acquisition failure fixture left its failed target behind");
+    };
+    run_partial_acquisition_failure_probe(1);
+    run_partial_acquisition_failure_probe(2);
+    AppendReport(L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;injected-create-failures-after=1,2;handles-closed-before-delete;all-created-files-absent;verified");
 
     const char expected_payload[] = "brokered-resource-handle";
 
