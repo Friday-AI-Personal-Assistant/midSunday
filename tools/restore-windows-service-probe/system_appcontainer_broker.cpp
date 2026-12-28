@@ -3541,6 +3541,8 @@ void RunBrokeredResourceHandleProbe(
 
     // Verify that the child-process owner terminates a newly created suspended
     // child if setup fails before Job Object assignment.
+    std::vector<wchar_t> failed_launch_command(command.begin(), command.end());
+    failed_launch_command.push_back(L'\0');
     Handle failed_launch_witness;
     bool expected_launch_failure_exception = false;
     try {
@@ -3550,7 +3552,7 @@ void RunBrokeredResourceHandleProbe(
             PROCESS_INFORMATION failed_launch_information{};
             SetLastError(ERROR_SUCCESS);
             const BOOL failed_launch_created = CreateProcessAsUserW(appcontainer_token, nullptr,
-                mutable_command.data(), nullptr, nullptr, TRUE,
+                failed_launch_command.data(), nullptr, nullptr, TRUE,
                 CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
                 g_staging_root.c_str(), &startup.StartupInfo, &failed_launch_information);
             const DWORD failed_launch_error = failed_launch_created
