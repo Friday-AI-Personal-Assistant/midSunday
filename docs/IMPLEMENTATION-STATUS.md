@@ -488,3 +488,10 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - The Job handle was non-inheritable and was not duplicated to the controller or child. The helper's termination closed the final Job handle; the child then exited and the independent controller witness confirmed it was no longer active (observed exit code 0). The test does not require ERROR_PROCESS_ABORTED for a Job Object kill.
 - Evidence boundary: this validates the Windows kernel Job-close fallback in a disposable same-user helper fixture. It does not prove that the production SYSTEM broker's real AppContainer Worker Job is configured or owned identically, nor production crash recovery. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. Restore remains unavailable; no production permissions, ACLs, token privileges, or restricting SIDs were changed.
 - [#409](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52271115105)
+
+### Windows Restore — Job Object owner termination isolation (#410–#411, 2026-12-28)
+
+- #410 failed only at explicit decoy cleanup: the controller's process witness lacked PROCESS_TERMINATE, so TerminateProcess returned Win32 error 5. The assigned-child termination and unassigned-decoy survival checks had already succeeded.
+- #411 added PROCESS_TERMINATE to the controller's two process witness handles and passed. The mandatory assertion verifies that helper termination closes its final Job handle, the assigned child exits, the unrelated decoy remains active, and the controller explicitly terminates and reaps the decoy.
+- Rust bridge tests passed 7/7; Worker protocol tests passed 31/31 (1 ignored); all seven authenticated-pipe protocol-negative checks and the disposable SYSTEM broker proof passed. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. This is not production broker crash-recovery or installation proof; Restore remains unavailable.
+- [#410](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52272106352) · [#411](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52272158882)
