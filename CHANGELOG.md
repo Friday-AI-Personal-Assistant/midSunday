@@ -1,3 +1,9 @@
+## 2026-12-28 — Windows broker cleanup after acquisition failures (#395)
+
+- #395 passed the focused Windows Restore security probe after adding deterministic `CreateFileW` failure cases following acquisition of one and two temporary files. The test requires the expected missing-parent error, then verifies acquired handles close and all created paths are absent; the failed target must also remain absent.
+- Restore Worker protocol tests passed 31, 0 failed, 1 ignored. This is disposable CI cleanup-test coverage only; it does not change production Restore behavior or resolve direct restricted-LocalService `CreateAppContainerToken` Win32 error 5. Restore remains unavailable.
+- Run: [#395](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52263537481)
+
 ## 2026-12-28 — Windows broker partial-acquisition exception cleanup (#394)
 
 - Extend the disposable broker resource-handle cleanup proof to inject a deliberate exception after acquiring one, two, and three temporary file handles. Each stage verifies that RAII closes acquired handles before scope guards delete the created files; all three paths must be absent afterward.

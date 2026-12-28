@@ -1,3 +1,9 @@
+## Windows Restore broker — acquisition-failure cleanup (#395)
+
+- #395 passed the focused Windows probe. It forces `CreateFileW` to fail with the expected `ERROR_PATH_NOT_FOUND` after one and two earlier temporary files have been acquired. During unwinding, handles close before cleanup guards run; the test verifies all acquired paths and the failed target are absent.
+- Restore Worker protocol tests: 31 passed, 0 failed, 1 ignored. This extends the #391–#394 exception-cleanup coverage, but remains a disposable CI fixture test, not production broker readiness. Direct restricted-LocalService `CreateAppContainerToken` still returns Win32 error 5; no production ACLs, token privileges, restricting SIDs, or Restore behavior changed. Restore remains unavailable.
+- Run: [#395](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52263537481)
+
 ## Windows Restore broker — partial-acquisition exception cleanup (#391–#394)
 
 - #391 verified cleanup after a deliberate exception with all three temporary resource files open. #392 failed earlier at the existing pre-frame pipe-disconnect check because client close was asynchronous; it did not establish a cleanup failure. #393 added a bounded wait for the broker's exact disconnect record and passed.
