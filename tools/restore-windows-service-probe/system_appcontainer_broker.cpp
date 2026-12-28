@@ -3247,18 +3247,21 @@ void RunBrokeredResourceHandleProbe(
                         Check(FALSE, label);
                     return handle;
                 };
-                if (acquired_count >= 1)
+                if (acquired_count >= 1) {
                     cleanup_a_handle.value = create_cleanup_file(cleanup_a,
                         "CreateFileW(partial exception cleanup canary A)");
                     cleanup_a_on_exit.armed = true;
-                if (acquired_count >= 2)
+                }
+                if (acquired_count >= 2) {
                     cleanup_b_handle.value = create_cleanup_file(cleanup_b,
                         "CreateFileW(partial exception cleanup canary B)");
                     cleanup_b_on_exit.armed = true;
-                if (acquired_count >= 3)
+                }
+                if (acquired_count >= 3) {
                     cleanup_c_handle.value = create_cleanup_file(cleanup_c,
                         "CreateFileW(partial exception cleanup canary C)");
                     cleanup_c_on_exit.armed = true;
+                }
                 throw std::runtime_error("expected partial brokered-resource cleanup exception");
             }();
         } catch (const std::runtime_error& error) {
@@ -3322,14 +3325,16 @@ void RunBrokeredResourceHandleProbe(
                         Check(FALSE, label);
                     return handle;
                 };
-                if (acquired_count >= 1)
+                if (acquired_count >= 1) {
                     cleanup_a_handle.value = create_cleanup_file(cleanup_a,
                         "CreateFileW(acquisition failure canary A)");
                     cleanup_a_on_exit.armed = true;
-                if (acquired_count >= 2)
+                }
+                if (acquired_count >= 2) {
                     cleanup_b_handle.value = create_cleanup_file(cleanup_b,
                         "CreateFileW(acquisition failure canary B)");
                     cleanup_b_on_exit.armed = true;
+                }
                 if (acquired_count >= 3)
                     cleanup_c_handle.value = create_cleanup_file(cleanup_c,
                         "CreateFileW(acquisition failure canary C)");
