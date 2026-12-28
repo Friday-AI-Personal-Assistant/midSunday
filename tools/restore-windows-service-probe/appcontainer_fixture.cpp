@@ -79,8 +79,12 @@ extern "C" void WINAPI FixtureEntry() {
     HANDLE brokered_resource_handle = nullptr;
     wchar_t* brokered_resource_path = nullptr;
     HANDLE brokered_read_handle = nullptr;
+    HANDLE brokered_excluded_handle = nullptr;
+    DWORD excluded_volume_serial = 0;
+    DWORD excluded_file_index_high = 0;
+    DWORD excluded_file_index_low = 0;
     if (write_brokered_handle) {
-        auto read_handle_value = [&command]() -> ULONG_PTR {
+        auto read_decimal_value = [&command]() -> ULONG_PTR {
             ULONG_PTR value = 0;
             bool has_digit = false;
             while (*command >= L'0' && *command <= L'9') {
@@ -94,12 +98,23 @@ extern "C" void WINAPI FixtureEntry() {
             command = SkipSpaces(command);
             return value;
         };
-        brokered_resource_handle = reinterpret_cast<HANDLE>(read_handle_value());
-        brokered_read_handle = reinterpret_cast<HANDLE>(read_handle_value());
+        brokered_resource_handle = reinterpret_cast<HANDLE>(read_decimal_value());
+        brokered_read_handle = reinterpret_cast<HANDLE>(read_decimal_value());
+        brokered_excluded_handle = reinterpret_cast<HANDLE>(read_decimal_value());
+        const ULONG_PTR volume_serial = read_decimal_value();
+        const ULONG_PTR file_index_high = read_decimal_value();
+        const ULONG_PTR file_index_low = read_decimal_value();
         if (!brokered_resource_handle || brokered_resource_handle == INVALID_HANDLE_VALUE ||
             !brokered_read_handle || brokered_read_handle == INVALID_HANDLE_VALUE ||
-            brokered_read_handle == brokered_resource_handle)
+            !brokered_excluded_handle || brokered_excluded_handle == INVALID_HANDLE_VALUE ||
+            brokered_read_handle == brokered_resource_handle ||
+            brokered_excluded_handle == brokered_resource_handle ||
+            brokered_excluded_handle == brokered_read_handle ||
+            volume_serial > MAXDWORD || file_index_high > MAXDWORD || file_index_low > MAXDWORD)
             ExitProcess(55);
+        excluded_volume_serial = static_cast<DWORD>(volume_serial);
+        excluded_file_index_high = static_cast<DWORD>(file_index_high);
+        excluded_file_index_low = static_cast<DWORD>(file_index_low);
         if (!ReadQuotedPath(&command, &brokered_resource_path)) ExitProcess(56);
         command = SkipSpaces(command);
     }
@@ -407,6 +422,18 @@ extern "C" void WINAPI FixtureEntry() {
     }
 
     if (write_brokered_handle) {
+        // A matching file identity means the deliberately unlisted handle
+        // crossed the process boundary despite the explicit handle allow-list.
+        BY_HANDLE_FILE_INFORMATION excluded_handle_info{};
+        if (GetFileInformationByHandle(brokered_excluded_handle, &excluded_handle_info) &&
+            excluded_handle_info.dwVolumeSerialNumber == excluded_volume_serial &&
+            excluded_handle_info.nFileIndexHigh == excluded_file_index_high &&
+            excluded_handle_info.nFileIndexLow == excluded_file_index_low) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(48);
+        }
+
         SetLastError(ERROR_SUCCESS);
         HANDLE direct_open = CreateFileW(brokered_resource_path, FILE_APPEND_DATA,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

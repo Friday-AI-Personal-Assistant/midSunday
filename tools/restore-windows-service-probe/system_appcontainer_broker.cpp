@@ -3200,11 +3200,24 @@ DWORD VerifyScmSourceService() {
 
 void RunBrokeredResourceHandleProbe(
     HANDLE appcontainer_token, HANDLE source_token, PSID package_sid) {
-    const std::wstring resource_path =
+    std::wstring resource_path =
         g_staging_root + L"\\\\brokered-resource-handle-canary.bin";
-    const std::wstring marker_path =
+    std::wstring marker_path =
         std::filesystem::path(g_marker_path).parent_path().wstring() +
         L"\\\\brokered-resource-handle-marker.bin";
+    std::wstring excluded_handle_path =
+        g_staging_root + L"\\\\brokered-resource-handle-excluded-canary.bin";
+    // Scope-bound cleanup also runs on exceptions, after child/job and file
+    // handles declared below have been terminated or closed.
+    struct DeleteFileOnExit {
+        std::wstring* path;
+        ~DeleteFileOnExit() {
+            if (path && !path->empty()) (void)DeleteFileW(path->c_str());
+        }
+    };
+    DeleteFileOnExit resource_cleanup{ &resource_path };
+    DeleteFileOnExit marker_cleanup{ &marker_path };
+    DeleteFileOnExit excluded_handle_cleanup{ &excluded_handle_path };
     const char expected_payload[] = "brokered-resource-handle";
 
     LocalDescriptor descriptor;
@@ -3229,12 +3242,37 @@ void RunBrokeredResourceHandleProbe(
     Check(read_resource.value != INVALID_HANDLE_VALUE,
         "CreateFileW(SYSTEM-only read resource handle)");
 
+    // This third handle is inheritable on purpose, but must not cross the
+    // boundary because it is omitted from PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+    Handle excluded_resource;
+    excluded_resource.value = CreateFileW(excluded_handle_path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        &resource_attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(excluded_resource.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(SYSTEM-only inheritable excluded handle)");
+    DWORD excluded_handle_flags = 0;
+    Check(GetHandleInformation(excluded_resource.value, &excluded_handle_flags),
+        "GetHandleInformation(excluded inheritable handle)");
+    if ((excluded_handle_flags & HANDLE_FLAG_INHERIT) == 0)
+        throw std::runtime_error("excluded decoy handle is not inheritable; allow-list exclusion test would be invalid");
+    BY_HANDLE_FILE_INFORMATION excluded_file_info{};
+    Check(GetFileInformationByHandle(excluded_resource.value, &excluded_file_info),
+        "GetFileInformationByHandle(excluded inheritable handle)");
+
     const std::wstring command =
         L"\"" + g_fixture_path + L"\" --write-brokered-handle " +
         std::to_wstring(static_cast<unsigned long long>(
             reinterpret_cast<ULONG_PTR>(append_resource.value))) + L" " +
         std::to_wstring(static_cast<unsigned long long>(
-            reinterpret_cast<ULONG_PTR>(read_resource.value))) +
+            reinterpret_cast<ULONG_PTR>(read_resource.value))) + L" " +
+        std::to_wstring(static_cast<unsigned long long>(
+            reinterpret_cast<ULONG_PTR>(excluded_resource.value))) + L" " +
+        std::to_wstring(static_cast<unsigned long long>(
+            excluded_file_info.dwVolumeSerialNumber)) + L" " +
+        std::to_wstring(static_cast<unsigned long long>(
+            excluded_file_info.nFileIndexHigh)) + L" " +
+        std::to_wstring(static_cast<unsigned long long>(
+            excluded_file_info.nFileIndexLow)) +
         L" \"" + resource_path + L"\" \"" + marker_path + L"\"";
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
@@ -3259,6 +3297,8 @@ void RunBrokeredResourceHandleProbe(
             "InitializeProcThreadAttributeList(brokered resource handles) failed;win32=" +
             std::to_string(error));
     }
+    // The inheritable decoy is deliberately absent: only these two handles
+    // are allowed to cross into the AppContainer fixture.
     HANDLE inherited_handles[] = { append_resource.value, read_resource.value };
     Check(UpdateProcThreadAttribute(attributes.value, 0,
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
@@ -3344,9 +3384,15 @@ void RunBrokeredResourceHandleProbe(
     read_resource.value = nullptr;
     Check(CloseHandle(append_resource.value), "CloseHandle(brokered append-only resource handle)");
     append_resource.value = nullptr;
+    Check(CloseHandle(excluded_resource.value), "CloseHandle(excluded inheritable decoy handle)");
+    excluded_resource.value = nullptr;
     Check(DeleteFileW(resource_path.c_str()), "DeleteFileW(brokered resource handles canary)");
+    resource_cleanup.path = nullptr;
+    Check(DeleteFileW(excluded_handle_path.c_str()), "DeleteFileW(excluded inheritable decoy canary)");
+    excluded_handle_cleanup.path = nullptr;
     Check(DeleteFileW(marker_path.c_str()), "DeleteFileW(brokered resource handles marker)");
-    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;job-contained=1;cleanup=verified");
+    marker_cleanup.path = nullptr;
+    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;job-contained=1;cleanup=verified");
 }
 
 std::vector<BYTE> RunAppContainerWorker(
