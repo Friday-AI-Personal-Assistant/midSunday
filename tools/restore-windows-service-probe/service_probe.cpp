@@ -3836,6 +3836,55 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-frame-timeout=connection-closed;worker-response-bytes=0");
     }
 
+    // Authenticate a second real LocalService peer and again deliberately withhold its
+    // protocol frame. The broker must enforce a second bounded frame deadline,
+    // close only this connection, launch no Worker, and remain available.
+    {
+        ScopedPipeHandle timeout_pipe;
+        (void)open_authenticated_pipe(timeout_pipe);
+        const std::wstring expected_timeout_record =
+            L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0";
+        bool two_timeouts_observed = false;
+        const ULONGLONG timeout_record_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < timeout_record_deadline) {
+            const std::wstring current_report = ReadFile(g_report_path);
+            const size_t first_timeout = current_report.find(expected_timeout_record);
+            if (first_timeout != std::wstring::npos &&
+                current_report.find(expected_timeout_record, first_timeout + expected_timeout_record.size()) != std::wstring::npos) {
+                two_timeouts_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!two_timeouts_observed)
+            throw std::runtime_error("SYSTEM broker did not record two authenticated protocol-frame timeouts within the bounded wait");
+
+        bool connection_closed = false;
+        const ULONGLONG timeout_close_deadline = GetTickCount64() + 3000;
+        while (GetTickCount64() < timeout_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(timeout_pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    connection_closed = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(authenticated frame-timeout closure) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker sent data on a timed-out authenticated connection");
+            Sleep(10);
+        }
+        if (!connection_closed)
+            throw std::runtime_error("SYSTEM broker did not close the authenticated frame-timeout connection");
+        AppendServiceReport(L"broker-pipe-client-frame-timeout=second-connection-closed;worker-response-bytes=0");
+    }
+
     // Preserve a valid Ping from a prior authenticated session, then disconnect
     // before sending it. The next authenticated connection must reject this
     // stale session tuple without launching a Worker or fabricating a response.
@@ -8026,7 +8075,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const size_t protocol_transport_oversized_frame =
         count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;");
     const bool protocol_negative_records_valid =
-        count_report_lines(L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0") == 1 &&
+        count_report_lines(L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0") == 2 &&
         protocol_negative_total == 8 &&
         protocol_negative_record ==
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" &&
