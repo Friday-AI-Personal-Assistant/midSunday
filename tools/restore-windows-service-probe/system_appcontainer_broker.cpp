@@ -5654,6 +5654,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         // unread message data.
         BYTE client_ack[4]{};
         bool client_ack_received = false;
+        bool client_ack_malformed = false;
         const ULONGLONG ack_deadline = GetTickCount64() + 5000;
         while (GetTickCount64() < ack_deadline) {
             DWORD ack_bytes = 0;
@@ -5663,6 +5664,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                     Check(DisconnectNamedPipe(pipe.value),
                         "DisconnectNamedPipe(SYSTEM broker after malformed response ACK)");
                     ++protocol_response_ack_malformed_rejections;
+                    client_ack_malformed = true;
                     AppendReport(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=" +
                         std::to_wstring(ack_bytes) + L";retry=0");
                     break;
@@ -5679,11 +5681,10 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 std::to_string(ack_error));
         }
         if (!client_ack_received) {
-            if (protocol_response_ack_malformed_rejections != 0 &&
-                protocol_response_ack_timeout_rejections +
-                    protocol_response_ack_malformed_rejections >= 2) {
-                // A malformed ACK already caused this connection to be closed.
-                // Count it as a rejected session and continue to a fresh client.
+            if (client_ack_malformed) {
+                // This connection was already closed after its malformed ACK.
+                // Do not misclassify it as an ACK timeout, regardless of the
+                // order in which hostile ACK cases arrive.
                 continue;
             }
             Check(DisconnectNamedPipe(pipe.value),

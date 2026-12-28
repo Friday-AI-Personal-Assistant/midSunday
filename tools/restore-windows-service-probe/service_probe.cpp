@@ -8391,7 +8391,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         rust_transport_record.size() <= rust_transport_prefix.size() ||
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
         std::stoul(rust_transport_record.substr(rust_transport_prefix.size())) == 0)
-        throw std::runtime_error("SYSTEM broker did not accept exactly one Rust-generated Ping frame and produce a bounded Worker request");
+        throw std::runtime_error("SYSTEM broker did not accept exactly three Rust-generated Ping frames and produce bounded Worker requests");
     const std::wstring worker_launch_record =
         find_report_line(L"system-broker-worker-native-launch=");
     if (count_report_lines(L"system-broker-worker-native-launch=") != 3 ||
@@ -8417,7 +8417,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-production-worker-token=") != 3 ||
         production_worker_token_record != expected_production_worker_token_record)
         throw std::runtime_error(
-            "SYSTEM broker did not prove exactly one CreateAppContainerToken Worker token from the restricted LocalService source");
+            "SYSTEM broker did not prove three CreateAppContainerToken Worker tokens from the restricted LocalService source");
 
     const size_t worker_response_validated_count =
         count_report_lines(L"system-broker-worker-response=validated;");
