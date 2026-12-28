@@ -3841,7 +3841,25 @@ static void ConnectToSystemBrokerPipe() {
     // close only this connection, launch no Worker, and remain available.
     {
         ScopedPipeHandle timeout_pipe;
-        (void)open_authenticated_pipe(timeout_pipe);
+        const auto [timeout_session_id, timeout_nonce] = open_authenticated_pipe(timeout_pipe);
+        void* late_frame_client = midsunday_restore_client_create(
+            timeout_session_id, timeout_nonce);
+        if (!late_frame_client)
+            throw std::runtime_error("Rust late-frame client creation failed");
+        struct LateFrameClientGuard {
+            void* value;
+            ~LateFrameClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } late_frame_client_guard{late_frame_client};
+        BYTE late_ping_frame[100]{};
+        size_t late_ping_frame_bytes = 0;
+        const int32_t late_ping_status = midsunday_restore_client_create_ping(
+            late_frame_client, late_ping_frame, sizeof(late_ping_frame),
+            &late_ping_frame_bytes);
+        if (late_ping_status != midsunday_restore_bridge_status_ok() ||
+            late_ping_frame_bytes != 36)
+            throw std::runtime_error("Rust client could not create valid Ping for post-timeout delivery test");
         const std::wstring expected_timeout_record =
             L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0";
         bool two_timeouts_observed = false;
@@ -3882,6 +3900,36 @@ static void ConnectToSystemBrokerPipe() {
         }
         if (!connection_closed)
             throw std::runtime_error("SYSTEM broker did not close the authenticated frame-timeout connection");
+
+        // A valid Ping created for this authenticated session must not be
+        // accepted if the client tries to send it only after the frame deadline
+        // has expired and the broker has disconnected the pipe.
+        DWORD late_written = 0;
+        if (WriteFile(timeout_pipe.value, late_ping_frame,
+                static_cast<DWORD>(late_ping_frame_bytes), &late_written, nullptr))
+            throw std::runtime_error("SYSTEM broker accepted a valid Ping sent after the authenticated frame timeout");
+        const DWORD late_write_error = GetLastError();
+        if (late_write_error != ERROR_BROKEN_PIPE &&
+            late_write_error != ERROR_PIPE_NOT_CONNECTED &&
+            late_write_error != ERROR_NO_DATA)
+            throw std::runtime_error("late Ping write failed for an unexpected reason after timeout;win32=" +
+                std::to_string(late_write_error));
+
+        DWORD late_response_bytes = 0;
+        if (PeekNamedPipe(timeout_pipe.value, nullptr, 0, nullptr,
+                &late_response_bytes, nullptr)) {
+            if (late_response_bytes != 0)
+                throw std::runtime_error("SYSTEM broker sent a response after rejecting a late post-timeout Ping");
+        } else {
+            const DWORD peek_error = GetLastError();
+            if (peek_error != ERROR_BROKEN_PIPE &&
+                peek_error != ERROR_PIPE_NOT_CONNECTED &&
+                peek_error != ERROR_NO_DATA)
+                throw std::runtime_error("PeekNamedPipe(post-timeout late Ping) failed;win32=" +
+                    std::to_string(peek_error));
+        }
+        AppendServiceReport(L"broker-pipe-client-late-frame-after-timeout=rejected;write-error=" +
+            std::to_wstring(late_write_error) + L";worker-response-bytes=0");
         AppendServiceReport(L"broker-pipe-client-frame-timeout=second-connection-closed;worker-response-bytes=0");
     }
 
