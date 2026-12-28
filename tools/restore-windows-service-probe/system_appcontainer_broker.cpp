@@ -5630,8 +5630,6 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             !owner_crash_worker_retention_assigned &&
             protocol_response_ack_timeout_rejections +
                 protocol_response_ack_malformed_rejections >= 4;
-        if (retain_worker_for_owner_crash)
-            owner_crash_worker_retention_assigned = true;
         const std::vector<BYTE> worker_response = RunAppContainerWorker(
             source_token, package_sid, security, worker_request, worker_request_bytes,
             retain_worker_for_owner_crash, connection_worker);
@@ -5726,11 +5724,13 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 std::to_wstring(broker_response_bytes) + L";retry=0");
             continue;
         }
-        // Transfer only the final acknowledged Worker to the outer owner-crash
-        // proof. Earlier unacknowledged responses must have been reaped locally.
+        // Consume the one-shot retention slot only after this candidate Worker
+        // has received a valid ACKR. Malformed, timed-out, or disconnected ACK
+        // sessions must not steal the owner-crash witness from the final client.
         if (!retain_worker_for_owner_crash ||
             owner_crash_worker.process.value || owner_crash_worker.job.value)
             throw std::runtime_error("acknowledged owner-crash Worker ownership state is invalid");
+        owner_crash_worker_retention_assigned = true;
         owner_crash_worker.process.value = connection_worker.process.value;
         owner_crash_worker.process.completed = connection_worker.process.completed;
         connection_worker.process.value = nullptr;
