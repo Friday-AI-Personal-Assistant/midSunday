@@ -6477,21 +6477,140 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     Check(StartServiceW(cleanup.system_broker_service, 0, nullptr),
         "StartServiceW(LocalSystem AppContainer broker)");
 
-    bool stopped = false;
-    SERVICE_STATUS status{};
+    // Wait for the broker to publish an independently verifiable live-worker
+    // boundary. Do not accept a normal service exit as the owner-crash proof.
+    const std::wstring ready_prefix = L"system-broker-worker-owner-crash-ready=";
+    std::wstring report;
+    std::wstring ready_line;
+    SERVICE_STATUS_PROCESS broker_status{};
+    bool ready = false;
     for (int attempt = 0; attempt < 300; ++attempt) {
-        Check(QueryServiceStatus(cleanup.system_broker_service, &status),
-            "QueryServiceStatus(LocalSystem AppContainer broker)");
-        if (status.dwCurrentState == SERVICE_STOPPED) {
-            stopped = true;
+        report = ReadFile(cleanup.report);
+        const size_t ready_position = report.find(ready_prefix);
+        DWORD needed = 0;
+        Check(QueryServiceStatusEx(cleanup.system_broker_service, SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&broker_status), sizeof(broker_status), &needed),
+            "QueryServiceStatusEx(wait for live SYSTEM broker Worker)");
+        if (ready_position != std::wstring::npos) {
+            const size_t ready_end = report.find_first_of(L"\\r\\n", ready_position);
+            ready_line = report.substr(ready_position,
+                ready_end == std::wstring::npos ? std::wstring::npos : ready_end - ready_position);
+            ready = true;
             break;
         }
+        if (broker_status.dwCurrentState == SERVICE_STOPPED)
+            throw std::runtime_error("SYSTEM broker stopped before publishing its live-worker owner-crash boundary");
         Sleep(100);
     }
-    if (!stopped)
-        throw std::runtime_error("LocalSystem AppContainer broker did not stop within 30 seconds");
+    if (!ready)
+        throw std::runtime_error("SYSTEM broker did not publish its live-worker owner-crash boundary within 30 seconds");
+    if (broker_status.dwCurrentState != SERVICE_RUNNING || broker_status.dwProcessId == 0)
+        throw std::runtime_error("SCM did not report a running own-process SYSTEM broker at the owner-crash boundary");
 
-    const std::wstring report = ReadFile(cleanup.report);
+    auto report_pid = [&](const wchar_t* key) -> DWORD {
+        const size_t key_position = ready_line.find(key);
+        if (key_position == std::wstring::npos)
+            throw std::runtime_error("SYSTEM broker owner-crash report is missing a required PID field");
+        const size_t value_start = key_position + wcslen(key);
+        const size_t value_end = ready_line.find(L';', value_start);
+        const std::wstring value = ready_line.substr(value_start,
+            value_end == std::wstring::npos ? std::wstring::npos : value_end - value_start);
+        size_t parsed = 0;
+        const unsigned long parsed_value = std::stoul(value, &parsed, 10);
+        if (parsed != value.size() || parsed_value == 0 || parsed_value > MAXDWORD)
+            throw std::runtime_error("SYSTEM broker owner-crash report contains an invalid PID");
+        return static_cast<DWORD>(parsed_value);
+    };
+    const DWORD reported_broker_pid = report_pid(L"broker-pid=");
+    const DWORD reported_worker_pid = report_pid(L"worker-pid=");
+    if (reported_broker_pid != broker_status.dwProcessId)
+        throw std::runtime_error("SYSTEM broker report PID does not match the SCM-reported service process");
+
+    ScopedFileHandle broker_process;
+    broker_process.value = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE |
+        PROCESS_QUERY_LIMITED_INFORMATION, FALSE, reported_broker_pid);
+    Check(broker_process.value != INVALID_HANDLE_VALUE,
+        "OpenProcess(SCM-identified disposable SYSTEM broker)");
+    ScopedFileHandle worker_process;
+    worker_process.value = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, reported_worker_pid);
+    Check(worker_process.value != INVALID_HANDLE_VALUE,
+        "OpenProcess(reported AppContainer Worker witness)");
+
+    auto process_image = [&](HANDLE process, const char* label) {
+        std::wstring image_path(32768, L'\\0');
+        DWORD image_length = static_cast<DWORD>(image_path.size());
+        Check(QueryFullProcessImageNameW(process, 0, image_path.data(), &image_length), label);
+        image_path.resize(image_length);
+        return image_path;
+    };
+    const std::wstring broker_image = process_image(broker_process.value,
+        "QueryFullProcessImageNameW(SYSTEM broker)");
+    const std::wstring worker_image = process_image(worker_process.value,
+        "QueryFullProcessImageNameW(AppContainer Worker)");
+    if (_wcsicmp(broker_image.c_str(), cleanup.system_broker_executable.c_str()) != 0)
+        throw std::runtime_error("SCM broker PID does not identify the expected disposable broker executable");
+    if (_wcsicmp(worker_image.c_str(), fixture_path.c_str()) != 0)
+        throw std::runtime_error("reported Worker PID does not identify the expected AppContainer fixture executable");
+
+    DWORD broker_exit_before = 0;
+    DWORD worker_exit_before = 0;
+    Check(GetExitCodeProcess(broker_process.value, &broker_exit_before),
+        "GetExitCodeProcess(SYSTEM broker before forced termination)");
+    Check(GetExitCodeProcess(worker_process.value, &worker_exit_before),
+        "GetExitCodeProcess(AppContainer Worker before broker termination)");
+    if (broker_exit_before != STILL_ACTIVE || worker_exit_before != STILL_ACTIVE)
+        throw std::runtime_error("broker or AppContainer Worker was not alive immediately before forced broker termination");
+
+    ScopedTokenHandle worker_token;
+    Check(OpenProcessToken(worker_process.value, TOKEN_QUERY, &worker_token.value),
+        "OpenProcessToken(AppContainer Worker owner-crash witness)");
+    BOOL worker_is_appcontainer = FALSE;
+    DWORD worker_token_bytes = 0;
+    Check(GetTokenInformation(worker_token.value, TokenIsAppContainer,
+        &worker_is_appcontainer, sizeof(worker_is_appcontainer), &worker_token_bytes),
+        "GetTokenInformation(TokenIsAppContainer owner-crash witness)");
+    if (worker_token_bytes != sizeof(worker_is_appcontainer) || !worker_is_appcontainer)
+        throw std::runtime_error("independently opened Worker process does not have an AppContainer token");
+
+    AppendServiceReport(L"system-broker-worker-owner-crash-observed=SCM-PID-matched=1;broker-image-verified=1;worker-image-verified=1;worker-appcontainer-token-verified=1;broker-live=1;worker-live=1");
+    // The controller owns no Job handle and does not duplicate it. Terminating
+    // only the SCM-identified broker must close the broker's final Job handle.
+    Check(TerminateProcess(broker_process.value, ERROR_PROCESS_ABORTED),
+        "TerminateProcess(disposable SYSTEM broker owner-crash test)");
+    const DWORD broker_wait = WaitForSingleObject(broker_process.value, 5000);
+    if (broker_wait != WAIT_OBJECT_0)
+        throw std::runtime_error("disposable SYSTEM broker did not terminate within five seconds;wait=" +
+            std::to_string(broker_wait));
+
+    bool broker_service_stopped = false;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        DWORD status_bytes = 0;
+        Check(QueryServiceStatusEx(cleanup.system_broker_service, SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&broker_status), sizeof(broker_status), &status_bytes),
+            "QueryServiceStatusEx(wait after forced SYSTEM broker termination)");
+        if (broker_status.dwCurrentState == SERVICE_STOPPED) {
+            broker_service_stopped = true;
+            break;
+        }
+        Sleep(50);
+    }
+    if (!broker_service_stopped)
+        throw std::runtime_error("SCM did not confirm SYSTEM broker STOPPED after forced process termination");
+
+    const DWORD worker_wait = WaitForSingleObject(worker_process.value, 5000);
+    DWORD worker_exit_after = STILL_ACTIVE;
+    Check(GetExitCodeProcess(worker_process.value, &worker_exit_after),
+        "GetExitCodeProcess(AppContainer Worker after broker termination)");
+    if (worker_wait != WAIT_OBJECT_0 || worker_exit_after == STILL_ACTIVE)
+        throw std::runtime_error("terminating the actual SYSTEM broker did not terminate its live AppContainer Worker;wait=" +
+            std::to_string(worker_wait) + ";exit-code=" + std::to_string(worker_exit_after));
+    AppendServiceReport(L"system-broker-worker-job-close=broker-terminated=1;broker-pid=" +
+        std::to_wstring(reported_broker_pid) + L";worker-pid=" +
+        std::to_wstring(reported_worker_pid) + L";worker-was-live-before=1;worker-terminated-on-broker-job-close=1;worker-exit=" +
+        std::to_wstring(worker_exit_after) + L";controller-held-no-job-handle=1;verified");
+
+    report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
             L"localservice-direct-appcontainer-create=",
             L"localservice-nt-create-lowbox-token=",
@@ -6538,6 +6657,9 @@ L"localservice-create-appcontainer-token=",
             L"system-broker-localservice-canary-read=",
             L"system-broker-appcontainer-canary=",
             L"system-broker-appcontainer-canary-cleanup=",
+            L"system-broker-worker-owner-crash-ready=",
+            L"system-broker-worker-owner-crash-observed=",
+            L"system-broker-worker-job-close=",
             L"system-broker-localservice-window-station-open=",
             L"system-broker-localservice-desktop-open="}) {
         size_t marker_position = report.find(marker);
