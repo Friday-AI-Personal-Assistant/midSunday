@@ -7682,7 +7682,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring resource_exception_cleanup =
         find_report_line(L"system-broker-resource-handle-exception-cleanup=");
     if (count_report_lines(L"system-broker-resource-handle-exception-cleanup=") != 1 ||
-        resource_exception_cleanup != L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;injected-create-failures-after=1,2;handles-closed-before-delete;all-created-files-absent;verified")
+        resource_exception_cleanup != L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;injected-create-failures-after=1,2;guard-armed-only-after-create;preexisting-sentinel-preserved;handles-closed-before-delete;all-created-files-absent;verified")
         throw std::runtime_error("brokered resource exception-path cleanup proof is missing or unsuccessful");
 
     const std::wstring staging_pin_before =

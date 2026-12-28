@@ -3211,8 +3211,9 @@ void RunBrokeredResourceHandleProbe(
     // handles declared below have been terminated or closed.
     struct DeleteFileOnExit {
         std::wstring* path;
+        bool armed = false;
         ~DeleteFileOnExit() {
-            if (path && !path->empty()) (void)DeleteFileW(path->c_str());
+            if (armed && path && !path->empty()) (void)DeleteFileW(path->c_str());
         }
     };
     DeleteFileOnExit resource_cleanup{ &resource_path };
@@ -3249,12 +3250,15 @@ void RunBrokeredResourceHandleProbe(
                 if (acquired_count >= 1)
                     cleanup_a_handle.value = create_cleanup_file(cleanup_a,
                         "CreateFileW(partial exception cleanup canary A)");
+                    cleanup_a_on_exit.armed = true;
                 if (acquired_count >= 2)
                     cleanup_b_handle.value = create_cleanup_file(cleanup_b,
                         "CreateFileW(partial exception cleanup canary B)");
+                    cleanup_b_on_exit.armed = true;
                 if (acquired_count >= 3)
                     cleanup_c_handle.value = create_cleanup_file(cleanup_c,
                         "CreateFileW(partial exception cleanup canary C)");
+                    cleanup_c_on_exit.armed = true;
                 throw std::runtime_error("expected partial brokered-resource cleanup exception");
             }();
         } catch (const std::runtime_error& error) {
@@ -3321,9 +3325,11 @@ void RunBrokeredResourceHandleProbe(
                 if (acquired_count >= 1)
                     cleanup_a_handle.value = create_cleanup_file(cleanup_a,
                         "CreateFileW(acquisition failure canary A)");
+                    cleanup_a_on_exit.armed = true;
                 if (acquired_count >= 2)
                     cleanup_b_handle.value = create_cleanup_file(cleanup_b,
                         "CreateFileW(acquisition failure canary B)");
+                    cleanup_b_on_exit.armed = true;
                 if (acquired_count >= 3)
                     cleanup_c_handle.value = create_cleanup_file(cleanup_c,
                         "CreateFileW(acquisition failure canary C)");
@@ -3374,7 +3380,63 @@ void RunBrokeredResourceHandleProbe(
     };
     run_partial_acquisition_failure_probe(1);
     run_partial_acquisition_failure_probe(2);
-    AppendReport(L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;injected-create-failures-after=1,2;handles-closed-before-delete;all-created-files-absent;verified");
+
+    // A cleanup guard must not claim ownership until CREATE_NEW succeeds.
+    // If acquisition fails because the name already exists, preserve that
+    // pre-existing file and its contents.
+    std::wstring sentinel_path =
+        (std::filesystem::path(g_staging_root) /
+            L"brokered-resource-cleanup-preexisting-sentinel.tmp").wstring();
+    const char sentinel_payload[] = "preexisting-cleanup-sentinel";
+    {
+        Handle sentinel_creator;
+        sentinel_creator.value = CreateFileW(sentinel_path.c_str(), GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        Check(sentinel_creator.value != INVALID_HANDLE_VALUE,
+            "CreateFileW(preexisting cleanup sentinel)");
+        DWORD written = 0;
+        Check(WriteFile(sentinel_creator.value, sentinel_payload,
+            sizeof(sentinel_payload) - 1, &written, nullptr),
+            "WriteFile(preexisting cleanup sentinel)");
+        if (written != sizeof(sentinel_payload) - 1)
+            throw std::runtime_error("preexisting cleanup sentinel write was incomplete");
+        Check(CloseHandle(sentinel_creator.value),
+            "CloseHandle(preexisting cleanup sentinel)");
+        sentinel_creator.value = nullptr;
+    }
+    {
+        DeleteFileOnExit sentinel_cleanup{ &sentinel_path };
+        SetLastError(ERROR_SUCCESS);
+        HANDLE collision = CreateFileW(sentinel_path.c_str(), GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        if (collision != INVALID_HANDLE_VALUE) {
+            CloseHandle(collision);
+            DeleteFileW(sentinel_path.c_str());
+            throw std::runtime_error("preexisting cleanup sentinel CREATE_NEW unexpectedly succeeded");
+        }
+        const DWORD collision_error = GetLastError();
+        if (collision_error != ERROR_FILE_EXISTS && collision_error != ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("preexisting cleanup sentinel returned unexpected Win32 error " +
+                std::to_string(collision_error));
+    }
+    Handle sentinel_reader;
+    sentinel_reader.value = CreateFileW(sentinel_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(sentinel_reader.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(verify preexisting cleanup sentinel survived)");
+    char sentinel_observed[sizeof(sentinel_payload)]{};
+    DWORD sentinel_read = 0;
+    Check(ReadFile(sentinel_reader.value, sentinel_observed,
+        sizeof(sentinel_payload) - 1, &sentinel_read, nullptr),
+        "ReadFile(verify preexisting cleanup sentinel)");
+    if (sentinel_read != sizeof(sentinel_payload) - 1 ||
+        memcmp(sentinel_observed, sentinel_payload, sizeof(sentinel_payload) - 1) != 0)
+        throw std::runtime_error("preexisting cleanup sentinel was deleted or modified after failed acquisition");
+    Check(CloseHandle(sentinel_reader.value),
+        "CloseHandle(verify preexisting cleanup sentinel)");
+    sentinel_reader.value = nullptr;
+    Check(DeleteFileW(sentinel_path.c_str()), "DeleteFileW(preexisting cleanup sentinel)");
+    AppendReport(L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;injected-create-failures-after=1,2;guard-armed-only-after-create;preexisting-sentinel-preserved;handles-closed-before-delete;all-created-files-absent;verified");
 
     const char expected_payload[] = "brokered-resource-handle";
 
@@ -3393,6 +3455,7 @@ void RunBrokeredResourceHandleProbe(
         &resource_attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(append_resource.value != INVALID_HANDLE_VALUE,
         "CreateFileW(SYSTEM-only append resource handle)");
+    resource_cleanup.armed = true;
     Handle read_resource;
     read_resource.value = CreateFileW(resource_path.c_str(), FILE_READ_DATA,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -3408,6 +3471,7 @@ void RunBrokeredResourceHandleProbe(
         &resource_attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(excluded_resource.value != INVALID_HANDLE_VALUE,
         "CreateFileW(SYSTEM-only inheritable excluded handle)");
+    excluded_handle_cleanup.armed = true;
     DWORD excluded_handle_flags = 0;
     Check(GetHandleInformation(excluded_resource.value, &excluded_handle_flags),
         "GetHandleInformation(excluded inheritable handle)");
@@ -3535,6 +3599,7 @@ void RunBrokeredResourceHandleProbe(
     if (marker_attributes == INVALID_FILE_ATTRIBUTES ||
         (marker_attributes & FILE_ATTRIBUTE_DIRECTORY))
         throw std::runtime_error("brokered resource handle fixture did not create its AppContainer marker");
+    marker_cleanup.armed = true;
 
     Check(CloseHandle(reader.value), "CloseHandle(brokered resource handles reader)");
     reader.value = nullptr;
