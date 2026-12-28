@@ -53,6 +53,7 @@ static std::wstring g_appcontainer_private_marker;
 static std::wstring g_appcontainer_lowbox_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 static bool g_system_broker_owner_crash_verified = false;
+static void WriteBrokerMarker(const std::wstring& path);
 
 // These helpers are defined later in the translation unit but are used by the
 // LocalService AppContainer probe above their definitions.
@@ -6177,6 +6178,25 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             }
             if (!stopped)
                 throw std::runtime_error("SCM did not confirm disposable LocalSystem broker STOPPED during cleanup");
+
+            // Release the waiting LocalService fixture even when the broker
+            // test aborts before its normal result handoff. Its report decides
+            // whether it follows the success or failure cleanup path.
+            const std::wstring broker_result_path =
+                cleanup.staging_root + L"\\appcontainer-broker-result.txt";
+            SetLastError(ERROR_SUCCESS);
+            const DWORD result_marker_attributes = GetFileAttributesW(broker_result_path.c_str());
+            if (result_marker_attributes == INVALID_FILE_ATTRIBUTES) {
+                const DWORD result_marker_error = GetLastError();
+                if (result_marker_error == ERROR_FILE_NOT_FOUND) {
+                    WriteBrokerMarker(broker_result_path);
+                } else if (result_marker_error != ERROR_PATH_NOT_FOUND) {
+                    throw std::runtime_error("cannot inspect broker result marker during cleanup;win32=" +
+                        std::to_string(result_marker_error));
+                }
+            } else if (result_marker_attributes & FILE_ATTRIBUTE_DIRECTORY) {
+                throw std::runtime_error("broker result marker path unexpectedly names a directory");
+            }
         });
         AttemptCleanupStep(failures, "delete disposable LocalSystem AppContainer broker", [&]() {
             if (!DeleteService(cleanup.system_broker_service)) {
@@ -6528,8 +6548,11 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
             ready = true;
             break;
         }
-        if (broker_status.dwCurrentState == SERVICE_STOPPED)
-            throw std::runtime_error("SYSTEM broker stopped before publishing its live-worker owner-crash boundary");
+        if (broker_status.dwCurrentState == SERVICE_STOPPED) {
+            std::wcout << L"DIAGNOSTIC: SYSTEM broker stopped before publishing its live-worker owner-crash boundary; broker report follows:" << std::endl;
+            std::wcout << report << std::endl;
+            throw std::runtime_error("SYSTEM broker stopped before publishing its live-worker owner-crash boundary; inspect the broker report above");
+        }
         Sleep(100);
     }
     if (!ready)
