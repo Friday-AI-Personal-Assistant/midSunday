@@ -3223,18 +3223,18 @@ void RunBrokeredResourceHandleProbe(
     // not grant FILE_SHARE_DELETE, so cleanup can succeed only after Handle
     // destructors have closed them and the scope guards then delete the files.
     const auto run_exception_cleanup_probe = [&]() {
-        const std::wstring cleanup_a =
+        std::wstring cleanup_a =
             (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-a.tmp").wstring();
-        const std::wstring cleanup_b =
+        std::wstring cleanup_b =
             (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-b.tmp").wstring();
-        const std::wstring cleanup_c =
+        std::wstring cleanup_c =
             (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-c.tmp").wstring();
         bool expected_exception_observed = false;
         try {
             [&]() {
-                DeleteFileOnExit cleanup_a_on_exit{ const_cast<std::wstring*>(&cleanup_a) };
-                DeleteFileOnExit cleanup_b_on_exit{ const_cast<std::wstring*>(&cleanup_b) };
-                DeleteFileOnExit cleanup_c_on_exit{ const_cast<std::wstring*>(&cleanup_c) };
+                DeleteFileOnExit cleanup_a_on_exit{ &cleanup_a };
+                DeleteFileOnExit cleanup_b_on_exit{ &cleanup_b };
+                DeleteFileOnExit cleanup_c_on_exit{ &cleanup_c };
                 Handle cleanup_a_handle, cleanup_b_handle, cleanup_c_handle;
                 cleanup_a_handle.value = CreateFileW(cleanup_a.c_str(),
                     GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
