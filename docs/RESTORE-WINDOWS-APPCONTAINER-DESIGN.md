@@ -278,3 +278,14 @@ The sequence required five broker connection attempts: one hostile-process rejec
 **Evidence boundary:** This verifies sequencing and rejection behaviour for these three cases in a disposable CI broker. It does not prove handling of malformed/oversized frames, replay/duplicate requests over the actual pipe, disconnects, or all timeout/cancellation paths. The simulated token matrix is not a security proof. The SYSTEM broker is not an installed production broker. Direct CreateAppContainerToken while impersonating restricted LocalService still fails with Win32 error 5. No backup/restore operation is authorized; Restore remains unavailable.
 
 **Next proof slice:** Add malformed and oversized frame cases, replay/duplicate request cases, and disconnect/timeout/cancellation cases to the actual authenticated pipe harness. For every rejection, require zero Worker launches, zero response bytes, bounded connection cleanup, and a later legitimate request where the test is intended to continue. Keep the existing source-token and AppContainer restrictions unchanged.
+
+
+## 18. Suspended-child cleanup across Job assignment (#399–#404, 2026-12-28)
+
+The disposable SYSTEM broker now has mandatory exception-unwinding checks for two suspended-child lifecycle points. #399 verifies cleanup when an AppContainer child is created but has not yet been assigned to a Job Object. #403 adds the later point: the child is assigned to the Job Object and membership is verified, but the child has not yet been resumed. #404 adds the exact mandatory assertion and proves the ChildProcess wrapper terminates the child while the Job handle remains open; this distinguishes process-wrapper cleanup from KILL_ON_JOB_CLOSE. The tests use an independent witness handle, require the process-aborted exit, and require the execution marker to remain absent.
+
+#400 and #401 exposed and then corrected an unrelated oversized-frame test synchronization issue; #402 passed with all seven authenticated-pipe protocol-negative cases. #403 and #404 also passed the native Rust bridge tests and Worker protocol suite.
+
+**Evidence boundary:** These are controlled exception-unwinding tests in disposable CI. They do not prove cleanup after abrupt broker termination, power loss, filesystem failure, or production deployment. The SYSTEM broker is not installed production infrastructure. Direct restricted-LocalService CreateAppContainerToken still fails with Win32 error 5; Restore remains unavailable. No production permissions, ACLs, token privileges, or restricting SIDs were relaxed.
+
+**Next proof slice:** Exercise the same ChildProcess-owned cleanup after the child has been resumed and is demonstrably running, while keeping the Job handle open during unwinding. Require independent proof of termination, expected exit classification, and no post-failure completion marker. Preserve the existing suspended-before/after-Job cases and all protocol-negative assertions.
