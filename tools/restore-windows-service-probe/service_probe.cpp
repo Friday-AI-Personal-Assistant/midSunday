@@ -7715,6 +7715,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         resource_launch_failure_cleanup != L"system-broker-resource-handle-launch-failure-cleanup=created-suspended=1;injected-exception-before-job-assignment=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified")
         throw std::runtime_error("pre-Job suspended child termination and cleanup proof is missing or unsuccessful");
 
+    const std::wstring resource_post_job_launch_failure_cleanup =
+        find_report_line(L"system-broker-resource-handle-post-job-launch-failure-cleanup=");
+    if (count_report_lines(L"system-broker-resource-handle-post-job-launch-failure-cleanup=") != 1 ||
+        resource_post_job_launch_failure_cleanup != L"system-broker-resource-handle-post-job-launch-failure-cleanup=created-suspended=1;job-assigned-and-verified=1;injected-exception-before-resume=1;job-handle-still-open-during-child-cleanup=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified")
+        throw std::runtime_error("post-Job suspended child termination and cleanup proof is missing or unsuccessful");
+
     const std::wstring staging_pin_before =
         find_report_line(L"system-broker-staging-path-pin-before-child=");
     const std::wstring staging_pin_after =
