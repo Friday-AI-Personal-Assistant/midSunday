@@ -3733,6 +3733,16 @@ static void ConnectToSystemBrokerPipe() {
             &negative_written, nullptr), "WriteFile(invalid-length frame to authenticated SYSTEM broker)");
         if (negative_written != frame_size)
             throw std::runtime_error("invalid-length protocol frame was partially written");
+        // Ensure the broker has consumed the complete message before treating
+        // its disconnect as proof of rejection. This is especially important
+        // for the transport-oversized case, where ReadFile returns
+        // ERROR_MORE_DATA and the server must discard the remainder.
+        if (!FlushFileBuffers(negative_pipe.value)) {
+            const DWORD error = GetLastError();
+            throw std::runtime_error(
+                "invalid-length protocol frame delivery flush failed;win32=" +
+                std::to_string(error));
+        }
         bool rejected_without_response = false;
         const ULONGLONG negative_deadline = GetTickCount64() + 7000;
         while (GetTickCount64() < negative_deadline) {
