@@ -3218,6 +3218,66 @@ void RunBrokeredResourceHandleProbe(
     DeleteFileOnExit resource_cleanup{ &resource_path };
     DeleteFileOnExit marker_cleanup{ &marker_path };
     DeleteFileOnExit excluded_handle_cleanup{ &excluded_handle_path };
+
+    // Exercise exception unwinding with three open files. The file handles do
+    // not grant FILE_SHARE_DELETE, so cleanup can succeed only after Handle
+    // destructors have closed them and the scope guards then delete the files.
+    const auto run_exception_cleanup_probe = [&]() {
+        const std::wstring cleanup_a =
+            (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-a.tmp").wstring();
+        const std::wstring cleanup_b =
+            (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-b.tmp").wstring();
+        const std::wstring cleanup_c =
+            (std::filesystem::path(g_staging_root) / L"brokered-resource-cleanup-exception-c.tmp").wstring();
+        bool expected_exception_observed = false;
+        try {
+            [&]() {
+                DeleteFileOnExit cleanup_a_on_exit{ const_cast<std::wstring*>(&cleanup_a) };
+                DeleteFileOnExit cleanup_b_on_exit{ const_cast<std::wstring*>(&cleanup_b) };
+                DeleteFileOnExit cleanup_c_on_exit{ const_cast<std::wstring*>(&cleanup_c) };
+                Handle cleanup_a_handle, cleanup_b_handle, cleanup_c_handle;
+                cleanup_a_handle.value = CreateFileW(cleanup_a.c_str(),
+                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                Check(cleanup_a_handle.value != INVALID_HANDLE_VALUE,
+                    "CreateFileW(exception cleanup canary A)");
+                cleanup_b_handle.value = CreateFileW(cleanup_b.c_str(),
+                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                Check(cleanup_b_handle.value != INVALID_HANDLE_VALUE,
+                    "CreateFileW(exception cleanup canary B)");
+                cleanup_c_handle.value = CreateFileW(cleanup_c.c_str(),
+                    GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+                Check(cleanup_c_handle.value != INVALID_HANDLE_VALUE,
+                    "CreateFileW(exception cleanup canary C)");
+                throw std::runtime_error("expected brokered-resource cleanup exception");
+            }();
+        } catch (const std::runtime_error& error) {
+            if (std::string(error.what()) !=
+                "expected brokered-resource cleanup exception")
+                throw;
+            expected_exception_observed = true;
+        }
+        if (!expected_exception_observed)
+            throw std::runtime_error("exception cleanup probe did not observe its deliberate exception");
+
+        const std::wstring* paths[] = { &cleanup_a, &cleanup_b, &cleanup_c };
+        for (const auto* path : paths) {
+            SetLastError(ERROR_SUCCESS);
+            const DWORD attributes = GetFileAttributesW(path->c_str());
+            const DWORD error = attributes == INVALID_FILE_ATTRIBUTES ?
+                GetLastError() : ERROR_SUCCESS;
+            if (attributes != INVALID_FILE_ATTRIBUTES ||
+                (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND))
+                throw std::runtime_error(
+                    "exception cleanup probe left a temporary file or could not verify deletion;win32=" +
+                    std::to_string(error));
+        }
+        AppendReport(L"system-broker-resource-handle-exception-cleanup=deliberate-exception-observed;three-handles-closed;three-files-deleted;verified");
+    };
+    run_exception_cleanup_probe();
+
     const char expected_payload[] = "brokered-resource-handle";
 
     LocalDescriptor descriptor;

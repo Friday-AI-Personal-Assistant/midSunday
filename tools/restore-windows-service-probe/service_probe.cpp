@@ -7660,6 +7660,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         resource_handle_grant != L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;job-contained=1;cleanup=verified")
         throw std::runtime_error("explicit per-handle AppContainer resource grant proof is missing or unsuccessful");
 
+    const std::wstring resource_exception_cleanup =
+        find_report_line(L"system-broker-resource-handle-exception-cleanup=");
+    if (count_report_lines(L"system-broker-resource-handle-exception-cleanup=") != 1 ||
+        resource_exception_cleanup != L"system-broker-resource-handle-exception-cleanup=deliberate-exception-observed;three-handles-closed;three-files-deleted;verified")
+        throw std::runtime_error("brokered resource exception-path cleanup proof is missing or unsuccessful");
+
     const std::wstring staging_pin_before =
         find_report_line(L"system-broker-staging-path-pin-before-child=");
     const std::wstring staging_pin_after =
