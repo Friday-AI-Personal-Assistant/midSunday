@@ -1,3 +1,10 @@
+## 2026-12-28 — Windows broker partial-acquisition exception cleanup (#394)
+
+- Extend the disposable broker resource-handle cleanup proof to inject a deliberate exception after acquiring one, two, and three temporary file handles. Each stage verifies that RAII closes acquired handles before scope guards delete the created files; all three paths must be absent afterward.
+- #394 passed the focused Windows Restore security probe. Rust broker tests passed 31/31 (1 ignored), and the mandatory report assertion for partial-acquisition stages 1, 2, and 3 passed.
+- This strengthens test-fixture cleanup evidence only. No production Restore behavior, token privileges, restricting SIDs, or production ACLs changed. Direct restricted-LocalService `CreateAppContainerToken` still fails with Win32 error 5; Restore remains unavailable.
+- Run: [#394](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52262820313)
+
 ## 2026-12-24 — Windows helper-cleanup panic-test stabilization (#1354, #1380, #1381)
 
 - #1354 and #1380 failed the Windows Cross-platform build in the same two bounded helper-cleanup panic tests. Both expected `Err(WriterPanicked)` but received `Err(TimedOut)`; the test-created panic threads could be delayed by Windows CI scheduling before the production helper's 500 ms cleanup deadline.

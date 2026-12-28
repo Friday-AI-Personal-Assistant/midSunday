@@ -1,3 +1,10 @@
+## Windows Restore broker — partial-acquisition exception cleanup (#391–#394)
+
+- #391 verified cleanup after a deliberate exception with all three temporary resource files open. #392 failed earlier at the existing pre-frame pipe-disconnect check because client close was asynchronous; it did not establish a cleanup failure. #393 added a bounded wait for the broker's exact disconnect record and passed.
+- #394 extends the cleanup test to throw after acquiring one, two, and three files. Scope guards are declared before the RAII handles, so handles close first during unwinding; the test verifies every created path is absent at each stage. The focused Windows probe passed, including Rust broker tests (31 passed, 0 failed, 1 ignored).
+- Evidence boundary: this is disposable CI harness cleanup coverage, not production broker readiness. Direct restricted-LocalService `CreateAppContainerToken` still returns Win32 error 5; no production ACLs, token privileges, restricting SIDs, or Restore behavior were changed. Restore remains unavailable.
+- Run: [#394](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52262820313)
+
 ## Windows Restore Worker helper-cleanup tests — deterministic panic classification (#1354, #1380, #1381)
 
 - #1354 and #1380 failed the same two Windows protocol tests: `successful_helper_cleanup_joins_reader_even_when_writer_panics` and `successful_helper_cleanup_collects_both_panics`. Both observed `Err(TimedOut)` instead of the expected `Err(WriterPanicked)`; synthetic test threads could be delayed by Windows CI scheduling before the production helper's 500 ms bounded cleanup deadline.
