@@ -3335,9 +3335,11 @@ void RunBrokeredResourceHandleProbe(
                         "CreateFileW(acquisition failure canary B)");
                     cleanup_b_on_exit.armed = true;
                 }
-                if (acquired_count >= 3)
+                if (acquired_count >= 3) {
                     cleanup_c_handle.value = create_cleanup_file(cleanup_c,
                         "CreateFileW(acquisition failure canary C)");
+                    cleanup_c_on_exit.armed = true;
+                }
 
                 SetLastError(ERROR_SUCCESS);
                 HANDLE failed_handle = CreateFileW(failed_path.c_str(),
