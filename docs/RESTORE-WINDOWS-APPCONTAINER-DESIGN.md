@@ -364,3 +364,14 @@ The disposable SYSTEM broker pipe test now preserves a valid 36-byte Rust Ping f
 #428 passed with all eight pipe protocol-negative cases and all three handshake-negative cases. [Run #428](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52293884095)
 
 Evidence boundary: this validates stale-session replay rejection in the disposable CI transport. It does not establish installed production broker readiness or production recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
+
+
+## 25. Repeated authenticated pipe frame-timeout recovery (#429–#430, 2026-12-28)
+
+An authenticated LocalService peer may complete the broker handshake but send no protocol frame. The broker now treats expiration of its bounded five-second frame deadline as a per-connection rejection: it records the timeout, disconnects that pipe, and continues its authenticated connection loop rather than terminating the disposable broker.
+
+#429 tested one such timeout. #430 repeated the case with a second independently authenticated connection. The broker required exactly two timeout records, each specifying rejection with zero Worker launches and zero response bytes. The service probe verified that both timed-out connections closed without receiving response data. The test then continued through stale-session replay rejection and a fresh legitimate Ping/Worker exchange.
+
+Both runs passed. [Run #429](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52304359160) · [Run #430](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52305376244)
+
+Evidence boundary: this is repeated timeout-recovery evidence for the disposable CI broker only. It does not establish installed production broker readiness, production crash recovery, or physical Windows 10/11 behavior. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
