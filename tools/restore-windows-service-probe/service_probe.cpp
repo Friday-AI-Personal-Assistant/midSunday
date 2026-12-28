@@ -4273,6 +4273,123 @@ static void ConnectToSystemBrokerPipe() {
     }
 
     {
+        // Next, send a four-byte ACK after the short-ACK rejection. The broker
+        // must classify this wrong-content frame separately from an ACK timeout.
+        ScopedPipeHandle wrong_content_ack_pipe;
+        const auto [wrong_content_ack_session_id, wrong_content_ack_nonce] =
+            open_authenticated_pipe(wrong_content_ack_pipe);
+        void* wrong_content_ack_client = midsunday_restore_client_create(
+            wrong_content_ack_session_id, wrong_content_ack_nonce);
+        if (!wrong_content_ack_client)
+            throw std::runtime_error("Rust wrong-content-response-ACK client creation failed");
+        struct WrongContentAckClientGuard {
+            void* value;
+            ~WrongContentAckClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } wrong_content_ack_client_guard{wrong_content_ack_client};
+
+        BYTE wrong_content_ack_ping[100]{};
+        size_t wrong_content_ack_ping_bytes = 0;
+        const int32_t wrong_content_ack_ping_status =
+            midsunday_restore_client_create_ping(wrong_content_ack_client,
+                wrong_content_ack_ping, sizeof(wrong_content_ack_ping), &wrong_content_ack_ping_bytes);
+        if (wrong_content_ack_ping_status != midsunday_restore_bridge_status_ok() ||
+            wrong_content_ack_ping_bytes != 36)
+            throw std::runtime_error("Rust client could not create Ping for wrong-content response-ACK test");
+        DWORD wrong_content_ack_ping_written = 0;
+        Check(WriteFile(wrong_content_ack_pipe.value, wrong_content_ack_ping,
+            static_cast<DWORD>(wrong_content_ack_ping_bytes), &wrong_content_ack_ping_written, nullptr),
+            "WriteFile(Ping for wrong-content response-ACK test)");
+        if (wrong_content_ack_ping_written != wrong_content_ack_ping_bytes)
+            throw std::runtime_error("wrong-content response-ACK Ping frame was partially written");
+
+        BYTE wrong_content_ack_response[100]{};
+        DWORD wrong_content_ack_response_bytes = 0;
+        bool wrong_content_ack_response_received = false;
+        const ULONGLONG wrong_content_ack_response_deadline = GetTickCount64() + 10000;
+        while (GetTickCount64() < wrong_content_ack_response_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(wrong_content_ack_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                    throw std::runtime_error("broker closed wrong-content-ACK connection before sending its response");
+                throw std::runtime_error("PeekNamedPipe(wrong-content response-ACK response) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available == 0) {
+                Sleep(10);
+                continue;
+            }
+            Check(ReadFile(wrong_content_ack_pipe.value, wrong_content_ack_response,
+                sizeof(wrong_content_ack_response), &wrong_content_ack_response_bytes, nullptr),
+                "ReadFile(wrong-content response-ACK broker response)");
+            if (wrong_content_ack_response_bytes == 0)
+                throw std::runtime_error("broker returned an empty response in wrong-content response-ACK test");
+            wrong_content_ack_response_received = true;
+            break;
+        }
+        if (!wrong_content_ack_response_received)
+            throw std::runtime_error("broker did not return response before wrong-content response-ACK test deadline");
+        const int32_t wrong_content_ack_accept_status =
+            midsunday_restore_client_accept_response(wrong_content_ack_client,
+                wrong_content_ack_response, wrong_content_ack_response_bytes);
+        if (wrong_content_ack_accept_status != midsunday_restore_bridge_status_ok())
+            throw std::runtime_error("Rust client rejected valid response before wrong-content ACK injection;status=" +
+                std::to_string(wrong_content_ack_accept_status));
+
+        // Send a four-byte ACK. The broker requires the exact ACKR contents and must reject this four-byte invalid value immediately, without treating it as a timeout.
+        const BYTE wrong_content_ack[] = { 'N', 'O', 'P', 'E' };
+        DWORD wrong_content_ack_written = 0;
+        Check(WriteFile(wrong_content_ack_pipe.value, wrong_content_ack,
+            sizeof(wrong_content_ack), &wrong_content_ack_written, nullptr),
+            "WriteFile(wrong-content broker response ACK)");
+        if (wrong_content_ack_written != sizeof(wrong_content_ack))
+            throw std::runtime_error("wrong-content response ACK was partially written");
+
+        const std::wstring wrong_content_ack_prefix =
+            L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0";
+        bool wrong_content_ack_observed = false;
+        const ULONGLONG wrong_content_ack_record_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < wrong_content_ack_record_deadline) {
+            if (ReadFile(g_report_path).find(wrong_content_ack_prefix) != std::wstring::npos) {
+                wrong_content_ack_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!wrong_content_ack_observed)
+            throw std::runtime_error("broker did not record rejection of the four-byte response ACK");
+
+        bool wrong_content_ack_connection_closed = false;
+        const ULONGLONG wrong_content_ack_close_deadline = GetTickCount64() + 3000;
+        while (GetTickCount64() < wrong_content_ack_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(wrong_content_ack_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    wrong_content_ack_connection_closed = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(wrong-content response-ACK closure) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("broker sent unexpected data after wrong-content response ACK");
+            Sleep(10);
+        }
+        if (!wrong_content_ack_connection_closed)
+            throw std::runtime_error("broker did not close wrong-content response-ACK connection");
+        AppendServiceReport(L"broker-pipe-client-response-ack-wrong-content=connection-closed;extra-response-bytes=0;worker-terminated=1");
+    }
+
+    {
         // A valid Ping may complete and its response may be delivered, but a
         // client that withholds ACKR must not pin the broker or leave a Worker
         // alive. The broker must close this connection and accept the next one.
@@ -8515,15 +8632,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-rust-protocol-transport=");
     const std::wstring rust_transport_prefix =
         L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=";
-    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 4 ||
+    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 5 ||
         rust_transport_record.rfind(rust_transport_prefix, 0) != 0 ||
         rust_transport_record.size() <= rust_transport_prefix.size() ||
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
         std::stoul(rust_transport_record.substr(rust_transport_prefix.size())) == 0)
-        throw std::runtime_error("SYSTEM broker did not accept exactly four Rust-generated Ping frames and produce bounded Worker requests");
+        throw std::runtime_error("SYSTEM broker did not accept exactly five Rust-generated Ping frames and produce bounded Worker requests");
     const std::wstring worker_launch_record =
         find_report_line(L"system-broker-worker-native-launch=");
-    if (count_report_lines(L"system-broker-worker-native-launch=") != 4 ||
+    if (count_report_lines(L"system-broker-worker-native-launch=") != 5 ||
         worker_launch_record != L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1")
         throw std::runtime_error("Rust Worker was not created suspended with an explicit three-handle list and verified Job Object containment");
     const std::wstring worker_stdio_record =
@@ -8543,7 +8660,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-production-worker-token=");
     const std::wstring expected_production_worker_token_record =
         L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer";
-    if (count_report_lines(L"system-broker-production-worker-token=") != 4 ||
+    if (count_report_lines(L"system-broker-production-worker-token=") != 5 ||
         production_worker_token_record != expected_production_worker_token_record)
         throw std::runtime_error(
             "SYSTEM broker did not prove four CreateAppContainerToken Worker tokens from the restricted LocalService source");
@@ -8565,13 +8682,14 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         malformed_ack_log_position >= ack_timeout_log_position)
         throw std::runtime_error(
             "SYSTEM broker did not classify and log the malformed ACK before the later ACK timeout");
-    if (worker_response_validated_count != 4 ||
-        pipe_response_sent_count != 4 ||
+    if (worker_response_validated_count != 5 ||
+        pipe_response_sent_count != 5 ||
         pipe_response_ack_count != 1 ||
-        worker_cleanup_count != 4 ||
+        worker_cleanup_count != 5 ||
         count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=4;retry=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=1;retry=0") != 1) {
+        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=1;retry=0") != 1 ||
+        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
