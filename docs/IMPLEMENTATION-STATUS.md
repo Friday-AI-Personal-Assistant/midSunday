@@ -410,3 +410,10 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 
 **Evidence boundary:** The proof demonstrates explicit handle-list behavior in a disposable CI fixture. It does not establish production Restore resource authorization, installed broker security, transaction/recovery safety, or physical Windows 10/11 validation. Direct restricted-LocalService CreateAppContainerToken continues to return Win32 error 5. Restore remains unavailable.
 
+
+
+### Excluded-handle positive control (#389–#390, 2026-12-28)
+- #389 failed — commit cd65ac6 added a positive control using the known-valid inherited read handle, and updated the fixture plus mandatory assertion to require its report marker. The broker report producer was not updated until the next commit, so this intermediate commit's expected report and producer were out of sync. Treat this as a commit-sequencing failure, not a failure of the underlying handle-security behavior.
+- #390 passed — commit b58f1df updated the broker report producer to match the positive-control marker. The complete focused Windows job passed with the exact mandatory assertion. A valid inherited handle was successfully duplicated as a positive control; the unlisted inheritable decoy remained excluded. Separate append-only/read-only grants, denied path access and truncation, Job Object containment, and cleanup remained enforced.
+- This strengthens the disposable CI proof of explicit handle inheritance. It does not establish production Restore authorization, production broker installation/security, transaction or recovery safety, or physical Windows 10/11 validation. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. Restore remains unavailable.
+- [Focused Windows Restore probe #390](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52257772882)

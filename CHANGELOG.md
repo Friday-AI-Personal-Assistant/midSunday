@@ -3025,3 +3025,10 @@ Direct `CreateAppContainerToken` while impersonating restricted LocalService sti
 - Evidence boundary: this is a disposable CI proof of explicit handle-list behavior, not production Restore resource authorization or an installed broker. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. No production permissions, token restrictions, or ACLs were relaxed or changed. Restore remains unavailable.
 - [Focused Windows Restore probe #388](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52256746534)
 
+
+## 2026-12-28 — Excluded-handle positive control (#389–#390)
+
+- #389 failed — commit cd65ac6 added a positive control that duplicates the known-valid inherited read handle before checking the unlisted inheritable decoy. The fixture and service-probe assertion expected the new positive-control report field, but the broker report producer had not yet been updated in that intermediate commit. The native security job reached the focused proof and failed; this was an incomplete multi-commit sequence, not evidence that the valid handle or decoy security behavior regressed.
+- #390 passed — commit b58f1df updated the broker report producer to emit the exact positive-control field required by the fixture and mandatory service-probe assertion. The complete focused Windows job passed. The positive control confirms that DuplicateHandle can inspect a known-valid inherited handle; the decoy check confirms the unlisted inheritable handle is not available as that same resource. The existing two-handle append/read restrictions, denied path open/truncation, Job Object containment, and cleanup assertion remain mandatory.
+- No token restrictions, privileges, ACLs, production permissions, or Restore behavior were changed. This remains disposable CI handle-inheritance evidence, not production resource authorization or installed-broker proof. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5; Restore remains unavailable.
+- [Focused Windows Restore probe #390](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52257772882)
