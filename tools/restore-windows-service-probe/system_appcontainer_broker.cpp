@@ -4026,8 +4026,17 @@ std::vector<BYTE> RunAppContainerWorker(
             "CreateAppContainerToken returned an unexpected AppContainer package SID");
     AppendReport(L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer");
 
-    RunBrokeredResourceHandleProbe(
-        appcontainer_primary_token.value, source_token, package_sid);
+    // The explicit resource-handle grant proof is a broker-lifetime invariant,
+    // not a per-request operation. The broker now launches multiple Workers
+    // while testing connection recovery, so repeat execution would create
+    // duplicate proof records and reuse fixed canary paths. Run it once against
+    // the first verified AppContainer token; a failure remains fatal.
+    static bool resource_handle_probe_completed = false;
+    if (!resource_handle_probe_completed) {
+        RunBrokeredResourceHandleProbe(
+            appcontainer_primary_token.value, source_token, package_sid);
+        resource_handle_probe_completed = true;
+    }
 
     SIZE_T attribute_bytes = 0;
     SetLastError(ERROR_SUCCESS);
