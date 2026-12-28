@@ -28,15 +28,21 @@ static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
     return true;
 }
 
-// An unlisted inheritable handle should be absent in the child. Query its
-// stale numeric value through the documented Win32 API and require either
-// ERROR_INVALID_HANDLE or a different file identity. No SEH/CRT dependency.
-static bool TryGetFileInformation(HANDLE handle,
-    BY_HANDLE_FILE_INFORMATION* information, DWORD* error_code) {
+// Probe whether the unlisted numeric handle exists without passing a stale
+// handle directly to an object-specific API. DuplicateHandle reports an invalid
+// source handle through its normal BOOL/GetLastError contract and needs no SEH
+// or CRT support. If a handle was inherited or reused, inspect the duplicate's
+// file identity before closing it.
+static bool TryDuplicateHandleForInspection(HANDLE source,
+    HANDLE* duplicate, DWORD* error_code) {
+    *duplicate = nullptr;
     *error_code = ERROR_SUCCESS;
-    const BOOL queried = GetFileInformationByHandle(handle, information);
-    if (!queried) *error_code = GetLastError();
-    return queried != FALSE;
+    if (!DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(),
+            duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        *error_code = GetLastError();
+        return false;
+    }
+    return true;
 }
 
 static bool WriteMarker(const wchar_t* marker_path) {
@@ -435,24 +441,35 @@ extern "C" void WINAPI FixtureEntry() {
     if (write_brokered_handle) {
         // A matching file identity means the deliberately unlisted handle
         // crossed the process boundary despite the explicit handle allow-list.
-        BY_HANDLE_FILE_INFORMATION excluded_handle_info{};
-        DWORD excluded_query_error = ERROR_SUCCESS;
-        const bool excluded_query_succeeded = TryGetFileInformation(
-            brokered_excluded_handle, &excluded_handle_info,
-            &excluded_query_error);
-        if (!excluded_query_succeeded &&
-            excluded_query_error != ERROR_INVALID_HANDLE) {
+        HANDLE excluded_handle_duplicate = nullptr;
+        DWORD excluded_duplicate_error = ERROR_SUCCESS;
+        const bool excluded_handle_present = TryDuplicateHandleForInspection(
+            brokered_excluded_handle, &excluded_handle_duplicate,
+            &excluded_duplicate_error);
+        if (!excluded_handle_present &&
+            excluded_duplicate_error != ERROR_INVALID_HANDLE) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(49);
         }
-        if (excluded_query_succeeded &&
-            excluded_handle_info.dwVolumeSerialNumber == excluded_volume_serial &&
-            excluded_handle_info.nFileIndexHigh == excluded_file_index_high &&
-            excluded_handle_info.nFileIndexLow == excluded_file_index_low) {
-            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
-            HeapFree(GetProcessHeap(), 0, marker_path);
-            ExitProcess(48);
+        if (excluded_handle_present) {
+            BY_HANDLE_FILE_INFORMATION excluded_handle_info{};
+            const BOOL identity_read = GetFileInformationByHandle(
+                excluded_handle_duplicate, &excluded_handle_info);
+            const DWORD identity_error = identity_read ? ERROR_SUCCESS : GetLastError();
+            const BOOL duplicate_closed = CloseHandle(excluded_handle_duplicate);
+            if (!identity_read || !duplicate_closed) {
+                HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+                HeapFree(GetProcessHeap(), 0, marker_path);
+                ExitProcess(50);
+            }
+            if (excluded_handle_info.dwVolumeSerialNumber == excluded_volume_serial &&
+                excluded_handle_info.nFileIndexHigh == excluded_file_index_high &&
+                excluded_handle_info.nFileIndexLow == excluded_file_index_low) {
+                HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+                HeapFree(GetProcessHeap(), 0, marker_path);
+                ExitProcess(48);
+            }
         }
 
         SetLastError(ERROR_SUCCESS);
