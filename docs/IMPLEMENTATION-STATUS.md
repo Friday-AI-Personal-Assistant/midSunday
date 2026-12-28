@@ -513,3 +513,11 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - #427 independently verified the staged Rust Worker executable and AppContainer token, confirmed it was live in the broker-owned Job, terminated only the SCM-identified disposable SYSTEM broker, and observed the Worker exit while the controller held no Job handle. It recorded broker PID 8488, Worker PID 8800, Job active/total counts 2/2, request/response sizes 227/224 bytes, and exit code 0. All seven protocol-negative and three handshake-negative checks passed. [#427](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52278333981)
 - Cross-platform #1409 passed Windows, macOS, Linux, and Gitleaks. [#1409](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52276595422)
 - This is disposable CI evidence, not installed production-broker, service recovery, or physical Windows 10/11 proof. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. Restore remains unavailable; no security boundary was relaxed.
+
+
+### Windows Restore — authenticated pipe stale-session replay rejection (#428, 2026-12-28)
+
+- #428 passed an end-to-end replay test over the authenticated native pipe. A valid Ping frame created under an earlier authenticated session was replayed on a fresh session and rejected; the broker launched zero Workers and sent zero response bytes.
+- The next legitimate Ping completed successfully, including the validated Worker response and client acknowledgement. All eight pipe protocol-negative cases and all three handshake-negative cases passed in the focused Windows job.
+- [#428](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52293884095)
+- Evidence boundary: disposable CI transport proof only, not installed production broker or production recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5. Restore remains unavailable; no security boundary was relaxed.
