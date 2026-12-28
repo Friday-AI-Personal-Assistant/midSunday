@@ -6529,12 +6529,12 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     ScopedFileHandle broker_process;
     broker_process.value = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE |
         PROCESS_QUERY_LIMITED_INFORMATION, FALSE, reported_broker_pid);
-    Check(broker_process.value != INVALID_HANDLE_VALUE,
+    Check(broker_process.value != nullptr,
         "OpenProcess(SCM-identified disposable SYSTEM broker)");
     ScopedFileHandle worker_process;
     worker_process.value = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
         FALSE, reported_worker_pid);
-    Check(worker_process.value != INVALID_HANDLE_VALUE,
+    Check(worker_process.value != nullptr,
         "OpenProcess(reported AppContainer Worker witness)");
 
     auto process_image = [&](HANDLE process, const char* label) {
