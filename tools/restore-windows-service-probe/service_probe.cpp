@@ -6147,7 +6147,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
             process.value = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE |
                 PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_status.dwProcessId);
             Check(process.value != nullptr, "OpenProcess(final SCM-identified LocalSystem broker)");
-            std::wstring image_path(32768, L'\\0');
+            std::wstring image_path(32768, L'\0');
             DWORD image_length = static_cast<DWORD>(image_path.size());
             Check(QueryFullProcessImageNameW(process.value, 0, image_path.data(), &image_length),
                 "QueryFullProcessImageNameW(final LocalSystem broker)");
