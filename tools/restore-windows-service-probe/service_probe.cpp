@@ -6132,21 +6132,50 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
         });
 
     if (cleanup.system_broker_service) {
-        AttemptCleanupStep(failures, "stop disposable LocalSystem AppContainer broker", [&]() {
-            SERVICE_STATUS status{};
-            Check(QueryServiceStatus(cleanup.system_broker_service, &status),
-                "QueryServiceStatus(final LocalSystem broker)");
-            if (status.dwCurrentState == SERVICE_STOPPED) return;
-            Check(ControlService(cleanup.system_broker_service, SERVICE_CONTROL_STOP, &status),
-                "ControlService(stop final LocalSystem broker)");
+        AttemptCleanupStep(failures, "terminate disposable LocalSystem AppContainer broker during cleanup", [&]() {
+            SERVICE_STATUS_PROCESS process_status{};
+            DWORD needed = 0;
+            Check(QueryServiceStatusEx(cleanup.system_broker_service, SC_STATUS_PROCESS_INFO,
+                reinterpret_cast<BYTE*>(&process_status), sizeof(process_status), &needed),
+                "QueryServiceStatusEx(final LocalSystem broker)");
+            if (process_status.dwCurrentState == SERVICE_STOPPED) return;
+            if (process_status.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
+                process_status.dwProcessId == 0)
+                throw std::runtime_error("SCM did not identify an own-process disposable LocalSystem broker for cleanup");
+
+            ScopedFileHandle process;
+            process.value = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE |
+                PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_status.dwProcessId);
+            Check(process.value != nullptr, "OpenProcess(final SCM-identified LocalSystem broker)");
+            std::wstring image_path(32768, L'\\0');
+            DWORD image_length = static_cast<DWORD>(image_path.size());
+            Check(QueryFullProcessImageNameW(process.value, 0, image_path.data(), &image_length),
+                "QueryFullProcessImageNameW(final LocalSystem broker)");
+            image_path.resize(image_length);
+            if (_wcsicmp(image_path.c_str(), cleanup.system_broker_executable.c_str()) != 0)
+                throw std::runtime_error("SCM cleanup PID does not identify the disposable SYSTEM broker executable");
+
+            DWORD exit_code = 0;
+            Check(GetExitCodeProcess(process.value, &exit_code),
+                "GetExitCodeProcess(final LocalSystem broker)");
+            if (exit_code == STILL_ACTIVE) {
+                Check(TerminateProcess(process.value, ERROR_PROCESS_ABORTED),
+                    "TerminateProcess(final disposable LocalSystem broker cleanup)");
+            }
+            if (WaitForSingleObject(process.value, 5000) != WAIT_OBJECT_0)
+                throw std::runtime_error("disposable LocalSystem broker did not exit during bounded cleanup");
+
             bool stopped = false;
             for (int attempt = 0; attempt < 100; ++attempt) {
-                Check(QueryServiceStatus(cleanup.system_broker_service, &status),
-                    "QueryServiceStatus(wait final LocalSystem broker)");
-                if (status.dwCurrentState == SERVICE_STOPPED) { stopped = true; break; }
+                needed = 0;
+                Check(QueryServiceStatusEx(cleanup.system_broker_service, SC_STATUS_PROCESS_INFO,
+                    reinterpret_cast<BYTE*>(&process_status), sizeof(process_status), &needed),
+                    "QueryServiceStatusEx(wait final LocalSystem broker)");
+                if (process_status.dwCurrentState == SERVICE_STOPPED) { stopped = true; break; }
                 Sleep(100);
             }
-            if (!stopped) throw std::runtime_error("LocalSystem AppContainer broker did not stop during cleanup");
+            if (!stopped)
+                throw std::runtime_error("SCM did not confirm disposable LocalSystem broker STOPPED during cleanup");
         });
         AttemptCleanupStep(failures, "delete disposable LocalSystem AppContainer broker", [&]() {
             if (!DeleteService(cleanup.system_broker_service)) {
@@ -6573,7 +6602,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     if (worker_token_bytes != sizeof(worker_is_appcontainer) || !worker_is_appcontainer)
         throw std::runtime_error("independently opened Worker process does not have an AppContainer token");
 
-    AppendServiceReport(L"system-broker-worker-owner-crash-observed=SCM-PID-matched=1;broker-image-verified=1;worker-image-verified=1;worker-appcontainer-token-verified=1;broker-live=1;worker-live=1");
+    std::wcout << L"DIAGNOSTIC: system-broker-worker-owner-crash-observed=SCM-PID-matched=1;broker-image-verified=1;worker-image-verified=1;worker-appcontainer-token-verified=1;broker-live=1;worker-live=1" << std::endl;
     // The controller owns no Job handle and does not duplicate it. Terminating
     // only the SCM-identified broker must close the broker's final Job handle.
     Check(TerminateProcess(broker_process.value, ERROR_PROCESS_ABORTED),
@@ -6605,10 +6634,10 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     if (worker_wait != WAIT_OBJECT_0 || worker_exit_after == STILL_ACTIVE)
         throw std::runtime_error("terminating the actual SYSTEM broker did not terminate its live AppContainer Worker;wait=" +
             std::to_string(worker_wait) + ";exit-code=" + std::to_string(worker_exit_after));
-    AppendServiceReport(L"system-broker-worker-job-close=broker-terminated=1;broker-pid=" +
+    std::wcout << L"DIAGNOSTIC: system-broker-worker-job-close=broker-terminated=1;broker-pid=" +
         std::to_wstring(reported_broker_pid) + L";worker-pid=" +
         std::to_wstring(reported_worker_pid) + L";worker-was-live-before=1;worker-terminated-on-broker-job-close=1;worker-exit=" +
-        std::to_wstring(worker_exit_after) + L";controller-held-no-job-handle=1;verified");
+        std::to_wstring(worker_exit_after) + L";controller-held-no-job-handle=1;verified" << std::endl;
 
     report = ReadFile(cleanup.report);
     for (const wchar_t* marker : {
