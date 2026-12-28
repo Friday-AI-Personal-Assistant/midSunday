@@ -6,12 +6,11 @@
 fn main() {
     #[cfg(feature = "test-fixtures")]
     let hold_marker = {
-        use std::os::unix::ffi::OsStrExt;
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         if args.is_empty() {
             None
         } else if args.len() == 2 &&
-            args[0] == std::ffi::OsStr::new("--test-hold-open-after-response") {
+            args[0].to_string_lossy() == "--test-hold-open-after-response" {
             Some(std::path::PathBuf::from(&args[1]))
         } else {
             eprintln!("Restore Worker received unsupported test arguments");
