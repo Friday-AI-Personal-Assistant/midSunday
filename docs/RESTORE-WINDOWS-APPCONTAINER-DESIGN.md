@@ -317,3 +317,21 @@ A disposable helper-process test now exercises the Windows kernel Job Object fal
 **Evidence boundary:** This validates Job Object member isolation in a disposable same-user helper fixture. It does not prove abrupt termination of the actual SYSTEM broker while its AppContainer Worker is running, installed production broker ownership, or production crash recovery. Direct restricted-LocalService CreateAppContainerToken remains Win32 error 5; Restore remains unavailable. No production permissions, ACLs, token privileges, or restricting SIDs were relaxed.
 
 **Next proof slice:** Exercise abrupt termination at the actual disposable SYSTEM broker/Worker boundary. The controller must observe a live AppContainer Worker before terminating only the broker owner, then independently verify that the broker's real Job handle closure terminates that Worker. Keep staging cleanup bounded and independently verified, and preserve the authenticated-pipe negative assertions. Do not infer production crash recovery from the CI harness.
+
+## 22. Disposable SYSTEM broker owner-crash containment (#412–#421, 2026-12-28)
+
+The probe now tests abrupt termination of the actual disposable LocalSystem SCM broker process while its broker-owned AppContainer child is live. The broker creates the Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, verifies membership, and keeps its Job handle open. The child is launched with handle inheritance disabled. The broker reports its own PID and the child PID only after the child has published its private staging marker and is confirmed alive. The controller matches the broker PID to QueryServiceStatusEx, independently opens both process objects, verifies their executable image paths, verifies the child token is an AppContainer token, and confirms both processes are still active. It then terminates only the SCM-identified broker process. The controller holds no Job handle and does not duplicate one. SCM must report the broker stopped, and the independently opened child process must become signaled within the bounded wait.
+
+The successful #420 record was:
+
+system-broker-worker-owner-crash-ready=broker-pid=6436;worker-pid=3632;worker-active=1;appcontainer-token-verified=1;job-contained=1;job-active-processes=2;job-total-processes=2;job-kill-on-close=1
+
+The controller then reported:
+
+system-broker-worker-job-close=broker-terminated=1;broker-pid=6436;worker-pid=3632;worker-was-live-before=1;worker-terminated-on-broker-job-close=1;worker-exit=0;controller-held-no-job-handle=1;verified
+
+Runs #412–#416 exposed an incorrect exact-one process-count assumption. #417 exposed a controller write to the protected report file and inadequate cleanup after an early test failure. #418–#419 reached the actual broker termination and observed the child exit, but failed the overall run because the mandatory assertion still expected the old normal-Job-close report. #420 corrected the assertion and passed the complete workflow. #421 passed after removing obsolete report-scan entries for controller-only diagnostics. [#420](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52275329932) · [#421](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52275875687)
+
+Evidence boundary: the child used for this owner-crash test is the broker-launched AppContainer fixture executable (appcontainer-fixture.exe). The Rust Restore Worker executable is separately launched and its bounded protocol exchange is validated, but it exits normally before this owner-crash boundary. Therefore this test does not yet prove that abrupt termination of the broker kills the Rust Worker itself, and it is not production broker crash-recovery or installed-service proof. The next test slice should hold the test-built Rust Worker alive after its valid response, keep its actual broker-owned Job handle open, then repeat the SCM-identified broker termination and independent Worker exit observation.
+
+Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. Restore remains unavailable. No production ACLs, token privileges, or restricting SIDs were relaxed.
