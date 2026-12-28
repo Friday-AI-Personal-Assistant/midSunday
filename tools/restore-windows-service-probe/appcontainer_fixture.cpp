@@ -28,34 +28,15 @@ static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
     return true;
 }
 
-// An unlisted inheritable handle should be absent in the child. Querying its
-// stale numeric value may raise STATUS_INVALID_HANDLE on Windows, which is the
-// expected outcome. Unexpected exceptions remain fatal to the probe.
-// Use EXCEPTION_POINTERS from the filter expression rather than the
-// GetExceptionCode intrinsic, which is not accepted by this MSVC build.
-static LONG FilterExpectedInvalidHandle(EXCEPTION_POINTERS* exception_info,
-    DWORD* exception_code) {
-    if (!exception_info || !exception_info->ExceptionRecord)
-        return EXCEPTION_CONTINUE_SEARCH;
-    const DWORD code = exception_info->ExceptionRecord->ExceptionCode;
-    if (code != 0xC0000008u) return EXCEPTION_CONTINUE_SEARCH;
-    *exception_code = code;
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-
+// An unlisted inheritable handle should be absent in the child. Query its
+// stale numeric value through the documented Win32 API and require either
+// ERROR_INVALID_HANDLE or a different file identity. No SEH/CRT dependency.
 static bool TryGetFileInformation(HANDLE handle,
-    BY_HANDLE_FILE_INFORMATION* information, DWORD* exception_code,
-    DWORD* error_code) {
-    *exception_code = ERROR_SUCCESS;
+    BY_HANDLE_FILE_INFORMATION* information, DWORD* error_code) {
     *error_code = ERROR_SUCCESS;
-    __try {
-        const BOOL queried = GetFileInformationByHandle(handle, information);
-        if (!queried) *error_code = GetLastError();
-        return queried != FALSE;
-    } __except (FilterExpectedInvalidHandle(
-        GetExceptionInformation(), exception_code)) {
-        return false;
-    }
+    const BOOL queried = GetFileInformationByHandle(handle, information);
+    if (!queried) *error_code = GetLastError();
+    return queried != FALSE;
 }
 
 static bool WriteMarker(const wchar_t* marker_path) {
@@ -455,19 +436,11 @@ extern "C" void WINAPI FixtureEntry() {
         // A matching file identity means the deliberately unlisted handle
         // crossed the process boundary despite the explicit handle allow-list.
         BY_HANDLE_FILE_INFORMATION excluded_handle_info{};
-        DWORD excluded_query_exception = ERROR_SUCCESS;
         DWORD excluded_query_error = ERROR_SUCCESS;
         const bool excluded_query_succeeded = TryGetFileInformation(
             brokered_excluded_handle, &excluded_handle_info,
-            &excluded_query_exception, &excluded_query_error);
-        if (excluded_query_exception != ERROR_SUCCESS &&
-            excluded_query_exception != 0xC0000008u) {
-            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
-            HeapFree(GetProcessHeap(), 0, marker_path);
-            ExitProcess(49);
-        }
+            &excluded_query_error);
         if (!excluded_query_succeeded &&
-            excluded_query_exception == ERROR_SUCCESS &&
             excluded_query_error != ERROR_INVALID_HANDLE) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
