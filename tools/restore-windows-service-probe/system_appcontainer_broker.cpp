@@ -3538,6 +3538,72 @@ void RunBrokeredResourceHandleProbe(
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.lpDesktop = const_cast<LPWSTR>(g_desktop_path.c_str());
     startup.lpAttributeList = attributes.value;
+
+    // Verify that the child-process owner terminates a newly created suspended
+    // child if setup fails before Job Object assignment.
+    Handle failed_launch_witness;
+    bool expected_launch_failure_exception = false;
+    try {
+        {
+            ChildProcess failed_launch_child;
+            Handle failed_launch_thread;
+            PROCESS_INFORMATION failed_launch_information{};
+            SetLastError(ERROR_SUCCESS);
+            const BOOL failed_launch_created = CreateProcessAsUserW(appcontainer_token, nullptr,
+                mutable_command.data(), nullptr, nullptr, TRUE,
+                CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                g_staging_root.c_str(), &startup.StartupInfo, &failed_launch_information);
+            const DWORD failed_launch_error = failed_launch_created
+                ? ERROR_SUCCESS : GetLastError();
+            if (!failed_launch_created)
+                throw std::runtime_error(
+                    "CreateProcessAsUserW(pre-Job cleanup fixture) failed;win32=" +
+                    std::to_string(failed_launch_error));
+
+            failed_launch_child.value = failed_launch_information.hProcess;
+            failed_launch_thread.value = failed_launch_information.hThread;
+            Check(DuplicateHandle(GetCurrentProcess(), failed_launch_child.value,
+                GetCurrentProcess(), &failed_launch_witness.value,
+                SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0),
+                "DuplicateHandle(pre-Job child termination witness)");
+            VerifyChildToken(failed_launch_child.value, source_token, package_sid);
+            throw std::runtime_error(
+                "expected pre-Job child-process cleanup exception");
+        }
+    } catch (const std::runtime_error& error) {
+        if (std::string(error.what()) !=
+            "expected pre-Job child-process cleanup exception")
+            throw;
+        expected_launch_failure_exception = true;
+    }
+    if (!expected_launch_failure_exception)
+        throw std::runtime_error(
+            "pre-Job child-process cleanup fixture did not observe its deliberate exception");
+    if (WaitForSingleObject(failed_launch_witness.value, 0) != WAIT_OBJECT_0)
+        throw std::runtime_error(
+            "ChildProcess cleanup did not terminate the suspended pre-Job child");
+    DWORD failed_launch_exit_code = STILL_ACTIVE;
+    Check(GetExitCodeProcess(failed_launch_witness.value, &failed_launch_exit_code),
+        "GetExitCodeProcess(pre-Job child termination witness)");
+    if (failed_launch_exit_code != ERROR_PROCESS_ABORTED)
+        throw std::runtime_error(
+            "pre-Job child cleanup returned an unexpected exit code " +
+            std::to_string(failed_launch_exit_code));
+    SetLastError(ERROR_SUCCESS);
+    const DWORD failed_launch_marker_attributes = GetFileAttributesW(marker_path.c_str());
+    const DWORD failed_launch_marker_error =
+        failed_launch_marker_attributes == INVALID_FILE_ATTRIBUTES
+            ? GetLastError() : ERROR_SUCCESS;
+    if (failed_launch_marker_attributes != INVALID_FILE_ATTRIBUTES ||
+        (failed_launch_marker_error != ERROR_FILE_NOT_FOUND &&
+            failed_launch_marker_error != ERROR_PATH_NOT_FOUND))
+        throw std::runtime_error(
+            "suspended pre-Job child unexpectedly created the AppContainer marker");
+    Check(CloseHandle(failed_launch_witness.value),
+        "CloseHandle(pre-Job child termination witness)");
+    failed_launch_witness.value = nullptr;
+    AppendReport(L"system-broker-resource-handle-launch-failure-cleanup=created-suspended=1;injected-exception-before-job-assignment=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified");
+
     PROCESS_INFORMATION information{};
     SetLastError(ERROR_SUCCESS);
     const BOOL created = CreateProcessAsUserW(appcontainer_token, nullptr,

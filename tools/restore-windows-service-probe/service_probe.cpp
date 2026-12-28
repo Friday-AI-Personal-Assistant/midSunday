@@ -7685,6 +7685,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         resource_exception_cleanup != L"system-broker-resource-handle-exception-cleanup=partial-acquisition-stages=1,2,3;injected-create-failures-after=1,2;guard-armed-only-after-create;preexisting-sentinel-preserved;handles-closed-before-delete;all-created-files-absent;verified")
         throw std::runtime_error("brokered resource exception-path cleanup proof is missing or unsuccessful");
 
+    const std::wstring resource_launch_failure_cleanup =
+        find_report_line(L"system-broker-resource-handle-launch-failure-cleanup=");
+    if (count_report_lines(L"system-broker-resource-handle-launch-failure-cleanup=") != 1 ||
+        resource_launch_failure_cleanup != L"system-broker-resource-handle-launch-failure-cleanup=created-suspended=1;injected-exception-before-job-assignment=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified")
+        throw std::runtime_error("pre-Job suspended child termination and cleanup proof is missing or unsuccessful");
+
     const std::wstring staging_pin_before =
         find_report_line(L"system-broker-staging-path-pin-before-child=");
     const std::wstring staging_pin_after =
