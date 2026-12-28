@@ -3685,6 +3685,133 @@ void RunBrokeredResourceHandleProbe(
     failed_job_witness.value = nullptr;
     AppendReport(L"system-broker-resource-handle-post-job-launch-failure-cleanup=created-suspended=1;job-assigned-and-verified=1;injected-exception-before-resume=1;job-handle-still-open-during-child-cleanup=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified");
 
+    // Exercise the same ChildProcess owner after the AppContainer child has
+    // actually resumed and published its marker. The fixture then holds open,
+    // allowing this scope to unwind while the Job handle remains alive.
+    Handle failed_running_job;
+    failed_running_job.value = CreateJobObjectW(nullptr, nullptr);
+    Check(failed_running_job.value != nullptr,
+        "CreateJobObjectW(running-child cleanup fixture)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION failed_running_limits{};
+    failed_running_limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(failed_running_job.value,
+        JobObjectExtendedLimitInformation, &failed_running_limits,
+        sizeof(failed_running_limits)),
+        "SetInformationJobObject(running-child cleanup fixture)");
+    const std::wstring failed_running_command =
+        L"\\""+ g_fixture_path + L"\\" --write-staging-marker \\"" +
+        marker_path + L"\\" --hold-open";
+    std::vector<wchar_t> failed_running_mutable_command(
+        failed_running_command.begin(), failed_running_command.end());
+    failed_running_mutable_command.push_back(L'\\0');
+    Handle failed_running_witness;
+    bool expected_running_child_exception = false;
+    SetLastError(ERROR_SUCCESS);
+    const DWORD old_running_marker_attributes =
+        GetFileAttributesW(marker_path.c_str());
+    if (old_running_marker_attributes != INVALID_FILE_ATTRIBUTES ||
+        GetLastError() != ERROR_FILE_NOT_FOUND)
+        throw std::runtime_error(
+            "running-child cleanup marker already exists before launch");
+    try {
+        {
+            ChildProcess failed_running_child;
+            Handle failed_running_thread;
+            PROCESS_INFORMATION failed_running_information{};
+            SetLastError(ERROR_SUCCESS);
+            const BOOL failed_running_created = CreateProcessAsUserW(
+                appcontainer_token, nullptr, failed_running_mutable_command.data(),
+                nullptr, nullptr, TRUE,
+                CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                g_staging_root.c_str(), &startup.StartupInfo,
+                &failed_running_information);
+            const DWORD failed_running_create_error = failed_running_created
+                ? ERROR_SUCCESS : GetLastError();
+            if (!failed_running_created)
+                throw std::runtime_error(
+                    "CreateProcessAsUserW(running-child cleanup fixture) failed;win32=" +
+                    std::to_string(failed_running_create_error));
+            failed_running_child.value = failed_running_information.hProcess;
+            failed_running_thread.value = failed_running_information.hThread;
+            Check(DuplicateHandle(GetCurrentProcess(), failed_running_child.value,
+                GetCurrentProcess(), &failed_running_witness.value,
+                SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0),
+                "DuplicateHandle(running-child termination witness)");
+            VerifyChildToken(failed_running_child.value, source_token, package_sid);
+            Check(AssignProcessToJobObject(failed_running_job.value,
+                failed_running_child.value),
+                "AssignProcessToJobObject(running-child cleanup fixture)");
+            BOOL failed_running_in_job = FALSE;
+            Check(IsProcessInJob(failed_running_child.value,
+                failed_running_job.value, &failed_running_in_job),
+                "IsProcessInJob(running-child cleanup fixture)");
+            if (!failed_running_in_job)
+                throw std::runtime_error(
+                    "running cleanup child was not assigned to its Job Object");
+            const DWORD failed_running_resume =
+                ResumeThread(failed_running_thread.value);
+            if (failed_running_resume != 1)
+                throw std::runtime_error(
+                    "ResumeThread(running-child cleanup fixture) did not resume exactly one suspended thread;result=" +
+                    std::to_string(failed_running_resume) + ";win32=" +
+                    std::to_string(GetLastError()));
+            marker_cleanup.armed = true;
+            bool running_marker_observed = false;
+            for (int attempt = 0; attempt < 200; ++attempt) {
+                const DWORD attributes = GetFileAttributesW(marker_path.c_str());
+                if (attributes != INVALID_FILE_ATTRIBUTES &&
+                    (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                    running_marker_observed = true;
+                    break;
+                }
+                Sleep(25);
+            }
+            if (!running_marker_observed)
+                throw std::runtime_error(
+                    "resumed AppContainer cleanup child did not publish its readiness marker within five seconds");
+            if (WaitForSingleObject(failed_running_child.value, 0) != WAIT_TIMEOUT)
+                throw std::runtime_error(
+                    "AppContainer cleanup child was not still running after publishing its marker");
+            DWORD running_child_exit_code = 0;
+            Check(GetExitCodeProcess(failed_running_child.value,
+                &running_child_exit_code),
+                "GetExitCodeProcess(running-child readiness check)");
+            if (running_child_exit_code != STILL_ACTIVE)
+                throw std::runtime_error(
+                    "AppContainer cleanup child exited before the injected exception");
+            throw std::runtime_error(
+                "expected running AppContainer child cleanup exception");
+        }
+    } catch (const std::runtime_error& error) {
+        if (std::string(error.what()) !=
+            "expected running AppContainer child cleanup exception")
+            throw;
+        expected_running_child_exception = true;
+    }
+    if (!expected_running_child_exception)
+        throw std::runtime_error(
+            "running AppContainer child cleanup fixture did not observe its deliberate exception");
+    // The Job remains open: termination here must come from ChildProcess.
+    if (WaitForSingleObject(failed_running_witness.value, 0) != WAIT_OBJECT_0)
+        throw std::runtime_error(
+            "ChildProcess cleanup did not terminate the resumed child while its Job remained open");
+    DWORD failed_running_exit_code = STILL_ACTIVE;
+    Check(GetExitCodeProcess(failed_running_witness.value,
+        &failed_running_exit_code),
+        "GetExitCodeProcess(running-child termination witness)");
+    if (failed_running_exit_code != ERROR_PROCESS_ABORTED)
+        throw std::runtime_error(
+            "running child cleanup returned an unexpected exit code " +
+            std::to_string(failed_running_exit_code));
+    Check(CloseHandle(failed_running_witness.value),
+        "CloseHandle(running-child termination witness)");
+    failed_running_witness.value = nullptr;
+    Check(DeleteFileW(marker_path.c_str()),
+        "DeleteFileW(running-child cleanup readiness marker)");
+    marker_cleanup.armed = false;
+    AppendReport(L"system-broker-resource-handle-running-child-failure-cleanup=created-suspended=1;job-assigned-and-verified=1;resumed=1;readiness-marker-observed=1;child-still-running-before-exception=1;job-handle-still-open-during-child-cleanup=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-removed=1;verified");
+
     PROCESS_INFORMATION information{};
     SetLastError(ERROR_SUCCESS);
     const BOOL created = CreateProcessAsUserW(appcontainer_token, nullptr,
