@@ -3771,6 +3771,25 @@ static void ConnectToSystemBrokerPipe() {
         ScopedPipeHandle disconnect_pipe;
         (void)open_authenticated_pipe(disconnect_pipe);
         disconnect_pipe.CloseChecked("CloseHandle(pre-frame disconnect test)");
+
+        // The client-side close is not synchronous with the broker's
+        // server-side ReadFile. Wait until the broker records the disconnect
+        // before opening the next session, so the next connection cannot race
+        // the server's disconnect accounting.
+        const std::wstring expected_disconnect_record =
+            L"system-broker-pipe-client-disconnect=before-frame;rejected=1;worker-launches=0;worker-response-bytes=0";
+        bool disconnect_observed = false;
+        const ULONGLONG disconnect_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < disconnect_deadline) {
+            const std::wstring current_report = ReadFile(g_report_path);
+            if (current_report.find(expected_disconnect_record) != std::wstring::npos) {
+                disconnect_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!disconnect_observed)
+            throw std::runtime_error("SYSTEM broker did not observe the authenticated pre-frame client disconnect within the bounded wait");
         AppendServiceReport(L"broker-pipe-client-disconnect=after-session-setup;protocol-frame=not-sent;worker-response-bytes=0");
     }
 
