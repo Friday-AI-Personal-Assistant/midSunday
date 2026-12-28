@@ -3909,6 +3909,7 @@ std::vector<BYTE> RunAppContainerWorker(
     HANDLE source_token, PSID package_sid,
     const SECURITY_CAPABILITIES& security,
     const BYTE* worker_request, size_t worker_request_bytes,
+    bool retain_for_owner_crash,
     BrokerWorkerOwnership& owner_crash_worker) {
     constexpr size_t worker_message_limit = 4 * 1024;
     if (!worker_request || worker_request_bytes == 0 || worker_request_bytes > 256)
@@ -5151,6 +5152,30 @@ std::vector<BYTE> RunAppContainerWorker(
         throw std::runtime_error("Rust Worker owner-crash readiness marker remained after cleanup;win32=" +
             std::to_string(marker_delete_error));
 
+    if (!retain_for_owner_crash) {
+        // A response-ACK timeout must not leave the test Worker running. Close
+        // its final Job handle and verify kill-on-close reaps the child before
+        // the broker accepts another authenticated connection.
+        Check(CloseHandle(worker_job.value),
+            "CloseHandle(Rust Worker Job Object after response-ACK timeout path)");
+        worker_job.value = nullptr;
+        const DWORD worker_wait = WaitForSingleObject(worker_process.value, 5000);
+        if (worker_wait != WAIT_OBJECT_0)
+            throw std::runtime_error("Rust Worker did not exit after its Job Object closed following response-ACK timeout");
+        DWORD worker_exit = STILL_ACTIVE;
+        Check(GetExitCodeProcess(worker_process.value, &worker_exit),
+            "GetExitCodeProcess(Rust Worker after response-ACK timeout cleanup)");
+        if (worker_exit == STILL_ACTIVE)
+            throw std::runtime_error("Rust Worker remained active after response-ACK timeout Job closure");
+        worker_process.completed = true;
+        AppendReport(L"system-broker-worker-cleanup=stdin-closed=1;stderr-nul=1;job-closed-after-response=1;worker-exited=1;exit-code=" +
+            std::to_wstring(worker_exit));
+        AppendReport(L"system-broker-worker-stdio-completed=accepted;request-bytes=" +
+            std::to_wstring(worker_request_bytes) + L";response-bytes=" +
+            std::to_wstring(worker_response.size()) + L";worker-live=0;hold-open-for-owner-crash=0");
+        return worker_response;
+    }
+
     owner_crash_worker.process.value = worker_process.value;
     owner_crash_worker.process.completed = false;
     worker_process.value = nullptr;
@@ -5268,10 +5293,11 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_transport_oversized_frame_rejections = 0;
     unsigned protocol_disconnect_rejections = 0;
     unsigned protocol_frame_timeout_rejections = 0;
+    unsigned protocol_response_ack_timeout_rejections = 0;
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 16 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 17 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -5587,9 +5613,12 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(frame_bytes) + L";worker-request-bytes=" +
             std::to_wstring(worker_request_bytes));
 
+        BrokerWorkerOwnership connection_worker;
+        const bool retain_worker_for_owner_crash =
+            protocol_response_ack_timeout_rejections != 0;
         const std::vector<BYTE> worker_response = RunAppContainerWorker(
             source_token, package_sid, security, worker_request, worker_request_bytes,
-            owner_crash_worker);
+            retain_worker_for_owner_crash, connection_worker);
         BYTE broker_response[100]{};
         size_t broker_response_bytes = 0;
         const int32_t completion_status = midsunday_restore_bridge_complete_worker(
@@ -5632,8 +5661,25 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             throw std::runtime_error("ReadFile(LocalService broker response acknowledgement) failed;win32=" +
                 std::to_string(ack_error));
         }
-        if (!client_ack_received)
-            throw std::runtime_error("LocalService did not acknowledge the validated broker response before timeout");
+        if (!client_ack_received) {
+            Check(DisconnectNamedPipe(pipe.value),
+                "DisconnectNamedPipe(SYSTEM broker after response-ACK timeout)");
+            ++protocol_response_ack_timeout_rejections;
+            AppendReport(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;response-bytes=" +
+                std::to_wstring(broker_response_bytes) + L";retry=0");
+            continue;
+        }
+        // Transfer only the final acknowledged Worker to the outer owner-crash
+        // proof. Earlier unacknowledged responses must have been reaped locally.
+        if (!retain_worker_for_owner_crash ||
+            owner_crash_worker.process.value || owner_crash_worker.job.value)
+            throw std::runtime_error("acknowledged owner-crash Worker ownership state is invalid");
+        owner_crash_worker.process.value = connection_worker.process.value;
+        owner_crash_worker.process.completed = connection_worker.process.completed;
+        connection_worker.process.value = nullptr;
+        connection_worker.process.completed = true;
+        owner_crash_worker.job.value = connection_worker.job.value;
+        connection_worker.job.value = nullptr;
         AppendReport(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1");
         Check(DisconnectNamedPipe(pipe.value),
             "DisconnectNamedPipe(SYSTEM broker pipe after acknowledged Worker response)");
@@ -5649,6 +5695,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_transport_oversized_frame_rejections != 1 ||
         protocol_disconnect_rejections != 1 ||
         protocol_frame_timeout_rejections != 2 ||
+        protocol_response_ack_timeout_rejections != 1 ||
         handshake_short_frame_rejections != 1 ||
         handshake_malformed_frame_rejections != 1 ||
         handshake_transport_oversized_frame_rejections != 1) {
@@ -5666,7 +5713,8 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(protocol_oversized_frame_rejections) + L";protocol-transport-oversized:" +
             std::to_wstring(protocol_transport_oversized_frame_rejections) + L";protocol-disconnect:" +
             std::to_wstring(protocol_disconnect_rejections) + L";protocol-frame-timeout:" +
-            std::to_wstring(protocol_frame_timeout_rejections));
+            std::to_wstring(protocol_frame_timeout_rejections) + L";response-ack-timeout:" +
+            std::to_wstring(protocol_response_ack_timeout_rejections));
         throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the eight protocol-negative cases, one pre-frame disconnect, two authenticated frame timeouts, and each of the three handshake-negative cases");
     }
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +

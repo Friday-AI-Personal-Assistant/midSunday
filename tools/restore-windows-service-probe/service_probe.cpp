@@ -4035,6 +4035,117 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-protocol-negative=stale-session-replay;connection-closed;response-bytes=0");
     }
 
+    {
+        // A valid Ping may complete and its response may be delivered, but a
+        // client that withholds ACKR must not pin the broker or leave a Worker
+        // alive. The broker must close this connection and accept the next one.
+        ScopedPipeHandle ack_timeout_pipe;
+        const auto [ack_timeout_session_id, ack_timeout_nonce] =
+            open_authenticated_pipe(ack_timeout_pipe);
+        void* ack_timeout_client = midsunday_restore_client_create(
+            ack_timeout_session_id, ack_timeout_nonce);
+        if (!ack_timeout_client)
+            throw std::runtime_error("Rust response-ACK-timeout client creation failed");
+        struct AckTimeoutClientGuard {
+            void* value;
+            ~AckTimeoutClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } ack_timeout_client_guard{ack_timeout_client};
+
+        BYTE ack_timeout_ping[100]{};
+        size_t ack_timeout_ping_bytes = 0;
+        const int32_t ack_timeout_ping_status =
+            midsunday_restore_client_create_ping(ack_timeout_client,
+                ack_timeout_ping, sizeof(ack_timeout_ping), &ack_timeout_ping_bytes);
+        if (ack_timeout_ping_status != midsunday_restore_bridge_status_ok() ||
+            ack_timeout_ping_bytes != 36)
+            throw std::runtime_error("Rust client could not create Ping for response-ACK-timeout test");
+        DWORD ack_timeout_ping_written = 0;
+        Check(WriteFile(ack_timeout_pipe.value, ack_timeout_ping,
+            static_cast<DWORD>(ack_timeout_ping_bytes), &ack_timeout_ping_written, nullptr),
+            "WriteFile(Ping for response-ACK-timeout test)");
+        if (ack_timeout_ping_written != ack_timeout_ping_bytes)
+            throw std::runtime_error("response-ACK-timeout Ping frame was partially written");
+
+        BYTE ack_timeout_response[100]{};
+        DWORD ack_timeout_response_bytes = 0;
+        bool ack_timeout_response_received = false;
+        const ULONGLONG ack_timeout_response_deadline = GetTickCount64() + 10000;
+        while (GetTickCount64() < ack_timeout_response_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(ack_timeout_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                    throw std::runtime_error("broker closed response-ACK-timeout connection before sending its response");
+                throw std::runtime_error("PeekNamedPipe(response-ACK-timeout response) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available == 0) {
+                Sleep(10);
+                continue;
+            }
+            Check(ReadFile(ack_timeout_pipe.value, ack_timeout_response,
+                sizeof(ack_timeout_response), &ack_timeout_response_bytes, nullptr),
+                "ReadFile(response-ACK-timeout broker response)");
+            if (ack_timeout_response_bytes == 0)
+                throw std::runtime_error("broker returned an empty response in response-ACK-timeout test");
+            ack_timeout_response_received = true;
+            break;
+        }
+        if (!ack_timeout_response_received)
+            throw std::runtime_error("broker did not return the validated response before the response-ACK-timeout test deadline");
+        const int32_t ack_timeout_accept_status =
+            midsunday_restore_client_accept_response(ack_timeout_client,
+                ack_timeout_response, ack_timeout_response_bytes);
+        if (ack_timeout_accept_status != midsunday_restore_bridge_status_ok())
+            throw std::runtime_error("Rust client rejected the valid response before deliberately withholding ACKR;status=" +
+                std::to_string(ack_timeout_accept_status));
+        AppendServiceReport(L"broker-pipe-client=response-ack-timeout;response-accepted=1;ack-sent=0;response-bytes=" +
+            std::to_wstring(ack_timeout_response_bytes));
+
+        const std::wstring ack_timeout_prefix =
+            L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;response-bytes=";
+        bool ack_timeout_observed = false;
+        const ULONGLONG ack_timeout_record_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < ack_timeout_record_deadline) {
+            if (ReadFile(g_report_path).find(ack_timeout_prefix) != std::wstring::npos) {
+                ack_timeout_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!ack_timeout_observed)
+            throw std::runtime_error("broker did not record response-ACK timeout and verified Worker termination");
+
+        bool ack_timeout_connection_closed = false;
+        const ULONGLONG ack_timeout_close_deadline = GetTickCount64() + 3000;
+        while (GetTickCount64() < ack_timeout_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(ack_timeout_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    ack_timeout_connection_closed = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(response-ACK-timeout closure) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("broker sent duplicate response data after the client accepted the response but withheld ACKR");
+            Sleep(10);
+        }
+        if (!ack_timeout_connection_closed)
+            throw std::runtime_error("broker did not close the response-ACK-timeout connection");
+        AppendServiceReport(L"broker-pipe-client-response-ack-timeout=connection-closed;extra-response-bytes=0;worker-terminated=1");
+    }
+
     ScopedPipeHandle pipe;
     const auto [session_id, nonce] = open_authenticated_pipe(pipe);
     void* native_client = midsunday_restore_client_create(session_id, nonce);
@@ -8055,10 +8166,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-worker-held-open=",
         L"system-broker-rust-worker-owner-crash-ready=",
         L"system-broker-worker-stdio=",
+        L"system-broker-worker-stdio-completed=",
         L"system-broker-production-worker-token=",
         L"system-broker-worker-response=validated;",
         L"system-broker-pipe-response=sent;",
         L"system-broker-pipe-response-ack=accepted;",
+        L"system-broker-pipe-response-ack-timeout=",
         L"system-broker-worker-cleanup=",
         L"system-broker=passed",
         L"system-broker=failed"
@@ -8156,7 +8269,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-rust-protocol-transport=");
     const std::wstring rust_transport_prefix =
         L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=";
-    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 1 ||
+    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 2 ||
         rust_transport_record.rfind(rust_transport_prefix, 0) != 0 ||
         rust_transport_record.size() <= rust_transport_prefix.size() ||
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
@@ -8164,7 +8277,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("SYSTEM broker did not accept exactly one Rust-generated Ping frame and produce a bounded Worker request");
     const std::wstring worker_launch_record =
         find_report_line(L"system-broker-worker-native-launch=");
-    if (count_report_lines(L"system-broker-worker-native-launch=") != 1 ||
+    if (count_report_lines(L"system-broker-worker-native-launch=") != 2 ||
         worker_launch_record != L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1")
         throw std::runtime_error("Rust Worker was not created suspended with an explicit three-handle list and verified Job Object containment");
     const std::wstring worker_stdio_record =
@@ -8184,7 +8297,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-production-worker-token=");
     const std::wstring expected_production_worker_token_record =
         L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer";
-    if (count_report_lines(L"system-broker-production-worker-token=") != 1 ||
+    if (count_report_lines(L"system-broker-production-worker-token=") != 2 ||
         production_worker_token_record != expected_production_worker_token_record)
         throw std::runtime_error(
             "SYSTEM broker did not prove exactly one CreateAppContainerToken Worker token from the restricted LocalService source");
@@ -8197,10 +8310,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1");
     const size_t worker_cleanup_count =
         count_report_lines(L"system-broker-worker-cleanup=");
-    if (worker_response_validated_count != 1 ||
-        pipe_response_sent_count != 1 ||
+    if (worker_response_validated_count != 2 ||
+        pipe_response_sent_count != 2 ||
         pipe_response_ack_count != 1 ||
-        worker_cleanup_count != 1) {
+        worker_cleanup_count != 2 ||
+        count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
