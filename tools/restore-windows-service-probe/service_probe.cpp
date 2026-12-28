@@ -6737,58 +6737,68 @@ static int RunJobOwnerCrashHelper(const std::wstring& ready_path) {
         return static_cast<int>(error ? error : ERROR_INSUFFICIENT_BUFFER);
     }
     const std::wstring executable(module.data(), module_length);
-    std::wstring command = Quote(executable) + L" --cleanup-guard-child";
-    std::vector<wchar_t> mutable_command(command.begin(), command.end());
-    mutable_command.push_back(L'\0');
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION child{};
-    if (!CreateProcessW(executable.c_str(), mutable_command.data(), nullptr,
-            nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
-            nullptr, &startup, &child)) {
-        const DWORD error = GetLastError();
-        CloseHandle(job);
-        return static_cast<int>(error);
-    }
+    const auto launch_child = [&](bool assign_to_job, PROCESS_INFORMATION& child) -> DWORD {
+        std::wstring command = Quote(executable) + L" --cleanup-guard-child";
+        std::vector<wchar_t> mutable_command(command.begin(), command.end());
+        mutable_command.push_back(L'\0');
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        if (!CreateProcessW(executable.c_str(), mutable_command.data(), nullptr,
+                nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
+                nullptr, &startup, &child))
+            return GetLastError();
+        if (assign_to_job) {
+            if (!AssignProcessToJobObject(job, child.hProcess))
+                return GetLastError();
+            BOOL in_job = FALSE;
+            if (!IsProcessInJob(child.hProcess, job, &in_job) || !in_job)
+                return GetLastError() ? GetLastError() : ERROR_INVALID_STATE;
+        }
+        if (ResumeThread(child.hThread) != 1)
+            return GetLastError() ? GetLastError() : ERROR_INVALID_STATE;
+        if (WaitForSingleObject(child.hProcess, 100) != WAIT_TIMEOUT)
+            return ERROR_PROCESS_ABORTED;
+        return ERROR_SUCCESS;
+    };
 
-    bool assigned = false;
-    int result = 0;
-    if (!AssignProcessToJobObject(job, child.hProcess)) {
-        result = static_cast<int>(GetLastError());
-    } else {
-        assigned = true;
-        BOOL in_job = FALSE;
-        if (!IsProcessInJob(child.hProcess, job, &in_job) || !in_job) {
-            result = static_cast<int>(GetLastError() ? GetLastError() : ERROR_INVALID_STATE);
-        } else if (ResumeThread(child.hThread) != 1) {
-            result = static_cast<int>(GetLastError() ? GetLastError() : ERROR_INVALID_STATE);
-        } else if (WaitForSingleObject(child.hProcess, 100) != WAIT_TIMEOUT) {
-            result = ERROR_PROCESS_ABORTED;
-        } else {
-            std::wofstream ready(ready_path, std::ios::trunc);
-            if (!ready) {
-                result = ERROR_WRITE_FAULT;
-            } else {
-                ready << GetProcessId(child.hProcess) << L"\n";
-                ready.flush();
-                if (!ready) result = ERROR_WRITE_FAULT;
-            }
+    PROCESS_INFORMATION assigned_child{};
+    PROCESS_INFORMATION decoy_child{};
+    DWORD result = launch_child(true, assigned_child);
+    if (result == ERROR_SUCCESS)
+        result = launch_child(false, decoy_child);
+    if (result == ERROR_SUCCESS) {
+        std::wofstream ready(ready_path, std::ios::trunc);
+        if (!ready) result = ERROR_WRITE_FAULT;
+        else {
+            ready << GetProcessId(assigned_child.hProcess) << L"\n"
+                  << GetProcessId(decoy_child.hProcess) << L"\n";
+            ready.flush();
+            if (!ready) result = ERROR_WRITE_FAULT;
         }
     }
-
-    if (result != 0 && assigned) {
-        (void)TerminateProcess(child.hProcess, ERROR_PROCESS_ABORTED);
-        (void)WaitForSingleObject(child.hProcess, 5000);
-    }
-    CloseHandle(child.hThread);
-    CloseHandle(child.hProcess);
-    if (result != 0) {
+    if (result != ERROR_SUCCESS) {
+        if (assigned_child.hProcess) {
+            (void)TerminateProcess(assigned_child.hProcess, ERROR_PROCESS_ABORTED);
+            (void)WaitForSingleObject(assigned_child.hProcess, 5000);
+        }
+        if (decoy_child.hProcess) {
+            (void)TerminateProcess(decoy_child.hProcess, ERROR_PROCESS_ABORTED);
+            (void)WaitForSingleObject(decoy_child.hProcess, 5000);
+        }
+        if (assigned_child.hThread) CloseHandle(assigned_child.hThread);
+        if (assigned_child.hProcess) CloseHandle(assigned_child.hProcess);
+        if (decoy_child.hThread) CloseHandle(decoy_child.hThread);
+        if (decoy_child.hProcess) CloseHandle(decoy_child.hProcess);
         CloseHandle(job);
-        return result;
+        return static_cast<int>(result);
     }
 
-    // The helper intentionally remains alive. Its only Job handle is local,
-    // non-inheritable, and is never duplicated into the controller or child.
+    // Neither child inherits handles. Only the first child belongs to this
+    // non-inheritable Job; the second is a live, unrelated decoy.
+    CloseHandle(assigned_child.hThread);
+    CloseHandle(assigned_child.hProcess);
+    CloseHandle(decoy_child.hThread);
+    CloseHandle(decoy_child.hProcess);
     Sleep(INFINITE);
     CloseHandle(job);
     return 0;
@@ -6822,14 +6832,14 @@ static void VerifyJobOwnerAbruptExitCleanup(const std::wstring& executable) {
             std::to_string(error));
     }
 
-    HANDLE child_witness = nullptr;
-    DWORD child_pid = 0;
+    DWORD assigned_pid = 0;
+    DWORD decoy_pid = 0;
     bool ready = false;
     for (int attempt = 0; attempt < 400; ++attempt) {
         if (GetFileAttributesW(ready_path.c_str()) != INVALID_FILE_ATTRIBUTES) {
             std::wifstream ready_file(ready_path);
-            if (ready_file) ready_file >> child_pid;
-            if (child_pid != 0) {
+            if (ready_file) ready_file >> assigned_pid >> decoy_pid;
+            if (assigned_pid != 0 && decoy_pid != 0) {
                 ready = true;
                 break;
             }
@@ -6844,76 +6854,99 @@ static void VerifyJobOwnerAbruptExitCleanup(const std::wstring& executable) {
         (void)WaitForSingleObject(helper.hProcess, 5000);
         CloseHandle(helper.hThread);
         CloseHandle(helper.hProcess);
-        throw std::runtime_error("Job-owner helper did not publish a running-child witness;helper-exit=" +
+        throw std::runtime_error("Job-owner helper did not publish both running-child witnesses;helper-exit=" +
             std::to_string(helper_exit));
     }
 
-    child_witness = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
-        FALSE, child_pid);
-    if (!child_witness) {
+    HANDLE assigned_witness = OpenProcess(
+        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, assigned_pid);
+    HANDLE decoy_witness = OpenProcess(
+        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, decoy_pid);
+    if (!assigned_witness || !decoy_witness) {
         const DWORD error = GetLastError();
         (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
         (void)WaitForSingleObject(helper.hProcess, 5000);
+        if (assigned_witness) CloseHandle(assigned_witness);
+        if (decoy_witness) CloseHandle(decoy_witness);
         CloseHandle(helper.hThread);
         CloseHandle(helper.hProcess);
-        throw std::runtime_error("OpenProcess(Job-owner child witness) failed;win32=" +
+        throw std::runtime_error("OpenProcess(Job-owner child witnesses) failed;win32=" +
             std::to_string(error));
     }
-    if (WaitForSingleObject(child_witness, 0) != WAIT_TIMEOUT) {
+    const bool both_running =
+        WaitForSingleObject(assigned_witness, 0) == WAIT_TIMEOUT &&
+        WaitForSingleObject(decoy_witness, 0) == WAIT_TIMEOUT;
+    if (!both_running) {
         (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
         (void)WaitForSingleObject(helper.hProcess, 5000);
-        CloseHandle(child_witness);
+        (void)TerminateProcess(decoy_witness, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(decoy_witness, 5000);
+        CloseHandle(assigned_witness);
+        CloseHandle(decoy_witness);
         CloseHandle(helper.hThread);
         CloseHandle(helper.hProcess);
-        throw std::runtime_error("Job-owner child was not running before helper termination");
-    }
-    DWORD child_before_exit = 0;
-    if (!GetExitCodeProcess(child_witness, &child_before_exit) ||
-        child_before_exit != STILL_ACTIVE) {
-        const DWORD error = GetLastError();
-        (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
-        (void)WaitForSingleObject(helper.hProcess, 5000);
-        CloseHandle(child_witness);
-        CloseHandle(helper.hThread);
-        CloseHandle(helper.hProcess);
-        throw std::runtime_error("Job-owner child was not active before helper termination;win32=" +
-            std::to_string(error));
+        throw std::runtime_error("Job member and unrelated decoy were not both running before helper termination");
     }
 
-    // Abruptly terminate only the Job owner. The controller has no Job handle;
-    // the child has no inherited handles, so owner exit closes the final Job
-    // handle and KILL_ON_JOB_CLOSE must terminate the child.
+    // The controller has no Job handle. Closing the helper's final handle
+    // must kill the assigned child, but must not affect the unrelated decoy.
     if (!TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED)) {
         const DWORD error = GetLastError();
         (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
         (void)WaitForSingleObject(helper.hProcess, 5000);
-        (void)TerminateProcess(child_witness, ERROR_PROCESS_ABORTED);
-        CloseHandle(child_witness);
+        (void)TerminateProcess(assigned_witness, ERROR_PROCESS_ABORTED);
+        (void)TerminateProcess(decoy_witness, ERROR_PROCESS_ABORTED);
+        CloseHandle(assigned_witness);
+        CloseHandle(decoy_witness);
         CloseHandle(helper.hThread);
         CloseHandle(helper.hProcess);
         throw std::runtime_error("TerminateProcess(Job-owner helper) failed;win32=" +
             std::to_string(error));
     }
     const DWORD helper_wait = WaitForSingleObject(helper.hProcess, 5000);
-    const DWORD child_wait = WaitForSingleObject(child_witness, 5000);
-    DWORD child_exit = STILL_ACTIVE;
-    const BOOL child_exit_ok = GetExitCodeProcess(child_witness, &child_exit);
-    if (helper_wait != WAIT_OBJECT_0 || child_wait != WAIT_OBJECT_0 ||
-        !child_exit_ok || child_exit == STILL_ACTIVE) {
-        (void)TerminateProcess(child_witness, ERROR_PROCESS_ABORTED);
-        (void)WaitForSingleObject(child_witness, 5000);
-        CloseHandle(child_witness);
+    const DWORD assigned_wait = WaitForSingleObject(assigned_witness, 5000);
+    const DWORD decoy_wait_after_owner_exit = WaitForSingleObject(decoy_witness, 0);
+    DWORD assigned_exit = STILL_ACTIVE;
+    DWORD decoy_exit_before_cleanup = 0;
+    const BOOL assigned_exit_ok = GetExitCodeProcess(assigned_witness, &assigned_exit);
+    const BOOL decoy_active_ok = GetExitCodeProcess(decoy_witness, &decoy_exit_before_cleanup);
+    if (helper_wait != WAIT_OBJECT_0 || assigned_wait != WAIT_OBJECT_0 ||
+        !assigned_exit_ok || assigned_exit == STILL_ACTIVE ||
+        decoy_wait_after_owner_exit != WAIT_TIMEOUT || !decoy_active_ok ||
+        decoy_exit_before_cleanup != STILL_ACTIVE) {
+        (void)TerminateProcess(assigned_witness, ERROR_PROCESS_ABORTED);
+        (void)TerminateProcess(decoy_witness, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(assigned_witness, 5000);
+        (void)WaitForSingleObject(decoy_witness, 5000);
+        CloseHandle(assigned_witness);
+        CloseHandle(decoy_witness);
         CloseHandle(helper.hThread);
         CloseHandle(helper.hProcess);
-        throw std::runtime_error("KILL_ON_JOB_CLOSE did not terminate the child after abrupt Job-owner exit;helper-wait=" +
-            std::to_string(helper_wait) + ";child-wait=" + std::to_string(child_wait) +
-            ";child-exit=" + std::to_string(child_exit));
+        throw std::runtime_error("Job close did not isolate termination to the assigned child;helper-wait=" +
+            std::to_string(helper_wait) + ";assigned-wait=" + std::to_string(assigned_wait) +
+            ";decoy-wait=" + std::to_string(decoy_wait_after_owner_exit) +
+            ";assigned-exit=" + std::to_string(assigned_exit) +
+            ";decoy-exit=" + std::to_string(decoy_exit_before_cleanup));
     }
-    CloseHandle(child_witness);
+
+    // The unrelated decoy must survive Job-owner termination; clean it up
+    // explicitly and verify that the controller can reap it.
+    if (!TerminateProcess(decoy_witness, ERROR_PROCESS_ABORTED) ||
+        WaitForSingleObject(decoy_witness, 5000) != WAIT_OBJECT_0) {
+        const DWORD error = GetLastError();
+        CloseHandle(assigned_witness);
+        CloseHandle(decoy_witness);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("Explicit cleanup of the unrelated decoy failed;win32=" +
+            std::to_string(error));
+    }
+    CloseHandle(assigned_witness);
+    CloseHandle(decoy_witness);
     CloseHandle(helper.hThread);
     CloseHandle(helper.hProcess);
-    std::wcout << L"job-owner-abrupt-exit-cleanup=helper-terminated=1;job-handle-not-inherited-or-duplicated=1;child-was-running=1;kill-on-job-close-terminated-child=1;child-exit=" <<
-        child_exit << L";verified\n";
+    std::wcout << L"job-owner-abrupt-exit-cleanup=helper-terminated=1;job-handle-not-inherited-or-duplicated=1;assigned-child-was-running=1;assigned-child-killed-on-job-close=1;unassigned-decoy-survived=1;decoy-explicitly-reaped=1;assigned-exit=" <<
+        assigned_exit << L";verified\n";
 }
 
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
