@@ -3700,11 +3700,11 @@ void RunBrokeredResourceHandleProbe(
         sizeof(failed_running_limits)),
         "SetInformationJobObject(running-child cleanup fixture)");
     const std::wstring failed_running_command =
-        L"\\""+ g_fixture_path + L"\\" --write-staging-marker \\"" +
-        marker_path + L"\\" --hold-open";
+        L"\"" + g_fixture_path + L"\" --write-staging-marker \"" +
+        marker_path + L"\" --hold-open";
     std::vector<wchar_t> failed_running_mutable_command(
         failed_running_command.begin(), failed_running_command.end());
-    failed_running_mutable_command.push_back(L'\\0');
+    failed_running_mutable_command.push_back(L'\0');
     Handle failed_running_witness;
     bool expected_running_child_exception = false;
     SetLastError(ERROR_SUCCESS);
