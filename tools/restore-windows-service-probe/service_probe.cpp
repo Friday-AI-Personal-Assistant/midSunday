@@ -8288,6 +8288,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-pipe-response=sent;",
         L"system-broker-pipe-response-ack=accepted;",
         L"system-broker-pipe-response-ack-timeout=",
+        L"system-broker-pipe-response-ack-malformed=",
         L"system-broker-worker-cleanup=",
         L"system-broker=passed",
         L"system-broker=failed"
@@ -8385,7 +8386,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-rust-protocol-transport=");
     const std::wstring rust_transport_prefix =
         L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=";
-    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 2 ||
+    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 3 ||
         rust_transport_record.rfind(rust_transport_prefix, 0) != 0 ||
         rust_transport_record.size() <= rust_transport_prefix.size() ||
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
@@ -8393,7 +8394,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("SYSTEM broker did not accept exactly one Rust-generated Ping frame and produce a bounded Worker request");
     const std::wstring worker_launch_record =
         find_report_line(L"system-broker-worker-native-launch=");
-    if (count_report_lines(L"system-broker-worker-native-launch=") != 2 ||
+    if (count_report_lines(L"system-broker-worker-native-launch=") != 3 ||
         worker_launch_record != L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1")
         throw std::runtime_error("Rust Worker was not created suspended with an explicit three-handle list and verified Job Object containment");
     const std::wstring worker_stdio_record =
@@ -8413,7 +8414,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-production-worker-token=");
     const std::wstring expected_production_worker_token_record =
         L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer";
-    if (count_report_lines(L"system-broker-production-worker-token=") != 2 ||
+    if (count_report_lines(L"system-broker-production-worker-token=") != 3 ||
         production_worker_token_record != expected_production_worker_token_record)
         throw std::runtime_error(
             "SYSTEM broker did not prove exactly one CreateAppContainerToken Worker token from the restricted LocalService source");
@@ -8426,11 +8427,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1");
     const size_t worker_cleanup_count =
         count_report_lines(L"system-broker-worker-cleanup=");
-    if (worker_response_validated_count != 2 ||
-        pipe_response_sent_count != 2 ||
+    if (worker_response_validated_count != 3 ||
+        pipe_response_sent_count != 3 ||
         pipe_response_ack_count != 1 ||
-        worker_cleanup_count != 2 ||
-        count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1) {
+        worker_cleanup_count != 3 ||
+        count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1 ||
+        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
