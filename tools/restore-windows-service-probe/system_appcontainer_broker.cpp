@@ -7429,7 +7429,7 @@ void RunBroker() {
         throw std::runtime_error("AppContainer worker did not publish its staging marker before timeout");
     VerifyMarker();
     if (WaitForSingleObject(child_process.value, 0) != WAIT_TIMEOUT)
-        throw std::runtime_error("AppContainer worker was not alive immediately before Job Object closure");
+        throw std::runtime_error("AppContainer worker was not alive before broker-owner termination proof");
 
     // Keep the real broker-owned Job handle open while the remaining isolation
     // canaries are checked. The controller will later terminate this service
