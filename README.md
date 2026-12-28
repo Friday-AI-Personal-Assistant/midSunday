@@ -32,6 +32,7 @@ The product must remain useful without a cloud account. Online features must be 
 
 - [Complete roadmap](ROADMAP.md)
 - [Implementation status audit](docs/IMPLEMENTATION-STATUS.md)
+- [Repository history and workflow audit](AUDIT-OF-PREVIOUS-COMMITS-AND-RUNS.md)
 - [Safe PC-control security design](docs/PC-CONTROL-SECURITY-DESIGN.md)
 - [Privacy and safety requirements](docs/PRIVACY-AND-SAFETY.md)
 
