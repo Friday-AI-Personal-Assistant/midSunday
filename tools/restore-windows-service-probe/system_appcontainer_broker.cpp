@@ -3606,6 +3606,85 @@ void RunBrokeredResourceHandleProbe(
     failed_launch_witness.value = nullptr;
     AppendReport(L"system-broker-resource-handle-launch-failure-cleanup=created-suspended=1;injected-exception-before-job-assignment=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified");
 
+    // Repeat the injected cleanup failure after the suspended child has been
+    // assigned to its Job Object. Keep the Job handle alive across the inner
+    // scope so the ChildProcess owner, not KILL_ON_JOB_CLOSE, must terminate it.
+    Handle failed_job;
+    failed_job.value = CreateJobObjectW(nullptr, nullptr);
+    Check(failed_job.value != nullptr, "CreateJobObjectW(post-assignment cleanup fixture)");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION failed_job_limits{};
+    failed_job_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Check(SetInformationJobObject(failed_job.value, JobObjectExtendedLimitInformation,
+        &failed_job_limits, sizeof(failed_job_limits)),
+        "SetInformationJobObject(post-assignment cleanup fixture)");
+    std::vector<wchar_t> failed_job_command(command.begin(), command.end());
+    failed_job_command.push_back(L'\0');
+    Handle failed_job_witness;
+    bool expected_post_job_exception = false;
+    try {
+        {
+            ChildProcess failed_job_child;
+            Handle failed_job_thread;
+            PROCESS_INFORMATION failed_job_information{};
+            SetLastError(ERROR_SUCCESS);
+            const BOOL failed_job_created = CreateProcessAsUserW(appcontainer_token, nullptr,
+                failed_job_command.data(), nullptr, nullptr, TRUE,
+                CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                g_staging_root.c_str(), &startup.StartupInfo, &failed_job_information);
+            const DWORD failed_job_create_error = failed_job_created
+                ? ERROR_SUCCESS : GetLastError();
+            if (!failed_job_created)
+                throw std::runtime_error(
+                    "CreateProcessAsUserW(post-Job cleanup fixture) failed;win32=" +
+                    std::to_string(failed_job_create_error));
+            failed_job_child.value = failed_job_information.hProcess;
+            failed_job_thread.value = failed_job_information.hThread;
+            Check(DuplicateHandle(GetCurrentProcess(), failed_job_child.value,
+                GetCurrentProcess(), &failed_job_witness.value,
+                SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0),
+                "DuplicateHandle(post-Job child termination witness)");
+            VerifyChildToken(failed_job_child.value, source_token, package_sid);
+            Check(AssignProcessToJobObject(failed_job.value, failed_job_child.value),
+                "AssignProcessToJobObject(post-Job cleanup fixture)");
+            BOOL failed_job_in_job = FALSE;
+            Check(IsProcessInJob(failed_job_child.value, failed_job.value, &failed_job_in_job),
+                "IsProcessInJob(post-Job cleanup fixture)");
+            if (!failed_job_in_job)
+                throw std::runtime_error("post-Job cleanup child was not assigned to its Job Object");
+            throw std::runtime_error("expected post-Job child-process cleanup exception");
+        }
+    } catch (const std::runtime_error& error) {
+        if (std::string(error.what()) !=
+            "expected post-Job child-process cleanup exception")
+            throw;
+        expected_post_job_exception = true;
+    }
+    if (!expected_post_job_exception)
+        throw std::runtime_error("post-Job child-process cleanup fixture did not observe its deliberate exception");
+    // The Job handle is still open here. A signaled process therefore proves
+    // ChildProcess cleanup terminated it rather than Job closure doing so.
+    if (WaitForSingleObject(failed_job_witness.value, 0) != WAIT_OBJECT_0)
+        throw std::runtime_error("ChildProcess cleanup did not terminate the suspended post-Job child while its Job remained open");
+    DWORD failed_job_exit_code = STILL_ACTIVE;
+    Check(GetExitCodeProcess(failed_job_witness.value, &failed_job_exit_code),
+        "GetExitCodeProcess(post-Job child termination witness)");
+    if (failed_job_exit_code != ERROR_PROCESS_ABORTED)
+        throw std::runtime_error("post-Job child cleanup returned an unexpected exit code " +
+            std::to_string(failed_job_exit_code));
+    SetLastError(ERROR_SUCCESS);
+    const DWORD failed_job_marker_attributes = GetFileAttributesW(marker_path.c_str());
+    const DWORD failed_job_marker_error =
+        failed_job_marker_attributes == INVALID_FILE_ATTRIBUTES
+            ? GetLastError() : ERROR_SUCCESS;
+    if (failed_job_marker_attributes != INVALID_FILE_ATTRIBUTES ||
+        (failed_job_marker_error != ERROR_FILE_NOT_FOUND &&
+            failed_job_marker_error != ERROR_PATH_NOT_FOUND))
+        throw std::runtime_error("suspended post-Job child unexpectedly created the AppContainer marker");
+    Check(CloseHandle(failed_job_witness.value),
+        "CloseHandle(post-Job child termination witness)");
+    failed_job_witness.value = nullptr;
+    AppendReport(L"system-broker-resource-handle-post-job-launch-failure-cleanup=created-suspended=1;job-assigned-and-verified=1;injected-exception-before-resume=1;job-handle-still-open-during-child-cleanup=1;child-terminated=1;exit-code=ERROR_PROCESS_ABORTED;marker-absent=1;verified");
+
     PROCESS_INFORMATION information{};
     SetLastError(ERROR_SUCCESS);
     const BOOL created = CreateProcessAsUserW(appcontainer_token, nullptr,
