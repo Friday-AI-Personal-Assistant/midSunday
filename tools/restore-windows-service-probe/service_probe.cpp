@@ -6716,6 +6716,206 @@ static void VerifyLowBoxChildGuardExceptionalCleanup(const std::wstring& executa
     std::wcout << L"lowbox-child-guard-cleanup=verified;stages=after-create,after-job-create,after-job-assign,during-token-inspection,after-resume,after-natural-exit\n";
 }
 
+static int RunJobOwnerCrashHelper(const std::wstring& ready_path) {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) return static_cast<int>(GetLastError());
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+            &limits, sizeof(limits))) {
+        const DWORD error = GetLastError();
+        CloseHandle(job);
+        return static_cast<int>(error);
+    }
+
+    std::vector<wchar_t> module(32768);
+    const DWORD module_length = GetModuleFileNameW(nullptr, module.data(),
+        static_cast<DWORD>(module.size()));
+    if (!module_length || module_length >= module.size()) {
+        const DWORD error = GetLastError();
+        CloseHandle(job);
+        return static_cast<int>(error ? error : ERROR_INSUFFICIENT_BUFFER);
+    }
+    const std::wstring executable(module.data(), module_length);
+    std::wstring command = Quote(executable) + L" --cleanup-guard-child";
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    if (!CreateProcessW(executable.c_str(), mutable_command.data(), nullptr,
+            nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
+            nullptr, &startup, &child)) {
+        const DWORD error = GetLastError();
+        CloseHandle(job);
+        return static_cast<int>(error);
+    }
+
+    bool assigned = false;
+    int result = 0;
+    if (!AssignProcessToJobObject(job, child.hProcess)) {
+        result = static_cast<int>(GetLastError());
+    } else {
+        assigned = true;
+        BOOL in_job = FALSE;
+        if (!IsProcessInJob(child.hProcess, job, &in_job) || !in_job) {
+            result = static_cast<int>(GetLastError() ? GetLastError() : ERROR_INVALID_STATE);
+        } else if (ResumeThread(child.hThread) != 1) {
+            result = static_cast<int>(GetLastError() ? GetLastError() : ERROR_INVALID_STATE);
+        } else if (WaitForSingleObject(child.hProcess, 100) != WAIT_TIMEOUT) {
+            result = ERROR_PROCESS_ABORTED;
+        } else {
+            std::wofstream ready(ready_path, std::ios::trunc);
+            if (!ready) {
+                result = ERROR_WRITE_FAULT;
+            } else {
+                ready << GetProcessId(child.hProcess) << L"\n";
+                ready.flush();
+                if (!ready) result = ERROR_WRITE_FAULT;
+            }
+        }
+    }
+
+    if (result != 0 && assigned) {
+        (void)TerminateProcess(child.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(child.hProcess, 5000);
+    }
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    if (result != 0) {
+        CloseHandle(job);
+        return result;
+    }
+
+    // The helper intentionally remains alive. Its only Job handle is local,
+    // non-inheritable, and is never duplicated into the controller or child.
+    Sleep(INFINITE);
+    CloseHandle(job);
+    return 0;
+}
+
+static void VerifyJobOwnerAbruptExitCleanup(const std::wstring& executable) {
+    const std::filesystem::path ready_path =
+        std::filesystem::temp_directory_path() /
+        (L"midSunday-job-owner-ready-" + std::to_wstring(GetCurrentProcessId()) +
+            L"-" + std::to_wstring(GetTickCount64()) + L".txt");
+    struct ReadyFileCleanup {
+        std::filesystem::path path;
+        ~ReadyFileCleanup() { (void)DeleteFileW(path.c_str()); }
+    } ready_cleanup{ ready_path };
+    if (GetFileAttributesW(ready_path.c_str()) != INVALID_FILE_ATTRIBUTES)
+        throw std::runtime_error("Job-owner readiness file unexpectedly exists before test");
+
+    std::wstring helper_command = Quote(executable) +
+        L" --job-owner-crash-helper " + Quote(ready_path.wstring());
+    std::vector<wchar_t> mutable_helper_command(
+        helper_command.begin(), helper_command.end());
+    mutable_helper_command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION helper{};
+    if (!CreateProcessW(executable.c_str(), mutable_helper_command.data(),
+            nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+            &startup, &helper)) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error("CreateProcessW(Job-owner crash helper) failed;win32=" +
+            std::to_string(error));
+    }
+
+    HANDLE child_witness = nullptr;
+    DWORD child_pid = 0;
+    bool ready = false;
+    for (int attempt = 0; attempt < 400; ++attempt) {
+        if (GetFileAttributesW(ready_path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            std::wifstream ready_file(ready_path);
+            if (ready_file) ready_file >> child_pid;
+            if (child_pid != 0) {
+                ready = true;
+                break;
+            }
+        }
+        if (WaitForSingleObject(helper.hProcess, 0) == WAIT_OBJECT_0) break;
+        Sleep(25);
+    }
+    if (!ready) {
+        DWORD helper_exit = STILL_ACTIVE;
+        (void)GetExitCodeProcess(helper.hProcess, &helper_exit);
+        (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(helper.hProcess, 5000);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("Job-owner helper did not publish a running-child witness;helper-exit=" +
+            std::to_string(helper_exit));
+    }
+
+    child_witness = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, child_pid);
+    if (!child_witness) {
+        const DWORD error = GetLastError();
+        (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(helper.hProcess, 5000);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("OpenProcess(Job-owner child witness) failed;win32=" +
+            std::to_string(error));
+    }
+    if (WaitForSingleObject(child_witness, 0) != WAIT_TIMEOUT) {
+        (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(helper.hProcess, 5000);
+        CloseHandle(child_witness);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("Job-owner child was not running before helper termination");
+    }
+    DWORD child_before_exit = 0;
+    if (!GetExitCodeProcess(child_witness, &child_before_exit) ||
+        child_before_exit != STILL_ACTIVE) {
+        const DWORD error = GetLastError();
+        (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(helper.hProcess, 5000);
+        CloseHandle(child_witness);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("Job-owner child was not active before helper termination;win32=" +
+            std::to_string(error));
+    }
+
+    // Abruptly terminate only the Job owner. The controller has no Job handle;
+    // the child has no inherited handles, so owner exit closes the final Job
+    // handle and KILL_ON_JOB_CLOSE must terminate the child.
+    if (!TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED)) {
+        const DWORD error = GetLastError();
+        (void)TerminateProcess(helper.hProcess, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(helper.hProcess, 5000);
+        (void)TerminateProcess(child_witness, ERROR_PROCESS_ABORTED);
+        CloseHandle(child_witness);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("TerminateProcess(Job-owner helper) failed;win32=" +
+            std::to_string(error));
+    }
+    const DWORD helper_wait = WaitForSingleObject(helper.hProcess, 5000);
+    const DWORD child_wait = WaitForSingleObject(child_witness, 5000);
+    DWORD child_exit = STILL_ACTIVE;
+    const BOOL child_exit_ok = GetExitCodeProcess(child_witness, &child_exit);
+    if (helper_wait != WAIT_OBJECT_0 || child_wait != WAIT_OBJECT_0 ||
+        !child_exit_ok || child_exit == STILL_ACTIVE) {
+        (void)TerminateProcess(child_witness, ERROR_PROCESS_ABORTED);
+        (void)WaitForSingleObject(child_witness, 5000);
+        CloseHandle(child_witness);
+        CloseHandle(helper.hThread);
+        CloseHandle(helper.hProcess);
+        throw std::runtime_error("KILL_ON_JOB_CLOSE did not terminate the child after abrupt Job-owner exit;helper-wait=" +
+            std::to_string(helper_wait) + ";child-wait=" + std::to_string(child_wait) +
+            ";child-exit=" + std::to_string(child_exit));
+    }
+    CloseHandle(child_witness);
+    CloseHandle(helper.hThread);
+    CloseHandle(helper.hProcess);
+    std::wcout << L"job-owner-abrupt-exit-cleanup=helper-terminated=1;job-handle-not-inherited-or-duplicated=1;child-was-running=1;kill-on-job-close-terminated-child=1;child-exit=" <<
+        child_exit << L";verified\n";
+}
+
 static int RunTestBody(const std::wstring& executable, const std::wstring& minimal_peer, const std::wstring& fixture, ServiceCleanup& cleanup) {
     cleanup.executable = executable;
     cleanup.system_broker_executable = (std::filesystem::path(executable).parent_path() / L"midsunday-restore-system-appcontainer-broker.exe").wstring();
@@ -6744,6 +6944,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     RunTokenSidListContractSelfTest();
     RunDisposableAccountIdentitySelfTest();
     VerifyLowBoxChildGuardExceptionalCleanup(executable);
+    VerifyJobOwnerAbruptExitCleanup(executable);
     // Prove a genuinely separate standard account can launch a no-CRT child.
     CreateDisposableStandardUser(cleanup.peer_username, cleanup.peer_password, cleanup.peer_account_created, cleanup.peer_user_sid, L"msP");
     CreateDisposableStandardUser(cleanup.unrelated_username, cleanup.unrelated_password, cleanup.unrelated_account_created, cleanup.unrelated_user_sid, L"msU");
@@ -7951,6 +8152,8 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(250);
             return 0;
         }
+        if (argc == 3 && std::wstring(argv[1]) == L"--job-owner-crash-helper")
+            return RunJobOwnerCrashHelper(argv[2]);
         if (argc == 3 && std::wstring(argv[1]) == L"--broker-pipe-hostile-client")
             return RunBrokerPipeHostileClient(argv[2]);
         if (argc >= 9) {
