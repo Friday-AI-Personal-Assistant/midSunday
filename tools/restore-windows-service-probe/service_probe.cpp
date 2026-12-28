@@ -4102,16 +4102,19 @@ static void ConnectToSystemBrokerPipe() {
             throw std::runtime_error("Rust client rejected valid response before malformed ACK injection;status=" +
                 std::to_string(malformed_ack_accept_status));
 
-        const BYTE malformed_ack[] = { 'N', 'O', 'P', 'E' };
+        // Send a message larger than the broker's fixed four-byte ACK
+        // buffer. ReadFile must report ERROR_MORE_DATA and the broker must
+        // reject/close it without draining untrusted trailing message bytes.
+        const BYTE malformed_ack[] = { 'N', 'O', 'P', 'E', 'X', 'T', 'R', 'A' };
         DWORD malformed_ack_written = 0;
         Check(WriteFile(malformed_ack_pipe.value, malformed_ack,
             sizeof(malformed_ack), &malformed_ack_written, nullptr),
-            "WriteFile(malformed broker response ACK)");
+            "WriteFile(oversized malformed broker response ACK)");
         if (malformed_ack_written != sizeof(malformed_ack))
-            throw std::runtime_error("malformed response ACK was partially written");
+            throw std::runtime_error("oversized malformed response ACK was partially written");
 
         const std::wstring malformed_ack_prefix =
-            L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0";
+            L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=4;retry=0";
         bool malformed_ack_observed = false;
         const ULONGLONG malformed_ack_record_deadline = GetTickCount64() + 7000;
         while (GetTickCount64() < malformed_ack_record_deadline) {
@@ -8449,7 +8452,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         pipe_response_ack_count != 1 ||
         worker_cleanup_count != 3 ||
         count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1 ||
-        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0") != 1) {
+        count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=4;retry=0") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
