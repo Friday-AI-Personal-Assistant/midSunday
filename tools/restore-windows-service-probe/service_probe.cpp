@@ -52,6 +52,7 @@ static std::wstring g_appcontainer_private_root;
 static std::wstring g_appcontainer_private_marker;
 static std::wstring g_appcontainer_lowbox_marker;
 static SERVICE_STATUS_HANDLE g_status_handle = nullptr;
+static bool g_system_broker_owner_crash_verified = false;
 
 // These helpers are defined later in the translation unit but are used by the
 // LocalService AppContainer probe above their definitions.
@@ -6634,6 +6635,7 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
     if (worker_wait != WAIT_OBJECT_0 || worker_exit_after == STILL_ACTIVE)
         throw std::runtime_error("terminating the actual SYSTEM broker did not terminate its live AppContainer Worker;wait=" +
             std::to_string(worker_wait) + ";exit-code=" + std::to_string(worker_exit_after));
+    g_system_broker_owner_crash_verified = true;
     std::wcout << L"DIAGNOSTIC: system-broker-worker-job-close=broker-terminated=1;broker-pid=" +
         std::to_wstring(reported_broker_pid) + L";worker-pid=" +
         std::to_wstring(reported_worker_pid) + L";worker-was-live-before=1;worker-terminated-on-broker-job-close=1;worker-exit=" +
@@ -7808,7 +7810,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-staging-path-pin-before-child=",
         L"system-broker-staging-path-pin-after-child=",
         L"system-broker-worker-job-before-resume=",
-        L"system-broker-worker-job-close=",
+        L"system-broker-worker-owner-crash-ready=",
         L"system-broker-worker-stdio=",
         L"system-broker-production-worker-token=",
         L"system-broker-worker-response=validated;",
@@ -8076,11 +8078,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         worker_launch != L"system-broker-worker-launch=inherit-handles-disabled=1;created-suspended=1;assigned-before-resume=1")
         throw std::runtime_error("actual worker Job Object configuration and pre-resume membership proof is missing or unsuccessful");
 
-    const std::wstring worker_job_close =
-        find_report_line(L"system-broker-worker-job-close=");
-    if (count_report_lines(L"system-broker-worker-job-close=") != 1 ||
-        worker_job_close != L"system-broker-worker-job-close=marker-verified=1;job-handle-closed=1;worker-terminated=1;exit-not-still-active=1")
-        throw std::runtime_error("actual worker KILL_ON_JOB_CLOSE termination proof is missing or unsuccessful");
+    const std::wstring worker_owner_crash_ready =
+        find_report_line(L"system-broker-worker-owner-crash-ready=");
+    if (count_report_lines(L"system-broker-worker-owner-crash-ready=") != 1 ||
+        worker_owner_crash_ready.find(L";worker-active=1;appcontainer-token-verified=1;job-contained=1;") == std::wstring::npos ||
+        worker_owner_crash_ready.find(L";job-kill-on-close=1") == std::wstring::npos ||
+        !g_system_broker_owner_crash_verified)
+        throw std::runtime_error("actual SYSTEM broker owner-termination proof did not verify that its live AppContainer Worker exited on broker Job Object closure");
 
     const std::wstring resource_handle_grant =
         find_report_line(L"system-broker-resource-handle-grant=");
