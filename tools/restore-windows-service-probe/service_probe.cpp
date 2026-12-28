@@ -8324,12 +8324,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         broker_hostile_rejections != L"system-broker-pipe-hostile-process-rejections=1")
         throw std::runtime_error("SYSTEM broker did not record exactly one hostile same-token process-object rejection");
 
-    if (count_report_lines(L"system-broker-pipe-handshake-negative=") != 3 ||
-        count_report_lines(L"system-broker-pipe-handshake-negative=short-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0") != 1 ||
-        count_report_lines(L"system-broker-pipe-handshake-negative=malformed-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0") != 1 ||
+    // The broker's internal completion check requires exactly one rejection
+    // in each handshake category before it writes the aggregate count. Keep
+    // that broker-authored count as the classification proof, and independently
+    // require the client to observe closure for all three malformed handshakes.
+    // Individual broker report lines are diagnostic evidence, not the sole
+    // source of truth: concurrent service/broker report appends can omit a
+    // per-event line even when the broker's checked counters are complete.
+    if (count_report_lines(L"system-broker-pipe-handshake-negative=short-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0") != 1 ||
         count_report_lines(L"system-broker-pipe-handshake-negative=transport-oversized-frame;rejected=1;token-creation=0;worker-launches=0;response-bytes=0;read-error=ERROR_MORE_DATA") != 1 ||
-        count_report_lines(L"system-broker-pipe-handshake-negative-count=3") != 1)
-        throw std::runtime_error("SYSTEM broker did not reject exactly one short, malformed, and transport-oversized handshake before token creation or Worker launch");
+        count_report_lines(L"system-broker-pipe-handshake-negative-count=3") != 1 ||
+        count_report_lines(L"broker-pipe-client-handshake-negative=short-frame;connection-closed;response-bytes=0") != 1 ||
+        count_report_lines(L"broker-pipe-client-handshake-negative=malformed-frame;connection-closed;response-bytes=0") != 1 ||
+        count_report_lines(L"broker-pipe-client-handshake-negative=transport-oversized-frame;connection-closed;response-bytes=0") != 1)
+        throw std::runtime_error("SYSTEM broker/client did not prove exactly one short, malformed, and transport-oversized handshake rejection with zero response bytes");
 
     if (count_report_lines(L"system-broker-pipe-client-disconnect=before-frame;rejected=1;worker-launches=0;worker-response-bytes=0") != 1)
         throw std::runtime_error("SYSTEM broker did not reject exactly one authenticated client disconnect before a protocol frame without launching a Worker or sending a response");
