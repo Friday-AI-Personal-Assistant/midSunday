@@ -3714,6 +3714,7 @@ void RunBrokeredResourceHandleProbe(
         GetLastError() != ERROR_FILE_NOT_FOUND)
         throw std::runtime_error(
             "running-child cleanup marker already exists before launch");
+    marker_cleanup.armed = true;
     try {
         {
             ChildProcess failed_running_child;
@@ -3756,7 +3757,6 @@ void RunBrokeredResourceHandleProbe(
                     "ResumeThread(running-child cleanup fixture) did not resume exactly one suspended thread;result=" +
                     std::to_string(failed_running_resume) + ";win32=" +
                     std::to_string(GetLastError()));
-            marker_cleanup.armed = true;
             bool running_marker_observed = false;
             for (int attempt = 0; attempt < 200; ++attempt) {
                 const DWORD attributes = GetFileAttributesW(marker_path.c_str());
