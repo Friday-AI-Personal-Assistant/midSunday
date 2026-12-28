@@ -28,6 +28,25 @@ static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
     return true;
 }
 
+// An unlisted inheritable handle should be absent in the child. On some
+// Windows configurations, querying a stale numeric handle can raise the
+// STATUS_INVALID_HANDLE exception instead of returning FALSE. Contain that
+// expected invalid-handle condition, while preserving any other exception.
+static bool TryGetFileInformation(HANDLE handle,
+    BY_HANDLE_FILE_INFORMATION* information, DWORD* exception_code,
+    DWORD* error_code) {
+    *exception_code = ERROR_SUCCESS;
+    *error_code = ERROR_SUCCESS;
+    __try {
+        const BOOL queried = GetFileInformationByHandle(handle, information);
+        if (!queried) *error_code = GetLastError();
+        return queried != FALSE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *exception_code = GetExceptionCode();
+        return false;
+    }
+}
+
 static bool WriteMarker(const wchar_t* marker_path) {
     HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -425,7 +444,25 @@ extern "C" void WINAPI FixtureEntry() {
         // A matching file identity means the deliberately unlisted handle
         // crossed the process boundary despite the explicit handle allow-list.
         BY_HANDLE_FILE_INFORMATION excluded_handle_info{};
-        if (GetFileInformationByHandle(brokered_excluded_handle, &excluded_handle_info) &&
+        DWORD excluded_query_exception = ERROR_SUCCESS;
+        DWORD excluded_query_error = ERROR_SUCCESS;
+        const bool excluded_query_succeeded = TryGetFileInformation(
+            brokered_excluded_handle, &excluded_handle_info,
+            &excluded_query_exception, &excluded_query_error);
+        if (excluded_query_exception != ERROR_SUCCESS &&
+            excluded_query_exception != 0xC0000008u) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(49);
+        }
+        if (!excluded_query_succeeded &&
+            excluded_query_exception == ERROR_SUCCESS &&
+            excluded_query_error != ERROR_INVALID_HANDLE) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(49);
+        }
+        if (excluded_query_succeeded &&
             excluded_handle_info.dwVolumeSerialNumber == excluded_volume_serial &&
             excluded_handle_info.nFileIndexHigh == excluded_file_index_high &&
             excluded_handle_info.nFileIndexLow == excluded_file_index_low) {
