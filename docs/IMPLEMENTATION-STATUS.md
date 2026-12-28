@@ -480,3 +480,11 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - #408 passed after arming the marker cleanup guard before launch. The focused job passed with the complete running-child assertion, seven authenticated-pipe protocol-negative cases, and the SYSTEM broker proof.
 - The independent process witness observed ERROR_PROCESS_ABORTED, and the readiness marker was removed. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. These are controlled disposable-CI tests, not production readiness or abrupt broker-termination validation. No production permissions, ACLs, token privileges, or restricting SIDs were changed; Restore remains unavailable.
 - [#405](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52269924419) · [#406](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52269980751) · [#407](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52270028362) · [#408](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52270092003)
+
+
+## Windows Restore — Job Object owner abrupt termination (#409, 2026-12-28)
+
+- #409 passed — a disposable helper created a Job Object configured with KILL_ON_JOB_CLOSE, launched a child, assigned and verified Job membership, resumed the child, and signaled readiness. The controller confirmed the child was still running, then forcibly terminated only the helper process.
+- The Job handle was non-inheritable and was not duplicated to the controller or child. The helper's termination closed the final Job handle; the child then exited and the independent controller witness confirmed it was no longer active (observed exit code 0). The test does not require ERROR_PROCESS_ABORTED for a Job Object kill.
+- Evidence boundary: this validates the Windows kernel Job-close fallback in a disposable same-user helper fixture. It does not prove that the production SYSTEM broker's real AppContainer Worker Job is configured or owned identically, nor production crash recovery. Direct restricted-LocalService CreateAppContainerToken still returns Win32 error 5. Restore remains unavailable; no production permissions, ACLs, token privileges, or restricting SIDs were changed.
+- [#409](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52271115105)
