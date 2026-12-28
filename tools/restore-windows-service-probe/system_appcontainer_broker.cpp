@@ -7431,19 +7431,9 @@ void RunBroker() {
     if (WaitForSingleObject(child_process.value, 0) != WAIT_TIMEOUT)
         throw std::runtime_error("AppContainer worker was not alive immediately before Job Object closure");
 
-    // Close the actual worker Job Object while its AppContainer process is
-    // still live. KILL_ON_JOB_CLOSE must terminate that exact worker.
-    Check(CloseHandle(job.value), "CloseHandle(actual worker Job Object)");
-    job.value = nullptr;
-    const DWORD worker_close_wait = WaitForSingleObject(child_process.value, 5000);
-    DWORD worker_close_exit_code = STILL_ACTIVE;
-    Check(GetExitCodeProcess(child_process.value, &worker_close_exit_code),
-        "GetExitCodeProcess(worker after Job Object close)");
-    if (worker_close_wait != WAIT_OBJECT_0 || worker_close_exit_code == STILL_ACTIVE)
-        throw std::runtime_error("closing the actual worker Job Object did not terminate its live process;wait=" +
-            std::to_string(worker_close_wait) + ";exit-code=" + std::to_string(worker_close_exit_code));
-    child_process.completed = true;
-    AppendReport(L"system-broker-worker-job-close=marker-verified=1;job-handle-closed=1;worker-terminated=1;exit-not-still-active=1");
+    // Keep the real broker-owned Job handle open while the remaining isolation
+    // canaries are checked. The controller will later terminate this service
+    // process itself; kernel handle closure must then terminate this live child.
     VerifyMarker();
     VerifyStagingPathPins(staging_path_pins, L"after-child");
     AppendReport(L"system-broker-appcontainer-canary=read-denied,write-denied;source-localservice-canary=read-allowed;win32=5");
@@ -7544,7 +7534,30 @@ void RunBroker() {
         throw std::runtime_error("AppContainer isolation canary remained after cleanup;win32=" +
             std::to_string(canary_attributes_error));
     AppendReport(L"system-broker-appcontainer-canary-cleanup=verified");
+    if (WaitForSingleObject(child_process.value, 0) != WAIT_TIMEOUT)
+        throw std::runtime_error("AppContainer worker was not alive at the broker-owner termination boundary");
+    BOOL worker_still_in_job = FALSE;
+    Check(IsProcessInJob(child_process.value, job.value, &worker_still_in_job),
+        "IsProcessInJob(worker at broker-owner termination boundary)");
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION owner_crash_accounting{};
+    Check(QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation,
+        &owner_crash_accounting, sizeof(owner_crash_accounting), nullptr),
+        "QueryInformationJobObject(owner termination boundary)");
+    if (!worker_still_in_job || owner_crash_accounting.ActiveProcesses != 1 ||
+        owner_crash_accounting.TotalProcesses != 1)
+        throw std::runtime_error("broker-owned Worker Job Object membership changed before owner termination");
     AppendReport(L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-read-write-denied;staging-marker=verified");
+    AppendReport(L"system-broker-worker-owner-crash-ready=broker-pid=" +
+        std::to_wstring(GetCurrentProcessId()) + L";worker-pid=" +
+        std::to_wstring(GetProcessId(child_process.value)) +
+        L";worker-active=1;appcontainer-token-verified=1;job-contained=1;job-active-processes=1;job-kill-on-close=1");
+    // The controller has a bounded window to terminate this exact SCM-owned
+    // broker process. If it does not, fail closed; ChildProcess/Job RAII then
+    // terminates the disposable child during ordinary error unwinding.
+    const DWORD owner_crash_wait = WaitForSingleObject(child_process.value, 20000);
+    if (owner_crash_wait == WAIT_TIMEOUT)
+        throw std::runtime_error("controller did not terminate the SYSTEM broker before the owner-crash test deadline");
+    throw std::runtime_error("AppContainer worker exited before the controller terminated its SYSTEM broker");
 }
 
 void WINAPI ServiceMain(DWORD, LPWSTR*) {
