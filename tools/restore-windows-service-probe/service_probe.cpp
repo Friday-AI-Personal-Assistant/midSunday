@@ -4273,6 +4273,124 @@ static void ConnectToSystemBrokerPipe() {
     }
 
     {
+        // Next, send a three-byte ACK after the oversized-ACK rejection. The broker
+        // must classify this partial frame separately from an ACK timeout.
+        ScopedPipeHandle partial_ack_pipe;
+        const auto [partial_ack_session_id, partial_ack_nonce] =
+            open_authenticated_pipe(partial_ack_pipe);
+        void* partial_ack_client = midsunday_restore_client_create(
+            partial_ack_session_id, partial_ack_nonce);
+        if (!partial_ack_client)
+            throw std::runtime_error("Rust partial-response-ACK client creation failed");
+        struct PartialAckClientGuard {
+            void* value;
+            ~PartialAckClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } partial_ack_client_guard{partial_ack_client};
+
+        BYTE partial_ack_ping[100]{};
+        size_t partial_ack_ping_bytes = 0;
+        const int32_t partial_ack_ping_status =
+            midsunday_restore_client_create_ping(partial_ack_client,
+                partial_ack_ping, sizeof(partial_ack_ping), &partial_ack_ping_bytes);
+        if (partial_ack_ping_status != midsunday_restore_bridge_status_ok() ||
+            partial_ack_ping_bytes != 36)
+            throw std::runtime_error("Rust client could not create Ping for partial response-ACK test");
+        DWORD partial_ack_ping_written = 0;
+        Check(WriteFile(partial_ack_pipe.value, partial_ack_ping,
+            static_cast<DWORD>(partial_ack_ping_bytes), &partial_ack_ping_written, nullptr),
+            "WriteFile(Ping for partial response-ACK test)");
+        if (partial_ack_ping_written != partial_ack_ping_bytes)
+            throw std::runtime_error("partial response-ACK Ping frame was partially written");
+
+        BYTE partial_ack_response[100]{};
+        DWORD partial_ack_response_bytes = 0;
+        bool partial_ack_response_received = false;
+        const ULONGLONG partial_ack_response_deadline = GetTickCount64() + 10000;
+        while (GetTickCount64() < partial_ack_response_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(partial_ack_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
+                    throw std::runtime_error("broker closed partial-ACK connection before sending its response");
+                throw std::runtime_error("PeekNamedPipe(partial response-ACK response) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available == 0) {
+                Sleep(10);
+                continue;
+            }
+            Check(ReadFile(partial_ack_pipe.value, partial_ack_response,
+                sizeof(partial_ack_response), &partial_ack_response_bytes, nullptr),
+                "ReadFile(partial response-ACK broker response)");
+            if (partial_ack_response_bytes == 0)
+                throw std::runtime_error("broker returned an empty response in partial response-ACK test");
+            partial_ack_response_received = true;
+            break;
+        }
+        if (!partial_ack_response_received)
+            throw std::runtime_error("broker did not return response before partial response-ACK test deadline");
+        const int32_t partial_ack_accept_status =
+            midsunday_restore_client_accept_response(partial_ack_client,
+                partial_ack_response, partial_ack_response_bytes);
+        if (partial_ack_accept_status != midsunday_restore_bridge_status_ok())
+            throw std::runtime_error("Rust client rejected valid response before partial ACK injection;status=" +
+                std::to_string(partial_ack_accept_status));
+
+        // Send a three-byte ACK. The broker requires exactly four bytes and must
+        // reject this partial message immediately, without treating it as a timeout.
+        const BYTE partial_ack[] = { 'A', 'C', 'K' };
+        DWORD partial_ack_written = 0;
+        Check(WriteFile(partial_ack_pipe.value, partial_ack,
+            sizeof(partial_ack), &partial_ack_written, nullptr),
+            "WriteFile(partial broker response ACK)");
+        if (partial_ack_written != sizeof(partial_ack))
+            throw std::runtime_error("partial response ACK was partially written");
+
+        const std::wstring partial_ack_prefix =
+            L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=3;retry=0";
+        bool partial_ack_observed = false;
+        const ULONGLONG partial_ack_record_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < partial_ack_record_deadline) {
+            if (ReadFile(g_report_path).find(partial_ack_prefix) != std::wstring::npos) {
+                partial_ack_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!partial_ack_observed)
+            throw std::runtime_error("broker did not record rejection of the three-byte response ACK");
+
+        bool partial_ack_connection_closed = false;
+        const ULONGLONG partial_ack_close_deadline = GetTickCount64() + 3000;
+        while (GetTickCount64() < partial_ack_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(partial_ack_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    partial_ack_connection_closed = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(partial response-ACK closure) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("broker sent unexpected data after partial response ACK");
+            Sleep(10);
+        }
+        if (!partial_ack_connection_closed)
+            throw std::runtime_error("broker did not close partial response-ACK connection");
+        AppendServiceReport(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1");
+    }
+
+    {
         // Next, send a four-byte ACK after the short-ACK rejection. The broker
         // must classify this wrong-content frame separately from an ACK timeout.
         ScopedPipeHandle wrong_content_ack_pipe;
@@ -8718,7 +8836,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-rust-protocol-transport=");
     const std::wstring rust_transport_prefix =
         L"system-broker-rust-protocol-transport=accepted;operation=ping;frame-bytes=36;worker-request-bytes=";
-    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 6 ||
+    if (count_report_lines(L"system-broker-rust-protocol-transport=") != 7 ||
         rust_transport_record.rfind(rust_transport_prefix, 0) != 0 ||
         rust_transport_record.size() <= rust_transport_prefix.size() ||
         rust_transport_record.substr(rust_transport_prefix.size()).find_first_not_of(L"0123456789") != std::wstring::npos ||
@@ -8726,7 +8844,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("SYSTEM broker did not accept exactly six Rust-generated Ping frames and produce bounded Worker requests");
     const std::wstring worker_launch_record =
         find_report_line(L"system-broker-worker-native-launch=");
-    if (count_report_lines(L"system-broker-worker-native-launch=") != 6 ||
+    if (count_report_lines(L"system-broker-worker-native-launch=") != 7 ||
         worker_launch_record != L"system-broker-worker-native-launch=created-suspended;explicit-handle-list=3;job-contained-before-resume=1;kill-on-close=1")
         throw std::runtime_error("Rust Worker was not created suspended with an explicit three-handle list and verified Job Object containment");
     const std::wstring worker_stdio_record =
@@ -8746,7 +8864,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-production-worker-token=");
     const std::wstring expected_production_worker_token_record =
         L"system-broker-production-worker-token=create-appcontainer-token;caller=LocalSystem;source=restricted-LocalService;security-capabilities=provided;token=primary-appcontainer";
-    if (count_report_lines(L"system-broker-production-worker-token=") != 6 ||
+    if (count_report_lines(L"system-broker-production-worker-token=") != 7 ||
         production_worker_token_record != expected_production_worker_token_record)
         throw std::runtime_error(
             "SYSTEM broker did not prove six CreateAppContainerToken Worker tokens from the restricted LocalService source");
@@ -8768,17 +8886,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         malformed_ack_log_position >= ack_timeout_log_position)
         throw std::runtime_error(
             "SYSTEM broker did not classify and log the malformed ACK before the later ACK timeout");
-    if (worker_response_validated_count != 6 ||
-        pipe_response_sent_count != 6 ||
+    if (worker_response_validated_count != 7 ||
+        pipe_response_sent_count != 7 ||
         pipe_response_ack_count != 1 ||
-        worker_cleanup_count != 6 ||
+        worker_cleanup_count != 7 ||
         count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=4;retry=0") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=1;retry=0") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0") != 1 ||
         count_report_lines(L"broker-pipe-client-response-ack-wrong-content=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;") != 1 ||
-        count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1") != 1) {
+        count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1") != 1 ||
+        count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
