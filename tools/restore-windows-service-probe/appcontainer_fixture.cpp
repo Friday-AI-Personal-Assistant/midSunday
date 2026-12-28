@@ -31,6 +31,18 @@ static bool ReadQuotedPath(const wchar_t** cursor, wchar_t** output) {
 // An unlisted inheritable handle should be absent in the child. Querying its
 // stale numeric value may raise STATUS_INVALID_HANDLE on Windows, which is the
 // expected outcome. Unexpected exceptions remain fatal to the probe.
+// Use EXCEPTION_POINTERS from the filter expression rather than the
+// GetExceptionCode intrinsic, which is not accepted by this MSVC build.
+static LONG FilterExpectedInvalidHandle(EXCEPTION_POINTERS* exception_info,
+    DWORD* exception_code) {
+    if (!exception_info || !exception_info->ExceptionRecord)
+        return EXCEPTION_CONTINUE_SEARCH;
+    const DWORD code = exception_info->ExceptionRecord->ExceptionCode;
+    if (code != 0xC0000008u) return EXCEPTION_CONTINUE_SEARCH;
+    *exception_code = code;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 static bool TryGetFileInformation(HANDLE handle,
     BY_HANDLE_FILE_INFORMATION* information, DWORD* exception_code,
     DWORD* error_code) {
@@ -40,9 +52,8 @@ static bool TryGetFileInformation(HANDLE handle,
         const BOOL queried = GetFileInformationByHandle(handle, information);
         if (!queried) *error_code = GetLastError();
         return queried != FALSE;
-    } __except (GetExceptionCode() == 0xC0000008u
-        ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-        *exception_code = 0xC0000008u;
+    } __except (FilterExpectedInvalidHandle(
+        GetExceptionInformation(), exception_code)) {
         return false;
     }
 }
