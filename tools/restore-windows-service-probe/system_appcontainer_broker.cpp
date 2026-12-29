@@ -755,13 +755,13 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 nullptr, SecurityImpersonation, TokenImpersonation,
                 &duplicated_access_check_token.value),
                 "DuplicateTokenEx(restricted ACL AccessCheck control)");
-            BOOL original_is_restricted = FALSE;
-            BOOL duplicate_is_restricted = FALSE;
-            Check(IsTokenRestricted(effective_thread_token, &original_is_restricted),
-                "IsTokenRestricted(original ACL control token)");
-            Check(IsTokenRestricted(duplicated_access_check_token.value,
-                &duplicate_is_restricted),
-                "IsTokenRestricted(duplicated ACL control token)");
+            // IsTokenRestricted returns the answer directly; unlike most
+            // Win32 APIs, it has no output parameter and a FALSE result is
+            // the ordinary "not restricted" answer, not a call failure.
+            const BOOL original_is_restricted =
+                IsTokenRestricted(effective_thread_token);
+            const BOOL duplicate_is_restricted =
+                IsTokenRestricted(duplicated_access_check_token.value);
             AppendReport(std::wstring(L"system-broker-profile-restricted-acl-token-control=") +
                 L"original-is-restricted=" + (original_is_restricted ? L"1" : L"0") +
                 L";duplicate-is-restricted=" + (duplicate_is_restricted ? L"1" : L"0") +
