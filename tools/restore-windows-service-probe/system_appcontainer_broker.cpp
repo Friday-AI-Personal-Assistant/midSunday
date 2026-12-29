@@ -798,6 +798,30 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     FormatSidAttributes(duplicated_access_check_token.value, TokenRestrictedSids);
             }
             AppendReport(L"system-broker-profile-restricted-acl-token-control=" + token_control);
+
+            // Build Authz contexts from the original SCM token and the
+            // successfully duplicated effective thread token. Comparing
+            // these with the context built from OpenThreadToken above
+            // isolates whether context provenance or token duplication
+            // explains the synthetic ACL discrepancy. All checks are read-only.
+            AUTHZ_CLIENT_CONTEXT_HANDLE duplicate_authz_context = nullptr;
+            DWORD duplicate_authz_context_error = ERROR_SUCCESS;
+            if (duplicate_token_created && authz_rm_ok) {
+                LUID identifier{};
+                const BOOL duplicate_context_ok = AuthzInitializeContextFromToken(
+                    0, duplicated_access_check_token.value, authz_resource_manager,
+                    nullptr, identifier, nullptr, &duplicate_authz_context);
+                if (!duplicate_context_ok)
+                    duplicate_authz_context_error = GetLastError();
+            } else if (!duplicate_token_created) {
+                duplicate_authz_context_error = duplicate_token_error;
+            } else {
+                duplicate_authz_context_error = authz_rm_error;
+            }
+            AppendReport(L"system-broker-profile-authz-context-duplicate=created;success=" +
+                std::wstring(duplicate_authz_context ? L"1" : L"0") +
+                L";win32=" + std::to_wstring(duplicate_authz_context_error));
+
             struct RestrictedAclCase {
                 const wchar_t* name;
                 const wchar_t* sddl;
@@ -865,6 +889,46 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     if (!synthetic_authz_ok)
                         synthetic_authz_api_error = GetLastError();
                 }
+
+                ACCESS_MASK pre_impersonation_authz_granted = 0;
+                DWORD pre_impersonation_authz_result_error = ERROR_SUCCESS;
+                BOOL pre_impersonation_authz_ok = FALSE;
+                DWORD pre_impersonation_authz_api_error = ERROR_SUCCESS;
+                if (descriptor_ok && pre_impersonation_context) {
+                    AUTHZ_ACCESS_REQUEST request{};
+                    request.DesiredAccess = KEY_QUERY_VALUE;
+                    AUTHZ_ACCESS_REPLY reply{};
+                    reply.ResultListLength = 1;
+                    reply.GrantedAccessMask = &pre_impersonation_authz_granted;
+                    reply.Error = &pre_impersonation_authz_result_error;
+                    pre_impersonation_authz_ok = AuthzAccessCheck(
+                        0, pre_impersonation_context, &request, nullptr,
+                        synthetic_descriptor, nullptr, 0, &reply, nullptr);
+                    if (!pre_impersonation_authz_ok)
+                        pre_impersonation_authz_api_error = GetLastError();
+                } else if (!pre_impersonation_context) {
+                    pre_impersonation_authz_api_error = pre_impersonation_context_error;
+                }
+
+                ACCESS_MASK duplicate_authz_granted = 0;
+                DWORD duplicate_authz_result_error = ERROR_SUCCESS;
+                BOOL duplicate_authz_ok = FALSE;
+                DWORD duplicate_authz_api_error = ERROR_SUCCESS;
+                if (descriptor_ok && duplicate_authz_context) {
+                    AUTHZ_ACCESS_REQUEST request{};
+                    request.DesiredAccess = KEY_QUERY_VALUE;
+                    AUTHZ_ACCESS_REPLY reply{};
+                    reply.ResultListLength = 1;
+                    reply.GrantedAccessMask = &duplicate_authz_granted;
+                    reply.Error = &duplicate_authz_result_error;
+                    duplicate_authz_ok = AuthzAccessCheck(
+                        0, duplicate_authz_context, &request, nullptr,
+                        synthetic_descriptor, nullptr, 0, &reply, nullptr);
+                    if (!duplicate_authz_ok)
+                        duplicate_authz_api_error = GetLastError();
+                } else if (!duplicate_authz_context) {
+                    duplicate_authz_api_error = duplicate_authz_context_error;
+                }
                 std::wstringstream synthetic_line;
                 synthetic_line << L"system-broker-profile-restricted-acl-control="
                     << test_case.name
@@ -885,10 +949,26 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                         synthetic_authz_result_error == ERROR_SUCCESS ? 1 : 0)
                     << L";authz-granted=0x" << std::hex << synthetic_authz_granted << std::dec
                     << L";authz-result-error=" << synthetic_authz_result_error
-                    << L";authz-win32=" << synthetic_authz_api_error;
+                    << L";authz-win32=" << synthetic_authz_api_error
+                    << L";authz-preimp-ok=" << (pre_impersonation_authz_ok ? 1 : 0)
+                    << L";authz-preimp-allowed=" << (pre_impersonation_authz_ok &&
+                        pre_impersonation_authz_result_error == ERROR_SUCCESS ? 1 : 0)
+                    << L";authz-preimp-granted=0x" << std::hex
+                    << pre_impersonation_authz_granted << std::dec
+                    << L";authz-preimp-result-error=" << pre_impersonation_authz_result_error
+                    << L";authz-preimp-win32=" << pre_impersonation_authz_api_error
+                    << L";authz-duplicate-ok=" << (duplicate_authz_ok ? 1 : 0)
+                    << L";authz-duplicate-allowed=" << (duplicate_authz_ok &&
+                        duplicate_authz_result_error == ERROR_SUCCESS ? 1 : 0)
+                    << L";authz-duplicate-granted=0x" << std::hex
+                    << duplicate_authz_granted << std::dec
+                    << L";authz-duplicate-result-error=" << duplicate_authz_result_error
+                    << L";authz-duplicate-win32=" << duplicate_authz_api_error;
                 AppendReport(synthetic_line.str());
                 if (synthetic_descriptor) LocalFree(synthetic_descriptor);
             }
+            if (duplicate_authz_context)
+                AuthzFreeContext(duplicate_authz_context);
         }
         // Describe the exact registry security descriptor that both access
         // check engines evaluate. This is read-only and records ACE order,
