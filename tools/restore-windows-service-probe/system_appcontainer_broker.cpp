@@ -745,6 +745,32 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         // The three trustees distinguish the ordinary user SID, a restricting
         // service SID, and Everyone (also present in the restricting list).
         if (context_ok && thread_token_ok) {
+            // Duplicate the exact SCM-derived impersonation token without
+            // changing its identity or restrictions. This checks whether the
+            // AccessCheck/Authz disagreement depends on the original token
+            // handle or on the token's restricted-SID semantics.
+            Handle duplicated_access_check_token;
+            Check(DuplicateTokenEx(effective_thread_token,
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE,
+                nullptr, SecurityImpersonation, TokenImpersonation,
+                &duplicated_access_check_token.value),
+                "DuplicateTokenEx(restricted ACL AccessCheck control)");
+            BOOL original_is_restricted = FALSE;
+            BOOL duplicate_is_restricted = FALSE;
+            Check(IsTokenRestricted(effective_thread_token, &original_is_restricted),
+                "IsTokenRestricted(original ACL control token)");
+            Check(IsTokenRestricted(duplicated_access_check_token.value,
+                &duplicate_is_restricted),
+                "IsTokenRestricted(duplicated ACL control token)");
+            AppendReport(std::wstring(L"system-broker-profile-restricted-acl-token-control=") +
+                L"original-is-restricted=" + (original_is_restricted ? L"1" : L"0") +
+                L";duplicate-is-restricted=" + (duplicate_is_restricted ? L"1" : L"0") +
+                L";original-user=" + TokenUserSid(effective_thread_token) +
+                L";duplicate-user=" + TokenUserSid(duplicated_access_check_token.value) +
+                L";original-restricted-sids=" +
+                FormatSidAttributes(effective_thread_token, TokenRestrictedSids) +
+                L";duplicate-restricted-sids=" +
+                FormatSidAttributes(duplicated_access_check_token.value, TokenRestrictedSids));
             struct RestrictedAclCase {
                 const wchar_t* name;
                 const wchar_t* sddl;
@@ -769,6 +795,12 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 BOOL synthetic_accesscheck_allowed = FALSE;
                 BOOL synthetic_accesscheck_ok = FALSE;
                 DWORD synthetic_accesscheck_error = ERROR_SUCCESS;
+                ACCESS_MASK duplicate_accesscheck_granted = 0;
+                DWORD duplicate_privilege_bytes = 4096;
+                std::vector<BYTE> duplicate_privileges(duplicate_privilege_bytes);
+                BOOL duplicate_accesscheck_allowed = FALSE;
+                BOOL duplicate_accesscheck_ok = FALSE;
+                DWORD duplicate_accesscheck_error = ERROR_SUCCESS;
                 ACCESS_MASK synthetic_authz_granted = 0;
                 DWORD synthetic_authz_result_error = ERROR_SUCCESS;
                 BOOL synthetic_authz_ok = FALSE;
@@ -782,6 +814,14 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                         &synthetic_accesscheck_allowed);
                     if (!synthetic_accesscheck_ok)
                         synthetic_accesscheck_error = GetLastError();
+                    duplicate_accesscheck_ok = AccessCheck(
+                        synthetic_descriptor, duplicated_access_check_token.value,
+                        KEY_QUERY_VALUE, &synthetic_registry_mapping,
+                        reinterpret_cast<PPRIVILEGE_SET>(duplicate_privileges.data()),
+                        &duplicate_privilege_bytes, &duplicate_accesscheck_granted,
+                        &duplicate_accesscheck_allowed);
+                    if (!duplicate_accesscheck_ok)
+                        duplicate_accesscheck_error = GetLastError();
                     AUTHZ_ACCESS_REQUEST synthetic_request{};
                     synthetic_request.DesiredAccess = KEY_QUERY_VALUE;
                     AUTHZ_ACCESS_REPLY synthetic_reply{};
@@ -804,6 +844,11 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     << L";accesscheck-granted=0x" << std::hex
                     << synthetic_accesscheck_granted << std::dec
                     << L";accesscheck-win32=" << synthetic_accesscheck_error
+                    << L";duplicate-accesscheck-ok=" << (duplicate_accesscheck_ok ? 1 : 0)
+                    << L";duplicate-accesscheck-allowed=" << (duplicate_accesscheck_allowed ? 1 : 0)
+                    << L";duplicate-accesscheck-granted=0x" << std::hex
+                    << duplicate_accesscheck_granted << std::dec
+                    << L";duplicate-accesscheck-win32=" << duplicate_accesscheck_error
                     << L";authz-ok=" << (synthetic_authz_ok ? 1 : 0)
                     << L";authz-allowed=" << (synthetic_authz_ok &&
                         synthetic_authz_result_error == ERROR_SUCCESS ? 1 : 0)
