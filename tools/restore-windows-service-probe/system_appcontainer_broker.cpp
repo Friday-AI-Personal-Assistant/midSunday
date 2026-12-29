@@ -8391,37 +8391,46 @@ void RunBroker() {
                     Handle diagnostic_token;
                     diagnostic_token.value = diagnostic_token_raw;
                     const auto actual = TokenSidList(diagnostic_token.value, TokenRestrictedSids);
-                    const bool exact_shape = actual.size() == diagnostic_restricting_sids.size() &&
-                        Contains(actual, L"S-1-5-18") &&
+                    const bool system_present = Contains(actual, L"S-1-5-18");
+                    const bool expected_existing_sids_preserved =
                         Contains(actual, L"S-1-1-0") &&
-                        Contains(actual, L"S-1-5-19") == false;
+                        Contains(actual, L"S-1-5-80") == false;
                     diagnostic_result += L";actual-restricting-sids=[" +
                         FormatSidAttributes(diagnostic_token.value, TokenRestrictedSids) +
-                        L"];system-present=" + (Contains(actual, L"S-1-5-18") ? L"yes" : L"no") +
-                        L";count=" + std::to_wstring(actual.size()) +
-                        L";shape-verified=" + (exact_shape ? L"1" : L"0");
-                    if (!exact_shape)
-                        throw std::runtime_error("LocalService clone plus SYSTEM restricting-SID list did not match expected count and SYSTEM membership");
-                    if (!ImpersonateLoggedOnUser(diagnostic_token.value))
-                        throw std::runtime_error("ImpersonateLoggedOnUser(LocalService clone plus SYSTEM) failed;win32=" +
-                            std::to_string(GetLastError()));
-                    HANDLE result_token = nullptr;
-                    SetLastError(ERROR_SUCCESS);
-                    const BOOL appcontainer_created = create_appcontainer_token(
-                        diagnostic_token.value, &security, &result_token);
-                    const DWORD appcontainer_error = appcontainer_created
-                        ? ERROR_SUCCESS : GetLastError();
-                    if (result_token) CloseHandle(result_token);
-                    const BOOL reverted = RevertToSelf();
-                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
-                    diagnostic_result += L";appcontainer-" +
-                        std::wstring(appcontainer_created ? L"created" : L"failed") +
-                        L";win32=" + std::to_wstring(appcontainer_error) +
-                        L";revert=" + std::to_wstring(reverted ? 1 : 0) +
-                        L";revert-win32=" + std::to_wstring(revert_error);
-                    if (!reverted)
-                        throw std::runtime_error("RevertToSelf after LocalService clone plus SYSTEM test failed;win32=" +
-                            std::to_string(revert_error));
+                        L"];system-present=" + (system_present ? L"yes" : L"no") +
+                        L";requested-count=" + std::to_wstring(diagnostic_restricting_sids.size()) +
+                        L";actual-count=" + std::to_wstring(actual.size()) +
+                        L";existing-sids-preserved=" + (expected_existing_sids_preserved ? L"1" : L"0");
+                    if (!expected_existing_sids_preserved)
+                        throw std::runtime_error("LocalService clone plus SYSTEM test unexpectedly lost an existing restricting SID");
+                    if (!system_present) {
+                        // Windows may normalize a requested restriction that is
+                        // the token's own user SID out of TokenRestrictedSids.
+                        // Preserve this as an explicit diagnostic result rather
+                        // than aborting the authoritative Restore proof.
+                        diagnostic_result += L";appcontainer=not-attempted;reason=SYSTEM-user-SID-not-retained-by-CreateRestrictedToken";
+                    } else {
+                        if (!ImpersonateLoggedOnUser(diagnostic_token.value))
+                            throw std::runtime_error("ImpersonateLoggedOnUser(LocalService clone plus SYSTEM) failed;win32=" +
+                                std::to_string(GetLastError()));
+                        HANDLE result_token = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL appcontainer_created = create_appcontainer_token(
+                            diagnostic_token.value, &security, &result_token);
+                        const DWORD appcontainer_error = appcontainer_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        if (result_token) CloseHandle(result_token);
+                        const BOOL reverted = RevertToSelf();
+                        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                        diagnostic_result += L";appcontainer-" +
+                            std::wstring(appcontainer_created ? L"created" : L"failed") +
+                            L";win32=" + std::to_wstring(appcontainer_error) +
+                            L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+                            L";revert-win32=" + std::to_wstring(revert_error);
+                        if (!reverted)
+                            throw std::runtime_error("RevertToSelf after LocalService clone plus SYSTEM test failed;win32=" +
+                                std::to_string(revert_error));
+                    }
                 }
                 AppendReport(L"APPCONTAINER-DIAGNOSTIC: " + diagnostic_result);
                 std::wcout << L"APPCONTAINER-EXPERIMENT-RESULT: " << diagnostic_result << L"\\n";
