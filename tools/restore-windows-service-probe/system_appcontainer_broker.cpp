@@ -3765,9 +3765,9 @@ void RunBrokeredResourceHandleProbe(
                     std::to_string(GetLastError()));
             bool running_marker_observed = false;
             for (int attempt = 0; attempt < 200; ++attempt) {
-                const DWORD attributes = GetFileAttributesW(marker_path.c_str());
-                if (attributes != INVALID_FILE_ATTRIBUTES &&
-                    (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                const DWORD marker_file_attributes = GetFileAttributesW(marker_path.c_str());
+                if (marker_file_attributes != INVALID_FILE_ATTRIBUTES &&
+                    (marker_file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
                     running_marker_observed = true;
                     break;
                 }
@@ -6951,7 +6951,7 @@ void RunBroker() {
                         L";actual-restricting-sids=[" +
                         FormatSidAttributes(builtin_users_control.value, TokenRestrictedSids) + L"]";
                 }
-                Report(L"DIAGNOSTIC: " + builtin_users_control_result);
+                AppendReport(L"APPCONTAINER-DIAGNOSTIC: " + builtin_users_control_result);
                 LocalFree(builtin_users_sid);
 
                 std::vector<SID_AND_ATTRIBUTES> diagnostic_restricting_sids =
