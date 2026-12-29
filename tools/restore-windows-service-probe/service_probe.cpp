@@ -9027,7 +9027,19 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             std::to_string(worker_response_validated_count) +
             ";sent=" + std::to_string(pipe_response_sent_count) +
             ";acknowledged=" + std::to_string(pipe_response_ack_count) +
-            ";cleanup=" + std::to_string(worker_cleanup_count));
+            ";cleanup=" + std::to_string(worker_cleanup_count) +
+            ";ack-timeout=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-timeout=expired;rejected=1;worker-terminated=1;")) +
+            ";ack-oversized=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-frame=oversized;ack-bytes-at-least=4;retry=0")) +
+            ";ack-one-byte=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=1;retry=0")) +
+            ";ack-three-byte=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=3;retry=0")) +
+            ";ack-four-byte=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-malformed=rejected=1;worker-terminated=1;ack-bytes=4;retry=0")) +
+            ";wrong-content-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-wrong-content=connection-closed;extra-response-bytes=0;worker-terminated=1")) +
+            ";disconnect-broker=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;")) +
+            ";disconnect-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1")) +
+            ";partial-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1")) +
+            ";duplicate-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;")) +
+            ";one-request-broker=" + std::to_string(count_report_lines(L"system-broker-pipe-session=one-request-completed;additional-request-processing=0;connection-closed=1;worker-launches=1")) +
+            ";one-request-client=" + std::to_string(count_report_lines(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;")));
     }
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
