@@ -587,9 +587,31 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         L"midSunday AppContainer registry diagnostic", &authz_resource_manager);
     const DWORD authz_rm_error = authz_rm_ok ? ERROR_SUCCESS : GetLastError();
 
+    // Build a second Authz context from the exact supplied SCM token before
+    // the broker impersonates it. The existing context below is built from
+    // OpenThreadToken while impersonating. Comparing both contexts isolates
+    // whether Authz context creation under impersonation affects the result.
+    AUTHZ_CLIENT_CONTEXT_HANDLE pre_impersonation_context = nullptr;
+    DWORD pre_impersonation_context_error = ERROR_SUCCESS;
+    if (authz_rm_ok) {
+        LUID identifier{};
+        const BOOL context_ok = AuthzInitializeContextFromToken(
+            0, impersonation_token, authz_resource_manager, nullptr,
+            identifier, nullptr, &pre_impersonation_context);
+        if (!context_ok) pre_impersonation_context_error = GetLastError();
+    } else {
+        pre_impersonation_context_error = authz_rm_error;
+    }
+    AppendReport(L"system-broker-profile-authz-context-pre-impersonation=created;" +
+        std::wstring(L"success=") + (pre_impersonation_context ? L"1" : L"0") +
+        L";win32=" + std::to_wstring(pre_impersonation_context_error));
+
     if (!ImpersonateLoggedOnUser(impersonation_token)) {
+        const DWORD impersonation_error = GetLastError();
         AppendReport(L"system-broker-localservice-appcontainer-registry=impersonation-failed;win32=" +
-            std::to_wstring(GetLastError()));
+            std::to_wstring(impersonation_error));
+        if (pre_impersonation_context) AuthzFreeContext(pre_impersonation_context);
+        if (authz_resource_manager) AuthzFreeResourceManager(authz_resource_manager);
         return;
     }
 
@@ -803,6 +825,24 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                         nullptr, reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
                         nullptr, 0, &right_reply, nullptr);
                 }
+
+                ACCESS_MASK pre_authz_granted = 0;
+                DWORD pre_authz_result_error = ERROR_SUCCESS;
+                BOOL pre_authz_check_ok = FALSE;
+                if (pre_impersonation_context) {
+                    AUTHZ_ACCESS_REQUEST pre_request{};
+                    pre_request.DesiredAccess = right.mask;
+                    AUTHZ_ACCESS_REPLY pre_reply{};
+                    pre_reply.ResultListLength = 1;
+                    pre_reply.GrantedAccessMask = &pre_authz_granted;
+                    pre_reply.Error = &pre_authz_result_error;
+                    pre_authz_check_ok = AuthzAccessCheck(0, pre_impersonation_context,
+                        &pre_request, nullptr,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                        nullptr, 0, &pre_reply, nullptr);
+                } else {
+                    pre_authz_result_error = pre_impersonation_context_error;
+                }
                 std::wstringstream right_line;
                 right_line << L"system-broker-profile-registry-right=" << label
                     << L";right=" << right.name
@@ -814,7 +854,12 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     << L";authz-ok=" << (authz_check_ok ? 1 : 0)
                     << L";authz-allowed=" << (authz_check_ok && authz_result_error == ERROR_SUCCESS ? 1 : 0)
                     << L";authz-granted=0x" << std::hex << authz_granted << std::dec
-                    << L";authz-error=" << authz_result_error;
+                    << L";authz-error=" << authz_result_error
+                    << L";pre-impersonation-authz-ok=" << (pre_authz_check_ok ? 1 : 0)
+                    << L";pre-impersonation-authz-allowed="
+                    << (pre_authz_check_ok && pre_authz_result_error == ERROR_SUCCESS ? 1 : 0)
+                    << L";pre-impersonation-authz-granted=0x" << std::hex << pre_authz_granted << std::dec
+                    << L";pre-impersonation-authz-error=" << pre_authz_result_error;
                 AppendReport(right_line.str());
             }
         }
@@ -1242,6 +1287,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
     AppendReport(L"system-broker-localservice-appcontainer-registry-revert=" +
         std::to_wstring(reverted ? 1 : 0) + L";win32=" + std::to_wstring(revert_error));
+    if (pre_impersonation_context) AuthzFreeContext(pre_impersonation_context);
     if (authz_resource_manager) AuthzFreeResourceManager(authz_resource_manager);
     if (!reverted)
         throw std::runtime_error("RevertToSelf after LocalService AppContainer registry probe failed;win32=" +
