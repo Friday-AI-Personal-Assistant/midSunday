@@ -681,6 +681,68 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             L";api-success=" + std::to_wstring(win32_check_ok ? 1 : 0) +
             L";allowed=" + std::to_wstring(win32_access_allowed ? 1 : 0) +
             L";win32=" + std::to_wstring(win32_check_error));
+        // Break KEY_ALL_ACCESS into its individual registry rights. This
+        // identifies which exact bits the real LocalService token is missing,
+        // without changing the key or attempting a write.
+        if (desired_access == KEY_ALL_ACCESS && thread_token_ok) {
+            struct RegistryRight {
+                const wchar_t* name;
+                ACCESS_MASK mask;
+            };
+            constexpr RegistryRight rights[] = {
+                {L"query-value", KEY_QUERY_VALUE},
+                {L"set-value", KEY_SET_VALUE},
+                {L"create-subkey", KEY_CREATE_SUB_KEY},
+                {L"enumerate-subkeys", KEY_ENUMERATE_SUB_KEYS},
+                {L"notify", KEY_NOTIFY},
+                {L"create-link", KEY_CREATE_LINK},
+                {L"delete", DELETE},
+                {L"read-control", READ_CONTROL},
+                {L"write-dac", WRITE_DAC},
+                {L"write-owner", WRITE_OWNER}
+            };
+            for (const auto& right : rights) {
+                ACCESS_MASK right_granted = 0;
+                DWORD right_privilege_bytes = 4096;
+                std::vector<BYTE> right_privilege_storage(right_privilege_bytes);
+                BOOL right_allowed = FALSE;
+                const BOOL right_check_ok = AccessCheck(
+                    reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                    effective_thread_token, right.mask, &registry_mapping,
+                    reinterpret_cast<PPRIVILEGE_SET>(right_privilege_storage.data()),
+                    &right_privilege_bytes, &right_granted, &right_allowed);
+                const DWORD right_check_error = right_check_ok ? ERROR_SUCCESS : GetLastError();
+
+                ACCESS_MASK authz_granted = 0;
+                DWORD authz_result_error = ERROR_SUCCESS;
+                BOOL authz_check_ok = FALSE;
+                if (context_ok) {
+                    AUTHZ_ACCESS_REQUEST right_request{};
+                    right_request.DesiredAccess = right.mask;
+                    AUTHZ_ACCESS_REPLY right_reply{};
+                    right_reply.ResultListLength = 1;
+                    right_reply.GrantedAccessMask = &authz_granted;
+                    right_reply.Error = &authz_result_error;
+                    authz_check_ok = AuthzAccessCheck(0, client_context, &right_request,
+                        nullptr, reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                        nullptr, 0, &right_reply, nullptr);
+                }
+                std::wstringstream right_line;
+                right_line << L"system-broker-profile-registry-right=" << label
+                    << L";right=" << right.name
+                    << L";mask=0x" << std::hex << right.mask
+                    << L";accesscheck-ok=" << (right_check_ok ? 1 : 0)
+                    << L";accesscheck-allowed=" << (right_check_ok && right_allowed ? 1 : 0)
+                    << L";accesscheck-granted=0x" << right_granted
+                    << L";accesscheck-error=" << std::dec << right_check_error
+                    << L";authz-ok=" << (authz_check_ok ? 1 : 0)
+                    << L";authz-allowed=" << (authz_check_ok && authz_result_error == ERROR_SUCCESS ? 1 : 0)
+                    << L";authz-granted=0x" << std::hex << authz_granted << std::dec
+                    << L";authz-error=" << authz_result_error;
+                AppendReport(right_line.str());
+            }
+        }
+
         std::wstringstream win32_check_line;
         win32_check_line << L"system-broker-profile-registry-accesscheck=" << label
             << L";thread-token=" << (thread_token_ok ? 1 : 0)
