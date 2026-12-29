@@ -8818,6 +8818,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-profile-registry-authz=",
         L"system-broker-profile-registry-authz-service-sid-comparison=",
         L"system-broker-profile-registry-right=",
+        L"system-broker-profile-authz-context-groups=",
+        L"system-broker-profile-authz-context-restricted-sids=",
         L"system-broker-registry-authz-phase=",
             L"system-broker-registry-canary-phase=",
         L"system-broker-profile-registry-write-canary=",
