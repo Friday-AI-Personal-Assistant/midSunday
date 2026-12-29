@@ -7182,7 +7182,12 @@ void RunBroker() {
                 return L"restricted-system-caller-token=verified;restricting-sids=SYSTEM+Everyone;appcontainer=" +
                     std::wstring(created ? L"created" : L"failed") +
                     L";create-win32=" + std::to_wstring(create_error) +
-                    L";revert=1;revert-win32=0";
+                    L";caller-user=" + TokenUserSid(restricted_impersonation.value) +
+                    L";caller-groups=[" +
+                    FormatSidAttributes(restricted_impersonation.value, TokenGroups) +
+                    L"];caller-restricting-sids=[" +
+                    FormatSidAttributes(restricted_impersonation.value, TokenRestrictedSids) +
+                    L"];revert=1;revert-win32=0";
             };
             source_probe_result += L";" + restricted_system_caller_probe();
 
