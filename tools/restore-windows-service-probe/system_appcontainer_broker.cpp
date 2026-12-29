@@ -6952,6 +6952,7 @@ void RunBroker() {
                         FormatSidAttributes(builtin_users_control.value, TokenRestrictedSids) + L"]";
                 }
                 AppendReport(L"APPCONTAINER-DIAGNOSTIC: " + builtin_users_control_result);
+                std::wcout << L"APPCONTAINER-EXPERIMENT-RESULT: " << builtin_users_control_result << L"\\n";
                 LocalFree(builtin_users_sid);
 
                 std::vector<SID_AND_ATTRIBUTES> diagnostic_restricting_sids =
@@ -6995,7 +6996,7 @@ void RunBroker() {
                         FormatSidAttributes(diagnostic_token.value, TokenRestrictedSids) +
                         L"];localservice-user-in-restricting-sids=" +
                         (localservice_restricting_sid_present ? L"yes" : L"no") +
-                        L";added-sid-attributes=0x" +
+                        L";added-sid-input-attributes=0x0;expected-output-enabled-flag=0x" +
                         std::to_wstring(SE_GROUP_ENABLED);
 
                     if (!localservice_restricting_sid_present ||
