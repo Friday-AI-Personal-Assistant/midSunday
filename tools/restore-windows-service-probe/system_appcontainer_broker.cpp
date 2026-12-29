@@ -7759,6 +7759,104 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Repeat the deny-only intersection test with BUILTIN\\Administrators.
+            // This checks whether the result is specific to Everyone or whether
+            // another caller group succeeds solely by being in the restricting list.
+            // The real SCM LocalService token remains untouched.
+            {
+                LocalSid system_sid;
+                LocalSid administrators_sid;
+                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value) ||
+                    !ConvertStringSidToSidW(L"S-1-5-32-544", &administrators_sid.value))
+                    throw std::runtime_error("ConvertStringSidToSidW(Administrators deny-only matrix) failed;win32=" +
+                        std::to_string(GetLastError()));
+                std::wstring matrix_result = L"system-caller-administrators-deny-only";
+                for (const bool keep_administrators_restricted : { false, true }) {
+                    SID_AND_ATTRIBUTES disabled_administrators{};
+                    disabled_administrators.Sid = administrators_sid.value;
+                    std::vector<SID_AND_ATTRIBUTES> restricting_sids;
+                    SID_AND_ATTRIBUTES system_entry{};
+                    system_entry.Sid = system_sid.value;
+                    system_entry.Attributes = 0;
+                    restricting_sids.push_back(system_entry);
+                    if (keep_administrators_restricted) {
+                        SID_AND_ATTRIBUTES administrators_entry{};
+                        administrators_entry.Sid = administrators_sid.value;
+                        administrators_entry.Attributes = 0;
+                        restricting_sids.push_back(administrators_entry);
+                    }
+                    HANDLE caller_primary_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL caller_created = CreateRestrictedToken(
+                        own_token.value, 0, 1, &disabled_administrators,
+                        0, nullptr, static_cast<DWORD>(restricting_sids.size()),
+                        restricting_sids.data(), &caller_primary_raw);
+                    const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                    const wchar_t* label = keep_administrators_restricted
+                        ? L"deny-only-administrators-plus-system"
+                        : L"deny-only-administrators-system-only";
+                    matrix_result += L";" + std::wstring(label) +
+                        L"=created:" + (caller_created ? L"1" : L"0") +
+                        L";create-win32=" + std::to_wstring(caller_error);
+                    if (!caller_created) continue;
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual_restricted =
+                        TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual_restricted.size() != restricting_sids.size() ||
+                        !Contains(actual_restricted, L"S-1-5-18") ||
+                        (keep_administrators_restricted &&
+                            !Contains(actual_restricted, L"S-1-5-32-544")))
+                        throw std::runtime_error("Administrators deny-only caller restricting set did not match requested set");
+                    const auto group_buffer = TokenBuffer(caller_primary.value, TokenGroups);
+                    if (group_buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+                        throw std::runtime_error("Administrators deny-only caller group list is truncated");
+                    const auto* actual_groups =
+                        reinterpret_cast<const TOKEN_GROUPS*>(group_buffer.data());
+                    if (actual_groups->GroupCount >
+                        (group_buffer.size() - offsetof(TOKEN_GROUPS, Groups)) /
+                            sizeof(SID_AND_ATTRIBUTES))
+                        throw std::runtime_error("Administrators deny-only caller group list is invalid");
+                    bool administrators_deny_only = false;
+                    for (DWORD i = 0; i < actual_groups->GroupCount; ++i) {
+                        if (_wcsicmp(SidText(actual_groups->Groups[i].Sid).c_str(),
+                                L"S-1-5-32-544") == 0) {
+                            administrators_deny_only =
+                                (actual_groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0 &&
+                                (actual_groups->Groups[i].Attributes & SE_GROUP_ENABLED) == 0;
+                            break;
+                        }
+                    }
+                    if (!administrators_deny_only)
+                        throw std::runtime_error("Administrators was not converted to deny-only in diagnostic caller");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(Administrators deny-only caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                        throw std::runtime_error("ImpersonateLoggedOnUser(Administrators deny-only caller) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after Administrators deny-only matrix failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";administrators-deny-only-verified=1;restricting-sids=[" +
+                        FormatSidAttributes(caller_primary.value, TokenRestrictedSids) +
+                        L"];appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                }
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
