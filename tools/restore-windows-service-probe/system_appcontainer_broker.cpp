@@ -7191,6 +7191,71 @@ void RunBroker() {
             };
             source_probe_result += L";" + restricted_system_caller_probe();
 
+            // Isolate the caller's restricting-SID set: create a disposable
+            // SYSTEM impersonation caller carrying the exact four restricting
+            // SIDs from the real SCM LocalService source token. The source token
+            // passed to CreateAppContainerToken remains unchanged. This tests
+            // whether the LocalService-specific restricting-SID combination,
+            // rather than its account or ordinary groups, is sufficient to
+            // reproduce the access denial.
+            {
+                HANDLE matched_restricting_primary_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL matched_restricting_created = CreateRestrictedToken(
+                    own_token.value, 0, 0, nullptr, 0, nullptr,
+                    static_cast<DWORD>(normalized_restricting_sids.size()),
+                    normalized_restricting_sids.empty()
+                        ? nullptr : normalized_restricting_sids.data(),
+                    &matched_restricting_primary_raw);
+                const DWORD matched_restricting_error = matched_restricting_created
+                    ? ERROR_SUCCESS : GetLastError();
+                source_probe_result += L";system-caller-localservice-restricting-sids=" +
+                    std::wstring(matched_restricting_created ? L"created" : L"failed") +
+                    L";count=" + std::to_wstring(normalized_restricting_sids.size()) +
+                    L";win32=" + std::to_wstring(matched_restricting_error);
+                if (matched_restricting_created) {
+                    Handle matched_restricting_primary;
+                    matched_restricting_primary.value = matched_restricting_primary_raw;
+                    const auto matched_sids = TokenSidList(
+                        matched_restricting_primary.value, TokenRestrictedSids);
+                    if (matched_sids.size() != normalized_restricting_sids.size())
+                        throw std::runtime_error(
+                            "SYSTEM caller restricting-SID control count mismatch");
+                    Handle matched_restricting_impersonation;
+                    Check(DuplicateTokenEx(matched_restricting_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &matched_restricting_impersonation.value),
+                        "DuplicateTokenEx(SYSTEM caller with LocalService restricting SIDs)");
+                    ReportTokenSnapshot(
+                        L"broker-effective-caller-system-localservice-restricting-sids",
+                        matched_restricting_impersonation.value);
+                    HANDLE matched_appcontainer = nullptr;
+                    if (!ImpersonateLoggedOnUser(matched_restricting_impersonation.value)) {
+                        source_probe_result += L";system-caller-localservice-restricting-sids-impersonation=failed;win32=" +
+                            std::to_wstring(GetLastError());
+                    } else {
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL matched_appcontainer_created = create_appcontainer_token(
+                            source_token.value, &security, &matched_appcontainer);
+                        const DWORD matched_appcontainer_error = matched_appcontainer_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        const BOOL matched_reverted = RevertToSelf();
+                        const DWORD matched_revert_error = matched_reverted
+                            ? ERROR_SUCCESS : GetLastError();
+                        if (matched_appcontainer) CloseHandle(matched_appcontainer);
+                        if (!matched_reverted)
+                            throw std::runtime_error(
+                                "RevertToSelf after matched restricting-SID control failed;win32=" +
+                                std::to_string(matched_revert_error));
+                        source_probe_result +=
+                            L";system-caller-localservice-restricting-sids-appcontainer=" +
+                            std::wstring(matched_appcontainer_created ? L"created" : L"failed") +
+                            L";win32=" + std::to_wstring(matched_appcontainer_error) +
+                            L";revert=1;revert-win32=0";
+                    }
+                }
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
