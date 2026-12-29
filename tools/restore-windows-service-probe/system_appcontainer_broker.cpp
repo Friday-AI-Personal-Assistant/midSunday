@@ -7012,6 +7012,80 @@ void RunBroker() {
             source_probe_result += L";" + system_tcb_caller_probe(false);
             source_probe_result += L";" + system_tcb_caller_probe(true);
 
+            // Test whether mere possession of SeTcbPrivilege (even disabled)
+            // distinguishes SYSTEM from LocalService. Earlier probes only toggled
+            // the enabled bit; this disposable SYSTEM caller has the privilege
+            // removed entirely. The SCM source token and broker process token are
+            // never modified.
+            {
+                LUID tcb_luid{};
+                if (!LookupPrivilegeValueW(nullptr, SE_TCB_NAME, &tcb_luid))
+                    throw std::runtime_error("LookupPrivilegeValueW(SeTcbPrivilege removal probe) failed;win32=" +
+                        std::to_string(GetLastError()));
+                LUID_AND_ATTRIBUTES privilege_to_remove{};
+                privilege_to_remove.Luid = tcb_luid;
+                privilege_to_remove.Attributes = SE_PRIVILEGE_REMOVED;
+                HANDLE restricted_primary_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL restricted_created = CreateRestrictedToken(
+                    own_token.value, 0, 0, nullptr, 1, &privilege_to_remove,
+                    0, nullptr, &restricted_primary_raw);
+                const DWORD restricted_error = restricted_created ? ERROR_SUCCESS : GetLastError();
+                std::wstring result =
+                    L"system-caller-se-tcb-removed;created=" +
+                    std::wstring(restricted_created ? L"1" : L"0") +
+                    L";create-win32=" + std::to_wstring(restricted_error);
+                if (restricted_created) {
+                    Handle restricted_primary;
+                    restricted_primary.value = restricted_primary_raw;
+                    const auto privileges = TokenBuffer(restricted_primary.value, TokenPrivileges);
+                    if (privileges.size() < sizeof(DWORD))
+                        throw std::runtime_error("SeTcb-removed caller TokenPrivileges buffer is truncated");
+                    const auto* list =
+                        reinterpret_cast<const TOKEN_PRIVILEGES*>(privileges.data());
+                    if (list->PrivilegeCount >
+                        (privileges.size() - sizeof(DWORD)) / sizeof(LUID_AND_ATTRIBUTES))
+                        throw std::runtime_error("SeTcb-removed caller TokenPrivileges count exceeds buffer");
+                    bool tcb_present = false;
+                    for (DWORD i = 0; i < list->PrivilegeCount; ++i) {
+                        const auto& item = list->Privileges[i];
+                        if (item.Luid.LowPart == tcb_luid.LowPart &&
+                            item.Luid.HighPart == tcb_luid.HighPart) {
+                            tcb_present = true;
+                            break;
+                        }
+                    }
+                    result += L";tcb-absent-verified=" +
+                        std::wstring(tcb_present ? L"0" : L"1");
+                    if (tcb_present)
+                        throw std::runtime_error("CreateRestrictedToken did not remove SeTcbPrivilege");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(restricted_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(SeTcb-removed SYSTEM caller)");
+                    HANDLE appcontainer = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                        throw std::runtime_error("ImpersonateLoggedOnUser(SeTcb-removed SYSTEM caller) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL created = create_appcontainer_token(
+                        source_token.value, &security, &appcontainer);
+                    const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (appcontainer) CloseHandle(appcontainer);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after SeTcb-removed caller probe failed;win32=" +
+                            std::to_string(revert_error));
+                    result += L";appcontainer=" +
+                        std::wstring(created ? L"created" : L"failed") +
+                        L";create-win32=" + std::to_wstring(create_error) +
+                        L";revert=1;revert-win32=" + std::to_wstring(revert_error);
+                }
+                source_probe_result += L";" + result;
+            }
+
             // Repeat the controlled caller-token comparison for SeDebugPrivilege.
             // Only a disposable duplicate of the SYSTEM token is adjusted; the
             // broker process token and Restore service token remain unchanged.
