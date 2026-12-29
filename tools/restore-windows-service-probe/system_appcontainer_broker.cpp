@@ -6911,6 +6911,49 @@ void RunBroker() {
                 if (!ConvertStringSidToSidW(L"S-1-5-19", &local_service_user_sid))
                     throw std::runtime_error("ConvertStringSidToSidW(LocalService SID) failed;win32=" +
                         std::to_string(GetLastError()));
+                // Control experiment: append a known non-user group SID
+                // to the same restricting-SID input. This distinguishes a
+                // general CreateRestrictedToken list-construction issue from
+                // Windows treating the token's own user SID specially.
+                PSID builtin_users_sid = nullptr;
+                if (!ConvertStringSidToSidW(L"S-1-5-32-545", &builtin_users_sid))
+                    throw std::runtime_error("ConvertStringSidToSidW(Builtin Users SID) failed;win32=" +
+                        std::to_string(GetLastError()));
+                std::vector<SID_AND_ATTRIBUTES> builtin_users_control_sids =
+                    normalized_restricting_sids;
+                SID_AND_ATTRIBUTES builtin_users_control_sid{};
+                builtin_users_control_sid.Sid = builtin_users_sid;
+                builtin_users_control_sid.Attributes = 0;
+                builtin_users_control_sids.push_back(builtin_users_control_sid);
+                HANDLE builtin_users_control_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL builtin_users_control_created = CreateRestrictedToken(
+                    source_token.value, 0, 0, nullptr, 0, nullptr,
+                    static_cast<DWORD>(builtin_users_control_sids.size()),
+                    builtin_users_control_sids.data(), &builtin_users_control_raw);
+                const DWORD builtin_users_control_error = builtin_users_control_created
+                    ? ERROR_SUCCESS : GetLastError();
+                std::wstring builtin_users_control_result =
+                    L"builtin-users-added-restricting-control=" +
+                    std::wstring(builtin_users_control_created ? L"created" : L"failed") +
+                    L";requested-count=" +
+                    std::to_wstring(builtin_users_control_sids.size()) +
+                    L";win32=" + std::to_wstring(builtin_users_control_error);
+                if (builtin_users_control_created) {
+                    Handle builtin_users_control;
+                    builtin_users_control.value = builtin_users_control_raw;
+                    const auto actual_control_sids =
+                        TokenSidList(builtin_users_control.value, TokenRestrictedSids);
+                    builtin_users_control_result += L";actual-count=" +
+                        std::to_wstring(actual_control_sids.size()) +
+                        L";builtin-users-present=" +
+                        (Contains(actual_control_sids, L"S-1-5-32-545") ? L"yes" : L"no") +
+                        L";actual-restricting-sids=[" +
+                        FormatSidAttributes(builtin_users_control.value, TokenRestrictedSids) + L"]";
+                }
+                Report(L"DIAGNOSTIC: " + builtin_users_control_result);
+                LocalFree(builtin_users_sid);
+
                 std::vector<SID_AND_ATTRIBUTES> diagnostic_restricting_sids =
                     normalized_restricting_sids;
                 SID_AND_ATTRIBUTES local_service_restricting_sid{};
