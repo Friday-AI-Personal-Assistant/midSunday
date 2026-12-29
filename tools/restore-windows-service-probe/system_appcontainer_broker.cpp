@@ -745,10 +745,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         // traced to the actual DACL rather than inferred from aggregate SDDL.
         auto* registry_descriptor =
             reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data());
-        BOOL descriptor_owner_defaulted = FALSE;
-        PSID descriptor_owner = nullptr;
+        BOOL registry_descriptor_owner_defaulted = FALSE;
+        PSID registry_descriptor_owner = nullptr;
         Check(GetSecurityDescriptorOwner(registry_descriptor,
-            &descriptor_owner, &descriptor_owner_defaulted),
+            &registry_descriptor_owner, &registry_descriptor_owner_defaulted),
             "GetSecurityDescriptorOwner(registry diagnostic)");
         BOOL registry_dacl_present = FALSE;
         BOOL registry_dacl_defaulted = FALSE;
@@ -769,8 +769,8 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             "GetAclInformation(registry diagnostic)");
         std::wstringstream descriptor_shape;
         descriptor_shape << L"system-broker-profile-registry-right=" << label
-            << L";descriptor-shape=1;owner=" << SidText(descriptor_owner)
-            << L";owner-defaulted=" << (descriptor_owner_defaulted ? 1 : 0)
+            << L";descriptor-shape=1;owner=" << SidText(registry_descriptor_owner)
+            << L";owner-defaulted=" << (registry_descriptor_owner_defaulted ? 1 : 0)
             << L";dacl-present=" << (registry_dacl_present ? 1 : 0)
             << L";dacl-defaulted=" << (registry_dacl_defaulted ? 1 : 0)
             << L";acl-revision=" << registry_dacl->AclRevision
@@ -830,7 +830,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             }
             std::wstring ace_sid = L"not-decoded";
             if (sid_offset && sid_offset + 8 <= ace_header->AceSize) {
-                PSID candidate_sid = const_cast<PSID>(
+                PSID candidate_sid = const_cast<SID*>(
                     reinterpret_cast<const SID*>(ace_bytes + sid_offset));
                 const auto* sid_bytes = reinterpret_cast<const BYTE*>(candidate_sid);
                 const size_t expected_sid_bytes =
