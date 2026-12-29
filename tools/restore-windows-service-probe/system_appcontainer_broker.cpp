@@ -1000,6 +1000,21 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         if (mapping_status == ERROR_SUCCESS)
             report_registry_authz(mapping_root, L"mapping-root-set-value-create-subkey",
                 KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
+        // CreateAppContainerToken may request a broader registry access mask
+        // than the write-only rights checked above. Probe the real key without
+        // changing it, and compare the open result with Authz's DACL decision.
+        HKEY mapping_all_access_key = nullptr;
+        const LSTATUS mapping_all_access_status = RegOpenKeyExW(
+            current_user, mapping_path.c_str(), 0, KEY_ALL_ACCESS,
+            &mapping_all_access_key);
+        AppendReport(L"system-broker-localservice-appcontainer-mapping-root-all-access=" +
+            std::wstring(mapping_all_access_status == ERROR_SUCCESS ? L"opened" : L"denied") +
+            L";win32=" + std::to_wstring(mapping_all_access_status));
+        if (mapping_all_access_status == ERROR_SUCCESS) {
+            report_registry_authz(mapping_all_access_key, L"mapping-root-all-access",
+                KEY_ALL_ACCESS);
+            RegCloseKey(mapping_all_access_key);
+        }
         HKEY mapping_write_key = nullptr;
         const LSTATUS mapping_write_status = RegOpenKeyExW(current_user, mapping_path.c_str(),
             0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping_write_key);
@@ -1017,6 +1032,18 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             if (read_status == ERROR_SUCCESS) {
                 report_registry_authz(profile_key, L"package-mapping-set-value-create-subkey",
                     KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
+                HKEY profile_all_access_key = nullptr;
+                const LSTATUS profile_all_access_status = RegOpenKeyExW(
+                    mapping_root, g_package_sid.c_str(), 0, KEY_ALL_ACCESS,
+                    &profile_all_access_key);
+                AppendReport(L"system-broker-localservice-appcontainer-package-mapping-all-access=" +
+                    std::wstring(profile_all_access_status == ERROR_SUCCESS ? L"opened" : L"denied") +
+                    L";win32=" + std::to_wstring(profile_all_access_status));
+                if (profile_all_access_status == ERROR_SUCCESS) {
+                    report_registry_authz(profile_all_access_key,
+                        L"package-mapping-all-access", KEY_ALL_ACCESS);
+                    RegCloseKey(profile_all_access_key);
+                }
                 DWORD needed = 0;
                 LSTATUS security_status = RegGetKeySecurity(profile_key,
                     DACL_SECURITY_INFORMATION, nullptr, &needed);
