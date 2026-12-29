@@ -9009,6 +9009,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error(
             "SYSTEM broker did not prove six CreateAppContainerToken Worker tokens from the restricted LocalService source");
 
+    // The service-side one-request client appends its final confirmation
+    // independently of the SYSTEM broker's completion marker. Wait briefly
+    // for that exact client evidence instead of taking a single racy snapshot.
+    // The requirement remains strict: exactly one well-formed client record
+    // must be present before lifecycle validation can pass.
+    const std::wstring one_request_client_prefix =
+        L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;";
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        report = ReadFile(cleanup.report);
+        if (count_report_lines(one_request_client_prefix) == 1)
+            break;
+        Sleep(50);
+    }
+
     const size_t worker_response_validated_count =
         count_report_lines(L"system-broker-worker-response=validated;");
     const size_t pipe_response_sent_count =
