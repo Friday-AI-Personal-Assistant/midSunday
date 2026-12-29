@@ -7039,6 +7039,98 @@ void RunBroker() {
                 LocalFree(local_service_user_sid);
             }
 
+            // Diagnostic-only: remove each existing restricting SID in turn.
+            // The previous attempt to add S-1-5-19 was rejected with
+            // ERROR_INVALID_PARAMETER because it duplicates TokenUser. This
+            // leave-one-out matrix instead tests each existing restriction
+            // without changing the production SCM token or its permissions.
+            for (size_t omitted_index = 0;
+                omitted_index < normalized_restricting_sids.size(); ++omitted_index) {
+                std::vector<SID_AND_ATTRIBUTES> candidate_restricting_sids;
+                candidate_restricting_sids.reserve(normalized_restricting_sids.size() - 1);
+                for (size_t sid_index = 0;
+                    sid_index < normalized_restricting_sids.size(); ++sid_index) {
+                    if (sid_index != omitted_index)
+                        candidate_restricting_sids.push_back(normalized_restricting_sids[sid_index]);
+                }
+
+                HANDLE candidate_token_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL candidate_created = CreateRestrictedToken(
+                    source_token.value, 0, 0, nullptr, 0, nullptr,
+                    static_cast<DWORD>(candidate_restricting_sids.size()),
+                    candidate_restricting_sids.data(), &candidate_token_raw);
+                const DWORD candidate_error = candidate_created
+                    ? ERROR_SUCCESS : GetLastError();
+                std::wstring candidate_result =
+                    L"restricting-sid-leave-one-out=" +
+                    SidText(normalized_restricting_sids[omitted_index].Sid) +
+                    L";token=" + (candidate_created ? L"created" : L"failed") +
+                    L";remaining-count=" +
+                    std::to_wstring(candidate_restricting_sids.size()) +
+                    L";win32=" + std::to_wstring(candidate_error);
+
+                if (candidate_created) {
+                    Handle candidate_token;
+                    candidate_token.value = candidate_token_raw;
+                    const auto actual_sids =
+                        TokenSidList(candidate_token.value, TokenRestrictedSids);
+                    candidate_result += L";actual-restricting-sids=[" +
+                        FormatSidAttributes(candidate_token.value, TokenRestrictedSids) + L"]";
+                    if (actual_sids.size() != candidate_restricting_sids.size()) {
+                        candidate_result += L";probe-skipped=unexpected-restricting-sid-count";
+                    } else if (ImpersonateLoggedOnUser(candidate_token.value)) {
+                        HKEY current_user = nullptr;
+                        const LSTATUS current_user_status =
+                            RegOpenCurrentUser(KEY_READ, &current_user);
+                        LSTATUS mapping_write_status = ERROR_INVALID_HANDLE;
+                        if (current_user_status == ERROR_SUCCESS) {
+                            const std::wstring mapping_path =
+                                L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+                            HKEY mapping = nullptr;
+                            mapping_write_status = RegOpenKeyExW(current_user,
+                                mapping_path.c_str(), 0,
+                                KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping);
+                            if (mapping) RegCloseKey(mapping);
+                            RegCloseKey(current_user);
+                        }
+
+                        HANDLE candidate_appcontainer = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL candidate_appcontainer_created =
+                            create_appcontainer_token(candidate_token.value, &security,
+                                &candidate_appcontainer);
+                        const DWORD candidate_appcontainer_error =
+                            candidate_appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                        if (candidate_appcontainer) CloseHandle(candidate_appcontainer);
+
+                        const BOOL candidate_reverted = RevertToSelf();
+                        const DWORD candidate_revert_error = candidate_reverted
+                            ? ERROR_SUCCESS : GetLastError();
+                        candidate_result +=
+                            L";current-user-open-win32=" +
+                            std::to_wstring(current_user_status) +
+                            L";mapping-write-open-win32=" +
+                            std::to_wstring(mapping_write_status) +
+                            L";create-appcontainer=" +
+                            (candidate_appcontainer_created ? L"created" : L"failed") +
+                            L";create-win32=" +
+                            std::to_wstring(candidate_appcontainer_error) +
+                            L";revert=" + std::to_wstring(candidate_reverted ? 1 : 0) +
+                            L";revert-win32=" + std::to_wstring(candidate_revert_error);
+                        if (!candidate_reverted)
+                            throw std::runtime_error(
+                                "RevertToSelf after restricting-SID leave-one-out diagnostic failed;win32=" +
+                                std::to_string(candidate_revert_error));
+                    } else {
+                        candidate_result += L";impersonation=failed;win32=" +
+                            std::to_wstring(GetLastError());
+                    }
+                }
+                AppendReport(L"APPCONTAINER-DIAGNOSTIC: " + candidate_result);
+                std::wcout << L"APPCONTAINER-EXPERIMENT-RESULT: " << candidate_result << L"\\n";
+            }
+
             // Test whether the LocalService thread-token impersonation level
             // is relevant to the API denial. Use a disposable duplicate of the
             // exact SCM source token at SecurityDelegation, verify its level,
