@@ -4036,6 +4036,61 @@ static void ConnectToSystemBrokerPipe() {
     }
 
     {
+        // Replay the response-ACK marker from a prior accepted session as the
+        // first message on a fresh authenticated connection. ACKR is not a
+        // request frame and must not authenticate, launch a Worker, or elicit
+        // a response in this new protocol phase.
+        ScopedPipeHandle ack_replay_pipe;
+        (void)open_authenticated_pipe(ack_replay_pipe);
+        const BYTE replayed_response_ack[] = { 'A', 'C', 'K', 'R' };
+        DWORD replayed_ack_written = 0;
+        Check(WriteFile(ack_replay_pipe.value, replayed_response_ack,
+            sizeof(replayed_response_ack), &replayed_ack_written, nullptr),
+            "WriteFile(prior-session response ACKR as fresh request)");
+        if (replayed_ack_written != sizeof(replayed_response_ack))
+            throw std::runtime_error("cross-session response ACKR replay was partially written");
+
+        const std::wstring expected_ack_replay_record =
+            L"system-broker-pipe-protocol-negative=response-ack-replay-as-request;rejected=1;worker-launches=0;response-bytes=0";
+        bool ack_replay_observed = false;
+        const ULONGLONG ack_replay_record_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < ack_replay_record_deadline) {
+            if (ReadFile(g_report_path).find(expected_ack_replay_record) != std::wstring::npos) {
+                ack_replay_observed = true;
+                break;
+            }
+            Sleep(25);
+        }
+        if (!ack_replay_observed)
+            throw std::runtime_error("SYSTEM broker did not classify cross-session ACKR replay as an invalid request");
+
+        bool ack_replay_connection_closed = false;
+        const ULONGLONG ack_replay_close_deadline = GetTickCount64() + 5000;
+        while (GetTickCount64() < ack_replay_close_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(ack_replay_pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    ack_replay_connection_closed = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(cross-session ACKR replay closure) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker sent a response after rejecting cross-session ACKR replay");
+            Sleep(10);
+        }
+        if (!ack_replay_connection_closed)
+            throw std::runtime_error("SYSTEM broker did not close the cross-session ACKR replay connection");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=response-ack-replay-as-request;connection-closed;response-bytes=0;worker-launches=0");
+    }
+
+    {
         // First, send a malformed ACK before any ACK timeout has occurred. This
         // proves malformed input is classified independently of test ordering.
         ScopedPipeHandle malformed_ack_pipe;
@@ -8848,7 +8903,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;");
     const bool protocol_negative_records_valid =
         count_report_lines(L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0") == 2 &&
-        protocol_negative_total == 8 &&
+        protocol_negative_total == 9 &&
         protocol_negative_record ==
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" &&
         protocol_wrong_nonce == 1 &&
@@ -8856,10 +8911,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         protocol_unsupported_version == 1 &&
         protocol_unsupported_operation == 1 &&
         protocol_malformed_magic == 1 &&
+        count_report_lines(L"system-broker-pipe-protocol-negative=response-ack-replay-as-request;rejected=1;worker-launches=0;response-bytes=0") == 1 &&
         protocol_short_frame == 1 &&
         protocol_oversized_frame == 1 &&
         protocol_transport_oversized_frame == 1 &&
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=8") == 1;
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=9") == 1;
     if (!protocol_negative_records_valid) {
         throw std::runtime_error(
             "SYSTEM broker protocol-negative report mismatch;total=" +
