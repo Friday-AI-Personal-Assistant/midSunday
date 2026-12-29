@@ -597,6 +597,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         GENERIC_MAPPING registry_mapping{KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS};
         BOOL win32_check_ok = FALSE;
         DWORD win32_check_error = ERROR_SUCCESS;
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-win32-access-check;label=") + label);
         if (thread_token_ok) {
             win32_check_ok = AccessCheck(
                 reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
@@ -605,6 +606,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 &win32_privilege_bytes, &win32_granted, &win32_access_allowed);
             if (!win32_check_ok) win32_check_error = GetLastError();
         }
+        AppendReport(std::wstring(L"system-broker-registry-authz-phase=after-win32-access-check;label=") + label +
+            L";api-success=" + std::to_wstring(win32_check_ok ? 1 : 0) +
+            L";allowed=" + std::to_wstring(win32_access_allowed ? 1 : 0) +
+            L";win32=" + std::to_wstring(win32_check_error));
         std::wstringstream win32_check_line;
         win32_check_line << L"system-broker-profile-registry-accesscheck=" << label
             << L";thread-token=" << (thread_token_ok ? 1 : 0)
@@ -631,7 +636,11 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             << L";desired=0x" << std::hex << desired_access
             << L";granted=0x" << granted << std::dec
             << L";result-error=" << result_error
-            << L";api-win32=" << api_error;
+            << L";api-win32=" << api_error
+            << L";win32-accesscheck-api-success=" << (win32_check_ok ? 1 : 0)
+            << L";win32-accesscheck-allowed=" << (win32_access_allowed ? 1 : 0)
+            << L";win32-accesscheck-granted=0x" << std::hex << win32_granted << std::dec
+            << L";win32-accesscheck-error=" << win32_check_error;
         if (sddl_ok && sddl) line << L";sddl=" << sddl;
         else line << L";sddl-error=" << GetLastError();
         AppendReport(line.str());
