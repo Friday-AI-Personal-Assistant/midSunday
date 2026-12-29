@@ -1051,11 +1051,38 @@ static void RunPhase(wchar_t phase) {
         LSTATUS mapping_write_open_status = ERROR_INVALID_HANDLE;
         LSTATUS mapping_set_value_open_status = ERROR_INVALID_HANDLE;
         LSTATUS mapping_create_subkey_open_status = ERROR_INVALID_HANDLE;
+        std::wstring mapping_security_sddl = L"<unavailable>";
         if (current_user_status == ERROR_SUCCESS) {
             HKEY mapping_read = nullptr;
             mapping_read_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
                 KEY_READ, &mapping_read);
-            if (mapping_read) RegCloseKey(mapping_read);
+            if (mapping_read) {
+                DWORD security_bytes = 0;
+                const SECURITY_INFORMATION security_info =
+                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+                const LSTATUS size_status = RegGetKeySecurity(mapping_read, security_info, nullptr, &security_bytes);
+                if (size_status == ERROR_INSUFFICIENT_BUFFER && security_bytes != 0) {
+                    std::vector<BYTE> security_buffer(security_bytes);
+                    const LSTATUS security_status = RegGetKeySecurity(mapping_read, security_info,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(security_buffer.data()), &security_bytes);
+                    if (security_status == ERROR_SUCCESS) {
+                        LPWSTR security_text = nullptr;
+                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                            reinterpret_cast<PSECURITY_DESCRIPTOR>(security_buffer.data()),
+                            SDDL_REVISION_1, security_info, &security_text, nullptr)) {
+                            mapping_security_sddl = security_text;
+                            LocalFree(security_text);
+                        } else {
+                            mapping_security_sddl = L"<sddl-conversion-failed:" + std::to_wstring(GetLastError()) + L">";
+                        }
+                    } else {
+                        mapping_security_sddl = L"<security-query-failed:" + std::to_wstring(security_status) + L">";
+                    }
+                } else {
+                    mapping_security_sddl = L"<security-size-query-failed:" + std::to_wstring(size_status) + L">";
+                }
+                RegCloseKey(mapping_read);
+            }
             HKEY mapping_write = nullptr;
             mapping_write_open_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
                 KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping_write);
@@ -1083,6 +1110,7 @@ static void RunPhase(wchar_t phase) {
             L";mapping-write-open=" + std::to_wstring(mapping_write_open_status) +
             L";mapping-set-value-open=" + std::to_wstring(mapping_set_value_open_status) +
             L";mapping-create-subkey-open=" + std::to_wstring(mapping_create_subkey_open_status) +
+            L";mapping-security-sddl=" + mapping_security_sddl +
             L";appcontainer-folder-hr=" + profile_status.str());
     }
 
