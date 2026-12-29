@@ -4771,6 +4771,50 @@ static void ConnectToSystemBrokerPipe() {
         "WriteFile(acknowledgement for validated broker response)");
     if (ack_written != sizeof(response_ack))
         throw std::runtime_error("LocalService broker response acknowledgement was partially written");
+
+    // A second valid ACKR on the same authenticated session must not be
+    // interpreted as another response acknowledgement. The broker accepts
+    // only the first ACKR, then closes this one-shot pipe connection.
+    DWORD duplicate_ack_written = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL duplicate_ack_write_succeeded = WriteFile(
+        pipe.value, response_ack, sizeof(response_ack), &duplicate_ack_written, nullptr);
+    const DWORD duplicate_ack_write_error = duplicate_ack_write_succeeded ? ERROR_SUCCESS : GetLastError();
+    if (duplicate_ack_write_succeeded) {
+        if (duplicate_ack_written != sizeof(response_ack))
+            throw std::runtime_error("duplicate valid response ACKR was only partially written");
+    } else if (duplicate_ack_write_error != ERROR_BROKEN_PIPE &&
+        duplicate_ack_write_error != ERROR_PIPE_NOT_CONNECTED &&
+        duplicate_ack_write_error != ERROR_NO_DATA) {
+        throw std::runtime_error("duplicate valid response ACKR failed for an unexpected reason;win32=" +
+            std::to_string(duplicate_ack_write_error));
+    }
+
+    bool duplicate_ack_connection_closed = false;
+    const ULONGLONG duplicate_ack_close_deadline = GetTickCount64() + 3000;
+    while (GetTickCount64() < duplicate_ack_close_deadline) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                duplicate_ack_connection_closed = true;
+                break;
+            }
+            if (error == ERROR_NO_DATA) {
+                Sleep(10);
+                continue;
+            }
+            throw std::runtime_error("PeekNamedPipe(duplicate response-ACK closure) failed;win32=" +
+                std::to_string(error));
+        }
+        if (available != 0)
+            throw std::runtime_error("broker sent another response after the duplicate valid ACKR");
+        Sleep(10);
+    }
+    if (!duplicate_ack_connection_closed)
+        throw std::runtime_error("broker did not close the one-shot connection after the first valid response ACKR");
+    AppendServiceReport(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;second-write=" +
+        std::wstring(duplicate_ack_write_succeeded ? L"accepted-before-close" : L"rejected-after-close"));
     AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36;response-accepted=1;response-acknowledged=1;response-bytes=" +
         std::to_wstring(broker_response_bytes));
 }
@@ -8897,7 +8941,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"broker-pipe-client-response-ack-wrong-content=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1 ||
         count_report_lines(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;") != 1 ||
         count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1") != 1 ||
-        count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1) {
+        count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1 ||
+        count_report_lines(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
