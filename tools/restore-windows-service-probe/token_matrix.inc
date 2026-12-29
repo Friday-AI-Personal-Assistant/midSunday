@@ -1049,6 +1049,8 @@ static void RunPhase(wchar_t phase) {
         const LSTATUS current_user_status = RegOpenCurrentUser(KEY_READ, &current_user);
         LSTATUS mapping_read_status = ERROR_INVALID_HANDLE;
         LSTATUS mapping_write_open_status = ERROR_INVALID_HANDLE;
+        LSTATUS mapping_set_value_open_status = ERROR_INVALID_HANDLE;
+        LSTATUS mapping_create_subkey_open_status = ERROR_INVALID_HANDLE;
         if (current_user_status == ERROR_SUCCESS) {
             HKEY mapping_read = nullptr;
             mapping_read_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
@@ -1058,6 +1060,14 @@ static void RunPhase(wchar_t phase) {
             mapping_write_open_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
                 KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping_write);
             if (mapping_write) RegCloseKey(mapping_write);
+            HKEY mapping_set_value = nullptr;
+            mapping_set_value_open_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
+                KEY_SET_VALUE, &mapping_set_value);
+            if (mapping_set_value) RegCloseKey(mapping_set_value);
+            HKEY mapping_create_subkey = nullptr;
+            mapping_create_subkey_open_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
+                KEY_CREATE_SUB_KEY, &mapping_create_subkey);
+            if (mapping_create_subkey) RegCloseKey(mapping_create_subkey);
             RegCloseKey(current_user);
         }
         PWSTR profile_path = nullptr;
@@ -1071,6 +1081,8 @@ static void RunPhase(wchar_t phase) {
             L"reg-open-current-user=" + std::to_wstring(current_user_status) +
             L";mapping-read-open=" + std::to_wstring(mapping_read_status) +
             L";mapping-write-open=" + std::to_wstring(mapping_write_open_status) +
+            L";mapping-set-value-open=" + std::to_wstring(mapping_set_value_open_status) +
+            L";mapping-create-subkey-open=" + std::to_wstring(mapping_create_subkey_open_status) +
             L";appcontainer-folder-hr=" + profile_status.str());
     }
 
