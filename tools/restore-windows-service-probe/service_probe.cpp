@@ -4827,6 +4827,24 @@ static void ConnectToSystemBrokerPipe() {
     if (ack_written != sizeof(response_ack))
         throw std::runtime_error("LocalService broker response acknowledgement was partially written");
 
+    // A second valid ACKR on the same authenticated session must not be
+    // interpreted as another response acknowledgement. The broker accepts
+    // only the first ACKR, then closes this one-shot pipe connection.
+    DWORD duplicate_ack_written = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL duplicate_ack_write_succeeded = WriteFile(
+        pipe.value, response_ack, sizeof(response_ack), &duplicate_ack_written, nullptr);
+    const DWORD duplicate_ack_write_error = duplicate_ack_write_succeeded ? ERROR_SUCCESS : GetLastError();
+    if (duplicate_ack_write_succeeded) {
+        if (duplicate_ack_written != sizeof(response_ack))
+            throw std::runtime_error("duplicate valid response ACKR was only partially written");
+    } else if (duplicate_ack_write_error != ERROR_BROKEN_PIPE &&
+        duplicate_ack_write_error != ERROR_PIPE_NOT_CONNECTED &&
+        duplicate_ack_write_error != ERROR_NO_DATA) {
+        throw std::runtime_error("duplicate valid response ACKR failed for an unexpected reason;win32=" +
+            std::to_string(duplicate_ack_write_error));
+    }
+
     // Try a second otherwise-valid Ping request on the same authenticated
     // connection after the first request/response/ACK exchange. The broker
     // must close the one-shot session instead of launching another Worker.
@@ -4845,24 +4863,6 @@ static void ConnectToSystemBrokerPipe() {
         second_request_write_error != ERROR_NO_DATA) {
         throw std::runtime_error("second valid Ping request failed for an unexpected reason;win32=" +
             std::to_string(second_request_write_error));
-    }
-
-    // A second valid ACKR on the same authenticated session must not be
-    // interpreted as another response acknowledgement. The broker accepts
-    // only the first ACKR, then closes this one-shot pipe connection.
-    DWORD duplicate_ack_written = 0;
-    SetLastError(ERROR_SUCCESS);
-    const BOOL duplicate_ack_write_succeeded = WriteFile(
-        pipe.value, response_ack, sizeof(response_ack), &duplicate_ack_written, nullptr);
-    const DWORD duplicate_ack_write_error = duplicate_ack_write_succeeded ? ERROR_SUCCESS : GetLastError();
-    if (duplicate_ack_write_succeeded) {
-        if (duplicate_ack_written != sizeof(response_ack))
-            throw std::runtime_error("duplicate valid response ACKR was only partially written");
-    } else if (duplicate_ack_write_error != ERROR_BROKEN_PIPE &&
-        duplicate_ack_write_error != ERROR_PIPE_NOT_CONNECTED &&
-        duplicate_ack_write_error != ERROR_NO_DATA) {
-        throw std::runtime_error("duplicate valid response ACKR failed for an unexpected reason;win32=" +
-            std::to_string(duplicate_ack_write_error));
     }
 
     bool duplicate_ack_connection_closed = false;
