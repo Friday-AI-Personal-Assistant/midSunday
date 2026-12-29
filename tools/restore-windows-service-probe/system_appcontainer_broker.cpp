@@ -6915,11 +6915,12 @@ void RunBroker() {
                     normalized_restricting_sids;
                 SID_AND_ATTRIBUTES local_service_restricting_sid{};
                 local_service_restricting_sid.Sid = local_service_user_sid;
-                // A restricting SID must be enabled in the resulting token.
-                // Zero attributes caused CreateRestrictedToken to omit this
-                // SID from TokenRestrictedSids, so the previous experiment
-                // never actually tested LocalService as an added restriction.
-                local_service_restricting_sid.Attributes = SE_GROUP_ENABLED;
+                // CreateRestrictedToken requires Attributes=0 for every
+                // SidsToRestrict input entry. Windows reports the effective
+                // enabled attributes when the resulting TokenRestrictedSids
+                // list is queried; do not pass those output attributes back
+                // as input flags (that produces ERROR_INVALID_PARAMETER).
+                local_service_restricting_sid.Attributes = 0;
                 diagnostic_restricting_sids.push_back(local_service_restricting_sid);
 
                 HANDLE diagnostic_token_raw = nullptr;
