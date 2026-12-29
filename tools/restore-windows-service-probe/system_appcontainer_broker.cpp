@@ -6915,7 +6915,11 @@ void RunBroker() {
                     normalized_restricting_sids;
                 SID_AND_ATTRIBUTES local_service_restricting_sid{};
                 local_service_restricting_sid.Sid = local_service_user_sid;
-                local_service_restricting_sid.Attributes = 0;
+                // A restricting SID must be enabled in the resulting token.
+                // Zero attributes caused CreateRestrictedToken to omit this
+                // SID from TokenRestrictedSids, so the previous experiment
+                // never actually tested LocalService as an added restriction.
+                local_service_restricting_sid.Attributes = SE_GROUP_ENABLED;
                 diagnostic_restricting_sids.push_back(local_service_restricting_sid);
 
                 HANDLE diagnostic_token_raw = nullptr;
@@ -6936,16 +6940,24 @@ void RunBroker() {
                 if (diagnostic_token_created) {
                     Handle diagnostic_token;
                     diagnostic_token.value = diagnostic_token_raw;
+                    const auto actual_diagnostic_restricting_sids =
+                        TokenSidList(diagnostic_token.value, TokenRestrictedSids);
+                    const bool localservice_restricting_sid_present =
+                        Contains(actual_diagnostic_restricting_sids, L"S-1-5-19");
                     diagnostic_result += L";" +
                         token_shape_probe(L"localservice-added-user-sid-restricting-clone-shape",
                             diagnostic_token.value) +
                         L";actual-restricting-sids=[" +
                         FormatSidAttributes(diagnostic_token.value, TokenRestrictedSids) +
                         L"];localservice-user-in-restricting-sids=" +
-                        (Contains(TokenSidList(diagnostic_token.value, TokenRestrictedSids),
-                            L"S-1-5-19") ? L"yes" : L"no");
+                        (localservice_restricting_sid_present ? L"yes" : L"no") +
+                        L";added-sid-attributes=0x" +
+                        std::to_wstring(SE_GROUP_ENABLED);
 
-                    if (ImpersonateLoggedOnUser(diagnostic_token.value)) {
+                    if (!localservice_restricting_sid_present ||
+                        actual_diagnostic_restricting_sids.size() != diagnostic_restricting_sids.size()) {
+                        diagnostic_result += L";diagnostic-skipped=added-LocalService-SID-not-present-in-resulting-restricted-token";
+                    } else if (ImpersonateLoggedOnUser(diagnostic_token.value)) {
                         HKEY current_user = nullptr;
                         const LSTATUS current_user_status =
                             RegOpenCurrentUser(KEY_READ, &current_user);
