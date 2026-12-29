@@ -35,6 +35,7 @@ const STATUS_PANIC: i32 = -5;
 struct BrokerConnection {
     session: SessionStream,
     pending: Option<WorkerBridgeExchange>,
+    completed: bool,
     poisoned: bool,
 }
 
@@ -42,11 +43,14 @@ impl BrokerConnection {
     fn new() -> Result<(Self, u64, u64), ProtocolError> {
         let session = SessionStream::new_random()?;
         let (session_id, nonce) = session.session_values();
-        Ok((Self { session, pending: None, poisoned: false }, session_id, nonce))
+        Ok((Self { session, pending: None, completed: false, poisoned: false }, session_id, nonce))
     }
 
     fn accept_request(&mut self, bytes: &[u8]) -> Result<Option<Vec<u8>>, i32> {
-        if self.poisoned || self.pending.is_some() {
+        if self.poisoned || self.completed || self.pending.is_some() {
+            if self.completed {
+                self.poisoned = true;
+            }
             return Err(STATUS_REJECTED);
         }
         if bytes.is_empty() || bytes.len() > MAX_FRAME_BYTES {
@@ -89,10 +93,12 @@ impl BrokerConnection {
             self.poisoned = true;
             STATUS_REJECTED
         })?;
-        broker_response.encode().map_err(|_| {
+        let encoded = broker_response.encode().map_err(|_| {
             self.poisoned = true;
             STATUS_REJECTED
-        })
+        })?;
+        self.completed = true;
+        Ok(encoded)
     }
 }
 
@@ -497,5 +503,25 @@ mod tests {
         connection.complete_worker_response(&worker_response_bytes).unwrap();
         assert_eq!(connection.accept_request(&input), Err(STATUS_REJECTED));
         assert!(connection.poisoned);
+    }
+
+    #[test]
+    fn second_valid_request_is_rejected_after_completed_exchange() {
+        let mut connection = connection();
+        let first_input = broker_request(&connection, OP_PING, 45);
+        let worker_bytes = connection.accept_request(&first_input).unwrap().unwrap();
+        let worker_request = decode_worker_request(&worker_bytes).unwrap();
+        let worker_response = WorkerResponse::for_request(&worker_request, ResultCode::Pong);
+        let worker_response_bytes = encode_worker_response(&worker_response).unwrap();
+        connection.complete_worker_response(&worker_response_bytes).unwrap();
+
+        // This is a fresh, otherwise-valid request ID in the same session,
+        // not a replay of the first request. A completed bridge session is
+        // one-shot and must not start another Worker exchange.
+        let second_input = broker_request(&connection, OP_PING, 46);
+        assert_eq!(connection.accept_request(&second_input), Err(STATUS_REJECTED));
+        assert!(connection.poisoned);
+        assert!(connection.completed);
+        assert!(connection.pending.is_none());
     }
 }
