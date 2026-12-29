@@ -327,6 +327,68 @@ void ReportEffectiveCallerSnapshot(const wchar_t* label) {
     ReportTokenSnapshot(label, effective_token.value);
 }
 
+void ReportEffectiveCallerPrivilegePresence(const wchar_t* label) {
+    Handle effective_token;
+    bool thread_token = false;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &effective_token.value)) {
+        thread_token = true;
+    } else {
+        const DWORD error = GetLastError();
+        if (error != ERROR_NO_TOKEN)
+            throw std::runtime_error("OpenThreadToken(effective caller privilege diagnostic) failed;win32=" +
+                std::to_string(error));
+        Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &effective_token.value),
+            "OpenProcessToken(effective caller privilege diagnostic)");
+    }
+
+    DWORD needed = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (GetTokenInformation(effective_token.value, TokenPrivileges, nullptr, 0, &needed) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed < sizeof(TOKEN_PRIVILEGES))
+        throw std::runtime_error("GetTokenInformation(TokenPrivileges sizing) failed;win32=" +
+            std::to_string(GetLastError()));
+    std::vector<BYTE> storage(needed);
+    Check(GetTokenInformation(effective_token.value, TokenPrivileges,
+        storage.data(), needed, &needed),
+        "GetTokenInformation(TokenPrivileges effective caller diagnostic)");
+    const auto* privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(storage.data());
+
+    const wchar_t* names[] = {
+        SE_TCB_NAME,
+        SE_ASSIGNPRIMARYTOKEN_NAME,
+        SE_INCREASE_QUOTA_NAME,
+        SE_IMPERSONATE_NAME,
+        SE_CREATE_TOKEN_NAME,
+        SE_CREATE_GLOBAL_NAME
+    };
+    std::wstringstream line;
+    line << L"system-broker-effective-caller-privileges=" << label
+         << L";source=" << (thread_token ? L"thread" : L"process");
+    for (const wchar_t* name : names) {
+        LUID wanted{};
+        if (!LookupPrivilegeValueW(nullptr, name, &wanted)) {
+            line << L";" << name << L"=lookup-failed:" << GetLastError();
+            continue;
+        }
+        bool present = false;
+        DWORD attributes = 0;
+        for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
+            const LUID_AND_ATTRIBUTES& candidate = privileges->Privileges[i];
+            if (candidate.Luid.LowPart == wanted.LowPart &&
+                candidate.Luid.HighPart == wanted.HighPart) {
+                present = true;
+                attributes = candidate.Attributes;
+                break;
+            }
+        }
+        line << L";" << name << L"=";
+        if (!present) line << L"absent";
+        else line << L"present;attributes=0x" << std::hex << attributes << std::dec
+                  << L";enabled=" << ((attributes & SE_PRIVILEGE_ENABLED) ? 1 : 0);
+    }
+    AppendReport(line.str());
+}
+
 void VerifySourceToken(HANDLE token) {
     if (_wcsicmp(TokenUserSid(token).c_str(), L"S-1-5-19") != 0)
         throw std::runtime_error("duplicated source token user is not LocalService");
@@ -6020,6 +6082,7 @@ void RunBroker() {
             // The source token is unchanged; only the caller's thread context
             // differs between the SYSTEM and LocalService-impersonated calls.
             ReportEffectiveCallerSnapshot(L"broker-effective-caller-system");
+            ReportEffectiveCallerPrivilegePresence(L"system");
             // Isolate whether CreateAppContainerToken fails because the
             // effective caller is LocalService, rather than because the
             // source-token handle or token contents differ. Keep the broker
@@ -6031,6 +6094,7 @@ void RunBroker() {
                     std::to_wstring(GetLastError()));
             } else {
                 ReportEffectiveCallerSnapshot(L"broker-effective-caller-localservice");
+                ReportEffectiveCallerPrivilegePresence(L"localservice");
                 SetLastError(ERROR_SUCCESS);
                 const BOOL impersonated_created = create_appcontainer_token(
                     source_token.value, &security, &impersonated_appcontainer_token);
