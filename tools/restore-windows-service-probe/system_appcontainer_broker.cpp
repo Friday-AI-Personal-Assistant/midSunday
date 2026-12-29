@@ -7334,6 +7334,78 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Diagnostic-only single-SID matrix: each disposable SYSTEM caller
+            // carries exactly one of the four LocalService restricting SIDs.
+            // Combined with the leave-one-out matrix, this distinguishes an
+            // individually sufficient SID from a multi-SID interaction.
+            {
+                const auto source_restricted = TokenBuffer(source_token.value, TokenRestrictedSids);
+                const auto* source_groups = reinterpret_cast<const TOKEN_GROUPS*>(source_restricted.data());
+                std::vector<std::pair<std::wstring, std::wstring>> single_sid_cases = {
+                    { g_service_sid, L"restore-service-sid" },
+                    { L"S-1-1-0", L"everyone-sid" },
+                    { L"S-1-5-33", L"write-restricted-sid" }
+                };
+                for (DWORD i = 0; i < source_groups->GroupCount; ++i) {
+                    const std::wstring candidate = SidText(source_groups->Groups[i].Sid);
+                    if (candidate.rfind(L"S-1-5-5-", 0) == 0)
+                        single_sid_cases.push_back({ candidate, L"logon-sid" });
+                }
+                if (single_sid_cases.size() != 4)
+                    throw std::runtime_error("single-SID matrix did not identify exactly four source restricting SIDs");
+                std::wstring matrix_result = L"system-caller-restricting-sid-singleton";
+                for (const auto& item : single_sid_cases) {
+                    PSID sid = nullptr;
+                    if (!ConvertStringSidToSidW(item.first.c_str(), &sid))
+                        throw std::runtime_error("ConvertStringSidToSidW(single-SID matrix) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    LocalSid sid_owner;
+                    sid_owner.value = sid;
+                    SID_AND_ATTRIBUTES one_sid{};
+                    one_sid.Sid = sid_owner.value;
+                    one_sid.Attributes = 0;
+                    HANDLE caller_primary_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL caller_created = CreateRestrictedToken(
+                        own_token.value, 0, 0, nullptr, 0, nullptr, 1, &one_sid,
+                        &caller_primary_raw);
+                    const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                    matrix_result += L";only-" + item.second + L"=" +
+                        std::wstring(caller_created ? L"created" : L"caller-failed") +
+                        L";create-win32=" + std::to_wstring(caller_error);
+                    if (!caller_created) continue;
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual.size() != 1 || _wcsicmp(actual[0].c_str(), item.first.c_str()) != 0)
+                        throw std::runtime_error("single-SID caller token does not match intended restricting SID");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(single-SID SYSTEM caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value)) {
+                        matrix_result += L";impersonate-failed;win32=" + std::to_wstring(GetLastError());
+                        continue;
+                    }
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after single-SID caller probe failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                }
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
