@@ -5751,6 +5751,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         AppendReport(L"system-broker-pipe-response-ack=accepted;client-read-and-validated=1");
         Check(DisconnectNamedPipe(pipe.value),
             "DisconnectNamedPipe(SYSTEM broker pipe after acknowledged Worker response)");
+        AppendReport(L"system-broker-pipe-session=one-request-completed;additional-request-processing=0;connection-closed=1;worker-launches=1");
         authenticated = true;
     }
     if (!authenticated)

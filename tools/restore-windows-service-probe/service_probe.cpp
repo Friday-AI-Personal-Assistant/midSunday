@@ -4827,6 +4827,26 @@ static void ConnectToSystemBrokerPipe() {
     if (ack_written != sizeof(response_ack))
         throw std::runtime_error("LocalService broker response acknowledgement was partially written");
 
+    // Try a second otherwise-valid Ping request on the same authenticated
+    // connection after the first request/response/ACK exchange. The broker
+    // must close the one-shot session instead of launching another Worker.
+    DWORD second_request_written = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL second_request_write_succeeded = WriteFile(
+        pipe.value, ping_frame, static_cast<DWORD>(ping_frame_bytes),
+        &second_request_written, nullptr);
+    const DWORD second_request_write_error =
+        second_request_write_succeeded ? ERROR_SUCCESS : GetLastError();
+    if (second_request_write_succeeded) {
+        if (second_request_written != ping_frame_bytes)
+            throw std::runtime_error("second valid Ping request was only partially written");
+    } else if (second_request_write_error != ERROR_BROKEN_PIPE &&
+        second_request_write_error != ERROR_PIPE_NOT_CONNECTED &&
+        second_request_write_error != ERROR_NO_DATA) {
+        throw std::runtime_error("second valid Ping request failed for an unexpected reason;win32=" +
+            std::to_string(second_request_write_error));
+    }
+
     // A second valid ACKR on the same authenticated session must not be
     // interpreted as another response acknowledgement. The broker accepts
     // only the first ACKR, then closes this one-shot pipe connection.
@@ -4870,6 +4890,8 @@ static void ConnectToSystemBrokerPipe() {
         throw std::runtime_error("broker did not close the one-shot connection after the first valid response ACKR");
     AppendServiceReport(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;second-write=" +
         std::wstring(duplicate_ack_write_succeeded ? L"accepted-before-close" : L"rejected-after-close"));
+    AppendServiceReport(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;second-write=" +
+        std::wstring(second_request_write_succeeded ? L"accepted-before-close" : L"rejected-after-close"));
     AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36;response-accepted=1;response-acknowledged=1;response-bytes=" +
         std::to_wstring(broker_response_bytes));
 }
@@ -8998,7 +9020,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;") != 1 ||
         count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1") != 1 ||
         count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1 ||
-        count_report_lines(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;") != 1) {
+        count_report_lines(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;") != 1 ||
+        count_report_lines(L"system-broker-pipe-session=one-request-completed;additional-request-processing=0;connection-closed=1;worker-launches=1") != 1 ||
+        count_report_lines(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;") != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
