@@ -5297,6 +5297,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_version_rejections = 0;
     unsigned protocol_operation_rejections = 0;
     unsigned protocol_magic_rejections = 0;
+    unsigned protocol_ack_replay_rejections = 0;
     unsigned protocol_short_frame_rejections = 0;
     unsigned protocol_oversized_frame_rejections = 0;
     unsigned protocol_transport_oversized_frame_rejections = 0;
@@ -5523,9 +5524,14 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(attempt + 1) + L";bytes=" + std::to_wstring(frame_bytes));
         if (frame_bytes != 36) {
             const bool short_frame = frame_bytes < 36;
+            const bool response_ack_replay =
+                frame_bytes == 4 && memcmp(frame, "ACKR", 4) == 0;
             Check(DisconnectNamedPipe(pipe.value),
                 "DisconnectNamedPipe(SYSTEM broker after invalid-length frame)");
-            if (short_frame) {
+            if (response_ack_replay) {
+                ++protocol_ack_replay_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=response-ack-replay-as-request;rejected=1;worker-launches=0;response-bytes=0");
+            } else if (short_frame) {
                 ++protocol_short_frame_rejections;
                 AppendReport(L"system-broker-pipe-protocol-negative=short-frame;rejected=1;worker-launches=0;response-bytes=0");
             } else {
@@ -5752,7 +5758,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     if (hostile_processes_rejected != 1 || protocol_nonce_rejections != 1 ||
         protocol_stale_session_rejections != 1 ||
         protocol_version_rejections != 1 || protocol_operation_rejections != 1 ||
-        protocol_magic_rejections != 1 || protocol_short_frame_rejections != 1 ||
+        protocol_magic_rejections != 1 || protocol_ack_replay_rejections != 1 || protocol_short_frame_rejections != 1 ||
         protocol_oversized_frame_rejections != 1 ||
         protocol_transport_oversized_frame_rejections != 1 ||
         protocol_disconnect_rejections != 1 ||
@@ -5788,7 +5794,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
         std::to_wstring(protocol_nonce_rejections + protocol_stale_session_rejections +
             protocol_version_rejections + protocol_operation_rejections + protocol_magic_rejections +
-            protocol_short_frame_rejections + protocol_oversized_frame_rejections +
+            protocol_ack_replay_rejections + protocol_short_frame_rejections + protocol_oversized_frame_rejections +
             protocol_transport_oversized_frame_rejections));
     AppendReport(L"system-broker-pipe-protocol-disconnect-rejections=" +
         std::to_wstring(protocol_disconnect_rejections));
