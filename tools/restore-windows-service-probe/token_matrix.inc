@@ -911,6 +911,49 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         }
     }
 
+    // Diagnostic-only comparison of the undocumented KernelBase helper used by
+    // the authoritative LocalService probe. Run it against an unrestricted control,
+    // the SCM-shaped simulated token, and the actual SCM token/duplicate. This does
+    // not replace the CreateProcessW proof and never changes token groups or ACLs.
+    if (spec.id == L"S0-direct" || spec.id == L"M5-full" ||
+        spec.id == L"R-direct" || spec.id == L"R-dup") {
+        HANDLE test_token = spec.direct ? source : derived;
+        using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
+            HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+        HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+        auto create_appcontainer_token = kernelbase
+            ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                GetProcAddress(kernelbase, "CreateAppContainerToken"))
+            : nullptr;
+        if (!create_appcontainer_token) {
+            ReportText(L"mx.case[" + label + L"].create-appcontainer-token=export-missing");
+        } else {
+            SECURITY_CAPABILITIES security{};
+            security.AppContainerSid = ctx.package_sid;
+            HANDLE appcontainer_token = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL created = create_appcontainer_token(
+                test_token, &security, &appcontainer_token);
+            const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+            DWORD is_appcontainer = 0;
+            DWORD returned = 0;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL query_ok = created && appcontainer_token &&
+                GetTokenInformation(appcontainer_token, TokenIsAppContainer,
+                    &is_appcontainer, sizeof(is_appcontainer), &returned);
+            const DWORD query_error = query_ok ? ERROR_SUCCESS : GetLastError();
+            ReportText(L"mx.case[" + label + L"].create-appcontainer-token=" +
+                std::wstring(created ? L"success" : L"failed") +
+                L";win32=" + std::to_wstring(create_error) +
+                L";is-appcontainer=" +
+                std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
+                L";query-win32=" + std::to_wstring(query_error));
+            if (appcontainer_token && !CloseHandle(appcontainer_token))
+                throw std::runtime_error("CloseHandle(token-matrix CreateAppContainerToken result) failed with Win32 error " +
+                    std::to_string(GetLastError()));
+        }
+    }
+
     // Behavioral self-test (files only) on the token that will be launched.
     {
         HANDLE test_token = spec.direct ? source : derived;
