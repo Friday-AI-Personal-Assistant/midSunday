@@ -5883,6 +5883,10 @@ void RunBroker() {
         "GetExitCodeProcess(LocalService source process after token hand-off)");
     if (source_exit_code != STILL_ACTIVE)
         throw std::runtime_error("SCM-reported LocalService source process exited during token hand-off");
+    AppendReport(L"system-broker-source-service-identity=service-name:" + g_source_service_name +
+        L";broker-service-name:" + g_service_name +
+        L";scm-source-pid:" + std::to_wstring(source_pid) +
+        L";source-token-service-sid:" + g_service_sid);
     AppendReport(L"system-broker-source-process-token-binding=scm-derived-pid;active-process;localservice-primary;token-id-matches;service-sid-enabled");
     AppendReport(L"system-broker-source-token-acquisition=OpenProcessToken;rights=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY");
     ReportTokenSnapshot(L"broker-source-scm-token", source_token.value);
