@@ -7256,6 +7256,84 @@ void RunBroker() {
                 }
             }
 
+            // Diagnostic-only leave-one-out matrix: retain three of the four
+            // LocalService restricting SIDs in each disposable SYSTEM caller.
+            // The real SCM source token is never modified. This identifies
+            // whether one SID is necessary for the matched-set denial.
+            {
+                const std::vector<std::pair<std::wstring, std::wstring>> omitted_sid_labels = {
+                    { g_service_sid, L"restore-service-sid" },
+                    { L"S-1-1-0", L"everyone-sid" },
+                    { L"S-1-5-33", L"write-restricted-sid" }
+                };
+                std::wstring matrix_result = L"system-caller-restricting-sid-leave-one-out";
+                const auto source_restricted = TokenBuffer(source_token.value, TokenRestrictedSids);
+                const auto* source_groups = reinterpret_cast<const TOKEN_GROUPS*>(source_restricted.data());
+                std::wstring logon_sid;
+                for (DWORD i = 0; i < source_groups->GroupCount; ++i) {
+                    const std::wstring candidate = SidText(source_groups->Groups[i].Sid);
+                    if (candidate.rfind(L"S-1-5-5-", 0) == 0) {
+                        if (!logon_sid.empty())
+                            throw std::runtime_error("multiple service logon restricting SIDs in leave-one-out matrix");
+                        logon_sid = candidate;
+                    }
+                }
+                if (logon_sid.empty())
+                    throw std::runtime_error("service logon restricting SID missing from leave-one-out matrix");
+                auto cases = omitted_sid_labels;
+                cases.push_back({ logon_sid, L"logon-sid" });
+                for (const auto& omitted : cases) {
+                    std::vector<SID_AND_ATTRIBUTES> subset;
+                    for (const auto& entry : normalized_restricting_sids) {
+                        if (_wcsicmp(SidText(entry.Sid).c_str(), omitted.first.c_str()) != 0)
+                            subset.push_back(entry);
+                    }
+                    if (subset.size() != 3)
+                        throw std::runtime_error("leave-one-out restricting-SID subset did not contain exactly three SIDs");
+                    HANDLE caller_primary_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL caller_created = CreateRestrictedToken(
+                        own_token.value, 0, 0, nullptr, 0, nullptr,
+                        static_cast<DWORD>(subset.size()), subset.data(), &caller_primary_raw);
+                    const DWORD caller_create_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                    matrix_result += L";omit-" + omitted.second + L"=" +
+                        std::wstring(caller_created ? L"created" : L"caller-failed") +
+                        L";create-win32=" + std::to_wstring(caller_create_error);
+                    if (!caller_created) continue;
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual_subset = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual_subset.size() != 3 ||
+                        Contains(actual_subset, omitted.first))
+                        throw std::runtime_error("leave-one-out caller token does not match its intended three-SID set");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(leave-one-out SYSTEM caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value)) {
+                        matrix_result += L";impersonate-failed;win32=" + std::to_wstring(GetLastError());
+                        continue;
+                    }
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after leave-one-out caller probe failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) +
+                        L";revert=1";
+                }
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
