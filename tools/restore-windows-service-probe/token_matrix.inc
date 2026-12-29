@@ -138,6 +138,35 @@ static std::wstring FileDaclText(const std::wstring& path) {
     return text;
 }
 
+static std::wstring RegistryAccessCheckText(HKEY key, HANDLE impersonation_token, ACCESS_MASK desired) {
+    const SECURITY_INFORMATION information =
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+    DWORD needed = 0;
+    const LSTATUS sizing = RegGetKeySecurity(key, information, nullptr, &needed);
+    if (sizing != ERROR_INSUFFICIENT_BUFFER || needed == 0 || needed > 65536)
+        return L"descriptor-unavailable;status=" + std::to_wstring(sizing);
+    std::vector<BYTE> descriptor(needed);
+    const LSTATUS fetched = RegGetKeySecurity(key, information,
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()), &needed);
+    if (fetched != ERROR_SUCCESS)
+        return L"descriptor-unavailable;status=" + std::to_wstring(fetched);
+    GENERIC_MAPPING mapping{KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS};
+    std::vector<BYTE> privilege_storage(4096);
+    DWORD privilege_bytes = static_cast<DWORD>(privilege_storage.size());
+    ACCESS_MASK granted = 0;
+    BOOL access_allowed = FALSE;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL checked = AccessCheck(
+        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+        impersonation_token, desired, &mapping,
+        reinterpret_cast<PPRIVILEGE_SET>(privilege_storage.data()),
+        &privilege_bytes, &granted, &access_allowed);
+    const DWORD error = checked ? ERROR_SUCCESS : GetLastError();
+    return L"api=" + std::to_wstring(checked ? 1 : 0) +
+        L";allowed=" + std::to_wstring(access_allowed ? 1 : 0) +
+        L";granted=0x" + Hex(granted) + L";error=" + std::to_wstring(error);
+}
+
 // ---------------------------------------------------------------- token snapshots
 struct SidAttr {
     std::wstring sid;
@@ -1036,6 +1065,13 @@ static void RunPhase(wchar_t phase) {
         Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &query.value), "OpenProcessToken(token matrix phase validation)");
         ReportText(SnapshotToken(query.value, std::wstring(1, phase) + L":process-token", &process_facts));
     }
+    // AccessCheck requires an impersonation token. Duplicate the exact service
+    // process token without changing its groups, privileges, or restrictions.
+    ScopedTokenHandle access_check_token;
+    Check(DuplicateTokenEx(source.value, TOKEN_QUERY, nullptr, SecurityImpersonation,
+        TokenImpersonation, &access_check_token.value),
+        "DuplicateTokenEx(read-only registry AccessCheck token)");
+
     // Compare the caller process's own LocalService profile/registry access in
     // unrestricted and SCM-restricted service phases. CreateAppContainerToken
     // performs namespace/profile setup in the caller context, so source-token
@@ -1128,11 +1164,19 @@ static void RunPhase(wchar_t phase) {
                     traversal_handles.push_back(component_read);
                     traversal_parent = component_read;
                 }
+                const std::wstring set_value_access_check = component_read_status == ERROR_SUCCESS
+                    ? RegistryAccessCheckText(component_read, access_check_token.value, KEY_SET_VALUE)
+                    : L"not-run";
+                const std::wstring create_subkey_access_check = component_read_status == ERROR_SUCCESS
+                    ? RegistryAccessCheckText(component_read, access_check_token.value, KEY_CREATE_SUB_KEY)
+                    : L"not-run";
                 ReportText(L"mx.mapping-component-access[" + std::wstring(1, phase) + L"]=" +
                     L"path=" + traversed_path +
                     L";read-open=" + std::to_wstring(component_read_status) +
                     L";set-value-open=" + std::to_wstring(component_set_value_status) +
-                    L";create-subkey-open=" + std::to_wstring(component_create_subkey_status));
+                    L";create-subkey-open=" + std::to_wstring(component_create_subkey_status) +
+                    L";set-value-AccessCheck={" + set_value_access_check + L"}" +
+                    L";create-subkey-AccessCheck={" + create_subkey_access_check + L"}");
                 if (component_read_status != ERROR_SUCCESS) break;
             }
             for (auto it = traversal_handles.rbegin(); it != traversal_handles.rend(); ++it)
