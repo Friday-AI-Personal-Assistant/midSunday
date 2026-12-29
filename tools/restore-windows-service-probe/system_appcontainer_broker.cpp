@@ -597,7 +597,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     // registry mapping keys. ProcMon shows these write opens are denied too;
     // capture their DACLs and evaluate the exact requested rights without
     // changing registry permissions or writing any values.
-    auto report_registry_authz = [&](HKEY key, const wchar_t* label, DWORD desired_access) {
+    auto report_registry_authz = [&](HKEY key, const wchar_t* label, DWORD desired_access, bool run_write_canaries = true) {
         AppendReport(std::wstring(L"system-broker-registry-authz-phase=begin;label=") + label);
         DWORD needed = 0;
         AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-security-size-query;label=") + label);
@@ -971,11 +971,15 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     throw std::runtime_error("disposable registry DACL write canary did not match the expected result");
             };
 
-            AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-actual-canary;label=") + label);
-            run_registry_write_canary(L"actual-dacl", original_dacl, true);
-            AppendReport(std::wstring(L"system-broker-registry-authz-phase=actual-canary-complete;label=") + label);
-            run_registry_write_canary(L"service-sid-dacl", comparison_acl, true);
-            AppendReport(std::wstring(L"system-broker-registry-authz-phase=service-sid-canary-complete;label=") + label);
+            if (run_write_canaries) {
+                AppendReport(std::wstring(L"system-broker-registry-authz-phase=before-actual-canary;label=") + label);
+                run_registry_write_canary(L"actual-dacl", original_dacl, true);
+                AppendReport(std::wstring(L"system-broker-registry-authz-phase=actual-canary-complete;label=") + label);
+                run_registry_write_canary(L"service-sid-dacl", comparison_acl, true);
+                AppendReport(std::wstring(L"system-broker-registry-authz-phase=service-sid-canary-complete;label=") + label);
+            } else {
+                AppendReport(std::wstring(L"system-broker-registry-authz-canaries-skipped;label=") + label);
+            }
         }
         AppendReport(std::wstring(L"system-broker-registry-authz-phase=cleanup;label=") + label);
         if (sddl) LocalFree(sddl);
@@ -997,9 +1001,17 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         AppendReport(L"system-broker-localservice-appcontainer-mapping-root=" +
             std::wstring(mapping_status == ERROR_SUCCESS ? L"opened" : L"failed") +
             L";win32=" + std::to_wstring(mapping_status));
-        if (mapping_status == ERROR_SUCCESS)
+        if (mapping_status == ERROR_SUCCESS) {
             report_registry_authz(mapping_root, L"mapping-root-set-value-create-subkey",
                 KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
+            // Evaluate the broader access request against the real DACL using
+            // the exact LocalService thread token. This is read-only; the
+            // write-canary portion is intentionally disabled for this mask.
+            AppendReport(L"system-broker-localservice-appcontainer-mapping-root-all-access-check=begin");
+            report_registry_authz(mapping_root, L"mapping-root-all-access",
+                KEY_ALL_ACCESS, false);
+            AppendReport(L"system-broker-localservice-appcontainer-mapping-root-all-access-check=complete");
+        }
         // CreateAppContainerToken may request a broader registry access mask
         // than the write-only rights checked above. Probe the real key without
         // changing it, and compare the open result with Authz's DACL decision.
@@ -1032,6 +1044,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             if (read_status == ERROR_SUCCESS) {
                 report_registry_authz(profile_key, L"package-mapping-set-value-create-subkey",
                     KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
+                AppendReport(L"system-broker-localservice-appcontainer-package-mapping-all-access-check=begin");
+                report_registry_authz(profile_key, L"package-mapping-all-access",
+                    KEY_ALL_ACCESS, false);
+                AppendReport(L"system-broker-localservice-appcontainer-package-mapping-all-access-check=complete");
                 HKEY profile_all_access_key = nullptr;
                 const LSTATUS profile_all_access_status = RegOpenKeyExW(
                     mapping_root, g_package_sid.c_str(), 0, KEY_ALL_ACCESS,
