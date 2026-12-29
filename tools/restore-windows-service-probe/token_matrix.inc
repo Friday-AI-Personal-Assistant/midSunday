@@ -1095,6 +1095,48 @@ static void RunPhase(wchar_t phase) {
             mapping_create_subkey_open_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
                 KEY_CREATE_SUB_KEY, &mapping_create_subkey);
             if (mapping_create_subkey) RegCloseKey(mapping_create_subkey);
+            // Identify which individual key in the AppContainer mapping
+            // path grants or denies write-open rights. The full-path probe above
+            // can report only the final result; this read/open-only walk checks
+            // each component independently and never changes registry data or ACLs.
+            const std::vector<std::wstring> mapping_components = {
+                L"Software", L"Classes", L"Local Settings", L"Software",
+                L"Microsoft", L"Windows", L"CurrentVersion", L"AppContainer",
+                L"Mappings"
+            };
+            HKEY traversal_parent = current_user;
+            std::vector<HKEY> traversal_handles;
+            std::wstring traversed_path;
+            for (const auto& component : mapping_components) {
+                traversed_path += (traversed_path.empty() ? L"" : L"\\") + component;
+                HKEY component_read = nullptr;
+                const LSTATUS component_read_status = RegOpenKeyExW(
+                    traversal_parent, component.c_str(), 0, KEY_READ, &component_read);
+                LSTATUS component_set_value_status = ERROR_INVALID_HANDLE;
+                LSTATUS component_create_subkey_status = ERROR_INVALID_HANDLE;
+                if (component_read_status == ERROR_SUCCESS) {
+                    HKEY component_set_value = nullptr;
+                    component_set_value_status = RegOpenKeyExW(
+                        traversal_parent, component.c_str(), 0,
+                        KEY_SET_VALUE, &component_set_value);
+                    if (component_set_value) RegCloseKey(component_set_value);
+                    HKEY component_create_subkey = nullptr;
+                    component_create_subkey_status = RegOpenKeyExW(
+                        traversal_parent, component.c_str(), 0,
+                        KEY_CREATE_SUB_KEY, &component_create_subkey);
+                    if (component_create_subkey) RegCloseKey(component_create_subkey);
+                    traversal_handles.push_back(component_read);
+                    traversal_parent = component_read;
+                }
+                ReportText(L"mx.mapping-component-access[" + std::wstring(1, phase) + L"]=" +
+                    L"path=" + traversed_path +
+                    L";read-open=" + std::to_wstring(component_read_status) +
+                    L";set-value-open=" + std::to_wstring(component_set_value_status) +
+                    L";create-subkey-open=" + std::to_wstring(component_create_subkey_status));
+                if (component_read_status != ERROR_SUCCESS) break;
+            }
+            for (auto it = traversal_handles.rbegin(); it != traversal_handles.rend(); ++it)
+                RegCloseKey(*it);
             RegCloseKey(current_user);
         }
         PWSTR profile_path = nullptr;
