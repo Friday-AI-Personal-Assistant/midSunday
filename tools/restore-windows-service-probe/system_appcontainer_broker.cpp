@@ -7016,8 +7016,10 @@ void RunBroker() {
             // distinguishes SYSTEM from LocalService. Earlier probes only toggled
             // the enabled bit; this disposable SYSTEM caller has the privilege
             // removed entirely. The SCM source token and broker process token are
-            // never modified.
+            // never modified. Emit a separate entry/result report so this test
+            // cannot be silently lost inside the aggregate diagnostic string.
             {
+                AppendReport(L"system-caller-se-tcb-removed-probe-entered=1");
                 LUID tcb_luid{};
                 if (!LookupPrivilegeValueW(nullptr, SE_TCB_NAME, &tcb_luid))
                     throw std::runtime_error("LookupPrivilegeValueW(SeTcbPrivilege removal probe) failed;win32=" +
@@ -7084,6 +7086,7 @@ void RunBroker() {
                         L";revert=1;revert-win32=" + std::to_wstring(revert_error);
                 }
                 source_probe_result += L";" + result;
+                AppendReport(L"system-caller-se-tcb-removed-probe-result=" + result);
             }
 
             // Repeat the controlled caller-token comparison for SeDebugPrivilege.
