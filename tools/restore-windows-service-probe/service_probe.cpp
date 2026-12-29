@@ -4845,26 +4845,6 @@ static void ConnectToSystemBrokerPipe() {
             std::to_string(duplicate_ack_write_error));
     }
 
-    // Try a second otherwise-valid Ping request on the same authenticated
-    // connection after the first request/response/ACK exchange. The broker
-    // must close the one-shot session instead of launching another Worker.
-    DWORD second_request_written = 0;
-    SetLastError(ERROR_SUCCESS);
-    const BOOL second_request_write_succeeded = WriteFile(
-        pipe.value, ping_frame, static_cast<DWORD>(ping_frame_bytes),
-        &second_request_written, nullptr);
-    const DWORD second_request_write_error =
-        second_request_write_succeeded ? ERROR_SUCCESS : GetLastError();
-    if (second_request_write_succeeded) {
-        if (second_request_written != ping_frame_bytes)
-            throw std::runtime_error("second valid Ping request was only partially written");
-    } else if (second_request_write_error != ERROR_BROKEN_PIPE &&
-        second_request_write_error != ERROR_PIPE_NOT_CONNECTED &&
-        second_request_write_error != ERROR_NO_DATA) {
-        throw std::runtime_error("second valid Ping request failed for an unexpected reason;win32=" +
-            std::to_string(second_request_write_error));
-    }
-
     bool duplicate_ack_connection_closed = false;
     const ULONGLONG duplicate_ack_close_deadline = GetTickCount64() + 3000;
     while (GetTickCount64() < duplicate_ack_close_deadline) {
@@ -4888,6 +4868,25 @@ static void ConnectToSystemBrokerPipe() {
     }
     if (!duplicate_ack_connection_closed)
         throw std::runtime_error("broker did not close the one-shot connection after the first valid response ACKR");
+
+    // Only attempt the second valid Ping after observing that the broker has
+    // closed the authenticated pipe. It must now be rejected by the transport,
+    // not accepted into a buffer where it could be mistaken for another request.
+    DWORD second_request_written = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL second_request_write_succeeded = WriteFile(
+        pipe.value, ping_frame, static_cast<DWORD>(ping_frame_bytes),
+        &second_request_written, nullptr);
+    const DWORD second_request_write_error =
+        second_request_write_succeeded ? ERROR_SUCCESS : GetLastError();
+    if (second_request_write_succeeded)
+        throw std::runtime_error("second valid Ping was accepted after the broker closed the one-request session");
+    if (second_request_write_error != ERROR_BROKEN_PIPE &&
+        second_request_write_error != ERROR_PIPE_NOT_CONNECTED &&
+        second_request_write_error != ERROR_NO_DATA) {
+        throw std::runtime_error("second valid Ping after session closure failed for an unexpected reason;win32=" +
+            std::to_string(second_request_write_error));
+    }
     AppendServiceReport(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;second-write=" +
         std::wstring(duplicate_ack_write_succeeded ? L"accepted-before-close" : L"rejected-after-close"));
     AppendServiceReport(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;second-write=" +
