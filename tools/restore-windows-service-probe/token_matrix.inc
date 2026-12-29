@@ -1036,6 +1036,44 @@ static void RunPhase(wchar_t phase) {
         Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &query.value), "OpenProcessToken(token matrix phase validation)");
         ReportText(SnapshotToken(query.value, std::wstring(1, phase) + L":process-token", &process_facts));
     }
+    // Compare the caller process's own LocalService profile/registry access in
+    // unrestricted and SCM-restricted service phases. CreateAppContainerToken
+    // performs namespace/profile setup in the caller context, so source-token
+    // composition alone cannot explain its result. These are read/open probes
+    // only: no registry values, ACLs, profiles, or token state are modified.
+    {
+        const std::wstring mapping_path =
+            L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+        HKEY current_user = nullptr;
+        SetLastError(ERROR_SUCCESS);
+        const LSTATUS current_user_status = RegOpenCurrentUser(KEY_READ, &current_user);
+        LSTATUS mapping_read_status = ERROR_INVALID_HANDLE;
+        LSTATUS mapping_write_open_status = ERROR_INVALID_HANDLE;
+        if (current_user_status == ERROR_SUCCESS) {
+            HKEY mapping_read = nullptr;
+            mapping_read_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
+                KEY_READ, &mapping_read);
+            if (mapping_read) RegCloseKey(mapping_read);
+            HKEY mapping_write = nullptr;
+            mapping_write_open_status = RegOpenKeyExW(current_user, mapping_path.c_str(), 0,
+                KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &mapping_write);
+            if (mapping_write) RegCloseKey(mapping_write);
+            RegCloseKey(current_user);
+        }
+        PWSTR profile_path = nullptr;
+        const HRESULT profile_path_status =
+            GetAppContainerFolderPath(ctx.package_sid_text.c_str(), &profile_path);
+        if (profile_path) CoTaskMemFree(profile_path);
+        std::wstringstream profile_status;
+        profile_status << L"0x" << std::hex << std::uppercase
+            << static_cast<unsigned long>(profile_path_status);
+        ReportText(L"mx.caller-profile-access[" + std::wstring(1, phase) + L"]=" +
+            L"reg-open-current-user=" + std::to_wstring(current_user_status) +
+            L";mapping-read-open=" + std::to_wstring(mapping_read_status) +
+            L";mapping-write-open=" + std::to_wstring(mapping_write_open_status) +
+            L";appcontainer-folder-hr=" + profile_status.str());
+    }
+
     std::wstring reason;
     bool service_group = false;
     for (const auto& g : process_facts.groups) {
