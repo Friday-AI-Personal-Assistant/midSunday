@@ -8789,6 +8789,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"token-snapshot-broker-child-appcontainer=",
         L"system-broker-lowbox-token-launch=",
         L"system-broker-impersonated-localservice-launch=",
+        L"system-broker-profile-restricted-acl-control=",
         L"system-broker-localservice-registry-canary-read=",
         L"system-broker-appcontainer-registry-canary=",
         L"system-broker-appcontainer-registry-canary-cleanup=",
