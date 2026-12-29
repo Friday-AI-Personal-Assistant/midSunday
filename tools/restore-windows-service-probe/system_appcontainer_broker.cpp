@@ -8022,6 +8022,93 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Without Everyone, test each pair of the three remaining SCM
+            // LocalService restricting SIDs alongside SYSTEM. #501 showed the
+            // complete three-SID set succeeds without Everyone; this checks
+            // whether any pair is sufficient. The real SCM source token is unchanged.
+            {
+                LocalSid system_sid;
+                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value))
+                    throw std::runtime_error("ConvertStringSidToSidW(SYSTEM-only pair matrix) failed;win32=" +
+                        std::to_string(GetLastError()));
+                const auto source_restricting_sids =
+                    TokenSidList(source_token.value, TokenRestrictedSids);
+                if (source_restricting_sids.size() != 4 ||
+                    !Contains(source_restricting_sids, L"S-1-1-0"))
+                    throw std::runtime_error("SCM source restricting-SID list is not the expected four-SID set");
+                std::vector<std::wstring> candidates;
+                for (const auto& sid : source_restricting_sids)
+                    if (_wcsicmp(sid.c_str(), L"S-1-1-0") != 0)
+                        candidates.push_back(sid);
+                if (candidates.size() != 3)
+                    throw std::runtime_error("Expected exactly three non-Everyone LocalService restricting SIDs");
+                std::wstring matrix_result = L"system-caller-two-localservice-restricting-sids-without-everyone";
+                size_t tested = 0;
+                for (size_t first = 0; first < candidates.size(); ++first) {
+                    for (size_t second = first + 1; second < candidates.size(); ++second) {
+                        LocalSid first_sid;
+                        LocalSid second_sid;
+                        if (!ConvertStringSidToSidW(candidates[first].c_str(), &first_sid.value) ||
+                            !ConvertStringSidToSidW(candidates[second].c_str(), &second_sid.value))
+                            throw std::runtime_error("ConvertStringSidToSidW(no-Everyone pair candidate) failed;win32=" +
+                                std::to_string(GetLastError()));
+                        std::vector<SID_AND_ATTRIBUTES> restricting_sids(3);
+                        restricting_sids[0].Sid = system_sid.value;
+                        restricting_sids[0].Attributes = 0;
+                        restricting_sids[1].Sid = first_sid.value;
+                        restricting_sids[1].Attributes = 0;
+                        restricting_sids[2].Sid = second_sid.value;
+                        restricting_sids[2].Attributes = 0;
+                        HANDLE caller_primary_raw = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL caller_created = CreateRestrictedToken(
+                            own_token.value, 0, 0, nullptr, 0, nullptr,
+                            static_cast<DWORD>(restricting_sids.size()),
+                            restricting_sids.data(), &caller_primary_raw);
+                        const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                        matrix_result += L";first=" + candidates[first] +
+                            L";second=" + candidates[second] +
+                            L";created=" + std::wstring(caller_created ? L"1" : L"0") +
+                            L";create-win32=" + std::to_wstring(caller_error);
+                        if (!caller_created) continue;
+                        ++tested;
+                        Handle caller_primary;
+                        caller_primary.value = caller_primary_raw;
+                        const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                        if (actual.size() != 3 ||
+                            !Contains(actual, L"S-1-5-18") ||
+                            !Contains(actual, candidates[first]) ||
+                            !Contains(actual, candidates[second]))
+                            throw std::runtime_error("no-Everyone pair restricting-SID set did not match requested set");
+                        Handle caller_impersonation;
+                        Check(DuplicateTokenEx(caller_primary.value,
+                            TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                            TokenImpersonation, &caller_impersonation.value),
+                            "DuplicateTokenEx(no-Everyone pair caller)");
+                        HANDLE result_token = nullptr;
+                        if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                            throw std::runtime_error("ImpersonateLoggedOnUser(no-Everyone pair caller) failed;win32=" +
+                                std::to_string(GetLastError()));
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL appcontainer_created = create_appcontainer_token(
+                            source_token.value, &security, &result_token);
+                        const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                        const BOOL reverted = RevertToSelf();
+                        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                        if (result_token) CloseHandle(result_token);
+                        if (!reverted)
+                            throw std::runtime_error("RevertToSelf after no-Everyone pair matrix failed;win32=" +
+                                std::to_string(revert_error));
+                        matrix_result += L";appcontainer-" +
+                            std::wstring(appcontainer_created ? L"created" : L"failed") +
+                            L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                    }
+                }
+                if (tested != 3)
+                    throw std::runtime_error("no-Everyone pair matrix did not test all three SID pairs");
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Starting from the known-successful SYSTEM+Everyone caller,
             // test every pair of the three remaining SCM LocalService restricting
             // SIDs. #498 showed each one succeeds individually; this checks
