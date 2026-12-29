@@ -7406,6 +7406,94 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Follow-up control: include the SYSTEM caller's own user SID in
+            // each restricting-SID set. #490 showed that every LocalService
+            // restricting SID failed alone; #483 succeeded with SYSTEM+Everyone.
+            // These disposable SYSTEM callers test whether retaining SYSTEM in
+            // the restricting set changes the result, without touching the SCM
+            // LocalService token or changing any production security setting.
+            {
+                const auto source_restricted = TokenBuffer(source_token.value, TokenRestrictedSids);
+                const auto* source_groups = reinterpret_cast<const TOKEN_GROUPS*>(source_restricted.data());
+                std::vector<std::pair<std::wstring, std::wstring>> caller_sid_cases = {
+                    { L"", L"system-user-sid-only" },
+                    { g_service_sid, L"system-plus-restore-service-sid" },
+                    { L"S-1-1-0", L"system-plus-everyone-sid" },
+                    { L"S-1-5-33", L"system-plus-write-restricted-sid" }
+                };
+                for (DWORD i = 0; i < source_groups->GroupCount; ++i) {
+                    const std::wstring candidate = SidText(source_groups->Groups[i].Sid);
+                    if (candidate.rfind(L"S-1-5-5-", 0) == 0)
+                        caller_sid_cases.push_back({ candidate, L"system-plus-logon-sid" });
+                }
+                if (caller_sid_cases.size() != 5)
+                    throw std::runtime_error("SYSTEM-inclusive caller matrix did not identify exactly five cases");
+                std::wstring matrix_result = L"system-caller-restricting-sid-with-system";
+                for (const auto& item : caller_sid_cases) {
+                    LocalSid system_sid;
+                    if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value))
+                        throw std::runtime_error("ConvertStringSidToSidW(SYSTEM caller SID) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    std::vector<SID_AND_ATTRIBUTES> restricting_sids;
+                    SID_AND_ATTRIBUTES system_entry{};
+                    system_entry.Sid = system_sid.value;
+                    system_entry.Attributes = 0;
+                    restricting_sids.push_back(system_entry);
+                    LocalSid additional_sid;
+                    if (!item.first.empty()) {
+                        if (!ConvertStringSidToSidW(item.first.c_str(), &additional_sid.value))
+                            throw std::runtime_error("ConvertStringSidToSidW(SYSTEM-inclusive candidate SID) failed;win32=" +
+                                std::to_string(GetLastError()));
+                        SID_AND_ATTRIBUTES additional_entry{};
+                        additional_entry.Sid = additional_sid.value;
+                        additional_entry.Attributes = 0;
+                        restricting_sids.push_back(additional_entry);
+                    }
+                    HANDLE caller_primary_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL caller_created = CreateRestrictedToken(
+                        own_token.value, 0, 0, nullptr, 0, nullptr,
+                        static_cast<DWORD>(restricting_sids.size()),
+                        restricting_sids.data(), &caller_primary_raw);
+                    const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                    matrix_result += L";" + item.second + L"=" +
+                        std::wstring(caller_created ? L"created" : L"caller-failed") +
+                        L";create-win32=" + std::to_wstring(caller_error);
+                    if (!caller_created) continue;
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual.size() != restricting_sids.size() ||
+                        !Contains(actual, L"S-1-5-18") ||
+                        (!item.first.empty() && !Contains(actual, item.first)))
+                        throw std::runtime_error("SYSTEM-inclusive caller token does not match its intended restricting-SID set");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(SYSTEM-inclusive caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value)) {
+                        matrix_result += L";impersonate-failed;win32=" + std::to_string(GetLastError());
+                        continue;
+                    }
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after SYSTEM-inclusive caller probe failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                }
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
