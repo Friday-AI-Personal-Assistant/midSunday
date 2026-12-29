@@ -7669,6 +7669,96 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Determine whether the successful SYSTEM+Everyone caller depends
+            // on Everyone remaining enabled in its ordinary groups, or only on
+            // Everyone being present in its restricting-SID list. These caller
+            // tokens are disposable; the SCM LocalService source is untouched.
+            {
+                LocalSid system_sid;
+                LocalSid everyone_sid;
+                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value) ||
+                    !ConvertStringSidToSidW(L"S-1-1-0", &everyone_sid.value))
+                    throw std::runtime_error("ConvertStringSidToSidW(Everyone deny-only matrix) failed;win32=" +
+                        std::to_string(GetLastError()));
+                std::wstring matrix_result = L"system-caller-everyone-deny-only";
+                for (const bool keep_everyone_restricted : { false, true }) {
+                    SID_AND_ATTRIBUTES disabled_everyone{};
+                    disabled_everyone.Sid = everyone_sid.value;
+                    std::vector<SID_AND_ATTRIBUTES> restricting_sids;
+                    SID_AND_ATTRIBUTES system_entry{};
+                    system_entry.Sid = system_sid.value;
+                    system_entry.Attributes = 0;
+                    restricting_sids.push_back(system_entry);
+                    if (keep_everyone_restricted) {
+                        SID_AND_ATTRIBUTES everyone_entry{};
+                        everyone_entry.Sid = everyone_sid.value;
+                        everyone_entry.Attributes = 0;
+                        restricting_sids.push_back(everyone_entry);
+                    }
+                    HANDLE caller_primary_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL caller_created = CreateRestrictedToken(
+                        own_token.value, 0, 1, &disabled_everyone,
+                        0, nullptr, static_cast<DWORD>(restricting_sids.size()),
+                        restricting_sids.data(), &caller_primary_raw);
+                    const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                    const wchar_t* label = keep_everyone_restricted
+                        ? L"deny-only-everyone-plus-system"
+                        : L"deny-only-everyone-system-only";
+                    matrix_result += L";" + std::wstring(label) +
+                        L"=created:" + (caller_created ? L"1" : L"0") +
+                        L";create-win32=" + std::to_wstring(caller_error);
+                    if (!caller_created) continue;
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual_restricted =
+                        TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual_restricted.size() != restricting_sids.size() ||
+                        !Contains(actual_restricted, L"S-1-5-18") ||
+                        (keep_everyone_restricted &&
+                            !Contains(actual_restricted, L"S-1-1-0")))
+                        throw std::runtime_error("Everyone deny-only caller restricting set did not match requested set");
+                    const auto group_buffer = TokenBuffer(caller_primary.value, TokenGroups);
+                    const auto* actual_groups =
+                        reinterpret_cast<const TOKEN_GROUPS*>(group_buffer.data());
+                    bool everyone_deny_only = false;
+                    for (DWORD i = 0; i < actual_groups->GroupCount; ++i) {
+                        if (_wcsicmp(SidText(actual_groups->Groups[i].Sid).c_str(),
+                                L"S-1-1-0") == 0) {
+                            everyone_deny_only =
+                                (actual_groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0 &&
+                                (actual_groups->Groups[i].Attributes & SE_GROUP_ENABLED) == 0;
+                            break;
+                        }
+                    }
+                    if (!everyone_deny_only)
+                        throw std::runtime_error("Everyone was not converted to deny-only in diagnostic caller");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(Everyone deny-only caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                        throw std::runtime_error("ImpersonateLoggedOnUser(Everyone deny-only caller) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after Everyone deny-only matrix failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";everyone-deny-only-verified=1;appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                }
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
