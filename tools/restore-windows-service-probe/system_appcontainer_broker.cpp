@@ -7151,6 +7151,20 @@ void RunBroker() {
                 // session, and privilege presence/attributes.
                 ReportTokenSnapshot(L"broker-effective-caller-restricted-system",
                     restricted_impersonation.value);
+                // The workflow currently forwards selected broker report lines;
+                // emit this control token's compact composition directly so the
+                // successful caller can be compared with LocalService in CI logs.
+                std::wstringstream restricted_caller_shape;
+                restricted_caller_shape
+                    << L"APPCONTAINER-DIAGNOSTIC: restricted-system-caller-shape=user:"
+                    << TokenUserSid(restricted_impersonation.value)
+                    << L";groups:[" << FormatSidAttributes(restricted_impersonation.value, TokenGroups)
+                    << L"];restricting-sids:["
+                    << FormatSidAttributes(restricted_impersonation.value, TokenRestrictedSids)
+                    << L"];privileges:["
+                    << FormatSidAttributes(restricted_impersonation.value, TokenPrivileges)
+                    << L"]";
+                std::wcout << restricted_caller_shape.str() << std::endl;
                 HANDLE appcontainer = nullptr;
                 if (!ImpersonateLoggedOnUser(restricted_impersonation.value)) {
                     return L"restricted-system-caller-impersonation=failed;win32=" +
