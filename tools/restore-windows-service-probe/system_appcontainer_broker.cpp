@@ -739,6 +739,121 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 authz_restricted + L";kernel-token=" +
                 FormatSidAttributes(effective_thread_token, TokenRestrictedSids));
         }
+        // Describe the exact registry security descriptor that both access
+        // check engines evaluate. This is read-only and records ACE order,
+        // type, flags, mask, and trustee SID so the Authz disagreement can be
+        // traced to the actual DACL rather than inferred from aggregate SDDL.
+        auto* registry_descriptor =
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data());
+        BOOL descriptor_owner_defaulted = FALSE;
+        PSID descriptor_owner = nullptr;
+        Check(GetSecurityDescriptorOwner(registry_descriptor,
+            &descriptor_owner, &descriptor_owner_defaulted),
+            "GetSecurityDescriptorOwner(registry diagnostic)");
+        BOOL registry_dacl_present = FALSE;
+        BOOL registry_dacl_defaulted = FALSE;
+        PACL registry_dacl = nullptr;
+        Check(GetSecurityDescriptorDacl(registry_descriptor,
+            &registry_dacl_present, &registry_dacl, &registry_dacl_defaulted),
+            "GetSecurityDescriptorDacl(registry diagnostic)");
+        SECURITY_DESCRIPTOR_CONTROL descriptor_control = 0;
+        DWORD descriptor_revision = 0;
+        Check(GetSecurityDescriptorControl(registry_descriptor,
+            &descriptor_control, &descriptor_revision),
+            "GetSecurityDescriptorControl(registry diagnostic)");
+        if (!registry_dacl_present || !registry_dacl)
+            throw std::runtime_error("registry diagnostic descriptor has no present DACL");
+        ACL_SIZE_INFORMATION registry_acl_info{};
+        Check(GetAclInformation(registry_dacl, &registry_acl_info,
+            sizeof(registry_acl_info), AclSizeInformation),
+            "GetAclInformation(registry diagnostic)");
+        std::wstringstream descriptor_shape;
+        descriptor_shape << L"system-broker-profile-registry-right=" << label
+            << L";descriptor-shape=1;owner=" << SidText(descriptor_owner)
+            << L";owner-defaulted=" << (descriptor_owner_defaulted ? 1 : 0)
+            << L";dacl-present=" << (registry_dacl_present ? 1 : 0)
+            << L";dacl-defaulted=" << (registry_dacl_defaulted ? 1 : 0)
+            << L";acl-revision=" << registry_dacl->AclRevision
+            << L";ace-count=" << registry_acl_info.AceCount
+            << L";sd-control=0x" << std::hex << descriptor_control
+            << L";sd-revision=" << std::dec << descriptor_revision;
+        AppendReport(descriptor_shape.str());
+        for (DWORD ace_index = 0; ace_index < registry_acl_info.AceCount; ++ace_index) {
+            LPVOID ace_pointer = nullptr;
+            Check(GetAce(registry_dacl, ace_index, &ace_pointer),
+                "GetAce(registry diagnostic)");
+            if (!ace_pointer)
+                throw std::runtime_error("registry diagnostic DACL contains a null ACE");
+            const auto* ace_header = static_cast<const ACE_HEADER*>(ace_pointer);
+            const auto* ace_bytes = reinterpret_cast<const BYTE*>(ace_pointer);
+            ACCESS_MASK ace_mask = 0;
+            size_t sid_offset = 0;
+            bool has_mask = false;
+            bool object_ace = false;
+            switch (ace_header->AceType) {
+            case ACCESS_ALLOWED_ACE_TYPE:
+            case ACCESS_DENIED_ACE_TYPE:
+            case SYSTEM_AUDIT_ACE_TYPE:
+            case SYSTEM_ALARM_ACE_TYPE:
+            case ACCESS_ALLOWED_CALLBACK_ACE_TYPE:
+            case ACCESS_DENIED_CALLBACK_ACE_TYPE:
+            case SYSTEM_AUDIT_CALLBACK_ACE_TYPE:
+            case SYSTEM_ALARM_CALLBACK_ACE_TYPE:
+                if (ace_header->AceSize >= offsetof(ACCESS_ALLOWED_ACE, SidStart)) {
+                    ace_mask = *reinterpret_cast<const ACCESS_MASK*>(
+                        ace_bytes + offsetof(ACCESS_ALLOWED_ACE, Mask));
+                    sid_offset = offsetof(ACCESS_ALLOWED_ACE, SidStart);
+                    has_mask = true;
+                }
+                break;
+            case ACCESS_ALLOWED_OBJECT_ACE_TYPE:
+            case ACCESS_DENIED_OBJECT_ACE_TYPE:
+            case SYSTEM_AUDIT_OBJECT_ACE_TYPE:
+            case SYSTEM_ALARM_OBJECT_ACE_TYPE:
+            case ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE:
+            case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE: {
+                if (ace_header->AceSize >= offsetof(ACCESS_ALLOWED_OBJECT_ACE, ObjectType)) {
+                    ace_mask = *reinterpret_cast<const ACCESS_MASK*>(
+                        ace_bytes + offsetof(ACCESS_ALLOWED_OBJECT_ACE, Mask));
+                    const DWORD object_flags = *reinterpret_cast<const DWORD*>(
+                        ace_bytes + offsetof(ACCESS_ALLOWED_OBJECT_ACE, Flags));
+                    sid_offset = offsetof(ACCESS_ALLOWED_OBJECT_ACE, ObjectType);
+                    if (object_flags & ACE_OBJECT_TYPE_PRESENT) sid_offset += sizeof(GUID);
+                    if (object_flags & ACE_INHERITED_OBJECT_TYPE_PRESENT) sid_offset += sizeof(GUID);
+                    has_mask = true;
+                    object_ace = true;
+                }
+                break;
+            }
+            default:
+                break;
+            }
+            std::wstring ace_sid = L"not-decoded";
+            if (sid_offset && sid_offset + 8 <= ace_header->AceSize) {
+                PSID candidate_sid = const_cast<PSID>(
+                    reinterpret_cast<const SID*>(ace_bytes + sid_offset));
+                const auto* sid_bytes = reinterpret_cast<const BYTE*>(candidate_sid);
+                const size_t expected_sid_bytes =
+                    8 + static_cast<size_t>(sid_bytes[1]) * sizeof(DWORD);
+                if (expected_sid_bytes <= ace_header->AceSize - sid_offset &&
+                    IsValidSid(candidate_sid) &&
+                    GetLengthSid(candidate_sid) == expected_sid_bytes)
+                    ace_sid = SidText(candidate_sid);
+            }
+            std::wstringstream ace_line;
+            ace_line << L"system-broker-profile-registry-right=" << label
+                << L";ace-index=" << ace_index
+                << L";ace-type=" << static_cast<unsigned int>(ace_header->AceType)
+                << L";ace-flags=0x" << std::hex << static_cast<unsigned int>(ace_header->AceFlags)
+                << L";ace-size=" << std::dec << ace_header->AceSize
+                << L";ace-mask=";
+            if (has_mask) ace_line << L"0x" << std::hex << ace_mask << std::dec;
+            else ace_line << L"unavailable";
+            ace_line << L";object-ace=" << (object_ace ? 1 : 0)
+                << L";ace-sid=" << ace_sid;
+            AppendReport(ace_line.str());
+        }
+
         ACCESS_MASK granted = 0;
         DWORD result_error = ERROR_SUCCESS;
         DWORD api_error = ERROR_SUCCESS;
