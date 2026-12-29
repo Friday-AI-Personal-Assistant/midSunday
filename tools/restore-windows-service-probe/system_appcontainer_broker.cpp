@@ -8471,6 +8471,77 @@ void RunBroker() {
                 AppendReport(matrix_result);
             }
 
+            // Test the actual LocalService restricting-SID set without an
+            // artificial SYSTEM SID, and compare it with the SYSTEM-prefixed
+            // variant tested previously. This isolates caller identity from
+            // restricting-SID composition while preserving the SCM source token.
+            {
+                const auto source_restricting_sids =
+                    TokenSidList(source_token.value, TokenRestrictedSids);
+                if (source_restricting_sids.size() != 4 ||
+                    !Contains(source_restricting_sids, L"S-1-1-0"))
+                    throw std::runtime_error("SCM source restricting-SID list is not the expected four-SID set");
+                std::vector<LocalSid> candidate_sids;
+                std::vector<std::wstring> candidates;
+                for (const auto& sid : source_restricting_sids) {
+                    LocalSid parsed;
+                    if (!ConvertStringSidToSidW(sid.c_str(), &parsed.value))
+                        throw std::runtime_error("ConvertStringSidToSidW(source restricting SID) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    candidates.push_back(sid);
+                    candidate_sids.push_back(std::move(parsed));
+                }
+                std::vector<SID_AND_ATTRIBUTES> restricting_sids(candidate_sids.size());
+                for (size_t i = 0; i < candidate_sids.size(); ++i) {
+                    restricting_sids[i].Sid = candidate_sids[i].value;
+                    restricting_sids[i].Attributes = 0;
+                }
+                HANDLE caller_primary_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL caller_created = CreateRestrictedToken(
+                    own_token.value, 0, 0, nullptr, 0, nullptr,
+                    static_cast<DWORD>(restricting_sids.size()),
+                    restricting_sids.data(), &caller_primary_raw);
+                const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                std::wstring matrix_result =
+                    L"system-caller-exact-localservice-four-restricting-sids";
+                matrix_result += L";created=" + std::wstring(caller_created ? L"1" : L"0") +
+                    L";create-win32=" + std::to_wstring(caller_error);
+                if (caller_created) {
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual.size() != 4)
+                        throw std::runtime_error("exact LocalService restricting-SID caller count mismatch");
+                    for (const auto& sid : candidates)
+                        if (!Contains(actual, sid))
+                            throw std::runtime_error("exact LocalService restricting-SID caller omitted a source SID");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(exact LocalService restricting-SID caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                        throw std::runtime_error("ImpersonateLoggedOnUser(exact LocalService restricting-SID caller) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after exact LocalService restricting-SID test failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                }
+                AppendReport(matrix_result);
+            }
+
             // Test whether the LocalService thread-token impersonation level
             // is relevant to the API denial. Use a disposable duplicate of the
             // exact SCM source token at SecurityDelegation, verify its level,
