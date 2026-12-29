@@ -8818,6 +8818,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-profile-registry-authz=",
         L"system-broker-profile-registry-authz-service-sid-comparison=",
         L"system-broker-profile-registry-right=",
+        L"system-broker-profile-registry-open-right=",
         L"system-broker-profile-authz-context-user=",
         L"system-broker-profile-authz-context-pre-impersonation=",
         L"system-broker-profile-authz-context-groups=",
