@@ -7161,8 +7161,6 @@ void RunBroker() {
                     << L";groups:[" << FormatSidAttributes(restricted_impersonation.value, TokenGroups)
                     << L"];restricting-sids:["
                     << FormatSidAttributes(restricted_impersonation.value, TokenRestrictedSids)
-                    << L"];privileges:["
-                    << FormatSidAttributes(restricted_impersonation.value, TokenPrivileges)
                     << L"]";
                 std::wcout << restricted_caller_shape.str() << std::endl;
                 HANDLE appcontainer = nullptr;
