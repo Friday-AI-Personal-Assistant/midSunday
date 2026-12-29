@@ -7583,6 +7583,92 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Cross-check the enabled-group intersection using the actual SCM
+            // LocalService source token rather than SYSTEM's own group list.
+            // Each disposable SYSTEM caller is restricted by SYSTEM plus one
+            // enabled ordinary LocalService group. The source token is unchanged.
+            {
+                const auto source_groups_buffer = TokenBuffer(source_token.value, TokenGroups);
+                if (source_groups_buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+                    throw std::runtime_error("SCM LocalService group list is truncated");
+                const auto* source_groups =
+                    reinterpret_cast<const TOKEN_GROUPS*>(source_groups_buffer.data());
+                if (source_groups->GroupCount >
+                    (source_groups_buffer.size() - offsetof(TOKEN_GROUPS, Groups)) /
+                        sizeof(SID_AND_ATTRIBUTES))
+                    throw std::runtime_error("SCM LocalService group list is invalid");
+                LocalSid system_sid;
+                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value))
+                    throw std::runtime_error("ConvertStringSidToSidW(LocalService group intersection) failed;win32=" +
+                        std::to_string(GetLastError()));
+                std::wstring matrix_result = L"system-caller-localservice-enabled-group-intersection";
+                size_t tested_groups = 0;
+                for (DWORD i = 0; i < source_groups->GroupCount; ++i) {
+                    const auto& group = source_groups->Groups[i];
+                    if ((group.Attributes & SE_GROUP_ENABLED) == 0 ||
+                        (group.Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0)
+                        continue;
+                    const std::wstring candidate = SidText(group.Sid);
+                    if (candidate.rfind(L"S-1-16-", 0) == 0 ||
+                        _wcsicmp(candidate.c_str(), L"S-1-5-18") == 0)
+                        continue;
+                    std::vector<SID_AND_ATTRIBUTES> restricting_sids(2);
+                    restricting_sids[0].Sid = system_sid.value;
+                    restricting_sids[0].Attributes = 0;
+                    restricting_sids[1].Sid = group.Sid;
+                    restricting_sids[1].Attributes = 0;
+                    HANDLE caller_primary_raw = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL caller_created = CreateRestrictedToken(
+                        own_token.value, 0, 0, nullptr, 0, nullptr,
+                        static_cast<DWORD>(restricting_sids.size()),
+                        restricting_sids.data(), &caller_primary_raw);
+                    const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                    matrix_result += L";group=" + candidate +
+                        L";attributes=0x" + [&]() {
+                            std::wstringstream value;
+                            value << std::hex << group.Attributes;
+                            return value.str();
+                        }() +
+                        L";created=" + std::wstring(caller_created ? L"1" : L"0") +
+                        L";create-win32=" + std::to_wstring(caller_error);
+                    if (!caller_created) continue;
+                    ++tested_groups;
+                    Handle caller_primary;
+                    caller_primary.value = caller_primary_raw;
+                    const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                    if (actual.size() != 2 || !Contains(actual, L"S-1-5-18") ||
+                        !Contains(actual, candidate))
+                        throw std::runtime_error("SYSTEM LocalService-group caller restricting set did not match requested pair");
+                    Handle caller_impersonation;
+                    Check(DuplicateTokenEx(caller_primary.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &caller_impersonation.value),
+                        "DuplicateTokenEx(SYSTEM LocalService-group caller)");
+                    HANDLE result_token = nullptr;
+                    if (!ImpersonateLoggedOnUser(caller_impersonation.value)) {
+                        matrix_result += L";impersonate-failed;win32=" + std::to_wstring(GetLastError());
+                        continue;
+                    }
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL appcontainer_created = create_appcontainer_token(
+                        source_token.value, &security, &result_token);
+                    const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    if (result_token) CloseHandle(result_token);
+                    if (!reverted)
+                        throw std::runtime_error("RevertToSelf after SYSTEM LocalService-group matrix failed;win32=" +
+                            std::to_string(revert_error));
+                    matrix_result += L";appcontainer-" +
+                        std::wstring(appcontainer_created ? L"created" : L"failed") +
+                        L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                }
+                if (tested_groups == 0)
+                    throw std::runtime_error("SYSTEM LocalService-group matrix did not test any enabled caller groups");
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
