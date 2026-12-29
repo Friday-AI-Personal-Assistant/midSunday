@@ -739,6 +739,78 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 authz_restricted + L";kernel-token=" +
                 FormatSidAttributes(effective_thread_token, TokenRestrictedSids));
         }
+
+        // Controlled, in-memory DACLs isolate restricted-token access-check
+        // semantics from the complex inherited AppContainer registry ACLs.
+        // The three trustees distinguish the ordinary user SID, a restricting
+        // service SID, and Everyone (also present in the restricting list).
+        if (context_ok && thread_token_ok) {
+            struct RestrictedAclCase {
+                const wchar_t* name;
+                const wchar_t* sddl;
+            };
+            const std::wstring service_sid_acl =
+                L"D:(A;;0x1;;;" + g_service_sid + L")";
+            const RestrictedAclCase cases[] = {
+                {L"ordinary-user-only", L"D:(A;;0x1;;;LS)"},
+                {L"service-restricting-sid-only", service_sid_acl.c_str()},
+                {L"everyone-restricting-sid-only", L"D:(A;;0x1;;;WD)"}
+            };
+            for (const auto& test_case : cases) {
+                PSECURITY_DESCRIPTOR synthetic_descriptor = nullptr;
+                const BOOL descriptor_ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    test_case.sddl, SDDL_REVISION_1, &synthetic_descriptor, nullptr);
+                const DWORD descriptor_error = descriptor_ok ? ERROR_SUCCESS : GetLastError();
+                ACCESS_MASK synthetic_accesscheck_granted = 0;
+                DWORD synthetic_privilege_bytes = 4096;
+                std::vector<BYTE> synthetic_privileges(synthetic_privilege_bytes);
+                BOOL synthetic_accesscheck_allowed = FALSE;
+                BOOL synthetic_accesscheck_ok = FALSE;
+                DWORD synthetic_accesscheck_error = ERROR_SUCCESS;
+                ACCESS_MASK synthetic_authz_granted = 0;
+                DWORD synthetic_authz_result_error = ERROR_SUCCESS;
+                BOOL synthetic_authz_ok = FALSE;
+                DWORD synthetic_authz_api_error = ERROR_SUCCESS;
+                if (descriptor_ok) {
+                    synthetic_accesscheck_ok = AccessCheck(
+                        synthetic_descriptor, effective_thread_token,
+                        KEY_QUERY_VALUE, &registry_mapping,
+                        reinterpret_cast<PPRIVILEGE_SET>(synthetic_privileges.data()),
+                        &synthetic_privilege_bytes, &synthetic_accesscheck_granted,
+                        &synthetic_accesscheck_allowed);
+                    if (!synthetic_accesscheck_ok)
+                        synthetic_accesscheck_error = GetLastError();
+                    AUTHZ_ACCESS_REQUEST synthetic_request{};
+                    synthetic_request.DesiredAccess = KEY_QUERY_VALUE;
+                    AUTHZ_ACCESS_REPLY synthetic_reply{};
+                    synthetic_reply.ResultListLength = 1;
+                    synthetic_reply.GrantedAccessMask = &synthetic_authz_granted;
+                    synthetic_reply.Error = &synthetic_authz_result_error;
+                    synthetic_authz_ok = AuthzAccessCheck(
+                        0, client_context, &synthetic_request, nullptr,
+                        synthetic_descriptor, nullptr, 0, &synthetic_reply, nullptr);
+                    if (!synthetic_authz_ok)
+                        synthetic_authz_api_error = GetLastError();
+                }
+                std::wstringstream synthetic_line;
+                synthetic_line << L"system-broker-profile-restricted-acl-control="
+                    << test_case.name
+                    << L";descriptor-ok=" << (descriptor_ok ? 1 : 0)
+                    << L";descriptor-win32=" << descriptor_error
+                    << L";accesscheck-ok=" << (synthetic_accesscheck_ok ? 1 : 0)
+                    << L";accesscheck-allowed=" << (synthetic_accesscheck_allowed ? 1 : 0)
+                    << L";accesscheck-granted=0x" << std::hex
+                    << synthetic_accesscheck_granted << std::dec
+                    << L";accesscheck-win32=" << synthetic_accesscheck_error
+                    << L";authz-ok=" << (synthetic_authz_ok ? 1 : 0)
+                    << L";authz-allowed=" << (synthetic_authz_result_error == ERROR_SUCCESS ? 1 : 0)
+                    << L";authz-granted=0x" << std::hex << synthetic_authz_granted << std::dec
+                    << L";authz-result-error=" << synthetic_authz_result_error
+                    << L";authz-win32=" << synthetic_authz_api_error;
+                AppendReport(synthetic_line.str());
+                if (synthetic_descriptor) LocalFree(synthetic_descriptor);
+            }
+        }
         // Describe the exact registry security descriptor that both access
         // check engines evaluate. This is read-only and records ACE order,
         // type, flags, mask, and trustee SID so the Authz disagreement can be
