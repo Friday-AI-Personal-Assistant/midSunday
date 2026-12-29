@@ -588,6 +588,32 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             if (!check_ok) api_error = GetLastError();
             AppendReport(std::wstring(L"system-broker-registry-authz-phase=after-authz-access-check;label=") + label);
         }
+        // Cross-check Authz against Win32 AccessCheck using the exact same
+        // impersonation token and registry descriptor. Read-only diagnostic.
+        ACCESS_MASK win32_granted = 0;
+        DWORD win32_privilege_bytes = 4096;
+        std::vector<BYTE> win32_privilege_storage(win32_privilege_bytes);
+        BOOL win32_access_allowed = FALSE;
+        GENERIC_MAPPING registry_mapping{KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS};
+        BOOL win32_check_ok = FALSE;
+        DWORD win32_check_error = ERROR_SUCCESS;
+        if (thread_token_ok) {
+            win32_check_ok = AccessCheck(
+                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
+                effective_thread_token, desired_access, &registry_mapping,
+                reinterpret_cast<PPRIVILEGE_SET>(win32_privilege_storage.data()),
+                &win32_privilege_bytes, &win32_granted, &win32_access_allowed);
+            if (!win32_check_ok) win32_check_error = GetLastError();
+        }
+        std::wstringstream win32_check_line;
+        win32_check_line << L"system-broker-profile-registry-accesscheck=" << label
+            << L";thread-token=" << (thread_token_ok ? 1 : 0)
+            << L";api-success=" << (win32_check_ok ? 1 : 0)
+            << L";allowed=" << (win32_access_allowed ? 1 : 0)
+            << L";desired=0x" << std::hex << desired_access
+            << L";granted=0x" << win32_granted << std::dec
+            << L";api-win32=" << win32_check_error;
+        AppendReport(win32_check_line.str());
         LPWSTR sddl = nullptr;
         const BOOL sddl_ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
             reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor_bytes.data()),
