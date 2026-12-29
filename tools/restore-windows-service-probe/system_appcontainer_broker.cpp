@@ -1178,6 +1178,39 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     if (root_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
             L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+        // Compare Authz/AccessCheck predictions with real registry-handle
+        // opens for each individual right. Opening handles performs no writes;
+        // it lets the kernel's actual object access check arbitrate the result.
+        auto report_registry_open_rights = [&](HKEY parent, const wchar_t* subkey,
+                                                const wchar_t* label) {
+            struct RegistryOpenRight {
+                const wchar_t* name;
+                REGSAM mask;
+            };
+            constexpr RegistryOpenRight rights[] = {
+                {L"query-value", KEY_QUERY_VALUE},
+                {L"set-value", KEY_SET_VALUE},
+                {L"create-subkey", KEY_CREATE_SUB_KEY},
+                {L"enumerate-subkeys", KEY_ENUMERATE_SUB_KEYS},
+                {L"notify", KEY_NOTIFY},
+                {L"create-link", KEY_CREATE_LINK},
+                {L"delete", DELETE},
+                {L"read-control", READ_CONTROL},
+                {L"write-dac", WRITE_DAC},
+                {L"write-owner", WRITE_OWNER}
+            };
+            for (const auto& right : rights) {
+                HKEY opened = nullptr;
+                const LSTATUS status = RegOpenKeyExW(parent, subkey, 0,
+                    right.mask, &opened);
+                if (opened) RegCloseKey(opened);
+                AppendReport(std::wstring(L"system-broker-profile-registry-open-right=") +
+                    label + L";right=" + right.name + L";mask=0x" +
+                    [&]() { std::wstringstream value; value << std::hex << right.mask; return value.str(); }() +
+                    L";opened=" + (status == ERROR_SUCCESS ? L"1" : L"0") +
+                    L";win32=" + std::to_wstring(status));
+            }
+        };
         HKEY mapping_root = nullptr;
         const LSTATUS mapping_status = RegOpenKeyExW(current_user, mapping_path.c_str(),
             0, KEY_READ, &mapping_root);
@@ -1185,6 +1218,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             std::wstring(mapping_status == ERROR_SUCCESS ? L"opened" : L"failed") +
             L";win32=" + std::to_wstring(mapping_status));
         if (mapping_status == ERROR_SUCCESS) {
+            report_registry_open_rights(current_user, mapping_path.c_str(), L"mapping-root");
             report_registry_authz(mapping_root, L"mapping-root-set-value-create-subkey",
                 KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
             // Evaluate the broader access request against the real DACL using
@@ -1225,6 +1259,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 std::wstring(read_status == ERROR_SUCCESS ? L"opened" : L"failed") +
                 L";win32=" + std::to_wstring(read_status));
             if (read_status == ERROR_SUCCESS) {
+                report_registry_open_rights(mapping_root, g_package_sid.c_str(), L"package-mapping");
                 report_registry_authz(profile_key, L"package-mapping-set-value-create-subkey",
                     KEY_SET_VALUE | KEY_CREATE_SUB_KEY);
                 AppendReport(L"system-broker-localservice-appcontainer-package-mapping-all-access-check=begin");
