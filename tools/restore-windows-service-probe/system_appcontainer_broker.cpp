@@ -7145,6 +7145,12 @@ void RunBroker() {
                     TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
                     TokenImpersonation, &restricted_impersonation.value),
                     "DuplicateTokenEx(restricted SYSTEM caller impersonation)");
+                // Preserve the exact successful control caller's complete token
+                // composition so it can be compared with the actual SCM LocalService
+                // caller: user, groups and attributes, restricting SIDs, integrity,
+                // session, and privilege presence/attributes.
+                ReportTokenSnapshot(L"broker-effective-caller-restricted-system",
+                    restricted_impersonation.value);
                 HANDLE appcontainer = nullptr;
                 if (!ImpersonateLoggedOnUser(restricted_impersonation.value)) {
                     return L"restricted-system-caller-impersonation=failed;win32=" +
