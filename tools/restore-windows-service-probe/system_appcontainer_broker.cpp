@@ -7474,7 +7474,7 @@ void RunBroker() {
                         "DuplicateTokenEx(SYSTEM-inclusive caller)");
                     HANDLE result_token = nullptr;
                     if (!ImpersonateLoggedOnUser(caller_impersonation.value)) {
-                        matrix_result += L";impersonate-failed;win32=" + std::to_string(GetLastError());
+                        matrix_result += L";impersonate-failed;win32=" + std::to_wstring(GetLastError());
                         continue;
                     }
                     SetLastError(ERROR_SUCCESS);
