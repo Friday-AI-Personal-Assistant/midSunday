@@ -8202,6 +8202,77 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Test the complete three non-Everyone SCM LocalService restricting SIDs
+            // without adding a synthetic SYSTEM SID to the disposable caller.
+            // #501 showed SYSTEM plus this triple succeeds, while #506 showed
+            // every pair with SYSTEM but without Everyone fails. This isolates
+            // whether the complete triple is sufficient without SYSTEM itself.
+            // The actual SCM source token remains unchanged.
+            {
+                const auto source_restricting_sids =
+                    TokenSidList(source_token.value, TokenRestrictedSids);
+                if (source_restricting_sids.size() != 4 ||
+                    !Contains(source_restricting_sids, L"S-1-1-0"))
+                    throw std::runtime_error("SCM source restricting-SID list is not the expected four-SID set");
+                std::vector<std::wstring> candidates;
+                for (const auto& sid : source_restricting_sids)
+                    if (_wcsicmp(sid.c_str(), L"S-1-1-0") != 0)
+                        candidates.push_back(sid);
+                if (candidates.size() != 3)
+                    throw std::runtime_error("Expected exactly three non-Everyone LocalService restricting SIDs");
+                std::vector<LocalSid> candidate_sids(3);
+                for (size_t i = 0; i < candidates.size(); ++i)
+                    if (!ConvertStringSidToSidW(candidates[i].c_str(), &candidate_sids[i].value))
+                        throw std::runtime_error("ConvertStringSidToSidW(three-SID no-SYSTEM candidate) failed;win32=" +
+                            std::to_string(GetLastError()));
+                std::vector<SID_AND_ATTRIBUTES> restricting_sids(3);
+                for (size_t i = 0; i < candidate_sids.size(); ++i) {
+                    restricting_sids[i].Sid = candidate_sids[i].value;
+                    restricting_sids[i].Attributes = 0;
+                }
+                HANDLE caller_primary_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL caller_created = CreateRestrictedToken(
+                    own_token.value, 0, 0, nullptr, 0, nullptr,
+                    static_cast<DWORD>(restricting_sids.size()),
+                    restricting_sids.data(), &caller_primary_raw);
+                const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                if (!caller_created)
+                    throw std::runtime_error("CreateRestrictedToken(three-SID no-SYSTEM caller) failed;win32=" +
+                        std::to_string(caller_error));
+                Handle caller_primary;
+                caller_primary.value = caller_primary_raw;
+                const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                if (actual.size() != 3 ||
+                    !Contains(actual, candidates[0]) ||
+                    !Contains(actual, candidates[1]) ||
+                    !Contains(actual, candidates[2]) ||
+                    Contains(actual, L"S-1-5-18"))
+                    throw std::runtime_error("three-SID no-SYSTEM restricting-SID list did not match requested set");
+                Handle caller_impersonation;
+                Check(DuplicateTokenEx(caller_primary.value,
+                    TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                    TokenImpersonation, &caller_impersonation.value),
+                    "DuplicateTokenEx(three-SID no-SYSTEM caller)");
+                HANDLE result_token = nullptr;
+                if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                    throw std::runtime_error("ImpersonateLoggedOnUser(three-SID no-SYSTEM caller) failed;win32=" +
+                        std::to_string(GetLastError()));
+                SetLastError(ERROR_SUCCESS);
+                const BOOL appcontainer_created = create_appcontainer_token(
+                    source_token.value, &security, &result_token);
+                const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                const BOOL reverted = RevertToSelf();
+                const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                if (result_token) CloseHandle(result_token);
+                if (!reverted)
+                    throw std::runtime_error("RevertToSelf after three-SID no-SYSTEM test failed;win32=" +
+                        std::to_string(revert_error));
+                source_probe_result += L";system-caller-three-localservice-restricting-sids-without-system;created=1;create-win32=0;appcontainer-" +
+                    std::wstring(appcontainer_created ? L"created" : L"failed") +
+                    L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+            }
+
             // Test the complete SYSTEM+Everyone+all-three-additional-SIDs
             // composition. #498 and #499 showed every singleton and pair
             // succeeds; this checks whether the complete five-SID caller
