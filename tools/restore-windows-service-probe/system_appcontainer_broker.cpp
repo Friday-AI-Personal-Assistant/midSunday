@@ -8393,8 +8393,8 @@ void RunBroker() {
                     const auto actual = TokenSidList(diagnostic_token.value, TokenRestrictedSids);
                     const bool system_present = Contains(actual, L"S-1-5-18");
                     const bool expected_existing_sids_preserved =
-                        Contains(actual, L"S-1-1-0") &&
-                        Contains(actual, L"S-1-5-80") == false;
+                        actual.size() >= normalized_restricting_sids.size() &&
+                        Contains(actual, L"S-1-1-0");
                     diagnostic_result += L";actual-restricting-sids=[" +
                         FormatSidAttributes(diagnostic_token.value, TokenRestrictedSids) +
                         L"];system-present=" + (system_present ? L"yes" : L"no") +
