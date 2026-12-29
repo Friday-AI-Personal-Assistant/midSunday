@@ -5310,7 +5310,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 22 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 23 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
