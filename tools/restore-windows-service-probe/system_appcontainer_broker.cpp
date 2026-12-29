@@ -74,6 +74,15 @@ struct LocalSid {
     LocalSid() = default;
     LocalSid(const LocalSid&) = delete;
     LocalSid& operator=(const LocalSid&) = delete;
+    LocalSid(LocalSid&& other) noexcept : value(other.value) { other.value = nullptr; }
+    LocalSid& operator=(LocalSid&& other) noexcept {
+        if (this != &other) {
+            if (value) LocalFree(value);
+            value = other.value;
+            other.value = nullptr;
+        }
+        return *this;
+    }
 };
 struct LocalDescriptor {
     PSECURITY_DESCRIPTOR value = nullptr;
