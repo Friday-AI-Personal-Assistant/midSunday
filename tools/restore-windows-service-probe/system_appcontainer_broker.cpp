@@ -749,28 +749,55 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
             // changing its identity or restrictions. This checks whether the
             // AccessCheck/Authz disagreement depends on the original token
             // handle or on the token's restricted-SID semantics.
+            // The original snapshot handle was deliberately opened with
+            // TOKEN_QUERY only. Reopen the same impersonation token with the
+            // additional source right required by DuplicateTokenEx. This
+            // diagnostic is optional: if Windows denies that right, retain
+            // the original-token AccessCheck/Authz evidence and report why the
+            // duplicate comparison could not be performed.
+            Handle duplicate_source_token;
             Handle duplicated_access_check_token;
-            Check(DuplicateTokenEx(effective_thread_token,
-                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE,
-                nullptr, SecurityImpersonation, TokenImpersonation,
-                &duplicated_access_check_token.value),
-                "DuplicateTokenEx(restricted ACL AccessCheck control)");
+            const BOOL duplicate_source_opened = OpenThreadToken(
+                GetCurrentThread(), TOKEN_QUERY | TOKEN_DUPLICATE, TRUE,
+                &duplicate_source_token.value);
+            const DWORD duplicate_source_error =
+                duplicate_source_opened ? ERROR_SUCCESS : GetLastError();
+            BOOL duplicate_token_created = FALSE;
+            DWORD duplicate_token_error = ERROR_SUCCESS;
+            if (duplicate_source_opened) {
+                duplicate_token_created = DuplicateTokenEx(
+                    duplicate_source_token.value, TOKEN_QUERY, nullptr,
+                    SecurityImpersonation, TokenImpersonation,
+                    &duplicated_access_check_token.value);
+                if (!duplicate_token_created)
+                    duplicate_token_error = GetLastError();
+            } else {
+                duplicate_token_error = duplicate_source_error;
+            }
             // IsTokenRestricted returns the answer directly; unlike most
-            // Win32 APIs, it has no output parameter and a FALSE result is
-            // the ordinary "not restricted" answer, not a call failure.
+            // Win32 APIs, it has no output parameter.
             const BOOL original_is_restricted =
                 IsTokenRestricted(effective_thread_token);
-            const BOOL duplicate_is_restricted =
-                IsTokenRestricted(duplicated_access_check_token.value);
-            AppendReport(std::wstring(L"system-broker-profile-restricted-acl-token-control=") +
-                L"original-is-restricted=" + (original_is_restricted ? L"1" : L"0") +
-                L";duplicate-is-restricted=" + (duplicate_is_restricted ? L"1" : L"0") +
-                L";original-user=" + TokenUserSid(effective_thread_token) +
-                L";duplicate-user=" + TokenUserSid(duplicated_access_check_token.value) +
-                L";original-restricted-sids=" +
-                FormatSidAttributes(effective_thread_token, TokenRestrictedSids) +
-                L";duplicate-restricted-sids=" +
-                FormatSidAttributes(duplicated_access_check_token.value, TokenRestrictedSids));
+            const BOOL duplicate_is_restricted = duplicate_token_created
+                ? IsTokenRestricted(duplicated_access_check_token.value) : FALSE;
+            std::wstring token_control =
+                L"original-is-restricted=" + std::wstring(original_is_restricted ? L"1" : L"0") +
+                L";duplicate-source-opened=" + (duplicate_source_opened ? L"1" : L"0") +
+                L";duplicate-source-win32=" + std::to_wstring(duplicate_source_error) +
+                L";duplicate-created=" + (duplicate_token_created ? L"1" : L"0") +
+                L";duplicate-win32=" + std::to_wstring(duplicate_token_error);
+            token_control += L";original-user=" + TokenUserSid(effective_thread_token);
+            token_control += L";original-restricted-sids=" +
+                FormatSidAttributes(effective_thread_token, TokenRestrictedSids);
+            if (duplicate_token_created) {
+                token_control += L";duplicate-is-restricted=" +
+                    std::wstring(duplicate_is_restricted ? L"1" : L"0");
+                token_control += L";duplicate-user=" +
+                    TokenUserSid(duplicated_access_check_token.value);
+                token_control += L";duplicate-restricted-sids=" +
+                    FormatSidAttributes(duplicated_access_check_token.value, TokenRestrictedSids);
+            }
+            AppendReport(L"system-broker-profile-restricted-acl-token-control=" + token_control);
             struct RestrictedAclCase {
                 const wchar_t* name;
                 const wchar_t* sddl;
@@ -814,14 +841,18 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                         &synthetic_accesscheck_allowed);
                     if (!synthetic_accesscheck_ok)
                         synthetic_accesscheck_error = GetLastError();
-                    duplicate_accesscheck_ok = AccessCheck(
-                        synthetic_descriptor, duplicated_access_check_token.value,
-                        KEY_QUERY_VALUE, &synthetic_registry_mapping,
-                        reinterpret_cast<PPRIVILEGE_SET>(duplicate_privileges.data()),
-                        &duplicate_privilege_bytes, &duplicate_accesscheck_granted,
-                        &duplicate_accesscheck_allowed);
-                    if (!duplicate_accesscheck_ok)
-                        duplicate_accesscheck_error = GetLastError();
+                    if (duplicate_token_created) {
+                        duplicate_accesscheck_ok = AccessCheck(
+                            synthetic_descriptor, duplicated_access_check_token.value,
+                            KEY_QUERY_VALUE, &synthetic_registry_mapping,
+                            reinterpret_cast<PPRIVILEGE_SET>(duplicate_privileges.data()),
+                            &duplicate_privilege_bytes, &duplicate_accesscheck_granted,
+                            &duplicate_accesscheck_allowed);
+                        if (!duplicate_accesscheck_ok)
+                            duplicate_accesscheck_error = GetLastError();
+                    } else {
+                        duplicate_accesscheck_error = duplicate_token_error;
+                    }
                     AUTHZ_ACCESS_REQUEST synthetic_request{};
                     synthetic_request.DesiredAccess = KEY_QUERY_VALUE;
                     AUTHZ_ACCESS_REPLY synthetic_reply{};
