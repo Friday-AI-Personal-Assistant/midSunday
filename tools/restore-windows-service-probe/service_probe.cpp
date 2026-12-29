@@ -8820,6 +8820,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"system-broker-registry-authz-phase=",
             L"system-broker-registry-canary-phase=",
         L"system-broker-profile-registry-write-canary=",
+        L"system-broker-source-service-identity=",
         L"system-broker-source-token-validation=",
         L"system-broker-source-token-acquisition=",
         L"system-broker-source-process-token-binding=",
