@@ -761,6 +761,8 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 const BOOL descriptor_ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
                     test_case.sddl, SDDL_REVISION_1, &synthetic_descriptor, nullptr);
                 const DWORD descriptor_error = descriptor_ok ? ERROR_SUCCESS : GetLastError();
+                GENERIC_MAPPING synthetic_registry_mapping{
+                    KEY_READ, KEY_WRITE, KEY_EXECUTE, KEY_ALL_ACCESS};
                 ACCESS_MASK synthetic_accesscheck_granted = 0;
                 DWORD synthetic_privilege_bytes = 4096;
                 std::vector<BYTE> synthetic_privileges(synthetic_privilege_bytes);
@@ -774,7 +776,7 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 if (descriptor_ok) {
                     synthetic_accesscheck_ok = AccessCheck(
                         synthetic_descriptor, effective_thread_token,
-                        KEY_QUERY_VALUE, &registry_mapping,
+                        KEY_QUERY_VALUE, &synthetic_registry_mapping,
                         reinterpret_cast<PPRIVILEGE_SET>(synthetic_privileges.data()),
                         &synthetic_privilege_bytes, &synthetic_accesscheck_granted,
                         &synthetic_accesscheck_allowed);
@@ -803,7 +805,8 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                     << synthetic_accesscheck_granted << std::dec
                     << L";accesscheck-win32=" << synthetic_accesscheck_error
                     << L";authz-ok=" << (synthetic_authz_ok ? 1 : 0)
-                    << L";authz-allowed=" << (synthetic_authz_result_error == ERROR_SUCCESS ? 1 : 0)
+                    << L";authz-allowed=" << (synthetic_authz_ok &&
+                        synthetic_authz_result_error == ERROR_SUCCESS ? 1 : 0)
                     << L";authz-granted=0x" << std::hex << synthetic_authz_granted << std::dec
                     << L";authz-result-error=" << synthetic_authz_result_error
                     << L";authz-win32=" << synthetic_authz_api_error;
