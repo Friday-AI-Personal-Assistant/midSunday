@@ -676,6 +676,36 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 }
                 return value.str();
             };
+            // Compare the Authz context's user SID as well as its group
+            // lists. Matching groups alone does not prove that Authz retained
+            // the token's primary user identity used by the DACL evaluator.
+            DWORD user_sid_required = 0;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL user_sid_sizing_ok = AuthzGetInformationFromContext(
+                client_context, AuthzContextInfoUserSid, 0, &user_sid_required, nullptr);
+            const DWORD user_sid_sizing_error =
+                user_sid_sizing_ok ? ERROR_SUCCESS : GetLastError();
+            if (user_sid_sizing_ok ||
+                user_sid_sizing_error != ERROR_INSUFFICIENT_BUFFER ||
+                user_sid_required < sizeof(TOKEN_USER))
+                throw std::runtime_error("Authz user SID sizing failed;win32=" +
+                    std::to_string(user_sid_sizing_error) +
+                    ";required=" + std::to_string(user_sid_required));
+            std::vector<BYTE> user_sid_buffer(user_sid_required);
+            Check(AuthzGetInformationFromContext(client_context,
+                AuthzContextInfoUserSid, user_sid_required,
+                &user_sid_required, user_sid_buffer.data()),
+                "AuthzGetInformationFromContext user SID");
+            if (user_sid_required < sizeof(TOKEN_USER))
+                throw std::runtime_error("Authz user SID buffer is truncated");
+            const auto* authz_user =
+                reinterpret_cast<const TOKEN_USER*>(user_sid_buffer.data());
+            if (!authz_user->User.Sid || !IsValidSid(authz_user->User.Sid))
+                throw std::runtime_error("Authz context returned an invalid user SID");
+            AppendReport(std::wstring(L"system-broker-profile-authz-context-user=") +
+                SidText(authz_user->User.Sid) + L";kernel-token=" +
+                TokenUserSid(effective_thread_token));
+
             const std::wstring authz_groups =
                 authz_sid_attributes(AuthzContextInfoGroupsSids, L"groups");
             const std::wstring authz_restricted =
