@@ -7936,6 +7936,99 @@ void RunBroker() {
                 source_probe_result += L";" + matrix_result;
             }
 
+            // Starting from the known-successful SYSTEM+Everyone caller,
+            // test every pair of the three remaining SCM LocalService restricting
+            // SIDs. #498 showed each one succeeds individually; this checks
+            // whether any two-SID combination changes the result. The real
+            // SCM LocalService source token remains unchanged.
+            {
+                LocalSid system_sid;
+                LocalSid everyone_sid;
+                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value) ||
+                    !ConvertStringSidToSidW(L"S-1-1-0", &everyone_sid.value))
+                    throw std::runtime_error("ConvertStringSidToSidW(LocalService pair matrix) failed;win32=" +
+                        std::to_string(GetLastError()));
+                const auto source_restricting_sids =
+                    TokenSidList(source_token.value, TokenRestrictedSids);
+                if (source_restricting_sids.size() != 4 ||
+                    !Contains(source_restricting_sids, L"S-1-1-0"))
+                    throw std::runtime_error("SCM source restricting-SID list is not the expected four-SID set");
+                std::vector<std::wstring> candidates;
+                for (const auto& sid : source_restricting_sids)
+                    if (_wcsicmp(sid.c_str(), L"S-1-1-0") != 0)
+                        candidates.push_back(sid);
+                if (candidates.size() != 3)
+                    throw std::runtime_error("Expected exactly three non-Everyone LocalService restricting SIDs");
+                std::wstring matrix_result = L"system-caller-everyone-plus-two-localservice-restricting-sids";
+                size_t tested = 0;
+                for (size_t first = 0; first < candidates.size(); ++first) {
+                    for (size_t second = first + 1; second < candidates.size(); ++second) {
+                        LocalSid first_sid;
+                        LocalSid second_sid;
+                        if (!ConvertStringSidToSidW(candidates[first].c_str(), &first_sid.value) ||
+                            !ConvertStringSidToSidW(candidates[second].c_str(), &second_sid.value))
+                            throw std::runtime_error("ConvertStringSidToSidW(pair matrix candidate) failed;win32=" +
+                                std::to_string(GetLastError()));
+                        std::vector<SID_AND_ATTRIBUTES> restricting_sids(4);
+                        restricting_sids[0].Sid = system_sid.value;
+                        restricting_sids[0].Attributes = 0;
+                        restricting_sids[1].Sid = everyone_sid.value;
+                        restricting_sids[1].Attributes = 0;
+                        restricting_sids[2].Sid = first_sid.value;
+                        restricting_sids[2].Attributes = 0;
+                        restricting_sids[3].Sid = second_sid.value;
+                        restricting_sids[3].Attributes = 0;
+                        HANDLE caller_primary_raw = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL caller_created = CreateRestrictedToken(
+                            own_token.value, 0, 0, nullptr, 0, nullptr,
+                            static_cast<DWORD>(restricting_sids.size()),
+                            restricting_sids.data(), &caller_primary_raw);
+                        const DWORD caller_error = caller_created ? ERROR_SUCCESS : GetLastError();
+                        matrix_result += L";first=" + candidates[first] +
+                            L";second=" + candidates[second] +
+                            L";created=" + std::wstring(caller_created ? L"1" : L"0") +
+                            L";create-win32=" + std::to_wstring(caller_error);
+                        if (!caller_created) continue;
+                        ++tested;
+                        Handle caller_primary;
+                        caller_primary.value = caller_primary_raw;
+                        const auto actual = TokenSidList(caller_primary.value, TokenRestrictedSids);
+                        if (actual.size() != 4 ||
+                            !Contains(actual, L"S-1-5-18") ||
+                            !Contains(actual, L"S-1-1-0") ||
+                            !Contains(actual, candidates[first]) ||
+                            !Contains(actual, candidates[second]))
+                            throw std::runtime_error("pairwise SYSTEM+Everyone restricting-SID set did not match requested set");
+                        Handle caller_impersonation;
+                        Check(DuplicateTokenEx(caller_primary.value,
+                            TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                            TokenImpersonation, &caller_impersonation.value),
+                            "DuplicateTokenEx(two-SID LocalService restricting-SID caller)");
+                        HANDLE result_token = nullptr;
+                        if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                            throw std::runtime_error("ImpersonateLoggedOnUser(two-SID LocalService restricting-SID caller) failed;win32=" +
+                                std::to_string(GetLastError()));
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL appcontainer_created = create_appcontainer_token(
+                            source_token.value, &security, &result_token);
+                        const DWORD appcontainer_error = appcontainer_created ? ERROR_SUCCESS : GetLastError();
+                        const BOOL reverted = RevertToSelf();
+                        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                        if (result_token) CloseHandle(result_token);
+                        if (!reverted)
+                            throw std::runtime_error("RevertToSelf after two-SID LocalService restricting-SID matrix failed;win32=" +
+                                std::to_string(revert_error));
+                        matrix_result += L";appcontainer-" +
+                            std::wstring(appcontainer_created ? L"created" : L"failed") +
+                            L";win32=" + std::to_wstring(appcontainer_error) + L";revert=1";
+                    }
+                }
+                if (tested != 3)
+                    throw std::runtime_error("two-SID LocalService restricting-SID matrix did not test all three pairs");
+                source_probe_result += L";" + matrix_result;
+            }
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
