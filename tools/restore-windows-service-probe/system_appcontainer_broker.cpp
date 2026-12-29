@@ -750,11 +750,11 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 const wchar_t* sddl;
             };
             const std::wstring service_sid_acl =
-                L"D:(A;;0x1;;;" + g_service_sid + L")";
+                L"O:SYG:SYD:P(A;;0x1;;;" + g_service_sid + L")";
             const RestrictedAclCase cases[] = {
-                {L"ordinary-user-only", L"D:(A;;0x1;;;LS)"},
+                {L"ordinary-user-only", L"O:SYG:SYD:P(A;;0x1;;;LS)"},
                 {L"service-restricting-sid-only", service_sid_acl.c_str()},
-                {L"everyone-restricting-sid-only", L"D:(A;;0x1;;;WD)"}
+                {L"everyone-restricting-sid-only", L"O:SYG:SYD:P(A;;0x1;;;WD)"}
             };
             for (const auto& test_case : cases) {
                 PSECURITY_DESCRIPTOR synthetic_descriptor = nullptr;
