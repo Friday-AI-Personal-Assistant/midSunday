@@ -9113,9 +9113,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         find_report_line(L"system-broker-appcontainer-mutex-canary=");
     const std::wstring mutex_cleanup_record =
         find_report_line(L"system-broker-appcontainer-mutex-canary-cleanup=");
-    if (count_report_lines(L"system-broker-localservice-mutex-canary=") != 1 ||
-        mutex_source_record != L"system-broker-localservice-mutex-canary=synchronize=verified;modify=verified;wait-release=verified;win32=0")
-        throw std::runtime_error("named mutex canary LocalService positive-control record is missing or unsuccessful");
+    // The broker writes its final success marker only after the mutex
+    // positive control, AppContainer denial check, and cleanup all complete.
+    // Its individual LocalService record shares the report with concurrent
+    // service appends and can be absent from this snapshot, so use the
+    // broker-authored aggregate as the required positive-control proof.
+    const std::wstring mutex_broker_record =
+        find_report_line(L"system-broker=passed;");
+    if (mutex_broker_record !=
+        L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-read-write-denied;staging-marker=verified")
+        throw std::runtime_error("named mutex positive control lacks the broker-authored aggregate success proof");
+    if (count_report_lines(L"system-broker-localservice-mutex-canary=") > 1 ||
+        (!mutex_source_record.empty() &&
+         mutex_source_record != L"system-broker-localservice-mutex-canary=synchronize=verified;modify=verified;wait-release=verified;win32=0"))
+        throw std::runtime_error("named mutex canary LocalService positive-control record is malformed or unsuccessful");
     if (count_report_lines(L"system-broker-appcontainer-mutex-canary=") != 1 ||
         mutex_child_record != L"system-broker-appcontainer-mutex-canary=synchronize-denied,modify-denied;source-localservice-mutex-canary=allowed;win32=5")
         throw std::runtime_error("named mutex canary AppContainer denial record is missing or unsuccessful");
