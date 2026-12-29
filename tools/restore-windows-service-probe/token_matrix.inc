@@ -1049,6 +1049,9 @@ static void RunPhase(wchar_t phase) {
 
     ReportText(L"mx.phase=" + std::wstring(1, phase) + L";expected-service-sid-type=" +
         std::wstring(phase == L'A' ? L"UNRESTRICTED" : L"RESTRICTED"));
+    ReportText(L"mx.service-identity=service-name:" + g_service_name +
+        L";process-id:" + std::to_wstring(GetCurrentProcessId()) +
+        L";service-sid:" + ctx.service_sid);
     ReportText(L"mx.service-sid=" + ctx.service_sid);
     ReportText(L"mx.package-sid=" + ctx.package_sid_text);
 
