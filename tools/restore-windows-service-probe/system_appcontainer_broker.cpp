@@ -7089,6 +7089,85 @@ void RunBroker() {
             source_probe_result += L";" + system_debug_caller_probe(false);
             source_probe_result += L";" + system_debug_caller_probe(true);
 
+            // Isolate whether CreateAppContainerToken rejects a restricted
+            // effective caller independently of the caller's account identity.
+            // Build a disposable restricted SYSTEM impersonation token with
+            // SYSTEM and Everyone as restricting SIDs, verify its shape, and
+            // call the API with the unchanged SCM LocalService source token.
+            auto restricted_system_caller_probe = [&]() -> std::wstring {
+                Handle system_process_token;
+                if (!OpenProcessToken(GetCurrentProcess(),
+                        TOKEN_QUERY | TOKEN_DUPLICATE, &system_process_token.value)) {
+                    return L"restricted-system-caller-open-token-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                LocalSid system_sid;
+                LocalSid everyone_sid;
+                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value) ||
+                    !ConvertStringSidToSidW(L"S-1-1-0", &everyone_sid.value)) {
+                    return L"restricted-system-caller-sid-conversion-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                SID_AND_ATTRIBUTES restricting_sids[2]{};
+                restricting_sids[0].Sid = system_sid.value;
+                restricting_sids[0].Attributes = 0;
+                restricting_sids[1].Sid = everyone_sid.value;
+                restricting_sids[1].Attributes = 0;
+
+                HANDLE restricted_primary_raw = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL restricted_created = CreateRestrictedToken(
+                    system_process_token.value, 0, 0, nullptr, 0, nullptr,
+                    2, restricting_sids, &restricted_primary_raw);
+                const DWORD restricted_error = restricted_created
+                    ? ERROR_SUCCESS : GetLastError();
+                Handle restricted_primary;
+                restricted_primary.value = restricted_primary_raw;
+                if (!restricted_created) {
+                    return L"restricted-system-caller-token=failed;win32=" +
+                        std::to_wstring(restricted_error);
+                }
+
+                if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
+                        L"S-1-5-18") != 0) {
+                    return L"restricted-system-caller-token=wrong-user";
+                }
+                const auto actual_restricting_sids =
+                    TokenSidList(restricted_primary.value, TokenRestrictedSids);
+                if (actual_restricting_sids.size() != 2 ||
+                    !Contains(actual_restricting_sids, L"S-1-5-18") ||
+                    !Contains(actual_restricting_sids, L"S-1-1-0")) {
+                    return L"restricted-system-caller-token=unexpected-restricting-sids";
+                }
+
+                Handle restricted_impersonation;
+                Check(DuplicateTokenEx(restricted_primary.value,
+                    TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                    TokenImpersonation, &restricted_impersonation.value),
+                    "DuplicateTokenEx(restricted SYSTEM caller impersonation)");
+                HANDLE appcontainer = nullptr;
+                if (!ImpersonateLoggedOnUser(restricted_impersonation.value)) {
+                    return L"restricted-system-caller-impersonation=failed;win32=" +
+                        std::to_wstring(GetLastError());
+                }
+                SetLastError(ERROR_SUCCESS);
+                const BOOL created = create_appcontainer_token(
+                    source_token.value, &security, &appcontainer);
+                const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                const BOOL reverted = RevertToSelf();
+                const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                if (appcontainer) CloseHandle(appcontainer);
+                if (!reverted)
+                    throw std::runtime_error(
+                        "RevertToSelf after restricted SYSTEM caller probe failed;win32=" +
+                        std::to_string(revert_error));
+                return L"restricted-system-caller-token=verified;restricting-sids=SYSTEM+Everyone;appcontainer=" +
+                    std::wstring(created ? L"created" : L"failed") +
+                    L";create-win32=" + std::to_wstring(create_error) +
+                    L";revert=1;revert-win32=0";
+            };
+            source_probe_result += L";" + restricted_system_caller_probe();
+
             // Diagnostic-only: test whether the LocalService restricted-SID
             std::wcout << L"APPCONTAINER-EXPERIMENT-ENTRY: added-LocalService-restricting-SID\n";
             // list prevents access to AppContainer provisioning locations even
