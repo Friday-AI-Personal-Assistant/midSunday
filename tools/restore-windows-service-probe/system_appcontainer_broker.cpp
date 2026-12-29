@@ -641,6 +641,52 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
                 identifier, nullptr, &client_context);
             context_error = context_ok ? ERROR_SUCCESS : GetLastError();
         }
+        // Verify that the Authz client context actually retained the same
+        // ordinary and restricting SID sets as the kernel impersonation token.
+        // This is read-only and helps explain any disagreement with AccessCheck.
+        if (context_ok && thread_token_ok) {
+            auto authz_sid_attributes = [&](AUTHZ_CONTEXT_INFORMATION_CLASS info_class,
+                                             const wchar_t* label) {
+                DWORD required = 0;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL sizing_ok = AuthzGetInformationFromContext(
+                    client_context, info_class, 0, &required, nullptr);
+                const DWORD sizing_error = sizing_ok ? ERROR_SUCCESS : GetLastError();
+                if (sizing_ok || sizing_error != ERROR_INSUFFICIENT_BUFFER ||
+                    required < offsetof(TOKEN_GROUPS, Groups))
+                    throw std::runtime_error("AuthzGetInformationFromContext sizing failed for " +
+                        Utf8(label) + ";win32=" + std::to_string(sizing_error) +
+                        ";required=" + std::to_string(required));
+                std::vector<BYTE> sid_buffer(required);
+                Check(AuthzGetInformationFromContext(client_context, info_class,
+                    required, &required, sid_buffer.data()),
+                    "AuthzGetInformationFromContext SID details");
+                if (required < offsetof(TOKEN_GROUPS, Groups))
+                    throw std::runtime_error("Authz context SID buffer is truncated");
+                const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(sid_buffer.data());
+                if (groups->GroupCount >
+                    (required - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+                    throw std::runtime_error("Authz context SID count exceeds its buffer");
+                std::wstringstream value;
+                value << L"count=" << groups->GroupCount << L";sids=";
+                for (DWORD i = 0; i < groups->GroupCount; ++i) {
+                    if (i) value << L",";
+                    value << SidText(groups->Groups[i].Sid) << L":0x"
+                          << std::hex << groups->Groups[i].Attributes << std::dec;
+                }
+                return value.str();
+            };
+            const std::wstring authz_groups =
+                authz_sid_attributes(AuthzContextInfoGroupsSids, L"groups");
+            const std::wstring authz_restricted =
+                authz_sid_attributes(AuthzContextInfoRestrictedSids, L"restricted-sids");
+            AppendReport(std::wstring(L"system-broker-profile-authz-context-groups=") +
+                authz_groups + L";kernel-token=" +
+                FormatSidAttributes(effective_thread_token, TokenGroups));
+            AppendReport(std::wstring(L"system-broker-profile-authz-context-restricted-sids=") +
+                authz_restricted + L";kernel-token=" +
+                FormatSidAttributes(effective_thread_token, TokenRestrictedSids));
+        }
         ACCESS_MASK granted = 0;
         DWORD result_error = ERROR_SUCCESS;
         DWORD api_error = ERROR_SUCCESS;
