@@ -6948,16 +6948,37 @@ void RunBroker() {
                     DWORD disabled_group_create_error = ERROR_SUCCESS;
                     if (ImpersonateLoggedOnUser(disabled_service_group_clone.value)) {
                         SetLastError(ERROR_SUCCESS);
+                        // First retain the original SCM token as the source handle.
+                        // Then repeat with the disposable disabled-group clone as BOTH
+                        // the effective caller and the CreateAppContainerToken source.
+                        // This distinguishes caller-context effects from source-token
+                        // group composition without mutating the SCM-owned token.
                         disabled_group_created = create_appcontainer_token(
                             source_token.value, &security, &disabled_group_appcontainer);
                         disabled_group_create_error = disabled_group_created
                             ? ERROR_SUCCESS : GetLastError();
+                        if (disabled_group_appcontainer) {
+                            CloseHandle(disabled_group_appcontainer);
+                            disabled_group_appcontainer = nullptr;
+                        }
+                        HANDLE disabled_group_clone_appcontainer = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL disabled_group_clone_created = create_appcontainer_token(
+                            disabled_service_group_clone.value, &security,
+                            &disabled_group_clone_appcontainer);
+                        const DWORD disabled_group_clone_create_error =
+                            disabled_group_clone_created ? ERROR_SUCCESS : GetLastError();
+                        if (disabled_group_clone_appcontainer)
+                            CloseHandle(disabled_group_clone_appcontainer);
                         const BOOL reverted = RevertToSelf();
                         const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
                         disabled_service_group_probe +=
                             L";impersonation=success;create-appcontainer-token=" +
                             std::wstring(disabled_group_created ? L"success" : L"failed") +
                             L";win32=" + std::to_wstring(disabled_group_create_error) +
+                            L";clone-source-create-appcontainer-token=" +
+                            std::wstring(disabled_group_clone_created ? L"success" : L"failed") +
+                            L";clone-source-win32=" + std::to_wstring(disabled_group_clone_create_error) +
                             L";revert=" + std::wstring(reverted ? L"1" : L"0") +
                             L";revert-win32=" + std::to_wstring(revert_error);
                         if (!reverted) {
