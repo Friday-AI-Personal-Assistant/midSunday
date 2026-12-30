@@ -10035,6 +10035,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wstring child_call_result;
     std::wstring child_lowbox_result;
     std::wstring child_lowbox_access_matrix;
+    std::wstring child_registry_access;
     {
         std::wistringstream report_lines(report);
         std::wstring report_line;
@@ -10045,6 +10046,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         size_t child_result_count = 0;
         size_t child_lowbox_result_count = 0;
         size_t child_lowbox_access_matrix_count = 0;
+        size_t child_registry_access_count = 0;
         while (std::getline(report_lines, report_line)) {
             if (report_line.rfind(
                     L"localservice-create-appcontainer-token-caller-state;", 0) == 0) {
@@ -10074,6 +10076,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                            L"localservice-create-appcontainer-token-child-lowbox-access-matrix;", 0) == 0) {
                 child_lowbox_access_matrix = report_line;
                 ++child_lowbox_access_matrix_count;
+            } else if (report_line.rfind(
+                           L"localservice-create-appcontainer-token-child-registry-access;", 0) == 0) {
+                child_registry_access = report_line;
+                ++child_registry_access_count;
             }
         }
         if (caller_state_count != 1 || before_count != 1 || after_count != 1) {
@@ -10084,13 +10090,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 std::to_string(before_count) + ";after=" + std::to_string(after_count));
         }
         if (child_caller_state_count != 1 || child_result_count != 1 ||
-            child_lowbox_result_count != 1 || child_lowbox_access_matrix_count != 1) {
+            child_lowbox_result_count != 1 || child_lowbox_access_matrix_count != 1 ||
+            child_registry_access_count != 1) {
             throw std::runtime_error(
                 "fresh LocalService child API caller/result/access-matrix records were missing or duplicated; "
                 "caller-state=" + std::to_string(child_caller_state_count) +
                 ";result=" + std::to_string(child_result_count) +
                 ";lowbox-result=" + std::to_string(child_lowbox_result_count) +
-                ";lowbox-access-matrix=" + std::to_string(child_lowbox_access_matrix_count));
+                ";lowbox-access-matrix=" + std::to_string(child_lowbox_access_matrix_count) +
+                ";registry-access=" + std::to_string(child_registry_access_count));
         }
     }
     // Surface both the original service caller and the independent fresh child.
@@ -10102,6 +10110,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"DIAGNOSTIC: " << child_call_result << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_lowbox_result << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_lowbox_access_matrix << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << child_registry_access << L"\n";
     if (report.find(L"staging=deleted") == std::wstring::npos)
         throw std::runtime_error("service did not prove successful staging marker deletion");
     if (std::filesystem::exists(cleanup.staging_root + L"\\service-marker.txt"))
@@ -10245,6 +10254,47 @@ static int RunLocalServiceApiCallerChild(
         L";caller-user=" + TokenUserSid(caller_token.value) +
         L";caller-token=" + FormatTokenComparison(
             caller_token.value, L"fresh-localservice-child"));
+
+    // Read-only registry access probe in the exact fresh LocalService child
+    // and token context used by CreateAppContainerToken. The earlier matrix
+    // showed phase-level write denials; this captures the precise Mappings
+    // root and package-SID leaf open results immediately before the API call.
+    HKEY current_user = nullptr;
+    const LSTATUS current_user_status = RegOpenCurrentUser(KEY_READ, &current_user);
+    LSTATUS root_read = ERROR_INVALID_HANDLE, root_set = ERROR_INVALID_HANDLE;
+    LSTATUS root_create = ERROR_INVALID_HANDLE, leaf_read = ERROR_INVALID_HANDLE;
+    LSTATUS leaf_set = ERROR_INVALID_HANDLE, leaf_create = ERROR_INVALID_HANDLE;
+    if (current_user_status == ERROR_SUCCESS) {
+        const std::wstring mapping_path =
+            L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+        auto probe_key = [&](HKEY parent, const std::wstring& path,
+                             LSTATUS& read_status, LSTATUS& set_status,
+                             LSTATUS& create_status) {
+            HKEY h = nullptr;
+            read_status = RegOpenKeyExW(parent, path.c_str(), 0, KEY_READ, &h);
+            if (h) RegCloseKey(h);
+            h = nullptr;
+            set_status = RegOpenKeyExW(parent, path.c_str(), 0, KEY_SET_VALUE, &h);
+            if (h) RegCloseKey(h);
+            h = nullptr;
+            create_status = RegOpenKeyExW(parent, path.c_str(), 0, KEY_CREATE_SUB_KEY, &h);
+            if (h) RegCloseKey(h);
+        };
+        probe_key(current_user, mapping_path, root_read, root_set, root_create);
+        probe_key(current_user, mapping_path + L"\\" + SidText(package_sid.value),
+            leaf_read, leaf_set, leaf_create);
+        RegCloseKey(current_user);
+    }
+    AppendServiceReport(
+        L"localservice-create-appcontainer-token-child-registry-access;current-user=" +
+        std::to_wstring(current_user_status) +
+        L";root-read=" + std::to_wstring(root_read) +
+        L";root-set-value=" + std::to_wstring(root_set) +
+        L";root-create-subkey=" + std::to_wstring(root_create) +
+        L";package-leaf-read=" + std::to_wstring(leaf_read) +
+        L";package-leaf-set-value=" + std::to_wstring(leaf_set) +
+        L";package-leaf-create-subkey=" + std::to_wstring(leaf_create));
+
     HANDLE appcontainer_raw = nullptr;
     SetLastError(ERROR_SUCCESS);
     const BOOL created = create_appcontainer_token(
