@@ -5863,6 +5863,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                    << L"appcontainer-profile-folder=" << profile_folder_path << L"\n"
                    << enumeration_report << L"\n"
                    << bootstrap_api_report << L"\n"
+                   << bootstrap_token_comparison << L"\n"
                    << bootstrap_matrix_report;
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
