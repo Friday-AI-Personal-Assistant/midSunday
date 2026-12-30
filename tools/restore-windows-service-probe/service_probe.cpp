@@ -5562,6 +5562,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             // isolates whether the additional service restricting SID is the
             // caller-context boundary; it does not alter either service token.
             std::wstring bootstrap_api_report = L"bootstrap-create-appcontainer-token=not-run";
+            // Keep the report alive until the parent service harness can persist it.
+            std::wstring bootstrap_matrix_report;
             SECURITY_CAPABILITIES bootstrap_security{};
             bootstrap_security.AppContainerSid = package_sid.value;
             HMODULE bootstrap_kernelbase = GetModuleHandleW(L"kernelbase.dll");
@@ -5642,7 +5644,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     // prerequisite for reconstructing the SCM restricting-SID list.
                     const bool matrix_service_sid_in_bootstrap_groups =
                         Contains(bootstrap_groups, matrix_service_sid_text);
-                    std::wstring bootstrap_matrix_report =
+                    bootstrap_matrix_report =
                         L"bootstrap-restricted-matrix-source=LocalService;restore-service-sid=" +
                         matrix_service_sid_text + L";service-sid-in-bootstrap-groups=" +
                         (matrix_service_sid_in_bootstrap_groups ? L"1" : L"0") + L"\n";
@@ -5739,8 +5741,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     run_bootstrap_restricted_case(L"all-except-everyone", {0, 2, 3});
                     run_bootstrap_restricted_case(L"all-except-logon", {0, 1, 3});
                     run_bootstrap_restricted_case(L"all-except-write-restricted", {0, 1, 2});
-                    if (std::count(bootstrap_matrix_report.begin(), bootstrap_matrix_report.end(), L'\n') != 9)
-                        throw std::runtime_error("bootstrap restricted-token matrix did not produce its source record and all eight case records");
+                    if (std::count(bootstrap_matrix_report.begin(), bootstrap_matrix_report.end(), L'\n') != 10)
+                        throw std::runtime_error("bootstrap restricted-token matrix did not produce its source record and all nine case records");
                 }
             }
 
@@ -8442,9 +8444,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         ++bootstrap_matrix_record_count;
         bootstrap_matrix_offset = record_end == std::wstring::npos ? profile_report.size() : record_end + 1;
     }
-    if (bootstrap_matrix_record_count != 8)
+    if (bootstrap_matrix_record_count != 9)
         throw std::runtime_error("LocalService profile bootstrap report contained " +
-            std::to_string(bootstrap_matrix_record_count) + " restricted-token matrix cases; expected exactly eight");
+            std::to_string(bootstrap_matrix_record_count) + " restricted-token matrix cases; expected exactly nine");
 
     // This workflow run owns a disposable LocalService AppContainer profile.
     // Grant only the restricted service SID the exact profile-write rights
