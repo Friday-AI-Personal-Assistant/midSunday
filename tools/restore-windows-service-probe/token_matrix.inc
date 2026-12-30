@@ -991,6 +991,7 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         spec.id == L"R-disable-writerestricted-group" ||
         spec.id == L"R-adjust-writerestricted-group" ||
         spec.id == L"R-adjust-control-group" ||
+         spec.id == L"R-adjust-service-sid-group" ||
         spec.id == L"S0-adjust-control-group") {
         HANDLE test_token = spec.direct ? source : derived;
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
