@@ -6847,11 +6847,71 @@ void RunBroker() {
             SID_AND_ATTRIBUTES disabled_service_group{};
             disabled_service_group.Sid = service_sid_for_group_probe.value;
             disabled_service_group.Attributes = 0;
+
+            // This SCM token is already restricted. Preserve its existing
+            // restricting-SID set explicitly when adding the deny-only group;
+            // asking CreateRestrictedToken to disable a group while supplying
+            // no SidsToRestrict returned ERROR_INVALID_PARAMETER (87).
+            DWORD service_restricting_bytes = 0;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL service_restricting_size_queried = GetTokenInformation(
+                source_token.value, TokenRestrictedSids, nullptr, 0,
+                &service_restricting_bytes);
+            const DWORD service_restricting_size_error =
+                service_restricting_size_queried ? ERROR_SUCCESS : GetLastError();
+            if (service_restricting_size_queried ||
+                service_restricting_size_error != ERROR_INSUFFICIENT_BUFFER ||
+                service_restricting_bytes < offsetof(TOKEN_GROUPS, Groups))
+                throw std::runtime_error(
+                    "could not size the SCM source restricting-SID list for the ordinary service-group probe;win32=" +
+                    std::to_string(service_restricting_size_error));
+
+            std::vector<BYTE> service_restricting_buffer(service_restricting_bytes);
+            SetLastError(ERROR_SUCCESS);
+            if (!GetTokenInformation(source_token.value, TokenRestrictedSids,
+                    service_restricting_buffer.data(),
+                    static_cast<DWORD>(service_restricting_buffer.size()),
+                    &service_restricting_bytes))
+                throw std::runtime_error(
+                    "could not read the SCM source restricting-SID list for the ordinary service-group probe;win32=" +
+                    std::to_string(GetLastError()));
+
+            const auto* service_restricting_groups =
+                reinterpret_cast<const TOKEN_GROUPS*>(service_restricting_buffer.data());
+            if (service_restricting_groups->GroupCount == 0 ||
+                service_restricting_groups->GroupCount >
+                    (service_restricting_buffer.size() - offsetof(TOKEN_GROUPS, Groups)) /
+                        sizeof(SID_AND_ATTRIBUTES))
+                throw std::runtime_error(
+                    "SCM source restricting-SID list is empty or malformed for the ordinary service-group probe");
+
+            std::vector<SID_AND_ATTRIBUTES> preserved_service_restricting_sids;
+            preserved_service_restricting_sids.reserve(
+                service_restricting_groups->GroupCount);
+            for (DWORD i = 0; i < service_restricting_groups->GroupCount; ++i) {
+                SID_AND_ATTRIBUTES entry{};
+                entry.Sid = service_restricting_groups->Groups[i].Sid;
+                entry.Attributes = 0;
+                preserved_service_restricting_sids.push_back(entry);
+            }
+            const bool preserved_service_sid_present = std::any_of(
+                preserved_service_restricting_sids.begin(),
+                preserved_service_restricting_sids.end(),
+                [&](const SID_AND_ATTRIBUTES& entry) {
+                    return EqualSid(entry.Sid, service_sid_for_group_probe.value) != FALSE;
+                });
+            if (!preserved_service_sid_present)
+                throw std::runtime_error(
+                    "SCM source restricting-SID list omitted the Restore service SID");
+
             HANDLE disabled_service_group_clone_raw = nullptr;
             SetLastError(ERROR_SUCCESS);
             const BOOL disabled_service_group_clone_created = CreateRestrictedToken(
                 source_token.value, 0, 1, &disabled_service_group,
-                0, nullptr, 0, nullptr, &disabled_service_group_clone_raw);
+                0, nullptr,
+                static_cast<DWORD>(preserved_service_restricting_sids.size()),
+                preserved_service_restricting_sids.data(),
+                &disabled_service_group_clone_raw);
             const DWORD disabled_service_group_clone_error =
                 disabled_service_group_clone_created ? ERROR_SUCCESS : GetLastError();
             std::wstring disabled_service_group_probe =
