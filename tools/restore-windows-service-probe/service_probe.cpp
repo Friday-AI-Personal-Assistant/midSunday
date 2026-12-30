@@ -5642,6 +5642,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     // prerequisite for reconstructing the SCM restricting-SID list.
                     const bool matrix_service_sid_in_bootstrap_groups =
                         Contains(bootstrap_groups, matrix_service_sid_text);
+                    std::wstring bootstrap_matrix_report =
+                        L"bootstrap-restricted-matrix-source=LocalService;restore-service-sid=" +
+                        matrix_service_sid_text + L";service-sid-in-bootstrap-groups=" +
+                        (matrix_service_sid_in_bootstrap_groups ? L"1" : L"0") + L"\n";
                     Check(ConvertStringSidToSidW(matrix_service_sid_text.c_str(), &matrix_service_sid.value),
                         "ConvertStringSidToSidW(bootstrap matrix Restore service SID)");
                     Check(ConvertStringSidToSidW(L"S-1-1-0", &matrix_world_sid.value),
@@ -5659,10 +5663,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     const std::vector<std::wstring> matrix_sid_names = {
                         L"restore-service", L"everyone", L"logon", L"write-restricted"
                     };
-                    std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix-source=LocalService;restore-service-sid="
-                        << matrix_service_sid_text
-                        << L";service-sid-in-bootstrap-groups="
-                        << (matrix_service_sid_in_bootstrap_groups ? 1 : 0) << L"\n";
                     auto run_bootstrap_restricted_case = [&](const std::wstring& label,
                         const std::vector<size_t>& selected_indices) {
                         std::vector<SID_AND_ATTRIBUTES> restricting_entries;
@@ -5686,9 +5686,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         const DWORD restricted_create_error =
                             restricted_created ? ERROR_SUCCESS : GetLastError();
                         if (!restricted_created) {
-                            std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
-                                << label << L";create-restricted-token=failed;win32="
-                                << restricted_create_error << L"\n";
+                            bootstrap_matrix_report += L"bootstrap-restricted-matrix=" +
+                                label + L";create-restricted-token=failed;win32=" +
+                                std::to_wstring(restricted_create_error) + L"\n";
+                            return;
                             return;
                         }
 
@@ -5718,15 +5719,15 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                             GetTokenInformation(diagnostic_appcontainer.value,
                                 TokenIsAppContainer, &diagnostic_is_appcontainer,
                                 sizeof(diagnostic_is_appcontainer), &diagnostic_returned);
-                        std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
-                            << label << L";restricting-sid-count="
-                            << observed_restricting_sids.size()
-                            << L";create-appcontainer-token="
-                            << (diagnostic_created ? L"success" : L"failed")
-                            << L";win32=" << diagnostic_error
-                            << L";is-appcontainer="
-                            << (diagnostic_query_ok && diagnostic_is_appcontainer ? 1 : 0)
-                            << L"\n";
+                        bootstrap_matrix_report += L"bootstrap-restricted-matrix=" +
+                            label + L";restricting-sid-count=" +
+                            std::to_wstring(observed_restricting_sids.size()) +
+                            L";create-appcontainer-token=" +
+                            (diagnostic_created ? L"success" : L"failed") +
+                            L";win32=" + std::to_wstring(diagnostic_error) +
+                            L";is-appcontainer=" +
+                            std::to_wstring(diagnostic_query_ok && diagnostic_is_appcontainer ? 1 : 0) +
+                            L"\n";
                     };
 
                     run_bootstrap_restricted_case(L"all-four",
@@ -5739,6 +5740,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     run_bootstrap_restricted_case(L"all-except-everyone", {0, 2, 3});
                     run_bootstrap_restricted_case(L"all-except-logon", {0, 1, 3});
                     run_bootstrap_restricted_case(L"all-except-write-restricted", {0, 1, 2});
+                    if (std::count(bootstrap_matrix_report.begin(), bootstrap_matrix_report.end(), L'\n') != 9)
+                        throw std::runtime_error("bootstrap restricted-token matrix did not produce its source record and all eight case records");
                 }
             }
 
@@ -5761,7 +5764,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                    << L"appcontainer-profile-sid=" << package_sid_text << L"\n"
                    << L"appcontainer-profile-folder=" << profile_folder_path << L"\n"
                    << enumeration_report << L"\n"
-                   << bootstrap_api_report << L"\n";
+                   << bootstrap_api_report << L"\n"\n                   << bootstrap_matrix_report;
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
@@ -8425,6 +8428,23 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // only on the final report-prefix filter can silently hide this evidence.
     std::wcout << L"APPCONTAINER-DIAGNOSTIC: localservice-profile-bootstrap-api-comparison="
                << bootstrap_api_record << L"\n";
+
+    // A Windows service has no attached console: emit matrix evidence from the
+    // harness after reading the service's persisted report, not from service stdout.
+    size_t bootstrap_matrix_record_count = 0;
+    size_t bootstrap_matrix_offset = 0;
+    const std::wstring bootstrap_matrix_prefix = L"bootstrap-restricted-matrix=";
+    while ((bootstrap_matrix_offset = profile_report.find(bootstrap_matrix_prefix, bootstrap_matrix_offset)) != std::wstring::npos) {
+        const size_t record_end = profile_report.find_first_of(L"\\r\\n", bootstrap_matrix_offset);
+        const std::wstring record = profile_report.substr(bootstrap_matrix_offset,
+            record_end == std::wstring::npos ? std::wstring::npos : record_end - bootstrap_matrix_offset);
+        std::wcout << L"APPCONTAINER-DIAGNOSTIC: " << record << L"\\n";
+        ++bootstrap_matrix_record_count;
+        bootstrap_matrix_offset = record_end == std::wstring::npos ? profile_report.size() : record_end + 1;
+    }
+    if (bootstrap_matrix_record_count != 8)
+        throw std::runtime_error("LocalService profile bootstrap report contained " +
+            std::to_string(bootstrap_matrix_record_count) + " restricted-token matrix cases; expected exactly eight");
 
     // This workflow run owns a disposable LocalService AppContainer profile.
     // Grant only the restricted service SID the exact profile-write rights
