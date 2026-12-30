@@ -8290,8 +8290,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         bootstrap_api_start,
         bootstrap_api_end == std::wstring::npos
             ? std::wstring::npos : bootstrap_api_end - bootstrap_api_start);
-    if (bootstrap_api_record.find(L";source-user=LocalService") == std::wstring::npos)
-        throw std::runtime_error("LocalService profile bootstrap CreateAppContainerToken comparison did not identify the LocalService source token");
+    const bool bootstrap_source_is_localservice =
+        bootstrap_api_record.find(L";source-user=LocalService") != std::wstring::npos ||
+        bootstrap_api_record.find(L";source-user=S-1-5-19") != std::wstring::npos;
+    if (!bootstrap_source_is_localservice)
+        throw std::runtime_error("LocalService profile bootstrap CreateAppContainerToken comparison did not identify the LocalService source token;record=" +
+            std::string(bootstrap_api_record.begin(), bootstrap_api_record.end()));
     {
         std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
         if (!report) throw std::runtime_error("cannot append LocalService profile bootstrap API comparison");
