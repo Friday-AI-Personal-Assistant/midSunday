@@ -722,41 +722,70 @@ static std::wstring FormatTokenDefaultDacl(HANDLE token) {
     return result;
 }
 template <typename T>
-static T ReadTokenComparisonValue(HANDLE token, TOKEN_INFORMATION_CLASS kind, const char* label) {
-    const auto buffer = TokenBuffer(token, kind);
-    if (buffer.size() != sizeof(T))
-        throw std::runtime_error(std::string("token comparison ") + label + " has an unexpected size");
-    return *reinterpret_cast<const T*>(buffer.data());
+static bool TryReadTokenComparisonValue(HANDLE token, TOKEN_INFORMATION_CLASS kind,
+        T* value, DWORD* error) {
+    DWORD returned = 0;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL ok = GetTokenInformation(token, kind, value,
+        static_cast<DWORD>(sizeof(T)), &returned);
+    *error = ok ? ERROR_SUCCESS : GetLastError();
+    return ok && returned == sizeof(T);
 }
 static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
-    const TOKEN_ORIGIN origin = ReadTokenComparisonValue<TOKEN_ORIGIN>(
-        token, TokenOrigin, "origin");
-    const TOKEN_ELEVATION_TYPE elevation_type = ReadTokenComparisonValue<TOKEN_ELEVATION_TYPE>(
-        token, TokenElevationType, "elevation type");
-    const TOKEN_ELEVATION elevation = ReadTokenComparisonValue<TOKEN_ELEVATION>(
-        token, TokenElevation, "elevation");
-    const DWORD ui_access = ReadTokenComparisonValue<DWORD>(token, TokenUIAccess, "UI access");
-    const TOKEN_MANDATORY_POLICY mandatory_policy =
-        ReadTokenComparisonValue<TOKEN_MANDATORY_POLICY>(token, TokenMandatoryPolicy, "mandatory policy");
-    const DWORD virtualization_allowed =
-        ReadTokenComparisonValue<DWORD>(token, TokenVirtualizationAllowed, "virtualization allowed");
-    const DWORD virtualization_enabled =
-        ReadTokenComparisonValue<DWORD>(token, TokenVirtualizationEnabled, "virtualization enabled");
-    const DWORD has_restrictions =
-        ReadTokenComparisonValue<DWORD>(token, TokenHasRestrictions, "restriction state");
+    TOKEN_ORIGIN origin{};
+    TOKEN_ELEVATION_TYPE elevation_type{};
+    TOKEN_ELEVATION elevation{};
+    DWORD ui_access = 0;
+    TOKEN_MANDATORY_POLICY mandatory_policy{};
+    DWORD virtualization_allowed = 0;
+    DWORD virtualization_enabled = 0;
+    DWORD has_restrictions = 0;
+    DWORD origin_error = 0, elevation_type_error = 0, elevation_error = 0;
+    DWORD ui_access_error = 0, mandatory_policy_error = 0;
+    DWORD virtualization_allowed_error = 0, virtualization_enabled_error = 0;
+    DWORD restrictions_error = 0;
+    const bool origin_ok = TryReadTokenComparisonValue(token, TokenOrigin, &origin, &origin_error);
+    const bool elevation_type_ok = TryReadTokenComparisonValue(token, TokenElevationType, &elevation_type, &elevation_type_error);
+    const bool elevation_ok = TryReadTokenComparisonValue(token, TokenElevation, &elevation, &elevation_error);
+    const bool ui_access_ok = TryReadTokenComparisonValue(token, TokenUIAccess, &ui_access, &ui_access_error);
+    const bool mandatory_policy_ok = TryReadTokenComparisonValue(token, TokenMandatoryPolicy, &mandatory_policy, &mandatory_policy_error);
+    const bool virtualization_allowed_ok = TryReadTokenComparisonValue(token, TokenVirtualizationAllowed, &virtualization_allowed, &virtualization_allowed_error);
+    const bool virtualization_enabled_ok = TryReadTokenComparisonValue(token, TokenVirtualizationEnabled, &virtualization_enabled, &virtualization_enabled_error);
+    const bool restrictions_ok = TryReadTokenComparisonValue(token, TokenHasRestrictions, &has_restrictions, &restrictions_error);
+    std::wstring default_dacl;
+    try {
+        default_dacl = FormatTokenDefaultDacl(token);
+    } catch (const std::exception&) {
+        default_dacl = L"unavailable";
+    }
     std::wstringstream result;
-    result << L"origin=" << origin.OriginatingLogonSession.HighPart << L":"
-           << origin.OriginatingLogonSession.LowPart
-           << L";default-dacl=" << FormatTokenDefaultDacl(token)
-           << L";elevation-type=" << static_cast<DWORD>(elevation_type)
-           << L";elevation=" << elevation.TokenIsElevated
-           << L";ui-access=" << ui_access
-           << L";mandatory-policy=" << mandatory_policy.Policy
-           << L";virtualization-allowed=" << virtualization_allowed
-           << L";virtualization-enabled=" << virtualization_enabled
-           << L";has-restrictions=" << has_restrictions;
+    result << L"origin=";
+    if (origin_ok) result << origin.OriginatingLogonSession.HighPart << L":" << origin.OriginatingLogonSession.LowPart;
+    else result << L"unavailable-win32-" << origin_error;
+    result << L";default-dacl=" << default_dacl << L";elevation-type=";
+    if (elevation_type_ok) result << static_cast<DWORD>(elevation_type);
+    else result << L"unavailable-win32-" << elevation_type_error;
+    result << L";elevation=";
+    if (elevation_ok) result << elevation.TokenIsElevated;
+    else result << L"unavailable-win32-" << elevation_error;
+    result << L";ui-access=";
+    if (ui_access_ok) result << ui_access;
+    else result << L"unavailable-win32-" << ui_access_error;
+    result << L";mandatory-policy=";
+    if (mandatory_policy_ok) result << mandatory_policy.Policy;
+    else result << L"unavailable-win32-" << mandatory_policy_error;
+    result << L";virtualization-allowed=";
+    if (virtualization_allowed_ok) result << virtualization_allowed;
+    else result << L"unavailable-win32-" << virtualization_allowed_error;
+    result << L";virtualization-enabled=";
+    if (virtualization_enabled_ok) result << virtualization_enabled;
+    else result << L"unavailable-win32-" << virtualization_enabled_error;
+    result << L";has-restrictions=";
+    if (restrictions_ok) result << has_restrictions;
+    else result << L"unavailable-win32-" << restrictions_error;
     return result.str();
 }
+
 static std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
     const auto owner_buffer = TokenBuffer(token, TokenOwner);
     if (owner_buffer.size() < sizeof(TOKEN_OWNER))
