@@ -5633,9 +5633,15 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     ScopedLocalAllocation<PSID> matrix_logon_sid;
                     ScopedLocalAllocation<PSID> matrix_write_restricted_sid;
                     const std::wstring matrix_service_sid_text = LookupServiceSid(g_service_name);
-                    if (matrix_service_sid_text.empty() ||
-                        !Contains(bootstrap_groups, matrix_service_sid_text))
-                        throw std::runtime_error("bootstrap LocalService token does not contain the verified Restore service SID group");
+                    if (matrix_service_sid_text.empty())
+                        throw std::runtime_error("LookupServiceSid returned an empty Restore service SID for the bootstrap matrix");
+                    // SERVICE_SID_TYPE_NONE intentionally means this bootstrap token
+                    // need not carry the Restore service SID as an ordinary group.
+                    // CreateRestrictedToken accepts a separately supplied restricting
+                    // SID, so group membership here is diagnostic context, not a
+                    // prerequisite for reconstructing the SCM restricting-SID list.
+                    const bool matrix_service_sid_in_bootstrap_groups =
+                        Contains(bootstrap_groups, matrix_service_sid_text);
                     Check(ConvertStringSidToSidW(matrix_service_sid_text.c_str(), &matrix_service_sid.value),
                         "ConvertStringSidToSidW(bootstrap matrix Restore service SID)");
                     Check(ConvertStringSidToSidW(L"S-1-1-0", &matrix_world_sid.value),
@@ -5653,6 +5659,10 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     const std::vector<std::wstring> matrix_sid_names = {
                         L"restore-service", L"everyone", L"logon", L"write-restricted"
                     };
+                    std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix-source=LocalService;restore-service-sid="
+                        << matrix_service_sid_text
+                        << L";service-sid-in-bootstrap-groups="
+                        << (matrix_service_sid_in_bootstrap_groups ? 1 : 0) << L"\\n";
                     auto run_bootstrap_restricted_case = [&](const std::wstring& label,
                         const std::vector<size_t>& selected_indices) {
                         std::vector<SID_AND_ATTRIBUTES> restricting_entries;
