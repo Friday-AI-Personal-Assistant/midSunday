@@ -641,6 +641,100 @@ static TOKEN_TYPE TokenTypeValue(HANDLE token) {
         throw std::runtime_error("GetTokenInformation(TokenType) returned an unexpected byte count");
     return type;
 }
+
+static std::wstring FormatTokenSidAttributesForComparison(
+        HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
+    const auto buffer = TokenBuffer(token, information_class);
+    const size_t offset = offsetof(TOKEN_GROUPS, Groups);
+    if (buffer.size() < offset)
+        throw std::runtime_error("token comparison SID-list header is truncated");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    if (groups->GroupCount > (buffer.size() - offset) / sizeof(SID_AND_ATTRIBUTES))
+        throw std::runtime_error("token comparison SID-list count exceeds buffer");
+    std::vector<std::wstring> entries;
+    entries.reserve(groups->GroupCount);
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        PSID sid = ValidateTokenBufferSid(buffer, groups->Groups[i].Sid,
+            "token comparison SID list", offset +
+                static_cast<size_t>(groups->GroupCount) * sizeof(SID_AND_ATTRIBUTES));
+        std::wstringstream entry;
+        entry << SidText(sid) << L":0x" << std::hex
+              << groups->Groups[i].Attributes << std::dec;
+        entries.push_back(entry.str());
+    }
+    std::sort(entries.begin(), entries.end());
+    std::wstring result = L"[";
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i) result += L",";
+        result += entries[i];
+    }
+    return result + L"]";
+}
+static std::wstring FormatTokenPrivilegesForComparison(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenPrivileges);
+    if (buffer.size() < sizeof(DWORD))
+        throw std::runtime_error("token comparison privilege header is truncated");
+    const auto* privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(buffer.data());
+    if (privileges->PrivilegeCount >
+        (buffer.size() - sizeof(DWORD)) / sizeof(LUID_AND_ATTRIBUTES))
+        throw std::runtime_error("token comparison privilege count exceeds buffer");
+    std::vector<std::wstring> entries;
+    entries.reserve(privileges->PrivilegeCount);
+    for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
+        std::wstringstream entry;
+        entry << privileges->Privileges[i].Luid.HighPart << L":"
+              << privileges->Privileges[i].Luid.LowPart << L":0x"
+              << std::hex << privileges->Privileges[i].Attributes << std::dec;
+        entries.push_back(entry.str());
+    }
+    std::sort(entries.begin(), entries.end());
+    std::wstring result = L"[";
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i) result += L",";
+        result += entries[i];
+    }
+    return result + L"]";
+}
+static std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
+    const auto owner_buffer = TokenBuffer(token, TokenOwner);
+    if (owner_buffer.size() < sizeof(TOKEN_OWNER))
+        throw std::runtime_error("token comparison owner structure is truncated");
+    const auto* owner = reinterpret_cast<const TOKEN_OWNER*>(owner_buffer.data());
+    const auto owner_sid = SidText(ValidateTokenBufferSid(owner_buffer, owner->Owner,
+        "token comparison owner", sizeof(TOKEN_OWNER)));
+    const auto primary_buffer = TokenBuffer(token, TokenPrimaryGroup);
+    if (primary_buffer.size() < sizeof(TOKEN_PRIMARY_GROUP))
+        throw std::runtime_error("token comparison primary-group structure is truncated");
+    const auto* primary = reinterpret_cast<const TOKEN_PRIMARY_GROUP*>(primary_buffer.data());
+    const auto primary_sid = SidText(ValidateTokenBufferSid(primary_buffer, primary->PrimaryGroup,
+        "token comparison primary group", sizeof(TOKEN_PRIMARY_GROUP)));
+    const auto statistics_buffer = TokenBuffer(token, TokenStatistics);
+    if (statistics_buffer.size() < sizeof(TOKEN_STATISTICS))
+        throw std::runtime_error("token comparison statistics structure is truncated");
+    const auto* statistics = reinterpret_cast<const TOKEN_STATISTICS*>(statistics_buffer.data());
+    const auto auth = statistics->AuthenticationId;
+    DWORD is_appcontainer = 0, returned = 0;
+    Check(GetTokenInformation(token, TokenIsAppContainer, &is_appcontainer,
+        sizeof(is_appcontainer), &returned), "GetTokenInformation(token comparison AppContainer)");
+    if (returned != sizeof(is_appcontainer))
+        throw std::runtime_error("token comparison AppContainer field has an unexpected size");
+    std::wstringstream line;
+    line << L"token-comparison-" << label
+         << L"=user=" << TokenUserSid(token)
+         << L";type=" << (TokenTypeValue(token) == TokenPrimary ? L"primary" : L"impersonation")
+         << L";session=" << TokenSessionIdValue(token)
+         << L";integrity-rid=" << TokenIntegrityRid(token)
+         << L";owner=" << owner_sid
+         << L";primary-group=" << primary_sid
+         << L";groups=" << FormatTokenSidAttributesForComparison(token, TokenGroups)
+         << L";restricting-sids=" << FormatTokenSidAttributesForComparison(token, TokenRestrictedSids)
+         << L";capabilities=" << FormatTokenSidAttributesForComparison(token, TokenCapabilities)
+         << L";privileges=" << FormatTokenPrivilegesForComparison(token)
+         << L";authentication-id=" << auth.HighPart << L":" << auth.LowPart
+         << L";appcontainer=" << is_appcontainer;
+    return line.str();
+}
+
 static std::wstring ReadTokenLogonSid(HANDLE token) {
     const auto buffer = TokenBuffer(token, TokenGroups);
     const size_t groups_offset = offsetof(TOKEN_GROUPS, Groups);
@@ -5562,6 +5656,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             // isolates whether the additional service restricting SID is the
             // caller-context boundary; it does not alter either service token.
             std::wstring bootstrap_api_report = L"bootstrap-create-appcontainer-token=not-run";
+            std::wstring bootstrap_token_comparison = L"token-comparison-bootstrap-source=not-run";
             // Keep the report alive until the parent service harness can persist it.
             std::wstring bootstrap_matrix_report;
             SECURITY_CAPABILITIES bootstrap_security{};
@@ -5587,6 +5682,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         TokenSidList(bootstrap_source_token.value, TokenRestrictedSids);
                     const auto bootstrap_groups =
                         TokenSidList(bootstrap_source_token.value, TokenGroups);
+                    bootstrap_token_comparison =
+                        FormatTokenComparison(bootstrap_source_token.value, L"bootstrap-source");
                     const auto format_sid_list = [](const std::vector<std::wstring>& sids) {
                         std::wstring value;
                         for (const auto& sid : sids) {
