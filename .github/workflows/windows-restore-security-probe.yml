@@ -115,11 +115,20 @@ jobs:
             $beforeRecord = @($proofOutput | ForEach-Object { "$_" } |
               Where-Object { $_ -match "DIAGNOSTIC: localservice-create-appcontainer-token-call=before;" } |
               Select-Object -First 1)
-            if ($beforeRecord.Count -gt 0 -and
-                $beforeRecord[0] -match "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{3})") {
+            $afterRecord = @($proofOutput | ForEach-Object { "$_" } |
+              Where-Object { $_ -match "DIAGNOSTIC: localservice-create-appcontainer-token-call=after;" } |
+              Select-Object -First 1)
+            if ($beforeRecord.Count -gt 0 -and $afterRecord.Count -gt 0 -and
+                $beforeRecord[0] -match "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})" -and
+                $afterRecord[0] -match "local-time=(\d{2}:\d{2}:\d{2}\.\d{7})") {
               $directApiPid = $Matches[1]
-              $directApiTime = $Matches[2]
-              Write-Output "ProcMon direct API correlation target: PID=$directApiPid local-time=$directApiTime"
+              $directApiBeforeTime = [DateTime]::ParseExact(
+                ([regex]::Match($beforeRecord[0], "local-time=(\d{2}:\d{2}:\d{2}\.\d{7})").Groups[1].Value),
+                "HH:mm:ss.fffffff", [Globalization.CultureInfo]::InvariantCulture).TimeOfDay
+              $directApiAfterTime = [DateTime]::ParseExact(
+                $Matches[1], "HH:mm:ss.fffffff",
+                [Globalization.CultureInfo]::InvariantCulture).TimeOfDay
+              Write-Output "ProcMon direct API correlation target: PID=$directApiPid before=$directApiBeforeTime after=$directApiAfterTime"
             } else {
               Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
             }
@@ -177,6 +186,21 @@ jobs:
                     # helper process rather than the caller PID. Preserve a
                     # narrow, process-independent window around the exact API
                     # boundary so those events are not discarded.
+                    $preciseApiWindowEvents = @($allEvents | Where-Object {
+                      try {
+                        $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
+                        $start = $directApiBeforeTime.Add([TimeSpan]::FromMilliseconds(-10))
+                        $end = $directApiAfterTime.Add([TimeSpan]::FromMilliseconds(10))
+                        return $eventTime -ge $start -and $eventTime -le $end
+                      } catch {
+                        return $false
+                      }
+                    })
+                    Write-Output "ProcMon all-process events within precise API interval (+/-10ms): $($preciseApiWindowEvents.Count)"
+                    $preciseApiWindowEvents |
+                      Select-Object -First 400 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+
                     $directApiSystemWindowEvents = @($allEvents | Where-Object {
                       try {
                         $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
