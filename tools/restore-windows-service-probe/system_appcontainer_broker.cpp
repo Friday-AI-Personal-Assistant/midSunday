@@ -7045,6 +7045,76 @@ void RunBroker() {
                     throw std::runtime_error(
                         "RevertToSelf after impersonated CreateAppContainerToken diagnostic failed;win32=" +
                         std::to_string(impersonation_revert_error));
+
+                // Diagnostic-only caller-level control: duplicate the exact
+                // SCM LocalService impersonation token at SecurityImpersonation
+                // (rather than SecurityDelegation), then repeat both source
+                // token calls. The source tokens and original SCM token remain
+                // untouched. This tests whether the effective caller's
+                // impersonation level is material to the Win32 5 denial.
+                Handle impersonation_level_control;
+                Check(DuplicateTokenEx(local_service_impersonation_token.value,
+                    TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                    SecurityImpersonation, TokenImpersonation,
+                    &impersonation_level_control.value),
+                    "DuplicateTokenEx(LocalService SecurityImpersonation control)");
+                SECURITY_IMPERSONATION_LEVEL actual_control_level = SecurityAnonymous;
+                DWORD control_level_bytes = 0;
+                Check(GetTokenInformation(impersonation_level_control.value,
+                    TokenImpersonationLevel, &actual_control_level,
+                    sizeof(actual_control_level), &control_level_bytes),
+                    "GetTokenInformation(SecurityImpersonation control level)");
+                if (control_level_bytes != sizeof(actual_control_level) ||
+                    actual_control_level != SecurityImpersonation)
+                    throw std::runtime_error(
+                        "LocalService caller-level control did not retain SecurityImpersonation");
+
+                BOOL control_impersonated = ImpersonateLoggedOnUser(
+                    impersonation_level_control.value);
+                DWORD control_impersonate_error = control_impersonated
+                    ? ERROR_SUCCESS : GetLastError();
+                BOOL control_system_created = FALSE;
+                DWORD control_system_error = ERROR_SUCCESS;
+                BOOL control_scm_created = FALSE;
+                DWORD control_scm_error = ERROR_SUCCESS;
+                if (control_impersonated) {
+                    SetLastError(ERROR_SUCCESS);
+                    control_system_created = create_appcontainer_token(
+                        own_token.value, &security, &system_source_appcontainer_token.value);
+                    control_system_error = control_system_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    if (system_source_appcontainer_token.value) {
+                        CloseHandle(system_source_appcontainer_token.value);
+                        system_source_appcontainer_token.value = nullptr;
+                    }
+                    SetLastError(ERROR_SUCCESS);
+                    control_scm_created = create_appcontainer_token(
+                        source_token.value, &security, &impersonated_appcontainer_token);
+                    control_scm_error = control_scm_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    if (impersonated_appcontainer_token) {
+                        CloseHandle(impersonated_appcontainer_token);
+                        impersonated_appcontainer_token = nullptr;
+                    }
+                }
+                const BOOL control_reverted = control_impersonated
+                    ? RevertToSelf() : TRUE;
+                const DWORD control_revert_error = control_reverted
+                    ? ERROR_SUCCESS : GetLastError();
+                AppendReport(L"system-broker-create-appcontainer-token-security-impersonation-caller-control=" +
+                    std::wstring(L"level=SecurityImpersonation;impersonate=") +
+                    (control_impersonated ? L"success" : L"failed") +
+                    L";impersonate-win32=" + std::to_wstring(control_impersonate_error) +
+                    L";system-source=" + (control_system_created ? L"success" : L"failed") +
+                    L";system-win32=" + std::to_wstring(control_system_error) +
+                    L";scm-source=" + (control_scm_created ? L"success" : L"failed") +
+                    L";scm-win32=" + std::to_wstring(control_scm_error) +
+                    L";revert=" + std::to_wstring(control_reverted ? 1 : 0) +
+                    L";revert-win32=" + std::to_wstring(control_revert_error));
+                if (!control_reverted)
+                    throw std::runtime_error(
+                        "RevertToSelf after SecurityImpersonation caller control failed;win32=" +
+                        std::to_string(control_revert_error));
             }
 
             // Diagnostic-only test of the ordinary Restore service SID group.
