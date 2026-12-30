@@ -344,6 +344,68 @@ std::wstring FormatTokenSidAttributesForComparison(
     }
     return result + L"]";
 }
+static std::wstring FormatTokenDefaultDacl(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenDefaultDacl);
+    if (buffer.size() < sizeof(TOKEN_DEFAULT_DACL))
+        throw std::runtime_error("token default-DACL structure is truncated");
+    const auto* info = reinterpret_cast<const TOKEN_DEFAULT_DACL*>(buffer.data());
+    if (!info->DefaultDacl) return L"null";
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(buffer.data());
+    if (buffer.size() > UINTPTR_MAX - begin)
+        throw std::runtime_error("token default-DACL buffer address range overflowed");
+    const uintptr_t end = begin + buffer.size();
+    const uintptr_t address = reinterpret_cast<uintptr_t>(info->DefaultDacl);
+    if (address < begin || address > end || end - address < sizeof(ACL))
+        throw std::runtime_error("token default-DACL pointer is outside its returned buffer");
+    const ACL* acl = info->DefaultDacl;
+    if (acl->AclSize < sizeof(ACL) || acl->AclSize > end - address || !IsValidAcl(const_cast<ACL*>(acl)))
+        throw std::runtime_error("token default-DACL ACL is malformed or truncated");
+    static constexpr wchar_t digits[] = L"0123456789abcdef";
+    std::wstring result;
+    result.reserve(static_cast<size_t>(acl->AclSize) * 2);
+    const auto* bytes = reinterpret_cast<const BYTE*>(acl);
+    for (WORD i = 0; i < acl->AclSize; ++i) {
+        result.push_back(digits[(bytes[i] >> 4) & 0x0f]);
+        result.push_back(digits[bytes[i] & 0x0f]);
+    }
+    return result;
+}
+template <typename T>
+static T ReadTokenComparisonValue(HANDLE token, TOKEN_INFORMATION_CLASS kind, const char* label) {
+    const auto buffer = TokenBuffer(token, kind);
+    if (buffer.size() != sizeof(T))
+        throw std::runtime_error(std::string("token comparison ") + label + " has an unexpected size");
+    return *reinterpret_cast<const T*>(buffer.data());
+}
+static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
+    const TOKEN_ORIGIN origin = ReadTokenComparisonValue<TOKEN_ORIGIN>(
+        token, TokenOrigin, "origin");
+    const TOKEN_ELEVATION_TYPE elevation_type = ReadTokenComparisonValue<TOKEN_ELEVATION_TYPE>(
+        token, TokenElevationType, "elevation type");
+    const TOKEN_ELEVATION elevation = ReadTokenComparisonValue<TOKEN_ELEVATION>(
+        token, TokenElevation, "elevation");
+    const DWORD ui_access = ReadTokenComparisonValue<DWORD>(token, TokenUIAccess, "UI access");
+    const TOKEN_MANDATORY_POLICY mandatory_policy =
+        ReadTokenComparisonValue<TOKEN_MANDATORY_POLICY>(token, TokenMandatoryPolicy, "mandatory policy");
+    const DWORD virtualization_allowed =
+        ReadTokenComparisonValue<DWORD>(token, TokenVirtualizationAllowed, "virtualization allowed");
+    const DWORD virtualization_enabled =
+        ReadTokenComparisonValue<DWORD>(token, TokenVirtualizationEnabled, "virtualization enabled");
+    const DWORD has_restrictions =
+        ReadTokenComparisonValue<DWORD>(token, TokenHasRestrictions, "restriction state");
+    std::wstringstream result;
+    result << L"origin=" << origin.OriginatingLogonSession.HighPart << L":"
+           << origin.OriginatingLogonSession.LowPart
+           << L";default-dacl=" << FormatTokenDefaultDacl(token)
+           << L";elevation-type=" << static_cast<DWORD>(elevation_type)
+           << L";elevation=" << elevation.TokenIsElevated
+           << L";ui-access=" << ui_access
+           << L";mandatory-policy=" << mandatory_policy.Policy
+           << L";virtualization-allowed=" << virtualization_allowed
+           << L";virtualization-enabled=" << virtualization_enabled
+           << L";has-restrictions=" << has_restrictions;
+    return result.str();
+}
 std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
     const auto owner_buffer = TokenBuffer(token, TokenOwner);
     if (owner_buffer.size() < sizeof(TOKEN_OWNER))
@@ -417,7 +479,8 @@ std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
          << L";capabilities=" << capabilities
          << L";privileges=" << privilege_list.str()
          << L";authentication-id=" << auth.HighPart << L":" << auth.LowPart
-         << L";appcontainer=" << is_appcontainer;
+         << L";appcontainer=" << is_appcontainer
+         << L";" << FormatTokenExtendedMetadata(token);
     return line.str();
 }
 
