@@ -7824,6 +7824,7 @@ L"localservice-create-appcontainer-token=",
             L"worker-executable-acl=verified;appcontainer-read-execute=1",
             L"system-broker-create-appcontainer-token-write-restricted-disabled=",
             L"system-broker-create-appcontainer-token-impersonated-localservice=",
+            L"system-broker-service-sid-disabled-ordinary-group-clone=",
             L"localservice-added-user-sid-restricting-clone=",
         L"APPCONTAINER-DIAGNOSTIC: builtin-users-added-restricting-control=",
             L"system-broker-localservice-appcontainer-registry-hkcu=",
@@ -7861,6 +7862,31 @@ L"localservice-create-appcontainer-token=",
             marker_position = report.find(marker, marker_end + 1);
         }
     }
+    const std::wstring ordinary_group_probe_prefix =
+        L"system-broker-service-sid-disabled-ordinary-group-clone=";
+    const size_t ordinary_group_probe_start = report.find(ordinary_group_probe_prefix);
+    if (ordinary_group_probe_start == std::wstring::npos)
+        throw std::runtime_error("SYSTEM broker report omitted the disposable ordinary service-SID group comparison");
+    const size_t ordinary_group_probe_end = report.find_first_of(L"\\r\\n", ordinary_group_probe_start);
+    const std::wstring ordinary_group_probe_record = report.substr(
+        ordinary_group_probe_start,
+        ordinary_group_probe_end == std::wstring::npos
+            ? std::wstring::npos : ordinary_group_probe_end - ordinary_group_probe_start);
+    const bool ordinary_group_probe_shape_verified =
+        ordinary_group_probe_record.find(L";ordinary-group-present=1") != std::wstring::npos &&
+        ordinary_group_probe_record.find(L";ordinary-group-enabled=0") != std::wstring::npos &&
+        ordinary_group_probe_record.find(L";restricting-sid-present=1") != std::wstring::npos &&
+        ordinary_group_probe_record.find(L";restricting-sid-enabled=1") != std::wstring::npos;
+    const bool ordinary_group_probe_api_recorded =
+        ordinary_group_probe_record.find(L";impersonation=success;create-appcontainer-token=success;win32=") != std::wstring::npos ||
+        ordinary_group_probe_record.find(L";impersonation=success;create-appcontainer-token=failed;win32=") != std::wstring::npos;
+    const bool ordinary_group_probe_reverted =
+        ordinary_group_probe_record.find(L";revert=1;revert-win32=0") != std::wstring::npos;
+    if (!ordinary_group_probe_shape_verified || !ordinary_group_probe_api_recorded ||
+        !ordinary_group_probe_reverted)
+        throw std::runtime_error("disposable ordinary service-SID group comparison did not report the required token shape, API result, and successful impersonation reversion;record=" +
+            std::string(ordinary_group_probe_record.begin(), ordinary_group_probe_record.end()));
+    std::wcout << L"DIAGNOSTIC: ordinary service-SID group comparison evidence=visible;token-shape-verified=1;api-result-recorded=1;revert-verified=1" << std::endl;
     const bool passed = report.find(L"system-broker=passed") != std::wstring::npos &&
         report.find(L"system-broker-worker-artifact=validated;exists=1;staged=1;stdio-protocol=1") != std::wstring::npos;
     std::wcout << L"DIAGNOSTIC: LocalSystem AppContainer broker="
