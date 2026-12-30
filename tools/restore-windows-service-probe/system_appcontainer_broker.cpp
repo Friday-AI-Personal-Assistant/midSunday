@@ -7010,6 +7010,27 @@ void RunBroker() {
                     source_token.value, &security, &impersonated_appcontainer_token);
                 const DWORD impersonated_create_error = impersonated_created
                     ? ERROR_SUCCESS : GetLastError();
+
+                // Missing 2x2 control: keep the exact SCM LocalService caller
+                // impersonation, but change only the source token to the
+                // broker's already-verified SYSTEM primary token. This
+                // distinguishes a caller-context failure from an interaction
+                // specific to the SCM Restore source token. Neither token is
+                // modified, and any returned AppContainer token is disposable.
+                Handle system_source_appcontainer_token;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL system_source_created = create_appcontainer_token(
+                    own_token.value, &security, &system_source_appcontainer_token.value);
+                const DWORD system_source_create_error = system_source_created
+                    ? ERROR_SUCCESS : GetLastError();
+                if (system_source_appcontainer_token.value) {
+                    CloseHandle(system_source_appcontainer_token.value);
+                    system_source_appcontainer_token.value = nullptr;
+                }
+                AppendReport(L"system-broker-create-appcontainer-token-system-source-under-localservice=" +
+                    std::wstring(system_source_created ? L"success" : L"failed") +
+                    L";win32=" + std::to_wstring(system_source_create_error));
+
                 const BOOL impersonation_reverted = RevertToSelf();
                 const DWORD impersonation_revert_error = impersonation_reverted
                     ? ERROR_SUCCESS : GetLastError();
