@@ -8285,7 +8285,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const size_t bootstrap_api_start = profile_report.find(bootstrap_api_prefix);
     if (bootstrap_api_start == std::wstring::npos)
         throw std::runtime_error("LocalService profile bootstrap report omitted its CreateAppContainerToken comparison");
-    const size_t bootstrap_api_end = profile_report.find_first_of(L"\\r\\n", bootstrap_api_start);
+    const size_t bootstrap_api_end = profile_report.find_first_of(L"\r\n", bootstrap_api_start);
     const std::wstring bootstrap_api_record = profile_report.substr(
         bootstrap_api_start,
         bootstrap_api_end == std::wstring::npos
@@ -8299,7 +8299,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     {
         std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
         if (!report) throw std::runtime_error("cannot append LocalService profile bootstrap API comparison");
-        report << L"localservice-profile-bootstrap-api-comparison=" << bootstrap_api_record << L"\\n";
+        report << L"localservice-profile-bootstrap-api-comparison=" << bootstrap_api_record << L"\n";
         report.flush();
         if (!report) throw std::runtime_error("cannot flush LocalService profile bootstrap API comparison");
     }
