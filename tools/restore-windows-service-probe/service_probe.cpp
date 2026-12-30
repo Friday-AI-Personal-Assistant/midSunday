@@ -5736,7 +5736,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     std::to_wstring(GetLastError());
             } else {
                 ScopedTokenHandle bootstrap_source_token;
-                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_QUERY_SOURCE | TOKEN_DUPLICATE,
                         &bootstrap_source_token.value)) {
                     bootstrap_api_report = L"bootstrap-create-appcontainer-token=source-open-failed;win32=" +
                         std::to_wstring(GetLastError());

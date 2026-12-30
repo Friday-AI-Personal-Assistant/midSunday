@@ -6818,7 +6818,7 @@ void RunBroker() {
 
     Handle source_token;
     constexpr DWORD source_token_access =
-        TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
+        TOKEN_QUERY | TOKEN_QUERY_SOURCE | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
     Check(OpenProcessToken(source_process.value, source_token_access, &source_token.value),
         "OpenProcessToken(SCM-authenticated LocalService primary token with minimum rights)");
     VerifySourceToken(source_token.value);
