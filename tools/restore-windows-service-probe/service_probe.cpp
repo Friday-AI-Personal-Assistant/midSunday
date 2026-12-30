@@ -8307,7 +8307,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // report refreshes may replace or snapshot the shared report file, so relying
     // only on the final report-prefix filter can silently hide this evidence.
     std::wcout << L"APPCONTAINER-DIAGNOSTIC: localservice-profile-bootstrap-api-comparison="
-               << bootstrap_api_record << L"\\n";
+               << bootstrap_api_record << L"\n";
 
     // This workflow run owns a disposable LocalService AppContainer profile.
     // Grant only the restricted service SID the exact profile-write rights
