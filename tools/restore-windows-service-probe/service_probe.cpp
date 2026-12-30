@@ -10299,7 +10299,7 @@ static int RunLocalServiceApiCallerChild(
                 package_key, nullptr, nullptr, nullptr, &leaf_subkey_count, nullptr,
                 nullptr, &leaf_value_count, nullptr, nullptr, nullptr, nullptr);
             if (leaf_query_info == ERROR_SUCCESS) {
-                const DWORD inspect_count = (std::min)(leaf_value_count, 32u);
+                const DWORD inspect_count = leaf_value_count < static_cast<DWORD>(32) ? leaf_value_count : static_cast<DWORD>(32);
                 for (DWORD i = 0; i < inspect_count; ++i) {
                     wchar_t value_name[512]{};
                     DWORD value_name_length = static_cast<DWORD>(std::size(value_name));
