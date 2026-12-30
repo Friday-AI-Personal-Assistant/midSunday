@@ -5611,7 +5611,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                             sizeof(bootstrap_is_appcontainer), &bootstrap_returned);
                     bootstrap_api_report =
                         L"bootstrap-create-appcontainer-token=" +
-        L"localservice-profile-bootstrap-api-comparison=",
                         std::wstring(bootstrap_created ? L"success" : L"failed") +
                         L";win32=" + std::to_wstring(bootstrap_create_error) +
                         L";is-appcontainer=" +
@@ -8805,6 +8804,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-appcontainer-inherited-desktop=",
         L"localservice-added-user-sid-restricting-clone=",
         L"bootstrap-create-appcontainer-token=",
+        L"localservice-profile-bootstrap-api-comparison=",
         L"localservice-asuser-appcontainer-source-token=",
         L"localservice-asuser-appcontainer-create=",
         // Surface the broker's actual source/child token snapshots. The
