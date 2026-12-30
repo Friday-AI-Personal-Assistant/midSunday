@@ -1672,6 +1672,104 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
                 if (appcontainer_token) CloseHandle(appcontainer_token);
 
+                // Run the same API from a fresh child process that inherits this
+                // service's primary LocalService token. This separates process-
+                // local state from the token identity without changing the token.
+                {
+                    std::vector<wchar_t> module_path_buffer(32768, L'\\0');
+                    const DWORD module_path_length = GetModuleFileNameW(
+                        nullptr, module_path_buffer.data(),
+                        static_cast<DWORD>(module_path_buffer.size()));
+                    if (!module_path_length ||
+                        module_path_length >= module_path_buffer.size()) {
+                        throw std::runtime_error(
+                            "GetModuleFileNameW(LocalService API child) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    }
+                    const std::wstring module_path(
+                        module_path_buffer.data(), module_path_length);
+                    std::wstring child_command = L"\\\"" + module_path +
+                        L"\\\" --localservice-api-child \\\"" +
+                        std::wstring(profile_name) + L"\\\" \\\"" +
+                        g_report_path + L"\\\"";
+                    struct ChildHandle {
+                        HANDLE value = nullptr;
+                        ~ChildHandle() { if (value) CloseHandle(value); }
+                    };
+                    ChildHandle child_job{CreateJobObjectW(nullptr, nullptr)};
+                    if (!child_job.value)
+                        throw std::runtime_error(
+                            "CreateJobObjectW(LocalService API child) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION child_job_limits{};
+                    child_job_limits.BasicLimitInformation.LimitFlags =
+                        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                    Check(SetInformationJobObject(child_job.value,
+                        JobObjectExtendedLimitInformation, &child_job_limits,
+                        sizeof(child_job_limits)),
+                        "SetInformationJobObject(LocalService API child kill-on-close)");
+                    STARTUPINFOW child_startup{};
+                    child_startup.cb = sizeof(child_startup);
+                    PROCESS_INFORMATION child_info{};
+                    if (!CreateProcessW(module_path.c_str(), child_command.data(),
+                            nullptr, nullptr, FALSE,
+                            CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                            nullptr, g_staging_path.c_str(),
+                            &child_startup, &child_info)) {
+                        throw std::runtime_error(
+                            "CreateProcessW(LocalService API child) failed;win32=" +
+                            std::to_string(GetLastError()));
+                    }
+                    ChildHandle child_process{child_info.hProcess};
+                    ChildHandle child_thread{child_info.hThread};
+                    if (!AssignProcessToJobObject(child_job.value,
+                            child_process.value)) {
+                        const DWORD error = GetLastError();
+                        TerminateProcess(child_process.value, ERROR_PROCESS_ABORTED);
+                        WaitForSingleObject(child_process.value, 5000);
+                        throw std::runtime_error(
+                            "AssignProcessToJobObject(LocalService API child) failed;win32=" +
+                            std::to_string(error));
+                    }
+                    BOOL child_in_job = FALSE;
+                    Check(IsProcessInJob(child_process.value, child_job.value,
+                        &child_in_job) && child_in_job,
+                        "IsProcessInJob(LocalService API child)");
+                    const DWORD previous_suspend_count =
+                        ResumeThread(child_thread.value);
+                    if (previous_suspend_count == static_cast<DWORD>(-1)) {
+                        const DWORD error = GetLastError();
+                        TerminateProcess(child_process.value, ERROR_PROCESS_ABORTED);
+                        WaitForSingleObject(child_process.value, 5000);
+                        throw std::runtime_error(
+                            "ResumeThread(LocalService API child) failed;win32=" +
+                            std::to_string(error));
+                    }
+                    const DWORD child_wait = WaitForSingleObject(
+                        child_process.value, 10000);
+                    if (child_wait != WAIT_OBJECT_0) {
+                        const DWORD error = child_wait == WAIT_FAILED
+                            ? GetLastError() : WAIT_TIMEOUT;
+                        TerminateProcess(child_process.value, ERROR_PROCESS_ABORTED);
+                        WaitForSingleObject(child_process.value, 5000);
+                        throw std::runtime_error(
+                            "LocalService API child did not exit within its bounded wait;win32=" +
+                            std::to_string(error));
+                    }
+                    DWORD child_exit_code = MAXDWORD;
+                    Check(GetExitCodeProcess(child_process.value, &child_exit_code),
+                        "GetExitCodeProcess(LocalService API child)");
+                    AppendServiceReport(
+                        L"localservice-create-appcontainer-token-child-process=completed;pid=" +
+                        std::to_wstring(child_info.dwProcessId) +
+                        L";job-contained=1;exit-code=" +
+                        std::to_wstring(child_exit_code));
+                    if (child_exit_code != ERROR_SUCCESS)
+                        throw std::runtime_error(
+                            "LocalService API child diagnostic failed;exit-code=" +
+                            std::to_string(child_exit_code));
+                }
+
                 // The SYSTEM broker opens the exact source token with
                 // TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY before
                 // calling this helper. Repeat the same helper call from the
@@ -10071,8 +10169,78 @@ static int RunTest(const std::wstring& executable, const std::wstring& minimal_p
 // Diagnostic token-composition matrix: additive, runs only via --token-matrix.
 #include "token_matrix.inc"
 
+static int RunLocalServiceApiCallerChild(
+        const std::wstring& profile_name, const std::wstring& report_path) {
+    g_report_path = report_path;
+    PSID package_sid_raw = nullptr;
+    const HRESULT sid_result =
+        DeriveAppContainerSidFromAppContainerName(profile_name.c_str(),
+            &package_sid_raw);
+    if (FAILED(sid_result))
+        throw std::runtime_error(
+            "DeriveAppContainerSidFromAppContainerName(LocalService API child) failed;hr=" +
+            std::to_string(static_cast<unsigned long>(sid_result)));
+    ScopedSidAllocation package_sid;
+    package_sid.value = package_sid_raw;
+    if (!package_sid.value || !IsValidSid(package_sid.value))
+        throw std::runtime_error(
+            "LocalService API child derived an invalid AppContainer SID");
+    SECURITY_CAPABILITIES security{};
+    security.AppContainerSid = package_sid.value;
+    security.Capabilities = nullptr;
+    security.CapabilityCount = 0;
+    HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+    using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
+        HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+    auto create_appcontainer_token = kernelbase
+        ? reinterpret_cast<CreateAppContainerTokenFunction>(
+            GetProcAddress(kernelbase, "CreateAppContainerToken"))
+        : nullptr;
+    if (!create_appcontainer_token)
+        throw std::runtime_error(
+            "CreateAppContainerToken export is unavailable in LocalService API child");
+    ScopedTokenHandle caller_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+        &caller_token.value),
+        "OpenProcessToken(LocalService API child caller)");
+    AppendServiceReport(
+        L"localservice-create-appcontainer-token-child-caller-state;pid=" +
+        std::to_wstring(GetCurrentProcessId()) +
+        L";caller-user=" + TokenUserSid(caller_token.value) +
+        L";caller-token=" + FormatTokenComparison(
+            caller_token.value, L"fresh-localservice-child"));
+    HANDLE appcontainer_raw = nullptr;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL created = create_appcontainer_token(
+        caller_token.value, &security, &appcontainer_raw);
+    const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+    ScopedTokenHandle appcontainer_token;
+    appcontainer_token.value = appcontainer_raw;
+    DWORD is_appcontainer = 0;
+    DWORD returned = 0;
+    const BOOL query_ok = created && appcontainer_token.value &&
+        GetTokenInformation(appcontainer_token.value, TokenIsAppContainer,
+            &is_appcontainer, sizeof(is_appcontainer), &returned);
+    AppendServiceReport(
+        L"localservice-create-appcontainer-token-child-result=" +
+        std::wstring(created ? L"success" : L"failed") +
+        L";win32=" + std::to_wstring(create_error) +
+        L";is-appcontainer=" +
+        std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
+        L";query-win32=" +
+        std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
+    if (appcontainer_token.value)
+        appcontainer_token.CloseChecked(
+            "CloseHandle(LocalService API child AppContainer token)");
+    caller_token.CloseChecked(
+        "CloseHandle(LocalService API child caller token)");
+    return ERROR_SUCCESS;
+}
+
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc == 4 && std::wstring(argv[1]) == L"--localservice-api-child")
+            return RunLocalServiceApiCallerChild(argv[2], argv[3]);
         // Dedicated child modes let the cleanup test exercise both a live
         // resumed process and one that exits naturally before guard teardown.
         if (argc == 2 && std::wstring(argv[1]) == L"--cleanup-guard-child") {
