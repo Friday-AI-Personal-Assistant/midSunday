@@ -1688,10 +1688,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     }
                     const std::wstring module_path(
                         module_path_buffer.data(), module_path_length);
-                    std::wstring child_command = L"\\\"" + module_path +
-                        L"\\\" --localservice-api-child \\\"" +
-                        std::wstring(profile_name) + L"\\\" \\\"" +
-                        g_report_path + L"\\\"";
+                    std::wstring child_command = L"\"" + module_path +
+                        L"\" --localservice-api-child \"" +
+                        std::wstring(profile_name) + L"\" \"" +
+                        g_report_path + L"\"";
                     struct ChildHandle {
                         HANDLE value = nullptr;
                         ~ChildHandle() { if (value) CloseHandle(value); }
