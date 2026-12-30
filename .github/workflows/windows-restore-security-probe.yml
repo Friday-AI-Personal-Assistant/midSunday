@@ -112,21 +112,29 @@ jobs:
             $proofOutput = @(& $exe $minimalExe $fixtureForService 2>&1)
             $proofExitCode = $LASTEXITCODE
             $proofOutput | ForEach-Object { Write-Output $_ }
-            $beforeRecord = @($proofOutput | ForEach-Object { "$_" } |
-              Where-Object { $_ -match "DIAGNOSTIC: localservice-create-appcontainer-token-call=before;" } |
-              Select-Object -First 1)
-            $afterRecord = @($proofOutput | ForEach-Object { "$_" } |
-              Where-Object { $_ -match "DIAGNOSTIC: localservice-create-appcontainer-token-call=after;" } |
-              Select-Object -First 1)
+            # Parse the complete native output as text so each boundary is
+            # selected by its explicit before/after marker, not by pipeline
+            # enumeration or a reused PowerShell automatic variable.
+            $proofText = ($proofOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+            $beforeRecords = [regex]::Matches(
+              $proofText,
+              "(?m)^DIAGNOSTIC: localservice-create-appcontainer-token-call=before;[^\r\n]*")
+            $afterRecords = [regex]::Matches(
+              $proofText,
+              "(?m)^DIAGNOSTIC: localservice-create-appcontainer-token-call=after;[^\r\n]*")
+            $beforeRecord = if ($beforeRecords.Count -eq 1) { $beforeRecords[0].Value } else { $null }
+            $afterRecord = if ($afterRecords.Count -eq 1) { $afterRecords[0].Value } else { $null }
             $beforeMatch = $null
             $afterMatch = $null
-            if ($beforeRecord.Count -gt 0 -and $afterRecord.Count -gt 0) {
+            if ($beforeRecord -and $afterRecord) {
+              Write-Output "ProcMon direct API extracted before record: $beforeRecord"
+              Write-Output "ProcMon direct API extracted after record: $afterRecord"
               $beforeMatch = [regex]::Match(
-                $beforeRecord[0],
+                $beforeRecord,
                 "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
               $afterMatch = [regex]::Match(
-                $afterRecord[0],
-                "local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
+                $afterRecord,
+                "pid=\d+;tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
             }
             if ($beforeMatch -and $beforeMatch.Success -and
                 $afterMatch -and $afterMatch.Success) {
@@ -145,6 +153,12 @@ jobs:
               $directApiAfterTime = [TimeSpan]::ParseExact(
                 $directApiAfterText, "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
+              if ($directApiBeforeText -eq $directApiAfterText) {
+                throw "Native direct API before/after timestamps unexpectedly match; exact ProcMon correlation is invalid."
+              }
+              if ($directApiAfterTime -lt $directApiBeforeTime) {
+                throw "Native direct API after timestamp precedes before timestamp; exact ProcMon correlation is invalid."
+              }
               $directApiTime = $directApiBeforeTime.ToString(
                 "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
