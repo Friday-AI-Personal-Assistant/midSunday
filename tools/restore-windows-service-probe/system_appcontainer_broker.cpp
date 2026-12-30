@@ -414,7 +414,7 @@ std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
          << L";primary-group=" << primary_sid
          << L";groups=" << FormatTokenSidAttributesForComparison(token, TokenGroups)
          << L";restricting-sids=" << FormatTokenSidAttributesForComparison(token, TokenRestrictedSids)
-         << L";capabilities=[" << capabilities << L"]"
+         << L";capabilities=" << capabilities
          << L";privileges=" << privilege_list.str()
          << L";authentication-id=" << auth.HighPart << L":" << auth.LowPart
          << L";appcontainer=" << is_appcontainer;
