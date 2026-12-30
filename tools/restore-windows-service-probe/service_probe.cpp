@@ -10031,12 +10031,16 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wstring direct_call_caller_state;
     std::wstring direct_call_before;
     std::wstring direct_call_after;
+    std::wstring child_call_caller_state;
+    std::wstring child_call_result;
     {
         std::wistringstream report_lines(report);
         std::wstring report_line;
         size_t caller_state_count = 0;
         size_t before_count = 0;
         size_t after_count = 0;
+        size_t child_caller_state_count = 0;
+        size_t child_result_count = 0;
         while (std::getline(report_lines, report_line)) {
             if (report_line.rfind(
                     L"localservice-create-appcontainer-token-caller-state;", 0) == 0) {
@@ -10050,6 +10054,14 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                            L"localservice-create-appcontainer-token-call=after;", 0) == 0) {
                 direct_call_after = report_line;
                 ++after_count;
+            } else if (report_line.rfind(
+                           L"localservice-create-appcontainer-token-child-caller-state;", 0) == 0) {
+                child_call_caller_state = report_line;
+                ++child_caller_state_count;
+            } else if (report_line.rfind(
+                           L"localservice-create-appcontainer-token-child-result=", 0) == 0) {
+                child_call_result = report_line;
+                ++child_result_count;
             }
         }
         if (caller_state_count != 1 || before_count != 1 || after_count != 1) {
@@ -10059,13 +10071,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 std::to_string(caller_state_count) + ";before=" +
                 std::to_string(before_count) + ";after=" + std::to_string(after_count));
         }
+        if (child_caller_state_count != 1 || child_result_count != 1) {
+            throw std::runtime_error(
+                "fresh LocalService child API caller/result records were missing or duplicated; "
+                "caller-state=" + std::to_string(child_caller_state_count) +
+                ";result=" + std::to_string(child_result_count));
+        }
     }
-    // Surface the exact process-token snapshot captured immediately before the
-    // original API call. It is observational only and is emitted alongside the
-    // already-correlated before/after markers for the same process and thread.
+    // Surface both the original service caller and the independent fresh child.
+    // These records are observational; they do not change either token.
     std::wcout << L"DIAGNOSTIC: " << direct_call_caller_state << L"\n";
     std::wcout << L"DIAGNOSTIC: " << direct_call_before << L"\n";
     std::wcout << L"DIAGNOSTIC: " << direct_call_after << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << child_call_caller_state << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << child_call_result << L"\n";
     if (report.find(L"staging=deleted") == std::wstring::npos)
         throw std::runtime_error("service did not prove successful staging marker deletion");
     if (std::filesystem::exists(cleanup.staging_root + L"\\service-marker.txt"))
@@ -10221,6 +10240,12 @@ static int RunLocalServiceApiCallerChild(
     const BOOL query_ok = created && appcontainer_token.value &&
         GetTokenInformation(appcontainer_token.value, TokenIsAppContainer,
             &is_appcontainer, sizeof(is_appcontainer), &returned);
+    AppendServiceReport(
+        L"localservice-create-appcontainer-token-child-caller-state;pid=" +
+        std::to_wstring(GetCurrentProcessId()) +
+        L";caller-user=" + TokenUserSid(caller_token.value) +
+        L";caller-token=" + FormatTokenComparison(
+            caller_token.value, L"fresh-localservice-child"));
     AppendServiceReport(
         L"localservice-create-appcontainer-token-child-result=" +
         std::wstring(created ? L"success" : L"failed") +
