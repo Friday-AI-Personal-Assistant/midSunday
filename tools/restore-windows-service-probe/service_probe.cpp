@@ -8303,8 +8303,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         report.flush();
         if (!report) throw std::runtime_error("cannot flush LocalService profile bootstrap API comparison");
     }
-    // The harness reads cleanup.report after this bootstrap comparison is
-    // appended, so the normal report refresh will include this record.
+    // Print the validated comparison at its source. Later service startup and
+    // report refreshes may replace or snapshot the shared report file, so relying
+    // only on the final report-prefix filter can silently hide this evidence.
+    std::wcout << L"APPCONTAINER-DIAGNOSTIC: localservice-profile-bootstrap-api-comparison="
+               << bootstrap_api_record << L"\\n";
 
     // This workflow run owns a disposable LocalService AppContainer profile.
     // Grant only the restricted service SID the exact profile-write rights
@@ -8806,7 +8809,6 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-appcontainer-inherited-desktop=",
         L"localservice-added-user-sid-restricting-clone=",
         L"bootstrap-create-appcontainer-token=",
-        L"localservice-profile-bootstrap-api-comparison=",
         L"localservice-asuser-appcontainer-source-token=",
         L"localservice-asuser-appcontainer-create=",
         // Surface the broker's actual source/child token snapshots. The
