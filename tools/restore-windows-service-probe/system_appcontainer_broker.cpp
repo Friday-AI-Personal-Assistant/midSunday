@@ -2585,6 +2585,109 @@ void VerifyRestrictedSidDualAccessCanary(HANDLE local_service_token) {
     const DWORD service_sid_error = service_sid_open ? ERROR_SUCCESS : GetLastError();
     HANDLE world_open = OpenEventW(EVENT_MODIFY_STATE, FALSE, world_only.name.c_str());
     const DWORD world_error = world_open ? ERROR_SUCCESS : GetLastError();
+
+    // Compare both user-mode access-check APIs with the kernel's decision
+    // against the exact security descriptor on each disposable event object.
+    // This avoids comparing synthetic descriptors with a separate kernel
+    // canary and keeps the same effective restricted thread token throughout.
+    AUTHZ_RESOURCE_MANAGER_HANDLE comparison_rm = nullptr;
+    AUTHZ_CLIENT_CONTEXT_HANDLE comparison_context = nullptr;
+    HANDLE comparison_token = nullptr;
+    DWORD comparison_rm_error = ERROR_SUCCESS;
+    DWORD comparison_token_error = ERROR_SUCCESS;
+    DWORD comparison_context_error = ERROR_SUCCESS;
+    const BOOL comparison_rm_ok = AuthzInitializeResourceManager(
+        AUTHZ_RM_FLAG_NO_AUDIT, nullptr, nullptr, nullptr,
+        L"midSunday restricted-token kernel comparison", &comparison_rm);
+    if (!comparison_rm_ok) comparison_rm_error = GetLastError();
+    const BOOL comparison_token_ok = OpenThreadToken(
+        GetCurrentThread(), TOKEN_QUERY, TRUE, &comparison_token);
+    if (!comparison_token_ok) comparison_token_error = GetLastError();
+    if (comparison_rm_ok && comparison_token_ok) {
+        LUID identifier{};
+        if (!AuthzInitializeContextFromToken(0, comparison_token, comparison_rm,
+            nullptr, identifier, nullptr, &comparison_context))
+            comparison_context_error = GetLastError();
+    } else {
+        comparison_context_error = comparison_rm_ok ? comparison_token_error : comparison_rm_error;
+    }
+
+    auto compare_kernel_object = [&](const wchar_t* label, HANDLE object,
+                                     DWORD kernel_open_error) {
+        PACL object_dacl = nullptr;
+        PSECURITY_DESCRIPTOR object_descriptor = nullptr;
+        const DWORD descriptor_status = GetSecurityInfo(
+            object, SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                DACL_SECURITY_INFORMATION,
+            nullptr, nullptr, &object_dacl, nullptr, &object_descriptor);
+        BOOL accesscheck_ok = FALSE;
+        BOOL accesscheck_allowed = FALSE;
+        DWORD accesscheck_error = ERROR_SUCCESS;
+        ACCESS_MASK accesscheck_granted = 0;
+        if (descriptor_status == ERROR_SUCCESS && object_descriptor && comparison_token) {
+            GENERIC_MAPPING event_mapping{
+                EVENT_QUERY_STATE | SYNCHRONIZE,
+                EVENT_MODIFY_STATE | SYNCHRONIZE,
+                SYNCHRONIZE,
+                EVENT_ALL_ACCESS
+            };
+            DWORD privilege_bytes = 4096;
+            std::vector<BYTE> privilege_buffer(privilege_bytes);
+            accesscheck_ok = AccessCheck(object_descriptor, comparison_token,
+                EVENT_MODIFY_STATE, &event_mapping,
+                reinterpret_cast<PPRIVILEGE_SET>(privilege_buffer.data()),
+                &privilege_bytes, &accesscheck_granted, &accesscheck_allowed);
+            if (!accesscheck_ok) accesscheck_error = GetLastError();
+        } else {
+            accesscheck_error = descriptor_status != ERROR_SUCCESS
+                ? descriptor_status : comparison_token_error;
+        }
+
+        BOOL authz_ok = FALSE;
+        DWORD authz_allowed_error = ERROR_SUCCESS;
+        DWORD authz_api_error = ERROR_SUCCESS;
+        ACCESS_MASK authz_granted = 0;
+        if (descriptor_status == ERROR_SUCCESS && object_descriptor && comparison_context) {
+            AUTHZ_ACCESS_REQUEST request{};
+            request.DesiredAccess = EVENT_MODIFY_STATE;
+            AUTHZ_ACCESS_REPLY reply{};
+            reply.ResultListLength = 1;
+            reply.GrantedAccessMask = &authz_granted;
+            reply.Error = &authz_allowed_error;
+            authz_ok = AuthzAccessCheck(0, comparison_context, &request, nullptr,
+                object_descriptor, nullptr, 0, &reply, nullptr);
+            if (!authz_ok) authz_api_error = GetLastError();
+        } else {
+            authz_api_error = descriptor_status != ERROR_SUCCESS
+                ? descriptor_status : comparison_context_error;
+        }
+
+        std::wstringstream comparison_line;
+        comparison_line << L"system-broker-restricted-token-kernel-comparison="
+            << label
+            << L";kernel-open-win32=" << kernel_open_error
+            << L";descriptor-win32=" << descriptor_status
+            << L";accesscheck-ok=" << (accesscheck_ok ? 1 : 0)
+            << L";accesscheck-allowed=" << (accesscheck_allowed ? 1 : 0)
+            << L";accesscheck-granted=0x" << std::hex << accesscheck_granted << std::dec
+            << L";accesscheck-win32=" << accesscheck_error
+            << L";authz-ok=" << (authz_ok ? 1 : 0)
+            << L";authz-allowed=" << (authz_ok && authz_allowed_error == ERROR_SUCCESS ? 1 : 0)
+            << L";authz-granted=0x" << std::hex << authz_granted << std::dec
+            << L";authz-result-error=" << authz_allowed_error
+            << L";authz-win32=" << authz_api_error;
+        AppendReport(comparison_line.str());
+        if (object_descriptor) LocalFree(object_descriptor);
+    };
+
+    compare_kernel_object(L"ordinary-user-only", local_service_only.handle, local_service_error);
+    compare_kernel_object(L"service-restricting-sid-only", service_sid_only.handle, service_sid_error);
+    compare_kernel_object(L"everyone-restricting-sid-only", world_only.handle, world_error);
+    if (comparison_context) AuthzFreeContext(comparison_context);
+    if (comparison_token) CloseHandle(comparison_token);
+    if (comparison_rm) AuthzFreeResourceManager(comparison_rm);
+
     if (local_service_open) CloseHandle(local_service_open);
     if (service_sid_open) CloseHandle(service_sid_open);
     if (world_open) CloseHandle(world_open);
