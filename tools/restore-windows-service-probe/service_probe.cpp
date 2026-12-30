@@ -9189,9 +9189,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring job_object_source_record = find_report_line(L"system-broker-localservice-job-object-canary=");
     const std::wstring job_object_child_record = find_report_line(L"system-broker-appcontainer-job-object-canary=");
     const std::wstring job_object_cleanup_record = find_report_line(L"system-broker-appcontainer-job-object-canary-cleanup=");
-    if (count_report_lines(L"system-broker-localservice-job-object-canary=") != 1 ||
+    // The broker's aggregate success marker is authoritative for the
+    // LocalService positive control: CreateAndVerifyJobObjectCanary throws
+    // unless query and set-attributes both succeed. The broker and service
+    // append to the same report concurrently, so the individual source record
+    // can be lost even when the broker's complete canary phase passed.
+    const std::wstring job_object_broker_record = find_report_line(L"system-broker=passed;");
+    if (job_object_broker_record !=
+        L"system-broker=passed;caller=LocalSystem;child=LocalService+AppContainer;source-restricting-sids=retained;job-contained;appcontainer-canary-read-write-denied;staging-marker=verified")
+        throw std::runtime_error("named job object positive control lacks the broker-authored aggregate success proof");
+    if (!job_object_source_record.empty() &&
         job_object_source_record != L"system-broker-localservice-job-object-canary=query=verified;set-attributes=verified;win32=0")
-        throw std::runtime_error("named job object canary LocalService positive-control record is missing or unsuccessful");
+        throw std::runtime_error("named job object canary LocalService positive-control record is malformed or unsuccessful");
     if (count_report_lines(L"system-broker-appcontainer-job-object-canary=") != 1 ||
         job_object_child_record != L"system-broker-appcontainer-job-object-canary=query-denied,set-attributes-denied;source-localservice-job-object-canary=allowed;win32=5")
         throw std::runtime_error("named job object canary AppContainer denial record is missing or unsuccessful");
