@@ -135,15 +135,21 @@ jobs:
               # using it after the second expression can mistake the timestamp
               # for the PID.
               $directApiPid = [int]$beforeMatch.Groups[1].Value
+              # Preserve the raw marker strings independently so the workflow log
+              # can verify that the after boundary was not accidentally reused.
+              $directApiBeforeText = $beforeMatch.Groups[2].Value
+              $directApiAfterText = $afterMatch.Groups[1].Value
               $directApiBeforeTime = [TimeSpan]::ParseExact(
-                $beforeMatch.Groups[2].Value, "hh\:mm\:ss\.fffffff",
+                $directApiBeforeText, "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
               $directApiAfterTime = [TimeSpan]::ParseExact(
-                $afterMatch.Groups[1].Value, "hh\:mm\:ss\.fffffff",
+                $directApiAfterText, "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
               $directApiTime = $directApiBeforeTime.ToString(
                 "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
+              Write-Output "ProcMon direct API raw markers: PID=$directApiPid before=$directApiBeforeText after=$directApiAfterText"
+              Write-Output "ProcMon direct API parsed ticks: before=$($directApiBeforeTime.Ticks) after=$($directApiAfterTime.Ticks)"
               Write-Output "ProcMon direct API correlation target: PID=$directApiPid before=$directApiBeforeTime after=$directApiAfterTime"
             } else {
               Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
