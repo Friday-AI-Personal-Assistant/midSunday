@@ -5622,6 +5622,104 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         L";source-user=" +
                         (TokenUserSid(bootstrap_source_token.value) == L"S-1-5-19"
                             ? L"LocalService" : TokenUserSid(bootstrap_source_token.value));
+
+                    // Diagnostic-only reconstruction: start from the successful
+                    // ordinary LocalService bootstrap token and create disposable
+                    // restricted-token copies carrying the same four restricting
+                    // SID classes observed on the real Restore service token.
+                    // The real SCM service token is never modified or replaced.
+                    ScopedLocalAllocation<PSID> matrix_service_sid;
+                    ScopedLocalAllocation<PSID> matrix_world_sid;
+                    ScopedLocalAllocation<PSID> matrix_logon_sid;
+                    ScopedLocalAllocation<PSID> matrix_write_restricted_sid;
+                    Check(ConvertStringSidToSidW(service_sid.c_str(), &matrix_service_sid.value),
+                        "ConvertStringSidToSidW(bootstrap matrix Restore service SID)");
+                    Check(ConvertStringSidToSidW(L"S-1-1-0", &matrix_world_sid.value),
+                        "ConvertStringSidToSidW(bootstrap matrix Everyone SID)");
+                    const std::wstring matrix_logon_sid_text = ReadTokenLogonSid(bootstrap_source_token.value);
+                    Check(ConvertStringSidToSidW(matrix_logon_sid_text.c_str(), &matrix_logon_sid.value),
+                        "ConvertStringSidToSidW(bootstrap matrix logon SID)");
+                    Check(ConvertStringSidToSidW(L"S-1-5-33", &matrix_write_restricted_sid.value),
+                        "ConvertStringSidToSidW(bootstrap matrix Write Restricted SID)");
+
+                    const std::vector<PSID> matrix_sid_values = {
+                        matrix_service_sid.value, matrix_world_sid.value,
+                        matrix_logon_sid.value, matrix_write_restricted_sid.value
+                    };
+                    const std::vector<std::wstring> matrix_sid_names = {
+                        L"restore-service", L"everyone", L"logon", L"write-restricted"
+                    };
+                    auto run_bootstrap_restricted_case = [&](const std::wstring& label,
+                        const std::vector<size_t>& selected_indices) {
+                        std::vector<SID_AND_ATTRIBUTES> restricting_entries;
+                        restricting_entries.reserve(selected_indices.size());
+                        for (const size_t index : selected_indices) {
+                            if (index >= matrix_sid_values.size())
+                                throw std::runtime_error("bootstrap restricted-token matrix SID index is invalid");
+                            SID_AND_ATTRIBUTES entry{};
+                            entry.Sid = matrix_sid_values[index];
+                            entry.Attributes = 0;
+                            restricting_entries.push_back(entry);
+                        }
+
+                        ScopedTokenHandle diagnostic_restricted_source;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL restricted_created = CreateRestrictedToken(
+                            bootstrap_source_token.value, 0, 0, nullptr, 0, nullptr,
+                            static_cast<DWORD>(restricting_entries.size()),
+                            restricting_entries.empty() ? nullptr : restricting_entries.data(),
+                            &diagnostic_restricted_source.value);
+                        const DWORD restricted_create_error =
+                            restricted_created ? ERROR_SUCCESS : GetLastError();
+                        if (!restricted_created) {
+                            std::wcerr << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
+                                << label << L";create-restricted-token=failed;win32="
+                                << restricted_create_error << L"\\n";
+                            return;
+                        }
+
+                        const auto observed_restricting_sids =
+                            TokenSidList(diagnostic_restricted_source.value, TokenRestrictedSids);
+                        if (observed_restricting_sids.size() != selected_indices.size())
+                            throw std::runtime_error("bootstrap restricted-token matrix returned an unexpected restricting-SID count");
+
+                        HANDLE diagnostic_appcontainer_raw = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL diagnostic_created = bootstrap_create_appcontainer_token(
+                            diagnostic_restricted_source.value, &bootstrap_security,
+                            &diagnostic_appcontainer_raw);
+                        const DWORD diagnostic_error =
+                            diagnostic_created ? ERROR_SUCCESS : GetLastError();
+                        ScopedTokenHandle diagnostic_appcontainer;
+                        diagnostic_appcontainer.value = diagnostic_appcontainer_raw;
+                        DWORD diagnostic_is_appcontainer = 0;
+                        DWORD diagnostic_returned = 0;
+                        const BOOL diagnostic_query_ok = diagnostic_created &&
+                            diagnostic_appcontainer.value &&
+                            GetTokenInformation(diagnostic_appcontainer.value,
+                                TokenIsAppContainer, &diagnostic_is_appcontainer,
+                                sizeof(diagnostic_is_appcontainer), &diagnostic_returned);
+                        std::wcerr << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
+                            << label << L";restricting-sid-count="
+                            << observed_restricting_sids.size()
+                            << L";create-appcontainer-token="
+                            << (diagnostic_created ? L"success" : L"failed")
+                            << L";win32=" << diagnostic_error
+                            << L";is-appcontainer="
+                            << (diagnostic_query_ok && diagnostic_is_appcontainer ? 1 : 0)
+                            << L"\\n";
+                    };
+
+                    run_bootstrap_restricted_case(L"all-four",
+                        {0, 1, 2, 3});
+                    run_bootstrap_restricted_case(L"restore-service-only", {0});
+                    run_bootstrap_restricted_case(L"everyone-only", {1});
+                    run_bootstrap_restricted_case(L"logon-only", {2});
+                    run_bootstrap_restricted_case(L"write-restricted-only", {3});
+                    run_bootstrap_restricted_case(L"all-except-restore-service", {1, 2, 3});
+                    run_bootstrap_restricted_case(L"all-except-everyone", {0, 2, 3});
+                    run_bootstrap_restricted_case(L"all-except-logon", {0, 1, 3});
+                    run_bootstrap_restricted_case(L"all-except-write-restricted", {0, 1, 2});
                 }
             }
 
