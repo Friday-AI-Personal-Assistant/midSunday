@@ -883,7 +883,8 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         const DWORD api_flags = spec.write_restricted ? WRITE_RESTRICTED : 0;
         std::wstring api_text;
         if (spec.disable_group_after_duplicate)
-            api_text = L"DuplicateTokenEx(TOKEN_ADJUST_GROUPS)+AdjustTokenGroups(disable S-1-5-33)";
+            api_text = L"DuplicateTokenEx(TOKEN_ADJUST_GROUPS)+AdjustTokenGroups(disable " +
+                (spec.disable_sids.empty() ? std::wstring(L"<missing-SID>") : spec.disable_sids[0]) + L")";
         else if (spec.duplicate_only)
             api_text = L"DuplicateTokenEx(MAXIMUM_ALLOWED,SecurityImpersonation,TokenPrimary)";
         else
@@ -899,8 +900,10 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         if (spec.disable_group_after_duplicate) {
             // AdjustTokenGroups operates on an impersonation token. Do not attempt
             // to mutate a primary-token duplicate: create a disposable impersonation
-            // duplicate, adjust only that copy, then create a primary duplicate for
-            // the downstream CreateAppContainerToken/CreateProcessAsUserW probes.
+            // duplicate, adjust only the requested group on that copy, then create a
+            // primary duplicate for downstream diagnostic probes. This experiment
+            // compares S-1-5-33 with a separate ordinary-group control; neither
+            // disposable token can modify the SCM source token.
             HANDLE adjustable_impersonation = nullptr;
             const DWORD adjust_access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_GROUPS;
             ok = DuplicateTokenEx(source, adjust_access, nullptr,
@@ -929,7 +932,7 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
                 struct OneGroupState { DWORD GroupCount; SID_AND_ATTRIBUTES Groups[1]; } state{};
                 state.GroupCount = 1;
                 state.Groups[0].Sid = reinterpret_cast<PSID>(disabled_sid_storage[0].data());
-                state.Groups[0].Attributes = 0; // disable only the normal group; keep the restricting SID list intact
+                state.Groups[0].Attributes = 0; // disable only the requested ordinary group; keep restricting SIDs intact
                 SetLastError(ERROR_SUCCESS);
                 adjusted = AdjustTokenGroups(adjustable_impersonation, FALSE,
                     reinterpret_cast<PTOKEN_GROUPS>(&state), sizeof(state), nullptr, nullptr);
@@ -986,7 +989,8 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
     if (spec.id == L"S0-direct" || spec.id == L"M5-full" ||
         spec.id == L"R-direct" || spec.id == L"R-dup" ||
         spec.id == L"R-disable-writerestricted-group" ||
-        spec.id == L"R-adjust-writerestricted-group") {
+        spec.id == L"R-adjust-writerestricted-group" ||
+        spec.id == L"R-adjust-control-group") {
         HANDLE test_token = spec.direct ? source : derived;
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
             HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
@@ -1363,6 +1367,11 @@ static void RunPhase(wchar_t phase) {
             L"Duplicate the exact SCM token, disable S-1-5-33 only as a normal group with AdjustTokenGroups, retain all restricting SIDs, then CreateProcessAsUserW");
         adjusted_write_restricted_group.disable_group_after_duplicate = true;
         adjusted_write_restricted_group.disable_sids = {L"S-1-5-33"};
+        CaseSpec& adjusted_control_group = add(
+            L"R-adjust-control-group", sim,
+            L"Disposable duplicate of the exact SCM token; disable ordinary S-1-5-11 only as a control, retain all restricting SIDs");
+        adjusted_control_group.disable_group_after_duplicate = true;
+        adjusted_control_group.disable_sids = {L"S-1-5-11"};
     }
 
     for (const auto& spec : specs) {
