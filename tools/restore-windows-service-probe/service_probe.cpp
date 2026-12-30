@@ -5690,7 +5690,6 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                                 label + L";create-restricted-token=failed;win32=" +
                                 std::to_wstring(restricted_create_error) + L"\n";
                             return;
-                            return;
                         }
 
                         const auto observed_restricting_sids =
@@ -5764,7 +5763,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                    << L"appcontainer-profile-sid=" << package_sid_text << L"\n"
                    << L"appcontainer-profile-folder=" << profile_folder_path << L"\n"
                    << enumeration_report << L"\n"
-                   << bootstrap_api_report << L"\n"\n                   << bootstrap_matrix_report;
+                   << bootstrap_api_report << L"\n"
+                   << bootstrap_matrix_report;
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
@@ -8435,10 +8435,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     size_t bootstrap_matrix_offset = 0;
     const std::wstring bootstrap_matrix_prefix = L"bootstrap-restricted-matrix=";
     while ((bootstrap_matrix_offset = profile_report.find(bootstrap_matrix_prefix, bootstrap_matrix_offset)) != std::wstring::npos) {
-        const size_t record_end = profile_report.find_first_of(L"\\r\\n", bootstrap_matrix_offset);
+        const size_t record_end = profile_report.find_first_of(L"\r\n", bootstrap_matrix_offset);
         const std::wstring record = profile_report.substr(bootstrap_matrix_offset,
             record_end == std::wstring::npos ? std::wstring::npos : record_end - bootstrap_matrix_offset);
-        std::wcout << L"APPCONTAINER-DIAGNOSTIC: " << record << L"\\n";
+        std::wcout << L"APPCONTAINER-DIAGNOSTIC: " << record << L"\n";
         ++bootstrap_matrix_record_count;
         bootstrap_matrix_offset = record_end == std::wstring::npos ? profile_report.size() : record_end + 1;
     }
