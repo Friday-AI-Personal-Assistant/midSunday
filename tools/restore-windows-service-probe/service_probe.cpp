@@ -7867,7 +7867,7 @@ L"localservice-create-appcontainer-token=",
     const size_t ordinary_group_probe_start = report.find(ordinary_group_probe_prefix);
     if (ordinary_group_probe_start == std::wstring::npos)
         throw std::runtime_error("SYSTEM broker report omitted the disposable ordinary service-SID group comparison");
-    const size_t ordinary_group_probe_end = report.find_first_of(L"\\r\\n", ordinary_group_probe_start);
+    const size_t ordinary_group_probe_end = report.find_first_of(L"\r\n", ordinary_group_probe_start);
     const std::wstring ordinary_group_probe_record = report.substr(
         ordinary_group_probe_start,
         ordinary_group_probe_end == std::wstring::npos
