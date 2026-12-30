@@ -1066,6 +1066,52 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
             if (appcontainer_token && !CloseHandle(appcontainer_token))
                 throw std::runtime_error("CloseHandle(token-matrix CreateAppContainerToken result) failed with Win32 error " +
                     std::to_string(GetLastError()));
+
+            // Handle-rights control: the authoritative SCM source handle may
+            // have a narrower granted-access mask than a fresh duplicate. Compare
+            // the API result using a disposable TOKEN_ALL_ACCESS primary duplicate.
+            // This is diagnostic only; the SCM token itself is never modified.
+            if (spec.id == L"R-direct") {
+                HANDLE all_access_duplicate = nullptr;
+                SetLastError(ERROR_SUCCESS);
+                const BOOL duplicated = DuplicateTokenEx(
+                    test_token, TOKEN_ALL_ACCESS, nullptr,
+                    SecurityImpersonation, TokenPrimary, &all_access_duplicate);
+                const DWORD duplicate_error = duplicated ? ERROR_SUCCESS : GetLastError();
+                ReportText(L"mx.case[" + label + L"].all-access-duplicate=" +
+                    std::wstring(duplicated ? L"success" : L"failed") +
+                    L";win32=" + std::to_wstring(duplicate_error));
+                if (duplicated && all_access_duplicate) {
+                    HANDLE all_access_appcontainer = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL all_access_created = create_appcontainer_token(
+                        all_access_duplicate, &security, &all_access_appcontainer);
+                    const DWORD all_access_error = all_access_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    DWORD all_access_is_appcontainer = 0;
+                    DWORD all_access_returned = 0;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL all_access_query = all_access_created &&
+                        all_access_appcontainer &&
+                        GetTokenInformation(all_access_appcontainer, TokenIsAppContainer,
+                            &all_access_is_appcontainer, sizeof(all_access_is_appcontainer),
+                            &all_access_returned);
+                    const DWORD all_access_query_error = all_access_query
+                        ? ERROR_SUCCESS : GetLastError();
+                    ReportText(L"mx.case[" + label + L"].create-appcontainer-token-all-access-duplicate=" +
+                        std::wstring(all_access_created ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(all_access_error) +
+                        L";is-appcontainer=" +
+                        std::to_wstring(all_access_query && all_access_is_appcontainer ? 1 : 0) +
+                        L";query-win32=" + std::to_wstring(all_access_query_error));
+                    if (all_access_appcontainer && !CloseHandle(all_access_appcontainer))
+                        throw std::runtime_error("CloseHandle(all-access duplicate AppContainer result) failed with Win32 error " +
+                            std::to_string(GetLastError()));
+                    if (!CloseHandle(all_access_duplicate))
+                        throw std::runtime_error("CloseHandle(all-access token duplicate) failed with Win32 error " +
+                            std::to_string(GetLastError()));
+                }
+            }
         }
     }
 
