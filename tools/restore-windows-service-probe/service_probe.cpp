@@ -8276,6 +8276,30 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // a text report here: that adds a second, unrelated serialization failure
     // point and is not needed to establish profile identity.
 
+    // Surface the profile-bootstrap CreateAppContainerToken result beside the
+    // restricted-service result. The bootstrap service runs as LocalService
+    // without SERVICE_SID_TYPE_RESTRICTED, so this is a controlled caller-token
+    // comparison. Preserve the full source-token shape reported by that phase;
+    // do not treat the comparison as a fix or alter either service token.
+    const std::wstring bootstrap_api_prefix = L"bootstrap-create-appcontainer-token=";
+    const size_t bootstrap_api_start = profile_report.find(bootstrap_api_prefix);
+    if (bootstrap_api_start == std::wstring::npos)
+        throw std::runtime_error("LocalService profile bootstrap report omitted its CreateAppContainerToken comparison");
+    const size_t bootstrap_api_end = profile_report.find_first_of(L"\\r\\n", bootstrap_api_start);
+    const std::wstring bootstrap_api_record = profile_report.substr(
+        bootstrap_api_start,
+        bootstrap_api_end == std::wstring::npos
+            ? std::wstring::npos : bootstrap_api_end - bootstrap_api_start);
+    if (bootstrap_api_record.find(L";source-user=LocalService") == std::wstring::npos)
+        throw std::runtime_error("LocalService profile bootstrap CreateAppContainerToken comparison did not identify the LocalService source token");
+    {
+        std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
+        if (!report) throw std::runtime_error("cannot append LocalService profile bootstrap API comparison");
+        report << L"localservice-profile-bootstrap-api-comparison=" << bootstrap_api_record << L"\\n";
+        report.flush();
+        if (!report) throw std::runtime_error("cannot flush LocalService profile bootstrap API comparison");
+    }
+
     // This workflow run owns a disposable LocalService AppContainer profile.
     // Grant only the restricted service SID the exact profile-write rights
     // Windows denied in the earlier read-only diagnostics. Never touch a
