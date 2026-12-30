@@ -758,7 +758,7 @@ void ReportProfileFolderContexts(HANDLE local_service_token) {
         throw std::runtime_error("RevertToSelf after AppContainer profile-folder diagnostic failed;win32=" +
             std::to_string(GetLastError()));
 }
-void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
+void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token, HANDLE source_primary_token) {
     // Initialize Authz under the broker's SYSTEM identity before impersonation.
     // Build the client context later from the effective restricted thread token.
     AUTHZ_RESOURCE_MANAGER_HANDLE authz_resource_manager = nullptr;
@@ -6899,7 +6899,7 @@ void RunBroker() {
     // context. Compare LocalSystem process context with the exact LocalService
     // source-token thread context before attempting AppContainer launch.
     ReportProfileFolderContexts(local_service_impersonation_token.value);
-    ReportLocalServiceAppContainerRegistryAccess(local_service_impersonation_token.value);
+    ReportLocalServiceAppContainerRegistryAccess(local_service_impersonation_token.value, source_token.value);
     ReportLocalServicePathAccess(local_service_impersonation_token.value);
 
     SIZE_T attribute_bytes = 0;

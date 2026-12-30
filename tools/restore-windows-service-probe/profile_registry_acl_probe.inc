@@ -104,7 +104,12 @@ AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
 
     if (ready) {
         SetLastError(ERROR_SUCCESS);
-        const BOOL duplicated = DuplicateTokenEx(impersonation_token, TOKEN_ALL_ACCESS,
+        // The impersonation token is intentionally opened with only
+        // TOKEN_QUERY | TOKEN_IMPERSONATE; it is not a duplication source.
+        // Use the separately verified SCM primary-token handle, whose
+        // acquisition explicitly includes TOKEN_DUPLICATE, for this disposable
+        // primary duplicate. The source token itself remains unchanged.
+        const BOOL duplicated = DuplicateTokenEx(source_primary_token, TOKEN_ALL_ACCESS,
             nullptr, SecurityImpersonation, TokenPrimary, &primary_duplicate.value);
         duplicate_created = duplicated && primary_duplicate.value != nullptr;
         duplicate_error = duplicate_created ? ERROR_SUCCESS : GetLastError();
