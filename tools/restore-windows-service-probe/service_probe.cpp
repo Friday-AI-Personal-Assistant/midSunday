@@ -5632,7 +5632,11 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     ScopedLocalAllocation<PSID> matrix_world_sid;
                     ScopedLocalAllocation<PSID> matrix_logon_sid;
                     ScopedLocalAllocation<PSID> matrix_write_restricted_sid;
-                    Check(ConvertStringSidToSidW(service_sid.c_str(), &matrix_service_sid.value),
+                    const std::wstring matrix_service_sid_text = LookupServiceSid(g_service_name);
+                    if (matrix_service_sid_text.empty() ||
+                        !Contains(bootstrap_groups, matrix_service_sid_text))
+                        throw std::runtime_error("bootstrap LocalService token does not contain the verified Restore service SID group");
+                    Check(ConvertStringSidToSidW(matrix_service_sid_text.c_str(), &matrix_service_sid.value),
                         "ConvertStringSidToSidW(bootstrap matrix Restore service SID)");
                     Check(ConvertStringSidToSidW(L"S-1-1-0", &matrix_world_sid.value),
                         "ConvertStringSidToSidW(bootstrap matrix Everyone SID)");
