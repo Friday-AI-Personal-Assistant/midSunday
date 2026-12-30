@@ -990,7 +990,8 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         spec.id == L"R-direct" || spec.id == L"R-dup" ||
         spec.id == L"R-disable-writerestricted-group" ||
         spec.id == L"R-adjust-writerestricted-group" ||
-        spec.id == L"R-adjust-control-group") {
+        spec.id == L"R-adjust-control-group" ||
+        spec.id == L"S0-adjust-control-group") {
         HANDLE test_token = spec.direct ? source : derived;
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
             HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
@@ -1311,6 +1312,14 @@ static void RunPhase(wchar_t phase) {
     if (phase == L'A') {
         add(L"S0-direct", L"CONTROL", L"service's own UNRESTRICTED token, CreateProcessW (authoritative call shape)").direct = true;
         add(L"S1-dup", L"CONTROL", L"DuplicateTokenEx primary copy, CreateProcessAsUserW").duplicate_only = true;
+        // Positive control for the restricted-SCM AdjustTokenGroups failures:
+        // run the same disposable impersonation-token adjustment on the ordinary
+        // LocalService bootstrap token. The source token is never modified.
+        CaseSpec& bootstrap_adjust_control = add(
+            L"S0-adjust-control-group", L"CONTROL",
+            L"Disposable bootstrap-token impersonation duplicate; disable ordinary S-1-5-11 only as an AdjustTokenGroups positive control");
+        bootstrap_adjust_control.disable_group_after_duplicate = true;
+        bootstrap_adjust_control.disable_sids = {L"S-1-5-11"};
         const std::vector<std::wstring> m5 = {ctx.service_sid, L"S-1-1-0", ctx.logon_sid, L"S-1-5-33"};
         auto one = [&](const std::wstring& id, const std::wstring& sid, const std::wstring& what) {
             CaseSpec& c = add(id, sim, L"write-restricted; restricting list = " + what);
