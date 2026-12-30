@@ -790,7 +790,10 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
         const DWORD impersonation_error = GetLastError();
         AppendReport(L"system-broker-localservice-appcontainer-registry=impersonation-failed;win32=" +
             std::to_wstring(impersonation_error));
-        if (pre_impersonation_context) AuthzFreeContext(pre_impersonation_context);
+        // #607: disposable profile-registry ACL control. The included block runs as SYSTEM
+    // after RevertToSelf, briefly impersonates LocalService, then restores exact DACLs.
+    #include "profile_registry_acl_probe.inc"
+    if (pre_impersonation_context) AuthzFreeContext(pre_impersonation_context);
         if (authz_resource_manager) AuthzFreeResourceManager(authz_resource_manager);
         return;
     }
