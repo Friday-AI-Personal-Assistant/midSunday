@@ -129,9 +129,14 @@ void Check(BOOL ok, const char* operation) {
 std::vector<BYTE> TokenBuffer(HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
     DWORD required = 0;
     SetLastError(ERROR_SUCCESS);
-    if (GetTokenInformation(token, information_class, nullptr, 0, &required) ||
-        GetLastError() != ERROR_INSUFFICIENT_BUFFER || required == 0)
-        throw std::runtime_error("GetTokenInformation sizing failed;win32=" + std::to_string(GetLastError()));
+    const BOOL sizing_succeeded =
+        GetTokenInformation(token, information_class, nullptr, 0, &required);
+    const DWORD sizing_error = GetLastError();
+    if (sizing_succeeded || sizing_error != ERROR_INSUFFICIENT_BUFFER || required == 0)
+        throw std::runtime_error("GetTokenInformation sizing failed;class=" +
+            std::to_string(static_cast<unsigned long>(information_class)) +
+            ";required=" + std::to_string(required) +
+            ";win32=" + std::to_string(sizing_error));
     std::vector<BYTE> buffer(required);
     Check(GetTokenInformation(token, information_class, buffer.data(), required, &required),
         "GetTokenInformation");
