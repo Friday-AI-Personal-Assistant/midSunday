@@ -8570,14 +8570,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             ? std::wstring::npos : bootstrap_token_end - bootstrap_token_start);
     if (bootstrap_token_record.find(L"=user=S-1-5-19") == std::wstring::npos)
         throw std::runtime_error("LocalService bootstrap token comparison did not identify LocalService");
-    {
-        std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
-        if (!report) throw std::runtime_error("cannot append LocalService bootstrap token comparison");
-        report << bootstrap_token_record << L"\n";
-        report.flush();
-        if (!report) throw std::runtime_error("cannot flush LocalService bootstrap token comparison");
-    }
-    std::wcout << L"APPCONTAINER-DIAGNOSTIC: " << bootstrap_token_record << L"\n";
+    // The bootstrap service and parent share cleanup.report. The record is
+    // already persisted there; do not append a second copy. The final
+    // diagnostic allowlist prints this single validated record.
 
     // A Windows service has no attached console: emit matrix evidence from the
     // harness after reading the service's persisted report, not from service stdout.
