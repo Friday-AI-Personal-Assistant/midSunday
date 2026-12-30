@@ -10033,6 +10033,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wstring direct_call_after;
     std::wstring child_call_caller_state;
     std::wstring child_call_result;
+    std::wstring child_lowbox_result;
     {
         std::wistringstream report_lines(report);
         std::wstring report_line;
@@ -10041,6 +10042,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         size_t after_count = 0;
         size_t child_caller_state_count = 0;
         size_t child_result_count = 0;
+        size_t child_lowbox_result_count = 0;
         while (std::getline(report_lines, report_line)) {
             if (report_line.rfind(
                     L"localservice-create-appcontainer-token-caller-state;", 0) == 0) {
@@ -10062,6 +10064,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                            L"localservice-create-appcontainer-token-child-result=", 0) == 0) {
                 child_call_result = report_line;
                 ++child_result_count;
+            } else if (report_line.rfind(
+                           L"localservice-create-appcontainer-token-child-lowbox-result=", 0) == 0) {
+                child_lowbox_result = report_line;
+                ++child_lowbox_result_count;
             }
         }
         if (caller_state_count != 1 || before_count != 1 || after_count != 1) {
@@ -10071,11 +10077,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 std::to_string(caller_state_count) + ";before=" +
                 std::to_string(before_count) + ";after=" + std::to_string(after_count));
         }
-        if (child_caller_state_count != 1 || child_result_count != 1) {
+        if (child_caller_state_count != 1 || child_result_count != 1 || child_lowbox_result_count != 1) {
             throw std::runtime_error(
                 "fresh LocalService child API caller/result records were missing or duplicated; "
                 "caller-state=" + std::to_string(child_caller_state_count) +
-                ";result=" + std::to_string(child_result_count));
+                ";result=" + std::to_string(child_result_count) +
+                ";lowbox-result=" + std::to_string(child_lowbox_result_count));
         }
     }
     // Surface both the original service caller and the independent fresh child.
@@ -10085,6 +10092,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"DIAGNOSTIC: " << direct_call_after << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_call_caller_state << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_call_result << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << child_lowbox_result << L"\n";
     if (report.find(L"staging=deleted") == std::wstring::npos)
         throw std::runtime_error("service did not prove successful staging marker deletion");
     if (std::filesystem::exists(cleanup.staging_root + L"\\service-marker.txt"))
@@ -10250,6 +10258,54 @@ static int RunLocalServiceApiCallerChild(
         std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
         L";query-win32=" +
         std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
+
+    // Paired same-process control: use the exact same LocalService primary
+    // token and AppContainer SID with the native LowBox token constructor.
+    // This is diagnostic evidence only, not a replacement for the original API.
+    using NtCreateLowBoxTokenFunction = NTSTATUS (NTAPI*)(
+        PHANDLE, HANDLE, ACCESS_MASK, PVOID, PSID, ULONG,
+        PSID_AND_ATTRIBUTES, ULONG, PHANDLE);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto nt_create_lowbox_token = ntdll
+        ? reinterpret_cast<NtCreateLowBoxTokenFunction>(
+            GetProcAddress(ntdll, "NtCreateLowBoxToken"))
+        : nullptr;
+    if (!nt_create_lowbox_token) {
+        AppendServiceReport(
+            L"localservice-create-appcontainer-token-child-lowbox-result=export-missing");
+    } else {
+        ScopedTokenHandle lowbox_token;
+        const NTSTATUS lowbox_status = nt_create_lowbox_token(
+            &lowbox_token.value, caller_token.value,
+            TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+            nullptr, security.AppContainerSid, security.CapabilityCount,
+            security.Capabilities, 0, nullptr);
+        std::wstringstream lowbox_status_text;
+        lowbox_status_text << L"0x" << std::hex << std::uppercase
+            << static_cast<unsigned long>(lowbox_status);
+        const bool lowbox_created = lowbox_status >= 0 && lowbox_token.value;
+        DWORD lowbox_is_appcontainer = 0;
+        DWORD lowbox_returned = 0;
+        BOOL lowbox_query_ok = FALSE;
+        DWORD lowbox_query_error = ERROR_INVALID_HANDLE;
+        if (lowbox_created) {
+            lowbox_query_ok = GetTokenInformation(
+                lowbox_token.value, TokenIsAppContainer,
+                &lowbox_is_appcontainer, sizeof(lowbox_is_appcontainer),
+                &lowbox_returned);
+            lowbox_query_error = lowbox_query_ok ? ERROR_SUCCESS : GetLastError();
+        }
+        AppendServiceReport(
+            L"localservice-create-appcontainer-token-child-lowbox-result=" +
+            std::wstring(lowbox_created ? L"success" : L"failed") +
+            L";ntstatus=" + lowbox_status_text.str() +
+            L";is-appcontainer=" +
+            std::to_wstring(lowbox_query_ok && lowbox_is_appcontainer ? 1 : 0) +
+            L";query-win32=" + std::to_wstring(lowbox_query_error));
+        if (lowbox_token.value)
+            lowbox_token.CloseChecked(
+                "CloseHandle(LocalService API child LowBox token)");
+    }
     if (appcontainer_token.value)
         appcontainer_token.CloseChecked(
             "CloseHandle(LocalService API child AppContainer token)");
