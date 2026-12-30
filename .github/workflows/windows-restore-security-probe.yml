@@ -136,13 +136,13 @@ jobs:
               # for the PID.
               $directApiPid = [int]$beforeMatch.Groups[1].Value
               $directApiBeforeTime = [TimeSpan]::ParseExact(
-                $beforeMatch.Groups[2].Value, "hh\\:mm\\:ss\\.fffffff",
+                $beforeMatch.Groups[2].Value, "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
               $directApiAfterTime = [TimeSpan]::ParseExact(
-                $afterMatch.Groups[1].Value, "hh\\:mm\\:ss\\.fffffff",
+                $afterMatch.Groups[1].Value, "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
               $directApiTime = $directApiBeforeTime.ToString(
-                "hh\\:mm\\:ss\\.fffffff",
+                "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
               Write-Output "ProcMon direct API correlation target: PID=$directApiPid before=$directApiBeforeTime after=$directApiAfterTime"
             } else {
