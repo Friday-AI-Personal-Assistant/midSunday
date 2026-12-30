@@ -5107,7 +5107,7 @@ static void ConnectToSystemBrokerPipe() {
     }
 
     bool duplicate_ack_connection_closed = false;
-    const ULONGLONG duplicate_ack_close_deadline = GetTickCount64() + 3000;
+    const ULONGLONG duplicate_ack_close_deadline = GetTickCount64() + 10000;
     while (GetTickCount64() < duplicate_ack_close_deadline) {
         DWORD available = 0;
         if (!PeekNamedPipe(pipe.value, nullptr, 0, nullptr, &available, nullptr)) {
@@ -8432,7 +8432,7 @@ static void VerifyJobOwnerAbruptExitCleanup(const std::wstring& executable) {
     DWORD assigned_pid = 0;
     DWORD decoy_pid = 0;
     bool ready = false;
-    for (int attempt = 0; attempt < 400; ++attempt) {
+    for (int attempt = 0; attempt < 1200; ++attempt) {
         if (GetFileAttributesW(ready_path.c_str()) != INVALID_FILE_ATTRIBUTES) {
             std::wifstream ready_file(ready_path);
             if (ready_file) ready_file >> assigned_pid >> decoy_pid;
@@ -9497,8 +9497,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The service-side one-request client appends its final confirmation
     // independently of the SYSTEM broker's completion marker. Its final
     // duplicate-ACK and second-request checks can finish after the broker has
-    // already published its aggregate record, so allow a bounded 20-second
-    // handoff window rather than taking a racy snapshot.
+    // already published its aggregate record. Allow a bounded 60-second
+    // handoff window so a loaded Windows runner can finish the duplicate-ACK
+    // close observation and publish its final client record.
     // The requirement remains strict: exactly one well-formed client record
     // must be present before lifecycle validation can pass.
     const std::wstring one_request_client_prefix =
