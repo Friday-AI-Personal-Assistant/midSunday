@@ -5662,7 +5662,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                     std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix-source=LocalService;restore-service-sid="
                         << matrix_service_sid_text
                         << L";service-sid-in-bootstrap-groups="
-                        << (matrix_service_sid_in_bootstrap_groups ? 1 : 0) << L"\\n";
+                        << (matrix_service_sid_in_bootstrap_groups ? 1 : 0) << L"\n";
                     auto run_bootstrap_restricted_case = [&](const std::wstring& label,
                         const std::vector<size_t>& selected_indices) {
                         std::vector<SID_AND_ATTRIBUTES> restricting_entries;
