@@ -10264,6 +10264,9 @@ static int RunLocalServiceApiCallerChild(
     LSTATUS root_read = ERROR_INVALID_HANDLE, root_set = ERROR_INVALID_HANDLE;
     LSTATUS root_create = ERROR_INVALID_HANDLE, leaf_read = ERROR_INVALID_HANDLE;
     LSTATUS leaf_set = ERROR_INVALID_HANDLE, leaf_create = ERROR_INVALID_HANDLE;
+    LSTATUS leaf_query_info = ERROR_INVALID_HANDLE;
+    DWORD leaf_value_count = 0, leaf_subkey_count = 0;
+    std::wstring leaf_value_names;
     if (current_user_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
             L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
@@ -10281,8 +10284,42 @@ static int RunLocalServiceApiCallerChild(
             if (h) RegCloseKey(h);
         };
         probe_key(current_user, mapping_path, root_read, root_set, root_create);
-        probe_key(current_user, mapping_path + L"\\" + SidText(package_sid.value),
-            leaf_read, leaf_set, leaf_create);
+        const std::wstring package_path = mapping_path + L"\\" + SidText(package_sid.value);
+        probe_key(current_user, package_path, leaf_read, leaf_set, leaf_create);
+
+        // Read-only snapshot of the registered package mapping. This checks
+        // whether the profile leaf exists and exposes metadata before the API
+        // call; it does not create, edit, or delete profile registry state.
+        HKEY package_key = nullptr;
+        leaf_query_info = RegOpenKeyExW(
+            current_user, package_path.c_str(), 0, KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS,
+            &package_key);
+        if (leaf_query_info == ERROR_SUCCESS) {
+            leaf_query_info = RegQueryInfoKeyW(
+                package_key, nullptr, nullptr, nullptr, &leaf_subkey_count, nullptr,
+                nullptr, &leaf_value_count, nullptr, nullptr, nullptr, nullptr);
+            if (leaf_query_info == ERROR_SUCCESS) {
+                const DWORD inspect_count = (std::min)(leaf_value_count, 32u);
+                for (DWORD i = 0; i < inspect_count; ++i) {
+                    wchar_t value_name[512]{};
+                    DWORD value_name_length = static_cast<DWORD>(std::size(value_name));
+                    DWORD value_type = 0;
+                    const LSTATUS enum_status = RegEnumValueW(
+                        package_key, i, value_name, &value_name_length,
+                        nullptr, &value_type, nullptr, nullptr);
+                    if (enum_status != ERROR_SUCCESS) {
+                        leaf_value_names += L"<enum-error:" + std::to_wstring(enum_status) + L">";
+                        break;
+                    }
+                    if (!leaf_value_names.empty()) leaf_value_names += L",";
+                    leaf_value_names += value_name;
+                    leaf_value_names += L":";
+                    leaf_value_names += std::to_wstring(value_type);
+                }
+                if (leaf_value_count > inspect_count) leaf_value_names += L",<truncated>";
+            }
+            RegCloseKey(package_key);
+        }
         RegCloseKey(current_user);
     }
     AppendServiceReport(
@@ -10293,7 +10330,11 @@ static int RunLocalServiceApiCallerChild(
         L";root-create-subkey=" + std::to_wstring(root_create) +
         L";package-leaf-read=" + std::to_wstring(leaf_read) +
         L";package-leaf-set-value=" + std::to_wstring(leaf_set) +
-        L";package-leaf-create-subkey=" + std::to_wstring(leaf_create));
+        L";package-leaf-create-subkey=" + std::to_wstring(leaf_create) +
+        L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
+        L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
+        L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
+        L";package-leaf-values=" + leaf_value_names);
 
     HANDLE appcontainer_raw = nullptr;
     SetLastError(ERROR_SUCCESS);
