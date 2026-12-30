@@ -2627,7 +2627,7 @@ void VerifyRestrictedSidDualAccessCanary(HANDLE local_service_token) {
         ACCESS_MASK accesscheck_granted = 0;
         if (descriptor_status == ERROR_SUCCESS && object_descriptor && comparison_token) {
             GENERIC_MAPPING event_mapping{
-                EVENT_QUERY_STATE | SYNCHRONIZE,
+                READ_CONTROL | SYNCHRONIZE,
                 EVENT_MODIFY_STATE | SYNCHRONIZE,
                 SYNCHRONIZE,
                 EVENT_ALL_ACCESS
