@@ -318,6 +318,84 @@ void ReportTokenSnapshot(const wchar_t* label, HANDLE token) {
          << L";se-create-token-attributes=0x" << std::hex << create_token_attributes << std::dec;
     AppendReport(line.str());
 }
+
+std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
+    const auto owner_buffer = TokenBuffer(token, TokenOwner);
+    if (owner_buffer.size() < sizeof(TOKEN_OWNER))
+        throw std::runtime_error("token comparison owner structure is truncated");
+    const auto* owner = reinterpret_cast<const TOKEN_OWNER*>(owner_buffer.data());
+    const auto owner_sid = SidText(owner->Owner);
+    const auto primary_buffer = TokenBuffer(token, TokenPrimaryGroup);
+    if (primary_buffer.size() < sizeof(TOKEN_PRIMARY_GROUP))
+        throw std::runtime_error("token comparison primary-group structure is truncated");
+    const auto* primary = reinterpret_cast<const TOKEN_PRIMARY_GROUP*>(primary_buffer.data());
+    const auto primary_sid = SidText(primary->PrimaryGroup);
+    const auto statistics_buffer = TokenBuffer(token, TokenStatistics);
+    if (statistics_buffer.size() < sizeof(TOKEN_STATISTICS))
+        throw std::runtime_error("token comparison statistics structure is truncated");
+    const auto* statistics = reinterpret_cast<const TOKEN_STATISTICS*>(statistics_buffer.data());
+    const auto auth = statistics->AuthenticationId;
+    const auto capabilities = FormatSidAttributes(token, TokenCapabilities);
+    DWORD is_appcontainer = 0, returned = 0;
+    Check(GetTokenInformation(token, TokenIsAppContainer, &is_appcontainer,
+        sizeof(is_appcontainer), &returned), "GetTokenInformation(token comparison AppContainer)");
+    if (returned != sizeof(is_appcontainer))
+        throw std::runtime_error("token comparison AppContainer field has an unexpected size");
+    const auto privilege_buffer = TokenBuffer(token, TokenPrivileges);
+    if (privilege_buffer.size() < sizeof(DWORD))
+        throw std::runtime_error("token comparison privilege header is truncated");
+    const auto* privileges = reinterpret_cast<const TOKEN_PRIVILEGES*>(privilege_buffer.data());
+    if (privileges->PrivilegeCount >
+        (privilege_buffer.size() - sizeof(DWORD)) / sizeof(LUID_AND_ATTRIBUTES))
+        throw std::runtime_error("token comparison privilege count exceeds buffer");
+    std::vector<std::wstring> privilege_entries;
+    for (DWORD i = 0; i < privileges->PrivilegeCount; ++i) {
+        std::wstringstream entry;
+        entry << privileges->Privileges[i].Luid.HighPart << L":"
+              << privileges->Privileges[i].Luid.LowPart << L":0x"
+              << std::hex << privileges->Privileges[i].Attributes << std::dec;
+        privilege_entries.push_back(entry.str());
+    }
+    std::sort(privilege_entries.begin(), privilege_entries.end());
+    std::wstringstream privilege_list;
+    privilege_list << L"[";
+    for (size_t i = 0; i < privilege_entries.size(); ++i) {
+        if (i) privilege_list << L",";
+        privilege_list << privilege_entries[i];
+    }
+    privilege_list << L"]";
+    std::wstringstream line;
+    line << L"token-comparison-" << label
+         << L"=user=" << TokenUserSid(token)
+         << L";type=";
+    TOKEN_TYPE type = TokenImpersonation;
+    Check(GetTokenInformation(token, TokenType, &type, sizeof(type), &returned),
+        "GetTokenInformation(token comparison type)");
+    line << (type == TokenPrimary ? L"primary" : L"impersonation")
+         << L";session=";
+    DWORD session = 0;
+    Check(GetTokenInformation(token, TokenSessionId, &session, sizeof(session), &returned),
+        "GetTokenInformation(token comparison session)");
+    line << session << L";integrity-rid=";
+    const auto integrity = TokenBuffer(token, TokenIntegrityLevel);
+    if (integrity.size() < sizeof(TOKEN_MANDATORY_LABEL))
+        throw std::runtime_error("token comparison integrity structure is truncated");
+    const auto* mandatory = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity.data());
+    const UCHAR* count = GetSidSubAuthorityCount(mandatory->Label.Sid);
+    if (!count || *count == 0)
+        throw std::runtime_error("token comparison integrity SID is invalid");
+    line << *GetSidSubAuthority(mandatory->Label.Sid, *count - 1)
+         << L";owner=" << owner_sid
+         << L";primary-group=" << primary_sid
+         << L";groups=[" << FormatSidAttributes(token, TokenGroups) << L"]"
+         << L";restricting-sids=[" << FormatSidAttributes(token, TokenRestrictedSids) << L"]"
+         << L";capabilities=[" << capabilities << L"]"
+         << L";privileges=" << privilege_list.str()
+         << L";authentication-id=" << auth.HighPart << L":" << auth.LowPart
+         << L";appcontainer=" << is_appcontainer;
+    return line.str();
+}
+
 void ReportEffectiveCallerSnapshot(const wchar_t* label) {
     Handle effective_token;
     bool thread_token = false;
@@ -6672,6 +6750,7 @@ void RunBroker() {
     AppendReport(L"system-broker-source-process-token-binding=scm-derived-pid;active-process;localservice-primary;token-id-matches;service-sid-enabled");
     AppendReport(L"system-broker-source-token-acquisition=OpenProcessToken;rights=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY");
     ReportTokenSnapshot(L"broker-source-scm-token", source_token.value);
+    AppendReport(FormatTokenComparison(source_token.value, L"scm-source"));
 
     // Impersonation APIs require an impersonation token. Keep the exact
     // LocalService primary token for CreateProcessAsUserW, but derive a
