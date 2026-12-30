@@ -10240,12 +10240,8 @@ static int RunLocalServiceApiCallerChild(
     const BOOL query_ok = created && appcontainer_token.value &&
         GetTokenInformation(appcontainer_token.value, TokenIsAppContainer,
             &is_appcontainer, sizeof(is_appcontainer), &returned);
-    AppendServiceReport(
-        L"localservice-create-appcontainer-token-child-caller-state;pid=" +
-        std::to_wstring(GetCurrentProcessId()) +
-        L";caller-user=" + TokenUserSid(caller_token.value) +
-        L";caller-token=" + FormatTokenComparison(
-            caller_token.value, L"fresh-localservice-child"));
+    // The caller snapshot is emitted exactly once, immediately before the API.
+    // Keep the post-call record separate so the parent can enforce one of each.
     AppendServiceReport(
         L"localservice-create-appcontainer-token-child-result=" +
         std::wstring(created ? L"success" : L"failed") +
