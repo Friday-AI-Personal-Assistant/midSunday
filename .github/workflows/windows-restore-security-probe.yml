@@ -118,16 +118,32 @@ jobs:
             $afterRecord = @($proofOutput | ForEach-Object { "$_" } |
               Where-Object { $_ -match "DIAGNOSTIC: localservice-create-appcontainer-token-call=after;" } |
               Select-Object -First 1)
-            if ($beforeRecord.Count -gt 0 -and $afterRecord.Count -gt 0 -and
-                $beforeRecord[0] -match "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})" -and
-                $afterRecord[0] -match "local-time=(\d{2}:\d{2}:\d{2}\.\d{7})") {
-              $directApiPid = $Matches[1]
-              $directApiBeforeTime = [DateTime]::ParseExact(
-                ([regex]::Match($beforeRecord[0], "local-time=(\d{2}:\d{2}:\d{2}\.\d{7})").Groups[1].Value),
-                "HH:mm:ss.fffffff", [Globalization.CultureInfo]::InvariantCulture).TimeOfDay
-              $directApiAfterTime = [DateTime]::ParseExact(
-                $Matches[1], "HH:mm:ss.fffffff",
-                [Globalization.CultureInfo]::InvariantCulture).TimeOfDay
+            $beforeMatch = $null
+            $afterMatch = $null
+            if ($beforeRecord.Count -gt 0 -and $afterRecord.Count -gt 0) {
+              $beforeMatch = [regex]::Match(
+                $beforeRecord[0],
+                "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
+              $afterMatch = [regex]::Match(
+                $afterRecord[0],
+                "local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
+            }
+            if ($beforeMatch -and $beforeMatch.Success -and
+                $afterMatch -and $afterMatch.Success) {
+              # Read each field from its own Match object. PowerShell's automatic
+              # $Matches variable is overwritten by each -match expression, so
+              # using it after the second expression can mistake the timestamp
+              # for the PID.
+              $directApiPid = [int]$beforeMatch.Groups[1].Value
+              $directApiBeforeTime = [TimeSpan]::ParseExact(
+                $beforeMatch.Groups[2].Value, "hh\\:mm\\:ss\\.fffffff",
+                [Globalization.CultureInfo]::InvariantCulture)
+              $directApiAfterTime = [TimeSpan]::ParseExact(
+                $afterMatch.Groups[1].Value, "hh\\:mm\\:ss\\.fffffff",
+                [Globalization.CultureInfo]::InvariantCulture)
+              $directApiTime = $directApiBeforeTime.ToString(
+                "hh\\:mm\\:ss\\.fffffff",
+                [Globalization.CultureInfo]::InvariantCulture)
               Write-Output "ProcMon direct API correlation target: PID=$directApiPid before=$directApiBeforeTime after=$directApiAfterTime"
             } else {
               Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
