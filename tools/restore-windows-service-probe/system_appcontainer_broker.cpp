@@ -7000,6 +7000,78 @@ void RunBroker() {
             }
             AppendReport(L"system-broker-" + disabled_service_group_probe);
 
+            // Test whether the source token handle's granted access mask is
+            // the remaining difference. The SCM handle is intentionally opened
+            // with a narrow access mask; duplicate the same primary token with
+            // TOKEN_ALL_ACCESS, verify its identity and token shape, and retry
+            // under the same LocalService caller context. This is diagnostic
+            // only: neither the SCM token nor its privileges are modified.
+            Handle expanded_access_source_token;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL expanded_access_duplicate_created = DuplicateTokenEx(
+                source_token.value, TOKEN_ALL_ACCESS, nullptr,
+                SecurityImpersonation, TokenPrimary,
+                &expanded_access_source_token.value);
+            const DWORD expanded_access_duplicate_error =
+                expanded_access_duplicate_created ? ERROR_SUCCESS : GetLastError();
+            std::wstring expanded_access_probe =
+                L"system-broker-expanded-access-source-token=" +
+                std::wstring(expanded_access_duplicate_created ? L"duplicated" : L"failed") +
+                L";win32=" + std::to_wstring(expanded_access_duplicate_error);
+            if (expanded_access_duplicate_created) {
+                ReportTokenSnapshot(L"broker-source-expanded-access-duplicate",
+                    expanded_access_source_token.value);
+                const bool same_user =
+                    _wcsicmp(TokenUserSid(expanded_access_source_token.value).c_str(),
+                        TokenUserSid(source_token.value).c_str()) == 0;
+                const bool same_groups =
+                    FormatSidAttributes(expanded_access_source_token.value, TokenGroups) ==
+                    FormatSidAttributes(source_token.value, TokenGroups);
+                const bool same_restricting_sids =
+                    FormatSidAttributes(expanded_access_source_token.value, TokenRestrictedSids) ==
+                    FormatSidAttributes(source_token.value, TokenRestrictedSids);
+                expanded_access_probe +=
+                    L";same-user=" + std::wstring(same_user ? L"1" : L"0") +
+                    L";same-groups-and-attributes=" + std::wstring(same_groups ? L"1" : L"0") +
+                    L";same-restricting-sids-and-attributes=" +
+                    std::wstring(same_restricting_sids ? L"1" : L"0");
+                if (!same_user || !same_groups || !same_restricting_sids)
+                    throw std::runtime_error(
+                        "expanded-access source-token duplicate changed token identity or SID composition");
+                HANDLE expanded_access_appcontainer = nullptr;
+                BOOL expanded_access_created = FALSE;
+                DWORD expanded_access_create_error = ERROR_SUCCESS;
+                if (ImpersonateLoggedOnUser(local_service_impersonation_token.value)) {
+                    SetLastError(ERROR_SUCCESS);
+                    expanded_access_created = create_appcontainer_token(
+                        expanded_access_source_token.value, &security,
+                        &expanded_access_appcontainer);
+                    expanded_access_create_error = expanded_access_created
+                        ? ERROR_SUCCESS : GetLastError();
+                    const BOOL reverted = RevertToSelf();
+                    const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                    expanded_access_probe +=
+                        L";impersonation=success;create-appcontainer-token=" +
+                        std::wstring(expanded_access_created ? L"success" : L"failed") +
+                        L";create-win32=" + std::to_wstring(expanded_access_create_error) +
+                        L";revert=" + std::to_wstring(reverted ? 1 : 0) +
+                        L";revert-win32=" + std::to_wstring(revert_error);
+                    if (!reverted) {
+                        if (expanded_access_appcontainer)
+                            CloseHandle(expanded_access_appcontainer);
+                        throw std::runtime_error(
+                            "RevertToSelf after expanded-access source-token probe failed;win32=" +
+                            std::to_string(revert_error));
+                    }
+                } else {
+                    expanded_access_probe +=
+                        L";impersonation=failed;win32=" + std::to_wstring(GetLastError());
+                }
+                if (expanded_access_appcontainer)
+                    CloseHandle(expanded_access_appcontainer);
+            }
+            AppendReport(L"system-broker-" + expanded_access_probe);
+
             // Repeat the impersonated caller-context test with a duplicate
             // handle to the exact same SCM token object. The previous test
             // used the original broker handle; #195 proved that a same-access
