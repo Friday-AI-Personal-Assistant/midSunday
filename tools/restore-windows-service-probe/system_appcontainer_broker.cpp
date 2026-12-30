@@ -377,10 +377,20 @@ static std::wstring FormatTokenDefaultDacl(HANDLE token) {
 }
 template <typename T>
 static T ReadTokenComparisonValue(HANDLE token, TOKEN_INFORMATION_CLASS kind, const char* label) {
-    const auto buffer = TokenBuffer(token, kind);
-    if (buffer.size() != sizeof(T))
-        throw std::runtime_error(std::string("token comparison ") + label + " has an unexpected size");
-    return *reinterpret_cast<const T*>(buffer.data());
+    T value{};
+    DWORD returned = 0;
+    if (!GetTokenInformation(token, kind, &value, sizeof(value), &returned)) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error(std::string("token comparison ") + label +
+            " query failed;class=" +
+            std::to_string(static_cast<unsigned long>(kind)) +
+            ";win32=" + std::to_string(error));
+    }
+    if (returned != sizeof(value))
+        throw std::runtime_error(std::string("token comparison ") + label +
+            " has an unexpected size;expected=" + std::to_string(sizeof(value)) +
+            ";returned=" + std::to_string(returned));
+    return value;
 }
 static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
     const TOKEN_ORIGIN origin = ReadTokenComparisonValue<TOKEN_ORIGIN>(
