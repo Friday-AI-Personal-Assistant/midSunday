@@ -233,18 +233,24 @@ jobs:
                         return $false
                       }
                     })
-                    $exactApiCallerThreadEvents = @($exactApiWindowEvents | Where-Object {
+                    # ProcMon's CSV export does not expose a TID column. Keep
+                    # the native caller TID in the marker log, but do not use
+                    # a missing CSV property to claim thread-level attribution.
+                    $procmonCsvHasTid = $allEvents.Count -gt 0 -and
+                      ($allEvents[0].PSObject.Properties.Name -contains "TID")
+                    $exactApiCallerProcessEvents = @($exactApiWindowEvents | Where-Object {
                       $_.PID -eq [string]$directApiPid -and
-                        $_.TID -eq [string]$directApiTid
+                        $_."Process Name" -eq "midsunday-restore-service-probe.exe"
                     })
+                    Write-Output "ProcMon CSV exposes TID column: $procmonCsvHasTid"
                     Write-Output "ProcMon all-process events inside exact CreateAppContainerToken call boundaries (no tolerance): $($exactApiWindowEvents.Count)"
-                    Write-Output "ProcMon exact-boundary events from direct caller PID/TID: $($exactApiCallerThreadEvents.Count)"
-                    Write-Output "ProcMon exact-boundary ACCESS DENIED events from direct caller PID/TID: $(@($exactApiCallerThreadEvents | Where-Object { $_.Result -eq 'ACCESS DENIED' }).Count)"
+                    Write-Output "ProcMon exact-boundary events from direct caller process (PID only; thread attribution unavailable unless CSV includes TID): $($exactApiCallerProcessEvents.Count)"
+                    Write-Output "ProcMon exact-boundary ACCESS DENIED events from direct caller process (PID only): $(@($exactApiCallerProcessEvents | Where-Object { $_.Result -eq 'ACCESS DENIED' }).Count)"
                     $exactApiWindowEvents |
-                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
                       ConvertTo-Json -Depth 4 -Compress
-                    $exactApiCallerThreadEvents |
-                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                    $exactApiCallerProcessEvents |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
                       ConvertTo-Json -Depth 4 -Compress
 
                     $preciseApiWindowEvents = @($allEvents | Where-Object {
