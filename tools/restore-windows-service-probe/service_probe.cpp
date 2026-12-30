@@ -9506,7 +9506,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;";
     const std::wstring duplicate_ack_client_prefix =
         L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;";
-    for (int attempt = 0; attempt < 400; ++attempt) {
+    // 1,200 bounded polls at 50 ms provide the documented 60-second
+    // handoff window. Keep the exact-one-record requirement unchanged.
+    for (int attempt = 0; attempt < 1200; ++attempt) {
         report = ReadFile(cleanup.report);
         if (count_report_lines(one_request_client_prefix) == 1 &&
             count_report_lines(duplicate_ack_client_prefix) == 1)
