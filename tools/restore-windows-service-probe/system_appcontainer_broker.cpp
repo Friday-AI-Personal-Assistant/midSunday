@@ -1849,9 +1849,13 @@ void ReportLocalServiceAppContainerRegistryAccess(HANDLE impersonation_token) {
     AppendReport(L"system-broker-localservice-appcontainer-registry-revert=" +
         std::to_wstring(reverted ? 1 : 0) + L";win32=" + std::to_wstring(revert_error));
     if (reverted) {
-        // #609: run the disposable registry ACL control on the normal SYSTEM path,
-        // after the LocalService impersonation has been explicitly reverted.
+        // #610: explicit entry/exit records make the disposable ACL control's
+        // execution visible independently of the parent report's summary filters.
+        AppendReport(L"system-broker-profile-registry-acl-control=begin");
         #include "profile_registry_acl_probe.inc"
+        AppendReport(L"system-broker-profile-registry-acl-control=complete");
+    } else {
+        AppendReport(L"system-broker-profile-registry-acl-control=skipped;reason=revert-failed");
     }
     if (pre_impersonation_context) AuthzFreeContext(pre_impersonation_context);
     if (authz_resource_manager) AuthzFreeResourceManager(authz_resource_manager);

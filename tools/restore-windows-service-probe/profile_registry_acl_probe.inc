@@ -1,4 +1,5 @@
 // Included inside ReportLocalServiceAppContainerRegistryAccess after RevertToSelf.
+AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
 // Diagnostic-only: grant the three individually denied rights to this run's service SID
 // on the run's LocalService AppContainer mapping keys, test, then restore exact DACLs.
 {
@@ -221,6 +222,7 @@
         << L";api-win32=" << api_error
         << L";dacl-restored-exactly=" << (restored ? 1 : 0);
     AppendReport(result.str());
+    AppendReport(L"system-broker-profile-registry-all-access-acl-probe=reported");
 
     if (!restored)
         throw std::runtime_error("disposable AppContainer registry ACL probe failed exact DACL restoration or thread reversion");
