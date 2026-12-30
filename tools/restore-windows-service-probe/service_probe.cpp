@@ -1617,12 +1617,14 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         << std::setw(7) << (ticks.QuadPart % 10000000ULL);
                     return value.str();
                 };
-                const std::wstring direct_api_time_text = precise_local_time_text();
+                // Persist the large token snapshot before timing the API call.
+                // File/report I/O must not sit between the before timestamp and
+                // CreateAppContainerToken, otherwise the measured interval
+                // includes diagnostic overhead rather than the API boundary.
                 AppendServiceReport(
-                    L"localservice-create-appcontainer-token-call=before"
+                    L"localservice-create-appcontainer-token-caller-state"
                     L";pid=" + std::to_wstring(GetCurrentProcessId()) +
                     L";tid=" + std::to_wstring(GetCurrentThreadId()) +
-                    L";local-time=" + direct_api_time_text +
                     L";caller-user=" + TokenUserSid(caller_process_token.value) +
                     L";caller-token=" + FormatTokenComparison(
                         caller_process_token.value, L"direct-api-caller") +
@@ -1631,15 +1633,26 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     L";thread-token=" +
                     std::wstring(caller_has_thread_token ? L"present" : L"absent") +
                     L";thread-token-win32=" + std::to_wstring(caller_thread_token_error));
+                const std::wstring direct_api_before_time_text = precise_local_time_text();
                 HANDLE appcontainer_token = nullptr;
                 SetLastError(ERROR_SUCCESS);
                 const BOOL created = create_appcontainer_token(
                     lowbox_source_token.value, &security, &appcontainer_token);
                 const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
                 const std::wstring direct_api_after_time_text = precise_local_time_text();
+                // Emit both timestamp records only after the API has returned.
+                // This preserves the exact in-memory boundary times without
+                // inserting report-file writes into the measured interval.
+                const std::wstring direct_api_boundary_prefix =
+                    L"localservice-create-appcontainer-token-call";
                 AppendServiceReport(
-                    L"localservice-create-appcontainer-token-call=after"
-                    L";pid=" + std::to_wstring(GetCurrentProcessId()) +
+                    direct_api_boundary_prefix + L"=before;pid=" +
+                    std::to_wstring(GetCurrentProcessId()) +
+                    L";tid=" + std::to_wstring(GetCurrentThreadId()) +
+                    L";local-time=" + direct_api_before_time_text);
+                AppendServiceReport(
+                    direct_api_boundary_prefix + L"=after;pid=" +
+                    std::to_wstring(GetCurrentProcessId()) +
                     L";tid=" + std::to_wstring(GetCurrentThreadId()) +
                     L";local-time=" + direct_api_after_time_text +
                     L";result=" + std::wstring(created ? L"success" : L"failure") +
