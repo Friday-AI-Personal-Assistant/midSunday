@@ -9927,8 +9927,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 ";after=" + std::to_string(after_count));
         }
     }
-    std::wcout << L"DIAGNOSTIC: " << direct_call_before << L"\\n";
-    std::wcout << L"DIAGNOSTIC: " << direct_call_after << L"\\n";
+    std::wcout << L"DIAGNOSTIC: " << direct_call_before << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << direct_call_after << L"\n";
     if (report.find(L"staging=deleted") == std::wstring::npos)
         throw std::runtime_error("service did not prove successful staging marker deletion");
     if (std::filesystem::exists(cleanup.staging_root + L"\\service-marker.txt"))
