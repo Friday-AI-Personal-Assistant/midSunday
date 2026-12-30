@@ -162,6 +162,13 @@ jobs:
                       }
                     })
                     Write-Output "ProcMon events for direct CreateAppContainerToken caller PID within +/-2 seconds: $($directApiWindowEvents.Count)"
+                    $directApiCallerDenied = @($directApiWindowEvents | Where-Object {
+                      $_.Result -eq "ACCESS DENIED"
+                    })
+                    Write-Output "ProcMon ACCESS DENIED events from direct CreateAppContainerToken caller PID within +/-2 seconds: $($directApiCallerDenied.Count)"
+                    $directApiCallerDenied |
+                      Select-Object "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
                     $directApiWindowEvents |
                       Select-Object -First 250 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
                       ConvertTo-Json -Depth 4 -Compress
