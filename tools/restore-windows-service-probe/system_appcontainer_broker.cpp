@@ -319,6 +319,31 @@ void ReportTokenSnapshot(const wchar_t* label, HANDLE token) {
     AppendReport(line.str());
 }
 
+std::wstring FormatTokenSidAttributesForComparison(
+        HANDLE token, TOKEN_INFORMATION_CLASS information_class) {
+    const auto buffer = TokenBuffer(token, information_class);
+    const size_t offset = offsetof(TOKEN_GROUPS, Groups);
+    if (buffer.size() < offset)
+        throw std::runtime_error("token comparison SID-list header is truncated");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    if (groups->GroupCount > (buffer.size() - offset) / sizeof(SID_AND_ATTRIBUTES))
+        throw std::runtime_error("token comparison SID-list count exceeds buffer");
+    std::vector<std::wstring> entries;
+    entries.reserve(groups->GroupCount);
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        std::wstringstream entry;
+        entry << SidText(groups->Groups[i].Sid) << L":0x" << std::hex
+              << groups->Groups[i].Attributes << std::dec;
+        entries.push_back(entry.str());
+    }
+    std::sort(entries.begin(), entries.end());
+    std::wstring result = L"[";
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (i) result += L",";
+        result += entries[i];
+    }
+    return result + L"]";
+}
 std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
     const auto owner_buffer = TokenBuffer(token, TokenOwner);
     if (owner_buffer.size() < sizeof(TOKEN_OWNER))
@@ -335,7 +360,7 @@ std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
         throw std::runtime_error("token comparison statistics structure is truncated");
     const auto* statistics = reinterpret_cast<const TOKEN_STATISTICS*>(statistics_buffer.data());
     const auto auth = statistics->AuthenticationId;
-    const auto capabilities = FormatSidAttributes(token, TokenCapabilities);
+    const auto capabilities = FormatTokenSidAttributesForComparison(token, TokenCapabilities);
     DWORD is_appcontainer = 0, returned = 0;
     Check(GetTokenInformation(token, TokenIsAppContainer, &is_appcontainer,
         sizeof(is_appcontainer), &returned), "GetTokenInformation(token comparison AppContainer)");
@@ -387,8 +412,8 @@ std::wstring FormatTokenComparison(HANDLE token, const wchar_t* label) {
     line << *GetSidSubAuthority(mandatory->Label.Sid, *count - 1)
          << L";owner=" << owner_sid
          << L";primary-group=" << primary_sid
-         << L";groups=[" << FormatSidAttributes(token, TokenGroups) << L"]"
-         << L";restricting-sids=[" << FormatSidAttributes(token, TokenRestrictedSids) << L"]"
+         << L";groups=" << FormatTokenSidAttributesForComparison(token, TokenGroups)
+         << L";restricting-sids=" << FormatTokenSidAttributesForComparison(token, TokenRestrictedSids)
          << L";capabilities=[" << capabilities << L"]"
          << L";privileges=" << privilege_list.str()
          << L";authentication-id=" << auth.HighPart << L":" << auth.LowPart
