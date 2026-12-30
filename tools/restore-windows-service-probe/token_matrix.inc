@@ -908,6 +908,24 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
             DWORD adjust_gle = ok ? ERROR_SUCCESS : GetLastError();
             BOOL adjusted = FALSE;
             if (ok) {
+                TOKEN_TYPE observed_type = static_cast<TOKEN_TYPE>(0);
+                DWORD returned = 0;
+                const BOOL type_query = GetTokenInformation(
+                    adjustable_impersonation, TokenType, &observed_type,
+                    sizeof(observed_type), &returned);
+                ReportText(L"mx.case[" + label + L"].stageT.impersonation-copy.type-query=" +
+                    std::wstring(type_query ? L"ok" : L"failed") + L";type=" +
+                    std::to_wstring(static_cast<DWORD>(observed_type)) +
+                    L";gle=" + std::to_wstring(type_query ? ERROR_SUCCESS : GetLastError()));
+                SECURITY_IMPERSONATION_LEVEL observed_level = SecurityAnonymous;
+                returned = 0;
+                const BOOL level_query = GetTokenInformation(
+                    adjustable_impersonation, TokenImpersonationLevel, &observed_level,
+                    sizeof(observed_level), &returned);
+                ReportText(L"mx.case[" + label + L"].stageT.impersonation-copy.level-query=" +
+                    std::wstring(level_query ? L"ok" : L"failed") + L";level=" +
+                    std::to_wstring(static_cast<DWORD>(observed_level)) +
+                    L";gle=" + std::to_wstring(level_query ? ERROR_SUCCESS : GetLastError()));
                 struct OneGroupState { DWORD GroupCount; SID_AND_ATTRIBUTES Groups[1]; } state{};
                 state.GroupCount = 1;
                 state.Groups[0].Sid = reinterpret_cast<PSID>(disabled_sid_storage[0].data());
