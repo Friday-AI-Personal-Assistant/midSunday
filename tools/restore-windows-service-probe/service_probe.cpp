@@ -5672,7 +5672,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         const DWORD restricted_create_error =
                             restricted_created ? ERROR_SUCCESS : GetLastError();
                         if (!restricted_created) {
-                            std::wcerr << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
+                            std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
                                 << label << L";create-restricted-token=failed;win32="
                                 << restricted_create_error << L"\\n";
                             return;
@@ -5682,6 +5682,11 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                             TokenSidList(diagnostic_restricted_source.value, TokenRestrictedSids);
                         if (observed_restricting_sids.size() != selected_indices.size())
                             throw std::runtime_error("bootstrap restricted-token matrix returned an unexpected restricting-SID count");
+                        for (size_t i = 0; i < selected_indices.size(); ++i) {
+                            const std::wstring expected_sid = SidText(matrix_sid_values[selected_indices[i]]);
+                            if (_wcsicmp(observed_restricting_sids[i].c_str(), expected_sid.c_str()) != 0)
+                                throw std::runtime_error("bootstrap restricted-token matrix returned an unexpected restricting SID");
+                        }
 
                         HANDLE diagnostic_appcontainer_raw = nullptr;
                         SetLastError(ERROR_SUCCESS);
@@ -5699,7 +5704,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                             GetTokenInformation(diagnostic_appcontainer.value,
                                 TokenIsAppContainer, &diagnostic_is_appcontainer,
                                 sizeof(diagnostic_is_appcontainer), &diagnostic_returned);
-                        std::wcerr << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
+                        std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
                             << label << L";restricting-sid-count="
                             << observed_restricting_sids.size()
                             << L";create-appcontainer-token="
