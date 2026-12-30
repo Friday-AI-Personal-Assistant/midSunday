@@ -2693,6 +2693,17 @@ static void AppendServiceReport(const std::wstring& line) {
     out << line << L"\n"; out.flush();
     if (!out) throw std::runtime_error("cannot flush service report");
 }
+// Keep LocalService handshake observations out of the concurrently appended
+// SYSTEM broker report. Separate files avoid cross-process append races while
+// preserving the exact three-client closure and zero-response assertions.
+static void AppendHandshakeClientReport(const std::wstring& line) {
+    const std::wstring path = g_report_path + L".handshake-client";
+    std::wofstream out(std::filesystem::path(path), std::ios::app);
+    if (!out) throw std::runtime_error("cannot append handshake client report");
+    out << line << L"\n";
+    out.flush();
+    if (!out) throw std::runtime_error("cannot flush handshake client report");
+}
 static unsigned short ReadU16(const BYTE* p) { return static_cast<unsigned short>(p[0] | (static_cast<unsigned short>(p[1]) << 8)); }
 static unsigned int ReadU32(const BYTE* p) {
     return static_cast<unsigned int>(p[0]) | (static_cast<unsigned int>(p[1]) << 8) |
@@ -3740,7 +3751,7 @@ static void ConnectToSystemBrokerPipe() {
         }
         if (!disconnected)
             throw std::runtime_error("SYSTEM broker did not disconnect an invalid handshake");
-        AppendServiceReport(std::wstring(L"broker-pipe-client-handshake-negative=") +
+        AppendHandshakeClientReport(std::wstring(L"broker-pipe-client-handshake-negative=") +
             label + L";connection-closed;response-bytes=0");
     };
     const BYTE short_handshake[4] = {'M', 'S', 'B', 'R'};
@@ -7807,6 +7818,7 @@ static void FinalizeDisposableResources(ServiceCleanup& cleanup) {
     remove_path(cleanup.disconnect_progress, "remove disconnect progress file");
     remove_path(cleanup.malformed_progress, "remove malformed progress file");
     remove_path(cleanup.same_sid_progress, "remove same-SID progress file");
+    remove_path(cleanup.report + L".handshake-client", "remove handshake client report file");
     remove_path(cleanup.report, "remove service report file");
     remove_path(cleanup.report_directory, "remove service report directory");
 
@@ -9388,21 +9400,30 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     if (count_report_lines(L"system-broker-pipe-handshake-negative-count=3") != 1)
         throw std::runtime_error("SYSTEM broker did not confirm exactly three malformed-handshake rejections");
 
-    // The LocalService client performs these checks after the broker publishes
-    // its completion marker. Wait for its three independent observations to
-    // reach the shared report instead of reading it only once at the handoff.
+    // The LocalService client writes its three observations to a dedicated
+    // sidecar because SYSTEM broker and LocalService otherwise append to the
+    // same report concurrently. Keep exact-one checks; do not weaken the proof.
+    std::wstring handshake_client_report;
+    const auto count_handshake_client_lines = [&handshake_client_report](const std::wstring& prefix) {
+        size_t count = 0;
+        std::wistringstream input(handshake_client_report);
+        std::wstring current;
+        while (std::getline(input, current))
+            if (current.rfind(prefix, 0) == 0) ++count;
+        return count;
+    };
     const ULONGLONG handshake_client_deadline = GetTickCount64() + 5000;
     do {
-        report = ReadFile(cleanup.report);
-        if (count_report_lines(L"broker-pipe-client-handshake-negative=short-frame;connection-closed;response-bytes=0") == 1 &&
-            count_report_lines(L"broker-pipe-client-handshake-negative=malformed-frame;connection-closed;response-bytes=0") == 1 &&
-            count_report_lines(L"broker-pipe-client-handshake-negative=transport-oversized-frame;connection-closed;response-bytes=0") == 1)
+        handshake_client_report = ReadFile(cleanup.report + L".handshake-client");
+        if (count_handshake_client_lines(L"broker-pipe-client-handshake-negative=short-frame;connection-closed;response-bytes=0") == 1 &&
+            count_handshake_client_lines(L"broker-pipe-client-handshake-negative=malformed-frame;connection-closed;response-bytes=0") == 1 &&
+            count_handshake_client_lines(L"broker-pipe-client-handshake-negative=transport-oversized-frame;connection-closed;response-bytes=0") == 1)
             break;
         Sleep(25);
     } while (GetTickCount64() < handshake_client_deadline);
-    if (count_report_lines(L"broker-pipe-client-handshake-negative=short-frame;connection-closed;response-bytes=0") != 1 ||
-        count_report_lines(L"broker-pipe-client-handshake-negative=malformed-frame;connection-closed;response-bytes=0") != 1 ||
-        count_report_lines(L"broker-pipe-client-handshake-negative=transport-oversized-frame;connection-closed;response-bytes=0") != 1)
+    if (count_handshake_client_lines(L"broker-pipe-client-handshake-negative=short-frame;connection-closed;response-bytes=0") != 1 ||
+        count_handshake_client_lines(L"broker-pipe-client-handshake-negative=malformed-frame;connection-closed;response-bytes=0") != 1 ||
+        count_handshake_client_lines(L"broker-pipe-client-handshake-negative=transport-oversized-frame;connection-closed;response-bytes=0") != 1)
         throw std::runtime_error("LocalService client did not confirm closure without response bytes for all three malformed handshakes");
 
     if (count_report_lines(L"system-broker-pipe-client-disconnect=before-frame;rejected=1;worker-launches=0;worker-response-bytes=0") != 1)
