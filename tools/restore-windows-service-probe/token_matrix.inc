@@ -1390,6 +1390,17 @@ static void RunPhase(wchar_t phase) {
             L"Disposable duplicate of the exact SCM token; disable ordinary S-1-5-11 only as a control, retain all restricting SIDs");
         adjusted_control_group.disable_group_after_duplicate = true;
         adjusted_control_group.disable_sids = {L"S-1-5-11"};
+        // The SCM token's service SID group is enabled but non-mandatory
+        // (attrs 0xE), unlike S-1-5-11 and S-1-5-33 (attrs 0x7).
+        // Compare the successful bootstrap non-mandatory control against
+        // the same adjustment on a disposable SCM-token duplicate. The
+        // service SID remains in the restricting-SID list; only its ordinary
+        // group entry is disabled on the duplicate.
+        CaseSpec& adjusted_service_sid_group = add(
+            L"R-adjust-service-sid-group", sim,
+            L"Disposable SCM-token duplicate; disable its enabled non-mandatory service SID only as an ordinary group; retain restricting SIDs");
+        adjusted_service_sid_group.disable_group_after_duplicate = true;
+        adjusted_service_sid_group.disable_sids = {ctx.service_sid};
     }
 
     for (const auto& spec : specs) {
