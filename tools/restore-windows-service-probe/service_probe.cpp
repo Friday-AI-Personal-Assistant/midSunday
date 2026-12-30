@@ -5674,7 +5674,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                         if (!restricted_created) {
                             std::wcout << L"APPCONTAINER-DIAGNOSTIC: bootstrap-restricted-matrix="
                                 << label << L";create-restricted-token=failed;win32="
-                                << restricted_create_error << L"\\n";
+                                << restricted_create_error << L"\n";
                             return;
                         }
 
@@ -5712,7 +5712,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                             << L";win32=" << diagnostic_error
                             << L";is-appcontainer="
                             << (diagnostic_query_ok && diagnostic_is_appcontainer ? 1 : 0)
-                            << L"\\n";
+                            << L"\n";
                     };
 
                     run_bootstrap_restricted_case(L"all-four",
@@ -5746,8 +5746,8 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             report << L"appcontainer-profile=ready\n"
                    << L"appcontainer-profile-sid=" << package_sid_text << L"\n"
                    << L"appcontainer-profile-folder=" << profile_folder_path << L"\n"
-                   << enumeration_report << L"\\n"
-                   << bootstrap_api_report << L"\\n";
+                   << enumeration_report << L"\n"
+                   << bootstrap_api_report << L"\n";
             report.flush();
             if (!report) throw std::runtime_error("cannot flush LocalService AppContainer profile report");
             if (!ReportStatus(SERVICE_STOPPED))
