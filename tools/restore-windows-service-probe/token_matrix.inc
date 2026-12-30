@@ -897,25 +897,44 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         BOOL ok = FALSE;
         SetLastError(ERROR_SUCCESS);
         if (spec.disable_group_after_duplicate) {
-            const DWORD access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_GROUPS;
-            ok = DuplicateTokenEx(source, access, nullptr, SecurityImpersonation, TokenPrimary, &derived);
+            // AdjustTokenGroups operates on an impersonation token. Do not attempt
+            // to mutate a primary-token duplicate: create a disposable impersonation
+            // duplicate, adjust only that copy, then create a primary duplicate for
+            // the downstream CreateAppContainerToken/CreateProcessAsUserW probes.
+            HANDLE adjustable_impersonation = nullptr;
+            const DWORD adjust_access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_GROUPS;
+            ok = DuplicateTokenEx(source, adjust_access, nullptr,
+                SecurityImpersonation, TokenImpersonation, &adjustable_impersonation);
+            DWORD adjust_gle = ok ? ERROR_SUCCESS : GetLastError();
+            BOOL adjusted = FALSE;
             if (ok) {
                 struct OneGroupState { DWORD GroupCount; SID_AND_ATTRIBUTES Groups[1]; } state{};
                 state.GroupCount = 1;
                 state.Groups[0].Sid = reinterpret_cast<PSID>(disabled_sid_storage[0].data());
                 state.Groups[0].Attributes = 0; // disable only the normal group; keep the restricting SID list intact
                 SetLastError(ERROR_SUCCESS);
-                const BOOL adjusted = AdjustTokenGroups(derived, FALSE,
+                adjusted = AdjustTokenGroups(adjustable_impersonation, FALSE,
                     reinterpret_cast<PTOKEN_GROUPS>(&state), sizeof(state), nullptr, nullptr);
-                const DWORD adjust_gle = adjusted ? ERROR_SUCCESS : GetLastError();
-                ReportText(L"mx.case[" + label + L"].stageT.adjust-groups=" +
-                    std::wstring(adjusted ? L"success" : L"failed") + L";gle=" + std::to_wstring(adjust_gle));
-                if (!adjusted) {
-                    CloseHandle(derived);
-                    derived = nullptr;
-                    ok = FALSE;
-                    SetLastError(adjust_gle);
-                }
+                adjust_gle = adjusted ? ERROR_SUCCESS : GetLastError();
+            }
+            ReportText(L"mx.case[" + label + L"].stageT.adjust-groups=" +
+                std::wstring(adjusted ? L"success" : L"failed") + L";gle=" + std::to_wstring(adjust_gle));
+            if (adjusted) {
+                const DWORD primary_access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
+                ok = DuplicateTokenEx(adjustable_impersonation, primary_access, nullptr,
+                    SecurityImpersonation, TokenPrimary, &derived);
+            } else {
+                ok = FALSE;
+                SetLastError(adjust_gle);
+            }
+            const DWORD final_gle = ok ? ERROR_SUCCESS : GetLastError();
+            if (adjustable_impersonation && !CloseHandle(adjustable_impersonation)) {
+                const DWORD close_gle = GetLastError();
+                if (derived) { CloseHandle(derived); derived = nullptr; }
+                ok = FALSE;
+                SetLastError(close_gle);
+            } else if (!ok) {
+                SetLastError(final_gle);
             }
         } else if (spec.duplicate_only) {
             ok = DuplicateTokenEx(source, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &derived);
