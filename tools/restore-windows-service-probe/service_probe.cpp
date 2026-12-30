@@ -739,11 +739,10 @@ static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
     TOKEN_MANDATORY_POLICY mandatory_policy{};
     DWORD virtualization_allowed = 0;
     DWORD virtualization_enabled = 0;
-    DWORD has_restrictions = 0;
+    const bool has_restrictions = IsTokenRestricted(token) != FALSE;
     DWORD origin_error = 0, elevation_type_error = 0, elevation_error = 0;
     DWORD ui_access_error = 0, mandatory_policy_error = 0;
     DWORD virtualization_allowed_error = 0, virtualization_enabled_error = 0;
-    DWORD restrictions_error = 0;
     const bool origin_ok = TryReadTokenComparisonValue(token, TokenOrigin, &origin, &origin_error);
     const bool elevation_type_ok = TryReadTokenComparisonValue(token, TokenElevationType, &elevation_type, &elevation_type_error);
     const bool elevation_ok = TryReadTokenComparisonValue(token, TokenElevation, &elevation, &elevation_error);
@@ -751,7 +750,7 @@ static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
     const bool mandatory_policy_ok = TryReadTokenComparisonValue(token, TokenMandatoryPolicy, &mandatory_policy, &mandatory_policy_error);
     const bool virtualization_allowed_ok = TryReadTokenComparisonValue(token, TokenVirtualizationAllowed, &virtualization_allowed, &virtualization_allowed_error);
     const bool virtualization_enabled_ok = TryReadTokenComparisonValue(token, TokenVirtualizationEnabled, &virtualization_enabled, &virtualization_enabled_error);
-    const bool restrictions_ok = TryReadTokenComparisonValue(token, TokenHasRestrictions, &has_restrictions, &restrictions_error);
+
     std::wstring default_dacl;
     try {
         default_dacl = FormatTokenDefaultDacl(token);
@@ -780,9 +779,7 @@ static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
     result << L";virtualization-enabled=";
     if (virtualization_enabled_ok) result << virtualization_enabled;
     else result << L"unavailable-win32-" << virtualization_enabled_error;
-    result << L";has-restrictions=";
-    if (restrictions_ok) result << has_restrictions;
-    else result << L"unavailable-win32-" << restrictions_error;
+    result << L";has-restrictions=" << (has_restrictions ? 1 : 0);
     return result.str();
 }
 

@@ -391,8 +391,7 @@ static std::wstring FormatTokenExtendedMetadata(HANDLE token) {
         ReadTokenComparisonValue<DWORD>(token, TokenVirtualizationAllowed, "virtualization allowed");
     const DWORD virtualization_enabled =
         ReadTokenComparisonValue<DWORD>(token, TokenVirtualizationEnabled, "virtualization enabled");
-    const DWORD has_restrictions =
-        ReadTokenComparisonValue<DWORD>(token, TokenHasRestrictions, "restriction state");
+    const bool has_restrictions = IsTokenRestricted(token) != FALSE;
     std::wstringstream result;
     result << L"origin=" << origin.OriginatingLogonSession.HighPart << L":"
            << origin.OriginatingLogonSession.LowPart
