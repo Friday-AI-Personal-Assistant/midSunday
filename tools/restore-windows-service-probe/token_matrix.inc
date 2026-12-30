@@ -941,6 +941,45 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
             ReportText(L"mx.case[" + label + L"].stageT.adjust-groups=" +
                 std::wstring(adjusted ? L"success" : L"failed") + L";gle=" + std::to_wstring(adjust_gle));
             if (adjusted) {
+                // Probe the documented source-handle shape before converting the
+                // adjusted impersonation duplicate into a primary token. This keeps
+                // the caller (the disposable LocalService matrix process), package
+                // SID, and adjusted group composition constant while isolating the
+                // source token type passed to the undocumented helper.
+                using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
+                    HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+                HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+                auto create_appcontainer_token = kernelbase
+                    ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                        GetProcAddress(kernelbase, "CreateAppContainerToken"))
+                    : nullptr;
+                if (!create_appcontainer_token) {
+                    ReportText(L"mx.case[" + label + L"].create-appcontainer-token-adjusted-impersonation=export-missing");
+                } else {
+                    SECURITY_CAPABILITIES security{};
+                    security.AppContainerSid = ctx.package_sid;
+                    HANDLE appcontainer_token = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL created = create_appcontainer_token(
+                        adjustable_impersonation, &security, &appcontainer_token);
+                    const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                    DWORD is_appcontainer = 0;
+                    DWORD returned = 0;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL query_ok = created && appcontainer_token &&
+                        GetTokenInformation(appcontainer_token, TokenIsAppContainer,
+                            &is_appcontainer, sizeof(is_appcontainer), &returned);
+                    const DWORD query_error = query_ok ? ERROR_SUCCESS : GetLastError();
+                    ReportText(L"mx.case[" + label + L"].create-appcontainer-token-adjusted-impersonation=" +
+                        std::wstring(created ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(create_error) +
+                        L";is-appcontainer=" +
+                        std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
+                        L";query-win32=" + std::to_wstring(query_error));
+                    if (appcontainer_token && !CloseHandle(appcontainer_token))
+                        throw std::runtime_error("CloseHandle(adjusted-impersonation CreateAppContainerToken result) failed with Win32 error " +
+                            std::to_string(GetLastError()));
+                }
                 const DWORD primary_access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY;
                 ok = DuplicateTokenEx(adjustable_impersonation, primary_access, nullptr,
                     SecurityImpersonation, TokenPrimary, &derived);
