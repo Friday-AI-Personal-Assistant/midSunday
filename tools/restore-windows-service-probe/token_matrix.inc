@@ -942,10 +942,14 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
 
     // Diagnostic-only comparison of the undocumented KernelBase helper used by
     // the authoritative LocalService probe. Run it against an unrestricted control,
-    // the SCM-shaped simulated token, and the actual SCM token/duplicate. This does
-    // not replace the CreateProcessW proof and never changes token groups or ACLs.
+    // the SCM-shaped simulated token, the actual SCM token/duplicate, and disposable
+    // derivatives that disable S-1-5-33 only as an ordinary group. These derivatives
+    // retain the source token's restricting-SID list; the source token is never changed.
+    // This does not replace the CreateProcessW proof or alter production security.
     if (spec.id == L"S0-direct" || spec.id == L"M5-full" ||
-        spec.id == L"R-direct" || spec.id == L"R-dup") {
+        spec.id == L"R-direct" || spec.id == L"R-dup" ||
+        spec.id == L"R-disable-writerestricted-group" ||
+        spec.id == L"R-adjust-writerestricted-group") {
         HANDLE test_token = spec.direct ? source : derived;
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
             HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
