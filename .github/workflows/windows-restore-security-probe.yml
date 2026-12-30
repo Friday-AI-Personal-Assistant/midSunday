@@ -171,9 +171,9 @@ jobs:
                   $probeNames = @("midsunday-restore-service-probe.exe", "midsunday-restore-system-appcontainer-broker.exe")
                   $probeEvents = @($allEvents | Where-Object { $_."Process Name" -in $probeNames })
                   if ($directApiPid -and $directApiTime) {
-                    $apiCenter = [TimeSpan]::ParseExact(
-                      $directApiTime, "hh\:mm\:ss\.fff",
-                      [Globalization.CultureInfo]::InvariantCulture)
+                    # Reuse the already parsed 100-ns timestamp. Re-parsing the
+                    # seven-digit value with a three-digit format truncates/fails.
+                    $apiCenter = $directApiBeforeTime
                     $directApiWindowEvents = @($allEvents | Where-Object {
                       if ($_.PID -ne $directApiPid -or
                           $_."Process Name" -ne "midsunday-restore-service-probe.exe") {
