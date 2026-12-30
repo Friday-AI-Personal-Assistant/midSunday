@@ -8568,7 +8568,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         bootstrap_token_start,
         bootstrap_token_end == std::wstring::npos
             ? std::wstring::npos : bootstrap_token_end - bootstrap_token_start);
-    if (bootstrap_token_record.find(L";user=S-1-5-19") == std::wstring::npos)
+    if (bootstrap_token_record.find(L"=user=S-1-5-19") == std::wstring::npos)
         throw std::runtime_error("LocalService bootstrap token comparison did not identify LocalService");
     {
         std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
