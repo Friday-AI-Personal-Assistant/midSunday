@@ -24,6 +24,7 @@
 #include <utility>
 #include <fstream>
 #include <sstream>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <filesystem>
@@ -1596,10 +1597,19 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     throw std::runtime_error(
                         "OpenThreadToken(before direct CreateAppContainerToken marker) failed;win32=" +
                         std::to_string(caller_thread_token_error));
+                SYSTEMTIME direct_api_time{};
+                GetLocalTime(&direct_api_time);
+                std::wostringstream direct_api_time_text;
+                direct_api_time_text << std::setfill(L'0')
+                    << std::setw(2) << direct_api_time.wHour << L":"
+                    << std::setw(2) << direct_api_time.wMinute << L":"
+                    << std::setw(2) << direct_api_time.wSecond << L"."
+                    << std::setw(3) << direct_api_time.wMilliseconds;
                 AppendServiceReport(
                     L"localservice-create-appcontainer-token-call=before"
                     L";pid=" + std::to_wstring(GetCurrentProcessId()) +
                     L";tid=" + std::to_wstring(GetCurrentThreadId()) +
+                    L";local-time=" + direct_api_time_text.str() +
                     L";caller-user=" + TokenUserSid(caller_process_token.value) +
                     L";caller-token=" + FormatTokenComparison(
                         caller_process_token.value, L"direct-api-caller") +
@@ -1613,10 +1623,19 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 const BOOL created = create_appcontainer_token(
                     lowbox_source_token.value, &security, &appcontainer_token);
                 const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                SYSTEMTIME direct_api_after_time{};
+                GetLocalTime(&direct_api_after_time);
+                std::wostringstream direct_api_after_time_text;
+                direct_api_after_time_text << std::setfill(L'0')
+                    << std::setw(2) << direct_api_after_time.wHour << L":"
+                    << std::setw(2) << direct_api_after_time.wMinute << L":"
+                    << std::setw(2) << direct_api_after_time.wSecond << L"."
+                    << std::setw(3) << direct_api_after_time.wMilliseconds;
                 AppendServiceReport(
                     L"localservice-create-appcontainer-token-call=after"
                     L";pid=" + std::to_wstring(GetCurrentProcessId()) +
                     L";tid=" + std::to_wstring(GetCurrentThreadId()) +
+                    L";local-time=" + direct_api_after_time_text.str() +
                     L";result=" + std::wstring(created ? L"success" : L"failure") +
                     L";win32=" + std::to_wstring(create_error) +
                     L";output-handle=" +

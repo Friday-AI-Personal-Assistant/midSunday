@@ -106,9 +106,23 @@ jobs:
           }
 
           $proofExitCode = 0
+          $directApiPid = $null
+          $directApiTime = $null
           try {
-            & $exe $minimalExe $fixtureForService
+            $proofOutput = @(& $exe $minimalExe $fixtureForService 2>&1)
             $proofExitCode = $LASTEXITCODE
+            $proofOutput | ForEach-Object { Write-Output $_ }
+            $beforeRecord = @($proofOutput | ForEach-Object { "$_" } |
+              Where-Object { $_ -match "DIAGNOSTIC: localservice-create-appcontainer-token-call=before;" } |
+              Select-Object -First 1)
+            if ($beforeRecord.Count -gt 0 -and
+                $beforeRecord[0] -match "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{3})") {
+              $directApiPid = $Matches[1]
+              $directApiTime = $Matches[2]
+              Write-Output "ProcMon direct API correlation target: PID=$directApiPid local-time=$directApiTime"
+            } else {
+              Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
+            }
           } finally {
             if ($procmonStarted) {
               & $procmonExe /Terminate /Quiet
@@ -131,6 +145,27 @@ jobs:
                   $denied | Export-Csv -LiteralPath $deniedCsv -NoTypeInformation
                   $probeNames = @("midsunday-restore-service-probe.exe", "midsunday-restore-system-appcontainer-broker.exe")
                   $probeEvents = @($allEvents | Where-Object { $_."Process Name" -in $probeNames })
+                  if ($directApiPid -and $directApiTime) {
+                    $apiCenter = [TimeSpan]::ParseExact(
+                      $directApiTime, "hh\:mm\:ss\.fff",
+                      [Globalization.CultureInfo]::InvariantCulture)
+                    $directApiWindowEvents = @($allEvents | Where-Object {
+                      if ($_.PID -ne $directApiPid -or
+                          $_."Process Name" -ne "midsunday-restore-service-probe.exe") {
+                        return $false
+                      }
+                      try {
+                        $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
+                        return [Math]::Abs(($eventTime - $apiCenter).TotalSeconds) -le 2
+                      } catch {
+                        return $false
+                      }
+                    })
+                    Write-Output "ProcMon events for direct CreateAppContainerToken caller PID within +/-2 seconds: $($directApiWindowEvents.Count)"
+                    $directApiWindowEvents |
+                      Select-Object -First 250 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+                  }
                   $probeEventsCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-probe-events.csv"
                   $serviceDenied = @($probeEvents | Where-Object {
                     $_."Process Name" -eq "midsunday-restore-service-probe.exe" -and $_.Result -eq "ACCESS DENIED"
