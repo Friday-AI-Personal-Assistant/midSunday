@@ -7046,31 +7046,33 @@ void RunBroker() {
                         "RevertToSelf after impersonated CreateAppContainerToken diagnostic failed;win32=" +
                         std::to_string(impersonation_revert_error));
 
-                // Diagnostic-only caller-level control: duplicate the exact
-                // SCM LocalService impersonation token at SecurityImpersonation
-                // (rather than SecurityDelegation), then repeat both source
-                // token calls. The source tokens and original SCM token remain
-                // untouched. This tests whether the effective caller's
-                // impersonation level is material to the Win32 5 denial.
-                Handle impersonation_level_control;
-                Check(DuplicateTokenEx(local_service_impersonation_token.value,
+                // Diagnostic-only caller-level control: derive a
+                // SecurityDelegation impersonation token from the verified
+                // SCM primary-token handle, which explicitly has
+                // TOKEN_DUPLICATE. Do not duplicate the narrower
+                // TOKEN_QUERY|TOKEN_IMPERSONATE handle above. This compares
+                // the already-tested SecurityImpersonation caller with a
+                // SecurityDelegation caller while leaving both source tokens
+                // and the actual SCM token unchanged.
+                Handle delegation_level_control;
+                Check(DuplicateTokenEx(source_token.value,
                     TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
-                    SecurityImpersonation, TokenImpersonation,
-                    &impersonation_level_control.value),
-                    "DuplicateTokenEx(LocalService SecurityImpersonation control)");
+                    SecurityDelegation, TokenImpersonation,
+                    &delegation_level_control.value),
+                    "DuplicateTokenEx(LocalService SecurityDelegation control)");
                 SECURITY_IMPERSONATION_LEVEL actual_control_level = SecurityAnonymous;
                 DWORD control_level_bytes = 0;
-                Check(GetTokenInformation(impersonation_level_control.value,
+                Check(GetTokenInformation(delegation_level_control.value,
                     TokenImpersonationLevel, &actual_control_level,
                     sizeof(actual_control_level), &control_level_bytes),
-                    "GetTokenInformation(SecurityImpersonation control level)");
+                    "GetTokenInformation(SecurityDelegation control level)");
                 if (control_level_bytes != sizeof(actual_control_level) ||
-                    actual_control_level != SecurityImpersonation)
+                    actual_control_level != SecurityDelegation)
                     throw std::runtime_error(
-                        "LocalService caller-level control did not retain SecurityImpersonation");
+                        "LocalService caller-level control did not retain SecurityDelegation");
 
                 BOOL control_impersonated = ImpersonateLoggedOnUser(
-                    impersonation_level_control.value);
+                    delegation_level_control.value);
                 DWORD control_impersonate_error = control_impersonated
                     ? ERROR_SUCCESS : GetLastError();
                 BOOL control_system_created = FALSE;
@@ -7101,8 +7103,8 @@ void RunBroker() {
                     ? RevertToSelf() : TRUE;
                 const DWORD control_revert_error = control_reverted
                     ? ERROR_SUCCESS : GetLastError();
-                AppendReport(L"system-broker-create-appcontainer-token-security-impersonation-caller-control=" +
-                    std::wstring(L"level=SecurityImpersonation;impersonate=") +
+                AppendReport(L"system-broker-create-appcontainer-token-security-delegation-caller-control=" +
+                    std::wstring(L"level=SecurityDelegation;impersonate=") +
                     (control_impersonated ? L"success" : L"failed") +
                     L";impersonate-win32=" + std::to_wstring(control_impersonate_error) +
                     L";system-source=" + (control_system_created ? L"success" : L"failed") +
@@ -7113,7 +7115,7 @@ void RunBroker() {
                     L";revert-win32=" + std::to_wstring(control_revert_error));
                 if (!control_reverted)
                     throw std::runtime_error(
-                        "RevertToSelf after SecurityImpersonation caller control failed;win32=" +
+                        "RevertToSelf after SecurityDelegation caller control failed;win32=" +
                         std::to_string(control_revert_error));
             }
 
