@@ -1320,6 +1320,15 @@ static void RunPhase(wchar_t phase) {
             L"Disposable bootstrap-token impersonation duplicate; disable ordinary S-1-5-11 only as an AdjustTokenGroups positive control");
         bootstrap_adjust_control.disable_group_after_duplicate = true;
         bootstrap_adjust_control.disable_sids = {L"S-1-5-11"};
+        // S-1-5-11 is marked SE_GROUP_MANDATORY in the bootstrap token.
+        // Add a separate control using its enabled service SID group, whose
+        // observed attributes are non-mandatory, to distinguish a mandatory-
+        // group restriction from a broader AdjustTokenGroups problem.
+        CaseSpec& bootstrap_nonmandatory_adjust_control = add(
+            L"S0-adjust-nonmandatory-control", L"CONTROL",
+            L"Disposable bootstrap-token impersonation duplicate; disable its enabled non-mandatory service SID group");
+        bootstrap_nonmandatory_adjust_control.disable_group_after_duplicate = true;
+        bootstrap_nonmandatory_adjust_control.disable_sids = {ctx.service_sid};
         const std::vector<std::wstring> m5 = {ctx.service_sid, L"S-1-1-0", ctx.logon_sid, L"S-1-5-33"};
         auto one = [&](const std::wstring& id, const std::wstring& sid, const std::wstring& what) {
             CaseSpec& c = add(id, sim, L"write-restricted; restricting list = " + what);
