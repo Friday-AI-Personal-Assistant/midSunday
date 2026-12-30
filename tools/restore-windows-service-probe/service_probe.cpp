@@ -8303,6 +8303,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         report.flush();
         if (!report) throw std::runtime_error("cannot flush LocalService profile bootstrap API comparison");
     }
+    // The main report text was read before the bootstrap comparison was
+    // appended to disk. Mirror the validated record into that in-memory copy
+    // so the successful-run diagnostic filter can actually print it.
+    report += L"localservice-profile-bootstrap-api-comparison=" + bootstrap_api_record + L"\n";
 
     // This workflow run owns a disposable LocalService AppContainer profile.
     // Grant only the restricted service SID the exact profile-write rights
