@@ -5611,6 +5611,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
                             sizeof(bootstrap_is_appcontainer), &bootstrap_returned);
                     bootstrap_api_report =
                         L"bootstrap-create-appcontainer-token=" +
+        L"localservice-profile-bootstrap-api-comparison=",
                         std::wstring(bootstrap_created ? L"success" : L"failed") +
                         L";win32=" + std::to_wstring(bootstrap_create_error) +
                         L";is-appcontainer=" +
