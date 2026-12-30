@@ -107,6 +107,7 @@ jobs:
 
           $proofExitCode = 0
           $directApiPid = $null
+          $directApiTid = $null
           $directApiTime = $null
           try {
             $proofOutput = @(& $exe $minimalExe $fixtureForService 2>&1)
@@ -131,7 +132,7 @@ jobs:
               Write-Output "ProcMon direct API extracted after record: $afterRecord"
               $beforeMatch = [regex]::Match(
                 $beforeRecord,
-                "pid=(\d+);tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
+                "pid=(\d+);tid=(\d+);local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
               $afterMatch = [regex]::Match(
                 $afterRecord,
                 "pid=\d+;tid=\d+;local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
@@ -143,9 +144,10 @@ jobs:
               # using it after the second expression can mistake the timestamp
               # for the PID.
               $directApiPid = [int]$beforeMatch.Groups[1].Value
+              $directApiTid = [int]$beforeMatch.Groups[2].Value
               # Preserve the raw marker strings independently so the workflow log
               # can verify that the after boundary was not accidentally reused.
-              $directApiBeforeText = $beforeMatch.Groups[2].Value
+              $directApiBeforeText = $beforeMatch.Groups[3].Value
               $directApiAfterText = $afterMatch.Groups[1].Value
               $directApiBeforeTime = [TimeSpan]::ParseExact(
                 $directApiBeforeText, "hh\:mm\:ss\.fffffff",
@@ -162,7 +164,7 @@ jobs:
               $directApiTime = $directApiBeforeTime.ToString(
                 "hh\:mm\:ss\.fffffff",
                 [Globalization.CultureInfo]::InvariantCulture)
-              Write-Output "ProcMon direct API raw markers: PID=$directApiPid before=$directApiBeforeText after=$directApiAfterText"
+              Write-Output "ProcMon direct API raw markers: PID=$directApiPid TID=$directApiTid before=$directApiBeforeText after=$directApiAfterText"
               Write-Output "ProcMon direct API parsed ticks: before=$($directApiBeforeTime.Ticks) after=$($directApiAfterTime.Ticks)"
               Write-Output "ProcMon direct API correlation target: PID=$directApiPid before=$directApiBeforeTime after=$directApiAfterTime"
             } else {
@@ -222,6 +224,29 @@ jobs:
                     # helper process rather than the caller PID. Preserve a
                     # narrow, process-independent window around the exact API
                     # boundary so those events are not discarded.
+                    $exactApiWindowEvents = @($allEvents | Where-Object {
+                      try {
+                        $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
+                        return $eventTime -ge $directApiBeforeTime -and
+                          $eventTime -le $directApiAfterTime
+                      } catch {
+                        return $false
+                      }
+                    })
+                    $exactApiCallerThreadEvents = @($exactApiWindowEvents | Where-Object {
+                      $_.PID -eq [string]$directApiPid -and
+                        $_.TID -eq [string]$directApiTid
+                    })
+                    Write-Output "ProcMon all-process events inside exact CreateAppContainerToken call boundaries (no tolerance): $($exactApiWindowEvents.Count)"
+                    Write-Output "ProcMon exact-boundary events from direct caller PID/TID: $($exactApiCallerThreadEvents.Count)"
+                    Write-Output "ProcMon exact-boundary ACCESS DENIED events from direct caller PID/TID: $(@($exactApiCallerThreadEvents | Where-Object { $_.Result -eq 'ACCESS DENIED' }).Count)"
+                    $exactApiWindowEvents |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+                    $exactApiCallerThreadEvents |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+
                     $preciseApiWindowEvents = @($allEvents | Where-Object {
                       try {
                         $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
