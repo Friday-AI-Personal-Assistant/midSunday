@@ -6836,6 +6836,89 @@ void RunBroker() {
                         std::to_string(impersonation_revert_error));
             }
 
+            // Diagnostic-only test of the ordinary Restore service SID group.
+            // Derive a disposable copy of the exact SCM token, disable only the
+            // service SID in TokenGroups, and verify it remains enabled in
+            // TokenRestrictedSids. The real SCM token is never adjusted.
+            LocalSid service_sid_for_group_probe;
+            Check(ConvertStringSidToSidW(g_service_sid.c_str(),
+                &service_sid_for_group_probe.value),
+                "ConvertStringSidToSidW(service-SID ordinary-group probe)");
+            SID_AND_ATTRIBUTES disabled_service_group{};
+            disabled_service_group.Sid = service_sid_for_group_probe.value;
+            disabled_service_group.Attributes = 0;
+            HANDLE disabled_service_group_clone_raw = nullptr;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL disabled_service_group_clone_created = CreateRestrictedToken(
+                source_token.value, 0, 1, &disabled_service_group,
+                0, nullptr, 0, nullptr, &disabled_service_group_clone_raw);
+            const DWORD disabled_service_group_clone_error =
+                disabled_service_group_clone_created ? ERROR_SUCCESS : GetLastError();
+            std::wstring disabled_service_group_probe =
+                L"system-broker-service-sid-disabled-ordinary-group-clone=" +
+                std::wstring(disabled_service_group_clone_created ? L"created" : L"failed") +
+                L";win32=" + std::to_wstring(disabled_service_group_clone_error);
+            if (disabled_service_group_clone_created) {
+                Handle disabled_service_group_clone;
+                disabled_service_group_clone.value = disabled_service_group_clone_raw;
+                ReportTokenSnapshot(L"broker-source-service-sid-disabled-ordinary-group-clone",
+                    disabled_service_group_clone.value);
+                const auto disabled_groups =
+                    TokenSidList(disabled_service_group_clone.value, TokenGroups);
+                const auto disabled_restricting_sids =
+                    TokenSidList(disabled_service_group_clone.value, TokenRestrictedSids);
+                const bool service_sid_group_present =
+                    Contains(disabled_groups, g_service_sid);
+                const bool service_sid_group_enabled =
+                    HasEnabledSid(disabled_service_group_clone.value, TokenGroups, g_service_sid);
+                const bool service_sid_restricting_present =
+                    Contains(disabled_restricting_sids, g_service_sid);
+                const bool service_sid_restricting_enabled =
+                    HasEnabledSid(disabled_service_group_clone.value,
+                        TokenRestrictedSids, g_service_sid);
+                disabled_service_group_probe +=
+                    L";ordinary-group-present=" + std::wstring(service_sid_group_present ? L"1" : L"0") +
+                    L";ordinary-group-enabled=" + std::wstring(service_sid_group_enabled ? L"1" : L"0") +
+                    L";restricting-sid-present=" + std::wstring(service_sid_restricting_present ? L"1" : L"0") +
+                    L";restricting-sid-enabled=" + std::wstring(service_sid_restricting_enabled ? L"1" : L"0");
+                if (service_sid_group_present && !service_sid_group_enabled &&
+                    service_sid_restricting_present && service_sid_restricting_enabled) {
+                    HANDLE disabled_group_appcontainer = nullptr;
+                    BOOL disabled_group_created = FALSE;
+                    DWORD disabled_group_create_error = ERROR_SUCCESS;
+                    if (ImpersonateLoggedOnUser(disabled_service_group_clone.value)) {
+                        SetLastError(ERROR_SUCCESS);
+                        disabled_group_created = create_appcontainer_token(
+                            source_token.value, &security, &disabled_group_appcontainer);
+                        disabled_group_create_error = disabled_group_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        const BOOL reverted = RevertToSelf();
+                        const DWORD revert_error = reverted ? ERROR_SUCCESS : GetLastError();
+                        disabled_service_group_probe +=
+                            L";impersonation=success;create-appcontainer-token=" +
+                            std::wstring(disabled_group_created ? L"success" : L"failed") +
+                            L";win32=" + std::to_wstring(disabled_group_create_error) +
+                            L";revert=" + std::wstring(reverted ? L"1" : L"0") +
+                            L";revert-win32=" + std::to_wstring(revert_error);
+                        if (!reverted) {
+                            if (disabled_group_appcontainer)
+                                CloseHandle(disabled_group_appcontainer);
+                            throw std::runtime_error(
+                                "RevertToSelf after disabled ordinary service-SID probe failed;win32=" +
+                                std::to_string(revert_error));
+                        }
+                    } else {
+                        disabled_service_group_probe +=
+                            L";impersonation=failed;win32=" + std::to_wstring(GetLastError());
+                    }
+                    if (disabled_group_appcontainer)
+                        CloseHandle(disabled_group_appcontainer);
+                } else {
+                    disabled_service_group_probe += L";api-test=skipped;reason=clone-token-shape-mismatch";
+                }
+            }
+            AppendReport(L"system-broker-" + disabled_service_group_probe);
+
             // Repeat the impersonated caller-context test with a duplicate
             // handle to the exact same SCM token object. The previous test
             // used the original broker handle; #195 proved that a same-access
