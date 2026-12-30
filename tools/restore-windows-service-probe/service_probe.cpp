@@ -10267,6 +10267,7 @@ static int RunLocalServiceApiCallerChild(
     LSTATUS leaf_query_info = ERROR_INVALID_HANDLE;
     DWORD leaf_value_count = 0, leaf_subkey_count = 0;
     std::wstring leaf_value_names;
+    std::wstring leaf_subkey_details;
     if (current_user_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
             L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
@@ -10317,6 +10318,88 @@ static int RunLocalServiceApiCallerChild(
                     leaf_value_names += std::to_wstring(value_type);
                 }
                 if (leaf_value_count > inspect_count) leaf_value_names += L",<truncated>";
+
+                // Read-only, one-level inspection of the package leaf's
+                // subkeys. Record names, open/query status, counts, and value
+                // name/type/size metadata only; never read or change value data.
+                const DWORD inspect_subkey_count =
+                    leaf_subkey_count < static_cast<DWORD>(16)
+                        ? leaf_subkey_count : static_cast<DWORD>(16);
+                for (DWORD i = 0; i < inspect_subkey_count; ++i) {
+                    wchar_t subkey_name[512]{};
+                    DWORD subkey_name_length =
+                        static_cast<DWORD>(std::size(subkey_name));
+                    const LSTATUS enum_subkey_status = RegEnumKeyExW(
+                        package_key, i, subkey_name, &subkey_name_length,
+                        nullptr, nullptr, nullptr, nullptr);
+                    if (enum_subkey_status != ERROR_SUCCESS) {
+                        if (!leaf_subkey_details.empty())
+                            leaf_subkey_details += L",";
+                        leaf_subkey_details +=
+                            L"<enum-error:" +
+                            std::to_wstring(enum_subkey_status) + L">";
+                        break;
+                    }
+                    if (!leaf_subkey_details.empty())
+                        leaf_subkey_details += L",";
+                    leaf_subkey_details += subkey_name;
+
+                    HKEY child_key = nullptr;
+                    const LSTATUS child_open_status = RegOpenKeyExW(
+                        package_key, subkey_name, 0,
+                        KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS, &child_key);
+                    leaf_subkey_details +=
+                        L":open=" + std::to_wstring(child_open_status);
+                    if (child_open_status != ERROR_SUCCESS)
+                        continue;
+
+                    DWORD child_value_count = 0;
+                    DWORD child_subkey_count = 0;
+                    const LSTATUS child_query_status = RegQueryInfoKeyW(
+                        child_key, nullptr, nullptr, nullptr,
+                        &child_subkey_count, nullptr, nullptr,
+                        &child_value_count, nullptr, nullptr, nullptr, nullptr);
+                    leaf_subkey_details +=
+                        L":query=" + std::to_wstring(child_query_status);
+                    if (child_query_status == ERROR_SUCCESS) {
+                        leaf_subkey_details +=
+                            L":values=" + std::to_wstring(child_value_count) +
+                            L":subkeys=" + std::to_wstring(child_subkey_count) +
+                            L":value-metadata=";
+                        const DWORD child_inspect_count =
+                            child_value_count < static_cast<DWORD>(16)
+                                ? child_value_count : static_cast<DWORD>(16);
+                        for (DWORD value_index = 0;
+                             value_index < child_inspect_count; ++value_index) {
+                            wchar_t child_value_name[512]{};
+                            DWORD child_value_name_length =
+                                static_cast<DWORD>(std::size(child_value_name));
+                            DWORD child_value_type = 0;
+                            DWORD child_value_size = 0;
+                            const LSTATUS child_value_status = RegEnumValueW(
+                                child_key, value_index, child_value_name,
+                                &child_value_name_length, nullptr,
+                                &child_value_type, nullptr, &child_value_size);
+                            if (value_index != 0)
+                                leaf_subkey_details += L"|";
+                            if (child_value_status != ERROR_SUCCESS) {
+                                leaf_subkey_details +=
+                                    L"<enum-error:" +
+                                    std::to_wstring(child_value_status) + L">";
+                                break;
+                            }
+                            leaf_subkey_details += child_value_name;
+                            leaf_subkey_details += L":" +
+                                std::to_wstring(child_value_type) + L":" +
+                                std::to_wstring(child_value_size);
+                        }
+                        if (child_value_count > child_inspect_count)
+                            leaf_subkey_details += L"|<truncated>";
+                    }
+                    RegCloseKey(child_key);
+                }
+                if (leaf_subkey_count > inspect_subkey_count)
+                    leaf_subkey_details += L",<truncated>";
             }
             RegCloseKey(package_key);
         }
@@ -10334,7 +10417,8 @@ static int RunLocalServiceApiCallerChild(
         L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
         L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
         L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
-        L";package-leaf-values=" + leaf_value_names);
+        L";package-leaf-values=" + leaf_value_names +
+        L";package-leaf-subkeys=" + leaf_subkey_details);
 
     HANDLE appcontainer_raw = nullptr;
     SetLastError(ERROR_SUCCESS);
