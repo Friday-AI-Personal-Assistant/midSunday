@@ -1576,11 +1576,51 @@ static void RunLocalServiceAppContainerStagingProbe() {
             if (!create_appcontainer_token) {
                 AppendServiceReport(L"localservice-create-appcontainer-token=export-missing");
             } else {
+                // Capture the exact caller and source-token state immediately
+                // around the original SCM LocalService API call. These records
+                // are observational only: no token, privilege, SID, or ACL is changed.
+                ScopedTokenHandle caller_process_token;
+                Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY,
+                    &caller_process_token.value),
+                    "OpenProcessToken(before direct CreateAppContainerToken marker)");
+                HANDLE caller_thread_token_raw = nullptr;
+                const BOOL caller_has_thread_token = OpenThreadToken(
+                    GetCurrentThread(), TOKEN_QUERY, TRUE, &caller_thread_token_raw);
+                const DWORD caller_thread_token_error =
+                    caller_has_thread_token ? ERROR_SUCCESS : GetLastError();
+                if (caller_has_thread_token)
+                    Check(CloseHandle(caller_thread_token_raw),
+                        "CloseHandle(unexpected thread token before direct API marker)");
+                if (!caller_has_thread_token &&
+                    caller_thread_token_error != ERROR_NO_TOKEN)
+                    throw std::runtime_error(
+                        "OpenThreadToken(before direct CreateAppContainerToken marker) failed;win32=" +
+                        std::to_string(caller_thread_token_error));
+                AppendServiceReport(
+                    L"localservice-create-appcontainer-token-call=before"
+                    L";pid=" + std::to_wstring(GetCurrentProcessId()) +
+                    L";tid=" + std::to_wstring(GetCurrentThreadId()) +
+                    L";caller-user=" + TokenUserSid(caller_process_token.value) +
+                    L";caller-token=" + FormatTokenComparison(
+                        caller_process_token.value, L"direct-api-caller") +
+                    L";source-token=" + FormatTokenComparison(
+                        lowbox_source_token.value, L"direct-api-source") +
+                    L";thread-token=" +
+                    std::wstring(caller_has_thread_token ? L"present" : L"absent") +
+                    L";thread-token-win32=" + std::to_wstring(caller_thread_token_error));
                 HANDLE appcontainer_token = nullptr;
                 SetLastError(ERROR_SUCCESS);
                 const BOOL created = create_appcontainer_token(
                     lowbox_source_token.value, &security, &appcontainer_token);
                 const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+                AppendServiceReport(
+                    L"localservice-create-appcontainer-token-call=after"
+                    L";pid=" + std::to_wstring(GetCurrentProcessId()) +
+                    L";tid=" + std::to_wstring(GetCurrentThreadId()) +
+                    L";result=" + std::wstring(created ? L"success" : L"failure") +
+                    L";win32=" + std::to_wstring(create_error) +
+                    L";output-handle=" +
+                    std::wstring(appcontainer_token ? L"present" : L"null"));
                 DWORD is_appcontainer = 0;
                 DWORD returned = 0;
                 const BOOL query_ok = created && appcontainer_token &&
