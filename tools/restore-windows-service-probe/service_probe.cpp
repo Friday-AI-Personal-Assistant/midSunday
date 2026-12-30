@@ -9930,15 +9930,21 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // The service writes these exact boundary records to its private report.
     // Surface them in the Actions log after the service has stopped so the
     // caller/source-token state and API result can be inspected together.
+    std::wstring direct_call_caller_state;
     std::wstring direct_call_before;
     std::wstring direct_call_after;
     {
         std::wistringstream report_lines(report);
         std::wstring report_line;
+        size_t caller_state_count = 0;
         size_t before_count = 0;
         size_t after_count = 0;
         while (std::getline(report_lines, report_line)) {
             if (report_line.rfind(
+                    L"localservice-create-appcontainer-token-caller-state;", 0) == 0) {
+                direct_call_caller_state = report_line;
+                ++caller_state_count;
+            } else if (report_line.rfind(
                     L"localservice-create-appcontainer-token-call=before;", 0) == 0) {
                 direct_call_before = report_line;
                 ++before_count;
@@ -9948,13 +9954,18 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 ++after_count;
             }
         }
-        if (before_count != 1 || after_count != 1) {
+        if (caller_state_count != 1 || before_count != 1 || after_count != 1) {
             throw std::runtime_error(
-                "direct LocalService CreateAppContainerToken boundary records "
-                "were missing or duplicated; before=" + std::to_string(before_count) +
-                ";after=" + std::to_string(after_count));
+                "direct LocalService CreateAppContainerToken caller/boundary records "
+                "were missing or duplicated; caller-state=" +
+                std::to_string(caller_state_count) + ";before=" +
+                std::to_string(before_count) + ";after=" + std::to_string(after_count));
         }
     }
+    // Surface the exact process-token snapshot captured immediately before the
+    // original API call. It is observational only and is emitted alongside the
+    // already-correlated before/after markers for the same process and thread.
+    std::wcout << L"DIAGNOSTIC: " << direct_call_caller_state << L"\n";
     std::wcout << L"DIAGNOSTIC: " << direct_call_before << L"\n";
     std::wcout << L"DIAGNOSTIC: " << direct_call_after << L"\n";
     if (report.find(L"staging=deleted") == std::wstring::npos)
