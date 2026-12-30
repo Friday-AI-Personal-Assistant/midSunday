@@ -8556,6 +8556,29 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"APPCONTAINER-DIAGNOSTIC: localservice-profile-bootstrap-api-comparison="
                << bootstrap_api_record << L"\n";
 
+    const std::wstring bootstrap_token_prefix = L"token-comparison-bootstrap-source=";
+    const size_t bootstrap_token_start = profile_report.find(bootstrap_token_prefix);
+    if (bootstrap_token_start == std::wstring::npos ||
+        profile_report.find(bootstrap_token_prefix,
+            bootstrap_token_start + bootstrap_token_prefix.size()) != std::wstring::npos)
+        throw std::runtime_error("LocalService bootstrap report omitted or duplicated its full token comparison");
+    const size_t bootstrap_token_end =
+        profile_report.find_first_of(L"\r\n", bootstrap_token_start);
+    const std::wstring bootstrap_token_record = profile_report.substr(
+        bootstrap_token_start,
+        bootstrap_token_end == std::wstring::npos
+            ? std::wstring::npos : bootstrap_token_end - bootstrap_token_start);
+    if (bootstrap_token_record.find(L";user=S-1-5-19") == std::wstring::npos)
+        throw std::runtime_error("LocalService bootstrap token comparison did not identify LocalService");
+    {
+        std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
+        if (!report) throw std::runtime_error("cannot append LocalService bootstrap token comparison");
+        report << bootstrap_token_record << L"\n";
+        report.flush();
+        if (!report) throw std::runtime_error("cannot flush LocalService bootstrap token comparison");
+    }
+    std::wcout << L"APPCONTAINER-DIAGNOSTIC: " << bootstrap_token_record << L"\n";
+
     // A Windows service has no attached console: emit matrix evidence from the
     // harness after reading the service's persisted report, not from service stdout.
     size_t bootstrap_matrix_record_count = 0;
@@ -9073,6 +9096,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-appcontainer-inherited-desktop=",
         L"localservice-added-user-sid-restricting-clone=",
         L"bootstrap-create-appcontainer-token=",
+        L"token-comparison-bootstrap-source=",
+        L"token-comparison-scm-source=",
         L"localservice-asuser-appcontainer-source-token=",
         L"localservice-asuser-appcontainer-create=",
         // Surface the broker's actual source/child token snapshots. The
@@ -9374,6 +9399,45 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             ";one-request-broker=" + std::to_string(count_report_lines(L"system-broker-pipe-session=one-request-completed;additional-request-processing=0;connection-closed=1;worker-launches=1")) +
             ";one-request-client=" + std::to_string(count_report_lines(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;")));
     }
+    const std::wstring bootstrap_token_comparison_record =
+        find_report_line(L"token-comparison-bootstrap-source=");
+    const std::wstring scm_token_comparison_record =
+        find_report_line(L"token-comparison-scm-source=");
+    if (count_report_lines(L"token-comparison-bootstrap-source=") != 1 ||
+        count_report_lines(L"token-comparison-scm-source=") != 1 ||
+        bootstrap_token_comparison_record.empty() ||
+        scm_token_comparison_record.empty())
+        throw std::runtime_error("full bootstrap-versus-SCM token comparison evidence is missing or duplicated");
+    const auto token_comparison_field = [](const std::wstring& record,
+            const std::wstring& field) {
+        const std::wstring marker = field + L"=";
+        const size_t start = record.find(marker);
+        if (start == std::wstring::npos) return std::wstring();
+        const size_t value_start = start + marker.size();
+        const size_t end = record.find(L";", value_start);
+        return record.substr(value_start,
+            end == std::wstring::npos ? std::wstring::npos : end - value_start);
+    };
+    const std::vector<std::wstring> token_comparison_fields = {
+        L"user", L"type", L"session", L"integrity-rid", L"owner",
+        L"primary-group", L"groups", L"restricting-sids", L"capabilities",
+        L"privileges", L"authentication-id", L"appcontainer"
+    };
+    std::wstringstream token_comparison_result;
+    token_comparison_result << L"APPCONTAINER-DIAGNOSTIC: token-comparison-bootstrap-vs-scm";
+    for (const auto& field : token_comparison_fields) {
+        const std::wstring bootstrap_value =
+            token_comparison_field(bootstrap_token_comparison_record, field);
+        const std::wstring scm_value =
+            token_comparison_field(scm_token_comparison_record, field);
+        if (bootstrap_value.empty() || scm_value.empty())
+            throw std::runtime_error("token comparison omitted required field: " +
+                std::string(field.begin(), field.end()));
+        token_comparison_result << L";same-" << field << L"="
+            << (bootstrap_value == scm_value ? L"1" : L"0");
+    }
+    std::wcout << token_comparison_result.str() << L"\n";
+
     // Registry isolation is a separate resource-class proof from the
     // filesystem canary. Require its positive control, both child denials,
     // and cleanup record explicitly; do not let the overall broker pass hide
