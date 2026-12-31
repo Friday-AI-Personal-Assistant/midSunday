@@ -1865,8 +1865,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
             };
             constexpr ACCESS_MASK kDirectoryQuery = 0x0001;
             constexpr ACCESS_MASK kDirectoryTraverse = 0x0002;
+            constexpr ACCESS_MASK kDirectoryCreateObject = 0x0004;
             constexpr ACCESS_MASK kDirectoryCreateSubdirectory = 0x0008;
-            constexpr ACCESS_MASK kDirectoryAllAccess = 0x000F;
+            constexpr ACCESS_MASK kDirectorySpecificAll = 0x000F;
+            constexpr ACCESS_MASK kDirectoryFullAccess = 0x000F000F;
 
             // Evaluate the captured Object Manager DACLs against an impersonation
             // duplicate of this exact SCM LocalService process token. AccessCheck
@@ -1891,17 +1893,54 @@ static void RunLocalServiceAppContainerStagingProbe() {
                         std::to_wstring(accesscheck_token_error));
                     return;
                 }
+                // Use the documented generic mapping for Object Manager
+                // directories. The prior 0x2000F combined mask covered
+                // READ_CONTROL plus directory-specific rights, not the complete
+                // STANDARD_RIGHTS_REQUIRED set. Keep each standard right
+                // independently visible and add MAXIMUM_ALLOWED as a read-only
+                // summary of the DACL's effective grant.
                 const ACCESS_MASK desired_accesses[] = {
+                    kDirectoryCreateObject,
                     kDirectoryCreateSubdirectory,
                     READ_CONTROL | kDirectoryQuery | kDirectoryTraverse,
-                    WRITE_DAC, WRITE_OWNER, DELETE,
-                    kDirectoryAllAccess | READ_CONTROL
+                    READ_CONTROL,
+                    DELETE,
+                    WRITE_DAC,
+                    WRITE_OWNER,
+                    SYNCHRONIZE,
+                    0x000F0000, // STANDARD_RIGHTS_REQUIRED
+                    kDirectorySpecificAll,
+                    kDirectoryFullAccess,
+                    MAXIMUM_ALLOWED,
+                    GENERIC_READ,
+                    GENERIC_WRITE,
+                    GENERIC_EXECUTE,
+                    GENERIC_ALL
                 };
                 const wchar_t* access_labels[] = {
-                    L"create-subdirectory", L"read-query-traverse",
-                    L"write-dac", L"write-owner", L"delete", L"directory-all"
+                    L"create-object",
+                    L"create-subdirectory",
+                    L"read-query-traverse",
+                    L"read-control",
+                    L"delete",
+                    L"write-dac",
+                    L"write-owner",
+                    L"synchronize",
+                    L"standard-rights-required",
+                    L"directory-specific-all",
+                    L"directory-full-access",
+                    L"maximum-allowed",
+                    L"generic-read",
+                    L"generic-write",
+                    L"generic-execute",
+                    L"generic-all"
                 };
                 GENERIC_MAPPING mapping{};
+                mapping.GenericRead = READ_CONTROL | kDirectoryQuery;
+                mapping.GenericWrite = 0x00020000 | kDirectoryCreateObject |
+                    kDirectoryCreateSubdirectory; // STANDARD_RIGHTS_WRITE
+                mapping.GenericExecute = 0x00020000 | kDirectoryTraverse; // STANDARD_RIGHTS_EXECUTE
+                mapping.GenericAll = kDirectoryFullAccess;
                 for (size_t index = 0; index < std::size(desired_accesses); ++index) {
                     std::vector<ULONG_PTR> privilege_storage(512);
                     DWORD privilege_storage_bytes = static_cast<DWORD>(
