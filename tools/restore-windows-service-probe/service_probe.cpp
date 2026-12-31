@@ -1912,7 +1912,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     const BOOL checked = AccessCheck(descriptor,
                         accesscheck_impersonation_token, desired_accesses[index],
                         &mapping,
-                        reinterpret_cast<PPPRIVILEGE_SET>(privilege_storage.data()),
+                        reinterpret_cast<PPRIVILEGE_SET>(privilege_storage.data()),
                         &privilege_storage_bytes, &granted_access, &access_status);
                     const DWORD check_error = checked ? ERROR_SUCCESS : GetLastError();
                     std::wstringstream result;
