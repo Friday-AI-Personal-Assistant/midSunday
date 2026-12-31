@@ -67,7 +67,7 @@ impl WorkerBridgeExchange {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use restore_broker_protocol::{Request, Session, VERSION, OP_STATUS};
+    use restore_broker_protocol::{Request, Session, VERSION, OP_PING, OP_STATUS};
     fn accepted(operation: u16, id: u64) -> AcceptedRequest {
         let r = Request { version: VERSION, operation, request_id: id, session_id: 42, nonce: 77, payload: Vec::new() };
         Session::new(42,77).unwrap().accept(&r.encode().unwrap()).unwrap()
