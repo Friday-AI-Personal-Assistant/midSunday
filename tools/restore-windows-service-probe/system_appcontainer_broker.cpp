@@ -7982,6 +7982,86 @@ void RunBroker() {
                                             "RevertToSelf(normalized-source caller subset matrix) failed;win32=" +
                                             std::to_string(matrix_revert_error));
                                 }
+
+                                // Keep the real SCM LocalService identity and its
+                                // ordinary groups, but create a disposable caller token
+                                // whose restricting-SID input additionally contains
+                                // SYSTEM and Everyone. This distinguishes caller identity/
+                                // ordinary-group effects from the restriction-list effect
+                                // observed with the SYSTEM-based caller matrix above.
+                                HANDLE localservice_augmented_primary_raw = nullptr;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL localservice_augmented_created =
+                                    CreateRestrictedToken(source_token.value, 0,
+                                        0, nullptr, 0, nullptr,
+                                        static_cast<DWORD>(base_restrictions.size()),
+                                        base_restrictions.data(),
+                                        &localservice_augmented_primary_raw);
+                                const DWORD localservice_augmented_error =
+                                    localservice_augmented_created
+                                        ? ERROR_SUCCESS : GetLastError();
+                                result += L";normalized-source-localservice-caller-system-everyone;caller-created=" +
+                                    std::wstring(localservice_augmented_created ? L"1" : L"0") +
+                                    L";caller-win32=" +
+                                    std::to_wstring(localservice_augmented_error);
+                                if (localservice_augmented_created) {
+                                    Handle localservice_augmented_primary;
+                                    localservice_augmented_primary.value =
+                                        localservice_augmented_primary_raw;
+                                    const std::wstring augmented_user =
+                                        TokenUserSid(localservice_augmented_primary.value);
+                                    const std::wstring original_user =
+                                        TokenUserSid(source_token.value);
+                                    const auto augmented_restrictions =
+                                        TokenSidList(localservice_augmented_primary.value,
+                                            TokenRestrictedSids);
+                                    if (augmented_user != original_user)
+                                        throw std::runtime_error(
+                                            "augmented LocalService caller changed the token user SID");
+                                    result += L";caller-user=" + augmented_user +
+                                        L";caller-restricting-sids=[" +
+                                        FormatSidAttributes(localservice_augmented_primary.value,
+                                            TokenRestrictedSids) + L"]";
+                                    Handle localservice_augmented_impersonation;
+                                    Check(DuplicateTokenEx(
+                                        localservice_augmented_primary.value,
+                                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                        SecurityImpersonation, TokenImpersonation,
+                                        &localservice_augmented_impersonation.value),
+                                        "DuplicateTokenEx(augmented LocalService caller)");
+                                    if (!ImpersonateLoggedOnUser(
+                                            localservice_augmented_impersonation.value))
+                                        throw std::runtime_error(
+                                            "ImpersonateLoggedOnUser(augmented LocalService caller) failed;win32=" +
+                                            std::to_string(GetLastError()));
+                                    HANDLE localservice_augmented_appcontainer = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL localservice_augmented_api_created =
+                                        create_appcontainer_token(derived.value,
+                                            &security, &localservice_augmented_appcontainer);
+                                    const DWORD localservice_augmented_api_error =
+                                        localservice_augmented_api_created
+                                            ? ERROR_SUCCESS : GetLastError();
+                                    if (localservice_augmented_appcontainer)
+                                        CloseHandle(localservice_augmented_appcontainer);
+                                    const BOOL localservice_augmented_reverted = RevertToSelf();
+                                    const DWORD localservice_augmented_revert_error =
+                                        localservice_augmented_reverted
+                                            ? ERROR_SUCCESS : GetLastError();
+                                    result += L";appcontainer-" +
+                                        std::wstring(localservice_augmented_api_created
+                                            ? L"created" : L"failed") +
+                                        L";win32=" +
+                                        std::to_wstring(localservice_augmented_api_error) +
+                                        L";revert=" +
+                                        std::to_wstring(localservice_augmented_reverted ? 1 : 0) +
+                                        L";revert-win32=" +
+                                        std::to_wstring(localservice_augmented_revert_error);
+                                    if (!localservice_augmented_reverted)
+                                        throw std::runtime_error(
+                                            "RevertToSelf(augmented LocalService caller) failed;win32=" +
+                                            std::to_string(localservice_augmented_revert_error));
+                                }
                             }
                         }
                         if (appcontainer_output) {
