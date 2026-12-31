@@ -580,6 +580,10 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_resource_handle, WRITE_DAC);
         const bool append_no_write_owner = DuplicateRequestIsDenied(
             brokered_resource_handle, WRITE_OWNER);
+        const bool append_no_write_attributes = DuplicateRequestIsDenied(
+            brokered_resource_handle, FILE_WRITE_ATTRIBUTES);
+        const bool append_no_write_ea = DuplicateRequestIsDenied(
+            brokered_resource_handle, FILE_WRITE_EA);
         const bool read_no_write_data = DuplicateRequestIsDenied(
             brokered_read_handle, FILE_WRITE_DATA);
         const bool read_no_append_data = DuplicateRequestIsDenied(
@@ -590,10 +594,16 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_read_handle, WRITE_DAC);
         const bool read_no_write_owner = DuplicateRequestIsDenied(
             brokered_read_handle, WRITE_OWNER);
+        const bool read_no_write_attributes = DuplicateRequestIsDenied(
+            brokered_read_handle, FILE_WRITE_ATTRIBUTES);
+        const bool read_no_write_ea = DuplicateRequestIsDenied(
+            brokered_read_handle, FILE_WRITE_EA);
         if (!append_no_write_data || !append_no_read_data || !append_no_delete ||
             !append_no_write_dac || !append_no_write_owner ||
+            !append_no_write_attributes || !append_no_write_ea ||
             !read_no_write_data || !read_no_append_data || !read_no_delete ||
-            !read_no_write_dac || !read_no_write_owner) {
+            !read_no_write_dac || !read_no_write_owner ||
+            !read_no_write_attributes || !read_no_write_ea) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(59);
