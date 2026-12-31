@@ -7982,7 +7982,6 @@ void RunBroker() {
                                             "RevertToSelf(normalized-source caller subset matrix) failed;win32=" +
                                             std::to_string(matrix_revert_error));
                                 }
-                                }
                             }
                         }
                         if (appcontainer_output) {
