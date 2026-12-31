@@ -10269,6 +10269,8 @@ static int RunLocalServiceApiCallerChild(
     FILETIME leaf_last_write{};
     std::wstring leaf_value_names;
     std::wstring leaf_subkey_details;
+    std::wstring root_individual_rights;
+    std::wstring leaf_individual_rights;
     if (current_user_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
             L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
@@ -10312,10 +10314,8 @@ static int RunLocalServiceApiCallerChild(
         probe_key(current_user, mapping_path, root_read, root_set, root_create);
         const std::wstring package_path = mapping_path + L"\\" + SidText(package_sid.value);
         probe_key(current_user, package_path, leaf_read, leaf_set, leaf_create);
-        const std::wstring root_individual_rights =
-            probe_individual_rights(current_user, mapping_path);
-        const std::wstring leaf_individual_rights =
-            probe_individual_rights(current_user, package_path);
+        root_individual_rights = probe_individual_rights(current_user, mapping_path);
+        leaf_individual_rights = probe_individual_rights(current_user, package_path);
 
         // Read-only snapshot of the registered package mapping. This checks
         // whether the profile leaf exists and exposes metadata before the API
