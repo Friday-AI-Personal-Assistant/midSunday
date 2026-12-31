@@ -8164,11 +8164,55 @@ void RunBroker() {
                                 SID_AND_ATTRIBUTES disabled_group{};
                                 disabled_group.Sid = write_restricted_sid.value;
                                 disabled_group.Attributes = 0;
+                                // The SCM source is already restricted. Preserve its exact
+                                // restricting-SID membership when disabling an ordinary group;
+                                // omitting SidsToRestrict on this token returns ERROR_INVALID_PARAMETER.
+                                DWORD caller_restricting_bytes = 0;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL caller_restricting_size_queried = GetTokenInformation(
+                                    source_token.value, TokenRestrictedSids, nullptr, 0,
+                                    &caller_restricting_bytes);
+                                const DWORD caller_restricting_size_error =
+                                    caller_restricting_size_queried ? ERROR_SUCCESS : GetLastError();
+                                if (caller_restricting_size_queried ||
+                                    caller_restricting_size_error != ERROR_INSUFFICIENT_BUFFER ||
+                                    caller_restricting_bytes < offsetof(TOKEN_GROUPS, Groups))
+                                    throw std::runtime_error(
+                                        "could not size LocalService caller restricting-SID list;win32=" +
+                                        std::to_string(caller_restricting_size_error));
+                                std::vector<BYTE> caller_restricting_buffer(caller_restricting_bytes);
+                                SetLastError(ERROR_SUCCESS);
+                                if (!GetTokenInformation(source_token.value, TokenRestrictedSids,
+                                        caller_restricting_buffer.data(),
+                                        static_cast<DWORD>(caller_restricting_buffer.size()),
+                                        &caller_restricting_bytes))
+                                    throw std::runtime_error(
+                                        "could not read LocalService caller restricting-SID list;win32=" +
+                                        std::to_string(GetLastError()));
+                                const auto* caller_restricting_groups =
+                                    reinterpret_cast<const TOKEN_GROUPS*>(caller_restricting_buffer.data());
+                                if (caller_restricting_groups->GroupCount == 0 ||
+                                    caller_restricting_groups->GroupCount >
+                                        (caller_restricting_buffer.size() -
+                                            offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+                                    throw std::runtime_error(
+                                        "LocalService caller restricting-SID list is empty or malformed");
+                                std::vector<SID_AND_ATTRIBUTES> preserved_caller_restricting_sids;
+                                preserved_caller_restricting_sids.reserve(
+                                    caller_restricting_groups->GroupCount);
+                                for (DWORD i = 0; i < caller_restricting_groups->GroupCount; ++i) {
+                                    SID_AND_ATTRIBUTES entry{};
+                                    entry.Sid = caller_restricting_groups->Groups[i].Sid;
+                                    entry.Attributes = 0;
+                                    preserved_caller_restricting_sids.push_back(entry);
+                                }
                                 HANDLE group_adjusted_raw = nullptr;
                                 SetLastError(ERROR_SUCCESS);
                                 const BOOL group_adjusted_created = CreateRestrictedToken(
                                     source_token.value, 0, 1, &disabled_group,
-                                    0, nullptr, 0, nullptr, &group_adjusted_raw);
+                                    0, nullptr,
+                                    static_cast<DWORD>(preserved_caller_restricting_sids.size()),
+                                    preserved_caller_restricting_sids.data(), &group_adjusted_raw);
                                 const DWORD group_adjusted_error = group_adjusted_created
                                     ? ERROR_SUCCESS : GetLastError();
                                 std::wstring group_adjusted_result =
