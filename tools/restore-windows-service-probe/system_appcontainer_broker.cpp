@@ -8149,6 +8149,7 @@ void RunBroker() {
                                                 std::to_string(matrix_revert_error));
                                     }
                                     AppendReport(matrix_result);
+                                    result += L";" + matrix_result;
                                 }
                             }
                         }
