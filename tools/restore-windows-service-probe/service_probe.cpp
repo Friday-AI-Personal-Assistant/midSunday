@@ -10407,24 +10407,30 @@ static int RunLocalServiceApiCallerChild(
                             // the Children descriptor. This tests whether the
                             // token's restricting service SID is the missing
                             // matching trustee; the registry ACL is never changed.
-                            const std::wstring restore_service_sid =
-                                LookupServiceSid(g_service_name);
-                            const std::wstring service_sid_ace =
-                                L"(A;;0x6;;;" + restore_service_sid + L")";
+                            const auto restricting_sids = TokenSidList(
+                                access_impersonation_token.value, TokenRestrictedSids);
+                            std::wstring restricting_sid_aces;
+                            for (const auto& restricting_sid : restricting_sids) {
+                                restricting_sid_aces +=
+                                    L"(A;;0x6;;;" + restricting_sid + L")";
+                            }
                             std::wstring counterfactual_sddl =
                                 children_security_descriptor;
                             const size_t dacl_position = counterfactual_sddl.find(L"D:");
                             const size_t first_dacl_ace = dacl_position == std::wstring::npos
                                 ? std::wstring::npos
                                 : counterfactual_sddl.find(L"(", dacl_position + 2);
-                            if (!restore_service_sid.empty() &&
+                            if (!restricting_sids.empty() &&
+                                !restricting_sid_aces.empty() &&
                                 dacl_position != std::wstring::npos &&
                                 first_dacl_ace != std::wstring::npos) {
-                                // Preserve any DACL control flags (for example PAI)
-                                // between "D:" and the first ACE. Inserting before
-                                // those flags makes the SDDL invalid.
+                                // Add the same minimal set-value/create-subkey grant
+                                // for every restricting SID. A restricted token must
+                                // pass the restricting-SID access check as well as
+                                // the ordinary group check. Preserve DACL control
+                                // flags (for example PAI) before the first ACE.
                                 counterfactual_sddl.insert(first_dacl_ace,
-                                    service_sid_ace);
+                                    restricting_sid_aces);
                                 PSECURITY_DESCRIPTOR counterfactual_descriptor = nullptr;
                                 if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
                                         counterfactual_sddl.c_str(), SDDL_REVISION_1,
@@ -10449,7 +10455,7 @@ static int RunLocalServiceApiCallerChild(
                                         if (!children_accesscheck_results.empty())
                                             children_accesscheck_results += L",";
                                         children_accesscheck_results +=
-                                            L"service-sid-ace-control-" + access_mask.first +
+                                            L"all-restricting-sids-control-" + access_mask.first +
                                             L":call=" + std::to_wstring(access_check_ok ? 1 : 0) +
                                             L":allowed=" + std::to_wstring(access_allowed ? 1 : 0) +
                                             L":granted=" + std::to_wstring(granted_access) +
