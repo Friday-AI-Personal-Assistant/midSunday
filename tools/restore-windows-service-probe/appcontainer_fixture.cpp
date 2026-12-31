@@ -622,22 +622,35 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_read_handle, READ_CONTROL);
         const bool read_no_generic_read = DuplicateRequestIsDenied(
             brokered_read_handle, GENERIC_READ);
-        if (!append_no_write_data || !append_no_read_data || !append_no_delete ||
-            !append_no_write_dac || !append_no_write_owner ||
-            !append_no_write_attributes || !append_no_write_ea ||
-            !append_no_generic_write || !append_no_generic_all ||
-            !append_no_read_attributes || !append_no_read_ea ||
-            !append_no_read_control || !append_no_generic_read ||
-            !read_no_write_data || !read_no_append_data || !read_no_delete ||
-            !read_no_write_dac || !read_no_write_owner ||
-            !read_no_write_attributes || !read_no_write_ea ||
-            !read_no_generic_write || !read_no_generic_all ||
-            !read_no_read_attributes || !read_no_read_ea ||
-            !read_no_read_control || !read_no_generic_read) {
-            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
-            HeapFree(GetProcessHeap(), 0, marker_path);
-            ExitProcess(59);
-        }
+        // Keep each assertion's failure distinguishable in the broker's
+        // observed child exit code. This is diagnostic-only: every requested
+        // right remains required to be denied, and no check is skipped.
+        if (!append_no_write_data) ExitProcess(60);
+        if (!append_no_read_data) ExitProcess(61);
+        if (!append_no_delete) ExitProcess(62);
+        if (!append_no_write_dac) ExitProcess(63);
+        if (!append_no_write_owner) ExitProcess(64);
+        if (!append_no_write_attributes) ExitProcess(65);
+        if (!append_no_write_ea) ExitProcess(66);
+        if (!append_no_generic_write) ExitProcess(67);
+        if (!append_no_generic_all) ExitProcess(68);
+        if (!append_no_read_attributes) ExitProcess(69);
+        if (!append_no_read_ea) ExitProcess(70);
+        if (!append_no_read_control) ExitProcess(71);
+        if (!append_no_generic_read) ExitProcess(72);
+        if (!read_no_write_data) ExitProcess(73);
+        if (!read_no_append_data) ExitProcess(74);
+        if (!read_no_delete) ExitProcess(75);
+        if (!read_no_write_dac) ExitProcess(76);
+        if (!read_no_write_owner) ExitProcess(77);
+        if (!read_no_write_attributes) ExitProcess(78);
+        if (!read_no_write_ea) ExitProcess(79);
+        if (!read_no_generic_write) ExitProcess(80);
+        if (!read_no_generic_all) ExitProcess(81);
+        if (!read_no_read_attributes) ExitProcess(82);
+        if (!read_no_read_ea) ExitProcess(83);
+        if (!read_no_read_control) ExitProcess(84);
+        if (!read_no_generic_read) ExitProcess(85);
         HeapFree(GetProcessHeap(), 0, brokered_resource_path);
     }
 
