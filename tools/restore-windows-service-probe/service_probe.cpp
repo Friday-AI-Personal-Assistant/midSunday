@@ -1887,20 +1887,23 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-appcontainer-object-parent-read=ntstatus=" +
                 parent_read_text.str());
             if (parent_read_handle) {
+                constexpr SECURITY_INFORMATION parent_security_information =
+                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                    DACL_SECURITY_INFORMATION;
                 ULONG needed = 0;
                 NTSTATUS query_status = nt_query_security(parent_read_handle,
-                    DACL_SECURITY_INFORMATION, nullptr, 0, &needed);
+                    parent_security_information, nullptr, 0, &needed);
                 if (needed != 0) {
                     std::vector<BYTE> descriptor(needed);
                     query_status = nt_query_security(parent_read_handle,
-                        DACL_SECURITY_INFORMATION,
+                        parent_security_information,
                         reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
                         static_cast<ULONG>(descriptor.size()), &needed);
                     if (query_status >= 0) {
                         LPWSTR descriptor_text = nullptr;
                         if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
                                 reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
-                                SDDL_REVISION_1, DACL_SECURITY_INFORMATION,
+                                SDDL_REVISION_1, parent_security_information,
                                 &descriptor_text, nullptr)) {
                             AppendServiceReport(L"localservice-appcontainer-object-parent-sddl=" +
                                 std::wstring(descriptor_text));
@@ -2007,20 +2010,23 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-create-or-open=ntstatus=" +
                 package_directory_create_text.str());
             if (package_directory) {
+                constexpr SECURITY_INFORMATION package_security_information =
+                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                    DACL_SECURITY_INFORMATION;
                 ULONG object_descriptor_bytes = 0;
                 NTSTATUS object_query_status = nt_query_security(package_directory,
-                    DACL_SECURITY_INFORMATION, nullptr, 0, &object_descriptor_bytes);
+                    package_security_information, nullptr, 0, &object_descriptor_bytes);
                 if (object_descriptor_bytes != 0) {
                     std::vector<BYTE> object_descriptor(object_descriptor_bytes);
                     object_query_status = nt_query_security(package_directory,
-                        DACL_SECURITY_INFORMATION,
+                        package_security_information,
                         reinterpret_cast<PSECURITY_DESCRIPTOR>(object_descriptor.data()),
                         static_cast<ULONG>(object_descriptor.size()), &object_descriptor_bytes);
                     if (object_query_status >= 0) {
                         LPWSTR object_descriptor_text = nullptr;
                         if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
                                 reinterpret_cast<PSECURITY_DESCRIPTOR>(object_descriptor.data()),
-                                SDDL_REVISION_1, DACL_SECURITY_INFORMATION,
+                                SDDL_REVISION_1, package_security_information,
                                 &object_descriptor_text, nullptr)) {
                             AppendServiceReport(L"localservice-appcontainer-object-package-directory-sddl=" +
                                 std::wstring(object_descriptor_text));
@@ -2202,68 +2208,6 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     (std::wstring(target.first) + L"-combined-standard").c_str(),
                     *target.second, WRITE_DAC | WRITE_OWNER | DELETE);
             }
-
-            // Capture owner, primary group, and DACL together for the exact
-            // AppContainer object-directory hierarchy. The earlier DACL-only
-            // snapshots cannot establish whether owner-derived rights differ
-            // between the bootstrap and SCM-created LocalService tokens.
-            // This is read-only: it does not alter any object security.
-            auto report_object_directory_security = [&](const wchar_t* label,
-                    const std::wstring& object_path) {
-                HANDLE security_handle = nullptr;
-                const NTSTATUS open_status = open_object_directory(
-                    object_path, READ_CONTROL, &security_handle);
-                std::wstringstream status_text;
-                status_text << L"0x" << std::hex << std::uppercase
-                    << static_cast<unsigned long>(open_status);
-                if (open_status < 0 || !security_handle) {
-                    AppendServiceReport(L"localservice-appcontainer-object-security-" +
-                        std::wstring(label) + L"=open-ntstatus=" + status_text.str());
-                    if (security_handle) CloseHandle(security_handle);
-                    return;
-                }
-                constexpr SECURITY_INFORMATION requested_information =
-                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
-                    DACL_SECURITY_INFORMATION;
-                ULONG needed = 0;
-                NTSTATUS query_status = nt_query_security(
-                    security_handle, requested_information, nullptr, 0, &needed);
-                if (needed != 0) {
-                    std::vector<BYTE> descriptor(needed);
-                    query_status = nt_query_security(
-                        security_handle, requested_information,
-                        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
-                        static_cast<ULONG>(descriptor.size()), &needed);
-                    if (query_status >= 0) {
-                        LPWSTR descriptor_text = nullptr;
-                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
-                                SDDL_REVISION_1, requested_information,
-                                &descriptor_text, nullptr)) {
-                            AppendServiceReport(
-                                L"localservice-appcontainer-object-security-" +
-                                std::wstring(label) + L"-owner-group-dacl=" +
-                                std::wstring(descriptor_text));
-                            LocalFree(descriptor_text);
-                        } else {
-                            AppendServiceReport(
-                                L"localservice-appcontainer-object-security-" +
-                                std::wstring(label) + L"-sddl-conversion-win32=" +
-                                std::to_wstring(GetLastError()));
-                        }
-                    }
-                }
-                std::wstringstream query_text;
-                query_text << L"0x" << std::hex << std::uppercase
-                    << static_cast<unsigned long>(query_status);
-                AppendServiceReport(L"localservice-appcontainer-object-security-" +
-                    std::wstring(label) + L"-query-ntstatus=" + query_text.str() +
-                    L";bytes=" + std::to_wstring(needed));
-                CloseHandle(security_handle);
-            };
-            report_object_directory_security(L"parent", parent_path);
-            report_object_directory_security(L"package", child_path);
-            report_object_directory_security(L"rpc-control", rpc_control_path);
 
             // Diagnostic: repeat native LowBox construction with the two
             // Object Manager directory handles that CreateAppContainerToken
