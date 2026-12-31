@@ -10370,7 +10370,7 @@ static int RunLocalServiceApiCallerChild(
                             registry_mapping.GenericWrite = KEY_WRITE;
                             registry_mapping.GenericExecute = KEY_EXECUTE;
                             registry_mapping.GenericAll = KEY_ALL_ACCESS;
-                            const std::pair<const wchar_t*, DWORD> access_masks[] = {
+                            const std::pair<std::wstring, DWORD> access_masks[] = {
                                 {L"query-value", KEY_QUERY_VALUE},
                                 {L"set-value", KEY_SET_VALUE},
                                 {L"create-subkey", KEY_CREATE_SUB_KEY},
@@ -10428,7 +10428,7 @@ static int RunLocalServiceApiCallerChild(
                                     std::to_wstring(observed_restricting_sids.size()) +
                                     L":package-sid-present=" +
                                     std::to_wstring(Contains(observed_restricting_sids,
-                                        package_sid_text) ? 1 : 0);
+                                        SidText(package_sid.value)) ? 1 : 0);
                                 ScopedTokenHandle package_restricted_impersonation;
                                 if (DuplicateTokenEx(package_restricted_token.value,
                                         TOKEN_QUERY, nullptr, SecurityImpersonation,
@@ -10452,7 +10452,7 @@ static int RunLocalServiceApiCallerChild(
                                             &granted_access, &access_allowed);
                                         const DWORD access_check_error = access_check_ok
                                             ? ERROR_SUCCESS : GetLastError();
-                                        package_restricted_control += L":" +
+                                        package_restricted_control += std::wstring(L":") +
                                             access_mask.first + L"=" +
                                             std::to_wstring(access_check_ok ? 1 : 0) +
                                             L"/" + std::to_wstring(access_allowed ? 1 : 0) +
