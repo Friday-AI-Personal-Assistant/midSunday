@@ -8151,6 +8151,85 @@ void RunBroker() {
                                     AppendReport(matrix_result);
                                     result += L";" + matrix_result;
                                 }
+
+                                // Isolate the SCM-only Write Restricted ordinary group.
+                                // This changes only a disposable duplicate caller token;
+                                // the SCM service token and production permissions remain untouched.
+                                LocalSid write_restricted_sid;
+                                if (!ConvertStringSidToSidW(L"S-1-5-33",
+                                        &write_restricted_sid.value))
+                                    throw std::runtime_error(
+                                        "ConvertStringSidToSidW(Write Restricted group) failed;win32=" +
+                                        std::to_string(GetLastError()));
+                                SID_AND_ATTRIBUTES disabled_group{};
+                                disabled_group.Sid = write_restricted_sid.value;
+                                disabled_group.Attributes = 0;
+                                HANDLE group_adjusted_raw = nullptr;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL group_adjusted_created = CreateRestrictedToken(
+                                    source_token.value, 0, 1, &disabled_group,
+                                    0, nullptr, 0, nullptr, &group_adjusted_raw);
+                                const DWORD group_adjusted_error = group_adjusted_created
+                                    ? ERROR_SUCCESS : GetLastError();
+                                std::wstring group_adjusted_result =
+                                    L"localservice-caller-disable-write-restricted;caller-created=" +
+                                    std::wstring(group_adjusted_created ? L"1" : L"0") +
+                                    L";caller-win32=" + std::to_wstring(group_adjusted_error);
+                                if (group_adjusted_created) {
+                                    Handle group_adjusted_primary;
+                                    group_adjusted_primary.value = group_adjusted_raw;
+                                    if (TokenUserSid(group_adjusted_primary.value) !=
+                                            TokenUserSid(source_token.value))
+                                        throw std::runtime_error(
+                                            "Write Restricted adjustment changed LocalService caller identity");
+                                    const auto adjusted_restrictions = TokenSidList(
+                                        group_adjusted_primary.value, TokenRestrictedSids);
+                                    if (adjusted_restrictions !=
+                                            TokenSidList(source_token.value, TokenRestrictedSids))
+                                        throw std::runtime_error(
+                                            "Write Restricted adjustment changed caller restricting SID membership");
+                                    group_adjusted_result +=
+                                        L";caller-user=" + TokenUserSid(group_adjusted_primary.value) +
+                                        L";write-restricted-enabled=" +
+                                        std::wstring(HasEnabledSid(group_adjusted_primary.value,
+                                            TokenGroups, L"S-1-5-33") ? L"1" : L"0") +
+                                        L";caller-groups=[" +
+                                        FormatSidAttributes(group_adjusted_primary.value, TokenGroups) +
+                                        L"];caller-restricting-sids=[" +
+                                        FormatSidAttributes(group_adjusted_primary.value,
+                                            TokenRestrictedSids) + L"]";
+                                    Handle group_adjusted_impersonation;
+                                    Check(DuplicateTokenEx(group_adjusted_primary.value,
+                                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                        SecurityImpersonation, TokenImpersonation,
+                                        &group_adjusted_impersonation.value),
+                                        "DuplicateTokenEx(Write Restricted-adjusted LocalService caller)");
+                                    if (!ImpersonateLoggedOnUser(group_adjusted_impersonation.value))
+                                        throw std::runtime_error(
+                                            "ImpersonateLoggedOnUser(Write Restricted-adjusted LocalService caller) failed;win32=" +
+                                            std::to_string(GetLastError()));
+                                    HANDLE group_adjusted_appcontainer = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL group_adjusted_api_created = create_appcontainer_token(
+                                        derived.value, &security, &group_adjusted_appcontainer);
+                                    const DWORD group_adjusted_api_error = group_adjusted_api_created
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    if (group_adjusted_appcontainer)
+                                        CloseHandle(group_adjusted_appcontainer);
+                                    const BOOL group_adjusted_reverted = RevertToSelf();
+                                    const DWORD group_adjusted_revert_error = group_adjusted_reverted
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    group_adjusted_result += L";appcontainer-" +
+                                        std::wstring(group_adjusted_api_created ? L"created" : L"failed") +
+                                        L";win32=" + std::to_wstring(group_adjusted_api_error) +
+                                        L";revert=" + std::to_wstring(group_adjusted_reverted ? 1 : 0) +
+                                        L";revert-win32=" + std::to_wstring(group_adjusted_revert_error);
+                                    if (!group_adjusted_reverted)
+                                        throw std::runtime_error(
+                                            "RevertToSelf(Write Restricted-adjusted LocalService caller) failed;win32=" +
+                                            std::to_string(group_adjusted_revert_error));
+                                }
+                                result += L";" + group_adjusted_result;
                             }
                         }
                         if (appcontainer_output) {
