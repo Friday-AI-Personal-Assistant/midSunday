@@ -10285,9 +10285,37 @@ static int RunLocalServiceApiCallerChild(
             create_status = RegOpenKeyExW(parent, path.c_str(), 0, KEY_CREATE_SUB_KEY, &h);
             if (h) RegCloseKey(h);
         };
+        auto probe_individual_rights = [&](HKEY parent, const std::wstring& path) {
+            const std::pair<const wchar_t*, REGSAM> rights[] = {
+                {L"query-value", KEY_QUERY_VALUE},
+                {L"set-value", KEY_SET_VALUE},
+                {L"create-subkey", KEY_CREATE_SUB_KEY},
+                {L"enumerate-subkeys", KEY_ENUMERATE_SUB_KEYS},
+                {L"notify", KEY_NOTIFY},
+                {L"delete", DELETE},
+                {L"read-control", READ_CONTROL},
+                {L"write-dac", WRITE_DAC},
+                {L"write-owner", WRITE_OWNER}
+            };
+            std::wstring result;
+            for (const auto& right : rights) {
+                HKEY handle = nullptr;
+                const LSTATUS status = RegOpenKeyExW(parent, path.c_str(), 0, right.second, &handle);
+                if (handle) RegCloseKey(handle);
+                if (!result.empty()) result += L",";
+                result += right.first;
+                result += L":";
+                result += std::to_wstring(status);
+            }
+            return result;
+        };
         probe_key(current_user, mapping_path, root_read, root_set, root_create);
         const std::wstring package_path = mapping_path + L"\\" + SidText(package_sid.value);
         probe_key(current_user, package_path, leaf_read, leaf_set, leaf_create);
+        const std::wstring root_individual_rights =
+            probe_individual_rights(current_user, mapping_path);
+        const std::wstring leaf_individual_rights =
+            probe_individual_rights(current_user, package_path);
 
         // Read-only snapshot of the registered package mapping. This checks
         // whether the profile leaf exists and exposes metadata before the API
@@ -10418,6 +10446,8 @@ static int RunLocalServiceApiCallerChild(
         L";package-leaf-read=" + std::to_wstring(leaf_read) +
         L";package-leaf-set-value=" + std::to_wstring(leaf_set) +
         L";package-leaf-create-subkey=" + std::to_wstring(leaf_create) +
+        L";mapping-root-individual-rights=" + root_individual_rights +
+        L";package-leaf-individual-rights=" + leaf_individual_rights +
         L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
         L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
         L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
