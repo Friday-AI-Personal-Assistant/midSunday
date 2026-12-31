@@ -7868,6 +7868,94 @@ void RunBroker() {
                                 throw std::runtime_error(
                                     "RevertToSelf after normalized-source LocalService control failed;win32=" +
                                     std::to_string(localservice_clone_revert_error));
+
+                            // Hold the normalized SCM clone fixed as the source token
+                            // and vary only the disposable SYSTEM broker's impersonated
+                            // caller token. This repeats the caller-restriction controls
+                            // against the normalized source, closing the source/caller
+                            // cross-comparison left open by the earlier matrix.
+                            {
+                                LocalSid system_sid;
+                                if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value))
+                                    throw std::runtime_error(
+                                        "ConvertStringSidToSidW(SYSTEM for normalized-source caller matrix) failed;win32=" +
+                                        std::to_string(GetLastError()));
+
+                                std::vector<SID_AND_ATTRIBUTES> exact_localservice_restrictions =
+                                    normalized_restricting_sids;
+                                std::vector<SID_AND_ATTRIBUTES> system_everyone_full_restrictions;
+                                SID_AND_ATTRIBUTES system_entry{};
+                                system_entry.Sid = system_sid.value;
+                                system_entry.Attributes = 0;
+                                system_everyone_full_restrictions.push_back(system_entry);
+                                system_everyone_full_restrictions.insert(
+                                    system_everyone_full_restrictions.end(),
+                                    normalized_restricting_sids.begin(),
+                                    normalized_restricting_sids.end());
+
+                                const std::pair<const wchar_t*, std::vector<SID_AND_ATTRIBUTES>*> cases[] = {
+                                    {L"exact-localservice-four-restrictions",
+                                        &exact_localservice_restrictions},
+                                    {L"system-everyone-plus-all-localservice-restrictions",
+                                        &system_everyone_full_restrictions}
+                                };
+                                for (const auto& caller_case : cases) {
+                                    HANDLE caller_primary_raw = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL caller_created = CreateRestrictedToken(
+                                        own_token.value, 0, 0, nullptr, 0, nullptr,
+                                        static_cast<DWORD>(caller_case.second->size()),
+                                        caller_case.second->data(), &caller_primary_raw);
+                                    const DWORD caller_error = caller_created
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    result += L";normalized-source-caller-" +
+                                        std::wstring(caller_case.first) +
+                                        L";caller-created=" +
+                                        (caller_created ? L"1" : L"0") +
+                                        L";caller-win32=" + std::to_wstring(caller_error);
+                                    if (!caller_created)
+                                        continue;
+
+                                    Handle caller_primary;
+                                    caller_primary.value = caller_primary_raw;
+                                    const auto actual_restrictions =
+                                        TokenSidList(caller_primary.value, TokenRestrictedSids);
+                                    if (actual_restrictions.size() != caller_case.second->size())
+                                        throw std::runtime_error(
+                                            "normalized-source caller matrix restriction count mismatch");
+
+                                    Handle caller_impersonation;
+                                    Check(DuplicateTokenEx(caller_primary.value,
+                                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                        SecurityImpersonation, TokenImpersonation,
+                                        &caller_impersonation.value),
+                                        "DuplicateTokenEx(normalized-source caller matrix)");
+                                    if (!ImpersonateLoggedOnUser(caller_impersonation.value))
+                                        throw std::runtime_error(
+                                            "ImpersonateLoggedOnUser(normalized-source caller matrix) failed;win32=" +
+                                            std::to_string(GetLastError()));
+
+                                    HANDLE matrix_appcontainer = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL matrix_created = create_appcontainer_token(
+                                        derived.value, &security, &matrix_appcontainer);
+                                    const DWORD matrix_error = matrix_created
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    if (matrix_appcontainer) CloseHandle(matrix_appcontainer);
+                                    const BOOL matrix_reverted = RevertToSelf();
+                                    const DWORD matrix_revert_error = matrix_reverted
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    result += L";appcontainer-" +
+                                        std::wstring(matrix_created ? L"created" : L"failed") +
+                                        L";win32=" + std::to_wstring(matrix_error) +
+                                        L";revert=" + std::to_wstring(matrix_reverted ? 1 : 0) +
+                                        L";revert-win32=" + std::to_wstring(matrix_revert_error);
+                                    if (!matrix_reverted)
+                                        throw std::runtime_error(
+                                            "RevertToSelf(normalized-source caller matrix) failed;win32=" +
+                                            std::to_string(matrix_revert_error));
+                                }
+                            }
                         }
                         if (appcontainer_output) {
                             // Only the exact SCM-source clone gets a disposable
