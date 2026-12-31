@@ -1867,6 +1867,67 @@ static void RunLocalServiceAppContainerStagingProbe() {
             constexpr ACCESS_MASK kDirectoryTraverse = 0x0002;
             constexpr ACCESS_MASK kDirectoryCreateSubdirectory = 0x0008;
             constexpr ACCESS_MASK kDirectoryAllAccess = 0x000F;
+
+            // Evaluate the captured Object Manager DACLs against an impersonation
+            // duplicate of this exact SCM LocalService process token. AccessCheck
+            // is observational only; it does not open or modify the named objects.
+            HANDLE accesscheck_process_token = nullptr;
+            HANDLE accesscheck_impersonation_token = nullptr;
+            DWORD accesscheck_token_error = ERROR_SUCCESS;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+                    &accesscheck_process_token)) {
+                accesscheck_token_error = GetLastError();
+            } else if (!DuplicateTokenEx(accesscheck_process_token, TOKEN_QUERY,
+                    nullptr, SecurityImpersonation, TokenImpersonation,
+                    &accesscheck_impersonation_token)) {
+                accesscheck_token_error = GetLastError();
+            }
+            if (accesscheck_process_token) CloseHandle(accesscheck_process_token);
+            auto report_restricted_dacl_access = [&](const wchar_t* label,
+                    PSECURITY_DESCRIPTOR descriptor) {
+                if (!descriptor || !accesscheck_impersonation_token) {
+                    AppendServiceReport(L"localservice-appcontainer-object-dacl-accesscheck-" +
+                        std::wstring(label) + L"=unavailable;win32=" +
+                        std::to_wstring(accesscheck_token_error));
+                    return;
+                }
+                const ACCESS_MASK desired_accesses[] = {
+                    kDirectoryCreateSubdirectory,
+                    READ_CONTROL | kDirectoryQuery | kDirectoryTraverse,
+                    WRITE_DAC, WRITE_OWNER, DELETE,
+                    kDirectoryAllAccess | READ_CONTROL
+                };
+                const wchar_t* access_labels[] = {
+                    L"create-subdirectory", L"read-query-traverse",
+                    L"write-dac", L"write-owner", L"delete", L"directory-all"
+                };
+                GENERIC_MAPPING mapping{};
+                for (size_t index = 0; index < std::size(desired_accesses); ++index) {
+                    std::vector<ULONG_PTR> privilege_storage(512);
+                    DWORD privilege_storage_bytes = static_cast<DWORD>(
+                        privilege_storage.size() * sizeof(ULONG_PTR));
+                    DWORD granted_access = 0;
+                    BOOL access_status = FALSE;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL checked = AccessCheck(descriptor,
+                        accesscheck_impersonation_token, desired_accesses[index],
+                        &mapping,
+                        reinterpret_cast<PPPRIVILEGE_SET>(privilege_storage.data()),
+                        &privilege_storage_bytes, &granted_access, &access_status);
+                    const DWORD check_error = checked ? ERROR_SUCCESS : GetLastError();
+                    std::wstringstream result;
+                    result << L"api=" << (checked ? L"success" : L"failed")
+                           << L";allowed=" << (checked && access_status ? 1 : 0)
+                           << L";desired=0x" << std::hex << std::uppercase
+                           << desired_accesses[index]
+                           << L";granted=0x" << granted_access
+                           << L";win32=" << std::dec << check_error;
+                    AppendServiceReport(
+                        L"localservice-appcontainer-object-dacl-accesscheck-" +
+                        std::wstring(label) + L"-" + access_labels[index] +
+                        L"=" + result.str());
+                }
+            };
             HANDLE parent_create_handle = nullptr;
             const NTSTATUS parent_create_status = open_object_directory(
                 parent_path, kDirectoryCreateSubdirectory, &parent_create_handle);
@@ -1909,6 +1970,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                 std::wstring(descriptor_text));
                             LocalFree(descriptor_text);
                         }
+                        report_restricted_dacl_access(L"parent",
+                            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()));
                     }
                 }
                 std::wstringstream query_text;
@@ -2032,6 +2095,8 @@ static void RunLocalServiceAppContainerStagingProbe() {
                                 std::wstring(object_descriptor_text));
                             LocalFree(object_descriptor_text);
                         }
+                        report_restricted_dacl_access(L"package",
+                            reinterpret_cast<PSECURITY_DESCRIPTOR>(object_descriptor.data()));
                     }
                 }
                 std::wstringstream object_query_text;
@@ -2056,6 +2121,10 @@ static void RunLocalServiceAppContainerStagingProbe() {
             AppendServiceReport(L"localservice-appcontainer-object-package-directory-open=ntstatus=" +
                 package_directory_text.str());
             if (package_directory_read) CloseHandle(package_directory_read);
+            if (accesscheck_impersonation_token) {
+                CloseHandle(accesscheck_impersonation_token);
+                accesscheck_impersonation_token = nullptr;
+            }
 
             HANDLE package_directory_sacl = nullptr;
             const NTSTATUS package_directory_sacl_status = open_object_directory(
