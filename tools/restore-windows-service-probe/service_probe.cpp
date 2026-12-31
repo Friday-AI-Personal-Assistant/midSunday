@@ -9910,7 +9910,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring resource_handle_grant =
         find_report_line(L"system-broker-resource-handle-grant=");
     if (count_report_lines(L"system-broker-resource-handle-grant=") != 1 ||
-        resource_handle_grant != L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;job-contained=1;cleanup=verified")
+        resource_handle_grant != L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;original-object-identity-stable-after-worker=1;replacement-path-identity-stable-after-worker=1;replacement-file-unchanged=1;job-contained=1;cleanup=verified")
         throw std::runtime_error("explicit per-handle AppContainer resource grant proof is missing or unsuccessful");
 
     const std::wstring resource_exception_cleanup =
