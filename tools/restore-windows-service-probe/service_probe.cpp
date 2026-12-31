@@ -10401,6 +10401,73 @@ static int RunLocalServiceApiCallerChild(
                                     L":granted=" + std::to_wstring(granted_access) +
                                     L":error=" + std::to_wstring(access_check_error);
                             }
+
+                            // Disposable control: create a diagnostic-only
+                            // restricted-token clone with the AppContainer package
+                            // SID added to its restricting SID set. No process is
+                            // launched and no registry object is modified.
+                            SID_AND_ATTRIBUTES package_restricting_sid{};
+                            package_restricting_sid.Sid = package_sid.value;
+                            package_restricting_sid.Attributes = 0;
+                            ScopedTokenHandle package_restricted_token;
+                            SetLastError(ERROR_SUCCESS);
+                            const BOOL package_restricted_created = CreateRestrictedToken(
+                                access_source_token.value, 0, 0, nullptr, 0, nullptr,
+                                1, &package_restricting_sid,
+                                &package_restricted_token.value);
+                            const DWORD package_restricted_error =
+                                package_restricted_created ? ERROR_SUCCESS : GetLastError();
+                            std::wstring package_restricted_control =
+                                L"create=" + std::to_wstring(package_restricted_created ? 1 : 0) +
+                                L":win32=" + std::to_wstring(package_restricted_error);
+                            if (package_restricted_created) {
+                                const auto observed_restricting_sids = TokenSidList(
+                                    package_restricted_token.value, TokenRestrictedSids);
+                                package_restricted_control +=
+                                    L":restricting-sid-count=" +
+                                    std::to_wstring(observed_restricting_sids.size()) +
+                                    L":package-sid-present=" +
+                                    std::to_wstring(Contains(observed_restricting_sids,
+                                        package_sid_text) ? 1 : 0);
+                                ScopedTokenHandle package_restricted_impersonation;
+                                if (DuplicateTokenEx(package_restricted_token.value,
+                                        TOKEN_QUERY, nullptr, SecurityImpersonation,
+                                        TokenImpersonation,
+                                        &package_restricted_impersonation.value)) {
+                                    for (const auto& access_mask : access_masks) {
+                                        if (access_mask.first != L"set-value" &&
+                                            access_mask.first != L"create-subkey" &&
+                                            access_mask.first != L"write")
+                                            continue;
+                                        PRIVILEGE_SET privileges{};
+                                        DWORD privilege_bytes = sizeof(privileges);
+                                        DWORD granted_access = 0;
+                                        BOOL access_allowed = FALSE;
+                                        SetLastError(ERROR_SUCCESS);
+                                        const BOOL access_check_ok = AccessCheck(
+                                            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                                            package_restricted_impersonation.value,
+                                            access_mask.second, &registry_mapping,
+                                            &privileges, &privilege_bytes,
+                                            &granted_access, &access_allowed);
+                                        const DWORD access_check_error = access_check_ok
+                                            ? ERROR_SUCCESS : GetLastError();
+                                        package_restricted_control += L":" +
+                                            access_mask.first + L"=" +
+                                            std::to_wstring(access_check_ok ? 1 : 0) +
+                                            L"/" + std::to_wstring(access_allowed ? 1 : 0) +
+                                            L"/" + std::to_wstring(granted_access) +
+                                            L"/" + std::to_wstring(access_check_error);
+                                    }
+                                } else {
+                                    package_restricted_control +=
+                                        L":impersonation-duplicate-failed:" +
+                                        std::to_wstring(GetLastError());
+                                }
+                            }
+                            children_accesscheck_results +=
+                                L",package-sid-restricting-control=" +
+                                package_restricted_control;
                         } else {
                             children_accesscheck_results =
                                 L"token-setup-failed:" + std::to_wstring(GetLastError());
