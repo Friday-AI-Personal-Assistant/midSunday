@@ -7800,6 +7800,75 @@ void RunBroker() {
                             L"-appcontainer=" +
                             (appcontainer_created ? L"created" : L"failed") +
                             L";win32=" + std::to_wstring(appcontainer_error);
+
+                        // 2x2 isolation: keep the normalized clone as the
+                        // CreateAppContainerToken source, but impersonate the
+                        // exact SCM LocalService token used by the existing
+                        // caller-context control. This distinguishes a
+                        // source-token-clone effect from a SYSTEM-caller-only
+                        // success. The original SCM token is not modified.
+                        if (std::wstring(label) ==
+                                L"scm-source-normalized-restricting-sids-clone") {
+                            Handle localservice_caller;
+                            Check(DuplicateTokenEx(source_token.value,
+                                TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                SecurityImpersonation, TokenImpersonation,
+                                &localservice_caller.value),
+                                "DuplicateTokenEx(LocalService caller for normalized-source control)");
+                            HANDLE localservice_clone_appcontainer = nullptr;
+                            BOOL localservice_clone_created = FALSE;
+                            DWORD localservice_clone_error = ERROR_SUCCESS;
+                            BOOL localservice_clone_reverted = FALSE;
+                            DWORD localservice_clone_revert_error = ERROR_SUCCESS;
+                            if (ImpersonateLoggedOnUser(localservice_caller.value)) {
+                                ReportEffectiveCallerSnapshot(
+                                    L"broker-effective-caller-localservice-normalized-source");
+                                SetLastError(ERROR_SUCCESS);
+                                localservice_clone_created = create_appcontainer_token(
+                                    derived.value, &security,
+                                    &localservice_clone_appcontainer);
+                                localservice_clone_error = localservice_clone_created
+                                    ? ERROR_SUCCESS : GetLastError();
+                                localservice_clone_reverted = RevertToSelf();
+                                localservice_clone_revert_error = localservice_clone_reverted
+                                    ? ERROR_SUCCESS : GetLastError();
+                            } else {
+                                localservice_clone_error = GetLastError();
+                            }
+                            bool localservice_clone_verified = false;
+                            DWORD localservice_clone_query_error = ERROR_SUCCESS;
+                            if (localservice_clone_appcontainer) {
+                                DWORD is_appcontainer = 0;
+                                DWORD returned = 0;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL queried = GetTokenInformation(
+                                    localservice_clone_appcontainer, TokenIsAppContainer,
+                                    &is_appcontainer, sizeof(is_appcontainer), &returned);
+                                localservice_clone_query_error = queried
+                                    ? ERROR_SUCCESS : GetLastError();
+                                localservice_clone_verified = queried &&
+                                    returned == sizeof(is_appcontainer) && is_appcontainer;
+                                CloseHandle(localservice_clone_appcontainer);
+                            }
+                            result += L";normalized-clone-under-localservice=" +
+                                std::wstring(localservice_clone_created ? L"created" : L"failed") +
+                                L";win32=" + std::to_wstring(localservice_clone_error) +
+                                L";is-appcontainer=" +
+                                std::to_wstring(localservice_clone_verified ? 1 : 0) +
+                                L";query-win32=" +
+                                std::to_wstring(localservice_clone_query_error) +
+                                L";revert=" +
+                                std::to_wstring(localservice_clone_reverted ? 1 : 0) +
+                                L";revert-win32=" +
+                                std::to_wstring(localservice_clone_revert_error);
+                            if (localservice_clone_created && !localservice_clone_verified)
+                                throw std::runtime_error(
+                                    "normalized SCM clone under LocalService returned an unverified AppContainer token");
+                            if (!localservice_clone_reverted)
+                                throw std::runtime_error(
+                                    "RevertToSelf after normalized-source LocalService control failed;win32=" +
+                                    std::to_string(localservice_clone_revert_error));
+                        }
                         if (appcontainer_output) {
                             // Only the exact SCM-source clone gets a disposable
                             // process-launch proof. The duplicate variants remain
