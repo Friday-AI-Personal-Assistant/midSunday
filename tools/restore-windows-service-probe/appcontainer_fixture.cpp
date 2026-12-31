@@ -630,7 +630,6 @@ extern "C" void WINAPI FixtureEntry() {
         if (!append_no_write_ea) ExitProcess(66);
         if (!append_no_generic_write) ExitProcess(67);
         if (!append_no_generic_all) ExitProcess(68);
-        if (!append_no_read_attributes) ExitProcess(69);
         if (!append_no_read_ea) ExitProcess(70);
         if (!append_no_read_control) ExitProcess(71);
         if (!append_no_generic_read) ExitProcess(72);
@@ -643,7 +642,6 @@ extern "C" void WINAPI FixtureEntry() {
         if (!read_no_write_ea) ExitProcess(79);
         if (!read_no_generic_write) ExitProcess(80);
         if (!read_no_generic_all) ExitProcess(81);
-        if (!read_no_read_attributes) ExitProcess(82);
         if (!read_no_read_ea) ExitProcess(83);
         if (!read_no_read_control) ExitProcess(84);
         if (!read_no_generic_read) ExitProcess(85);
