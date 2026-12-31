@@ -10272,6 +10272,8 @@ static int RunLocalServiceApiCallerChild(
     std::wstring root_individual_rights;
     std::wstring leaf_individual_rights;
     std::wstring children_individual_rights;
+    std::wstring children_security_descriptor;
+    LSTATUS children_security_status = ERROR_INVALID_HANDLE;
     if (current_user_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
             L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
@@ -10321,6 +10323,42 @@ static int RunLocalServiceApiCallerChild(
         // individual open rights read-only as well, without changing its ACL or data.
         children_individual_rights = probe_individual_rights(
             current_user, package_path + L"\\Children");
+        // Read the Children key's owner/DACL as SDDL. READ_CONTROL is
+        // independently checked above; this query does not modify the key.
+        HKEY children_key = nullptr;
+        children_security_status = RegOpenKeyExW(
+            current_user, (package_path + L"\\Children").c_str(), 0,
+            READ_CONTROL, &children_key);
+        if (children_security_status == ERROR_SUCCESS) {
+            DWORD descriptor_size = 0;
+            children_security_status = RegGetKeySecurity(
+                children_key, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                    DACL_SECURITY_INFORMATION, nullptr, &descriptor_size);
+            if (children_security_status == ERROR_INSUFFICIENT_BUFFER &&
+                descriptor_size != 0) {
+                std::vector<BYTE> descriptor(descriptor_size);
+                children_security_status = RegGetKeySecurity(
+                    children_key, OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                        DACL_SECURITY_INFORMATION,
+                    reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                    &descriptor_size);
+                if (children_security_status == ERROR_SUCCESS) {
+                    LPWSTR descriptor_sddl = nullptr;
+                    if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                            SDDL_REVISION_1,
+                            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                                DACL_SECURITY_INFORMATION,
+                            &descriptor_sddl, nullptr)) {
+                        children_security_descriptor = descriptor_sddl;
+                        LocalFree(descriptor_sddl);
+                    } else {
+                        children_security_status = GetLastError();
+                    }
+                }
+            }
+            RegCloseKey(children_key);
+        }
 
         // Read-only snapshot of the registered package mapping. This checks
         // whether the profile leaf exists and exposes metadata before the API
@@ -10454,6 +10492,8 @@ static int RunLocalServiceApiCallerChild(
         L";mapping-root-individual-rights=" + root_individual_rights +
         L";package-leaf-individual-rights=" + leaf_individual_rights +
         L";package-children-individual-rights=" + children_individual_rights +
+        L";package-children-security-status=" + std::to_wstring(children_security_status) +
+        L";package-children-security-sddl=" + children_security_descriptor +
         L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
         L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
         L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
