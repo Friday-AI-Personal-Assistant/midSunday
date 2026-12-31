@@ -8528,13 +8528,15 @@ void RunBroker() {
                                                     L"S-1-5-19" &&
                                                 actual_restricting_sids.size() ==
                                                     preserved_caller_restricting_sids.size() &&
-                                                Contains(actual_restricting_sids, L"S-1-5-80-3185712124-1030841936-1433015508-661210989-3444412681") &&
-                                                Contains(actual_restricting_sids, L"S-1-1-0") &&
-                                                Contains(actual_restricting_sids, L"S-1-5-5-0-3209593") &&
-                                                Contains(actual_restricting_sids, L"S-1-5-33") &&
                                                 Contains(actual_groups, L"S-1-1-0") &&
                                                 HasEnabledSid(all_other_groups_primary.value,
                                                     TokenGroups, L"S-1-1-0");
+                                            for (const auto& expected_sid :
+                                                    preserved_caller_restricting_sids) {
+                                                if (!Contains(actual_restricting_sids,
+                                                        SidText(expected_sid.Sid)))
+                                                    token_shape_valid = false;
+                                            }
                                             for (const auto& disabled_name :
                                                     disabled_group_names) {
                                                 if (Contains(actual_groups, disabled_name) &&
