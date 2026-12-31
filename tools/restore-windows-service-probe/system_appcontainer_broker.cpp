@@ -8274,6 +8274,87 @@ void RunBroker() {
                                             std::to_string(group_adjusted_revert_error));
                                 }
                                 result += L";" + group_adjusted_result;
+
+                                // Test Authenticated Users independently. This is a
+                                // disposable caller-token change; preserve the exact
+                                // LocalService identity and all four restricting SIDs.
+                                LocalSid authenticated_users_sid;
+                                if (!ConvertStringSidToSidW(L"S-1-5-11",
+                                        &authenticated_users_sid.value))
+                                    throw std::runtime_error(
+                                        "ConvertStringSidToSidW(Authenticated Users) failed;win32=" +
+                                        std::to_string(GetLastError()));
+                                SID_AND_ATTRIBUTES disabled_authenticated_users{};
+                                disabled_authenticated_users.Sid = authenticated_users_sid.value;
+                                disabled_authenticated_users.Attributes = 0;
+                                HANDLE authenticated_users_clone_raw = nullptr;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL authenticated_users_clone_created = CreateRestrictedToken(
+                                    source_token.value, 0, 1, &disabled_authenticated_users,
+                                    0, nullptr,
+                                    static_cast<DWORD>(preserved_caller_restricting_sids.size()),
+                                    preserved_caller_restricting_sids.data(),
+                                    &authenticated_users_clone_raw);
+                                const DWORD authenticated_users_clone_error =
+                                    authenticated_users_clone_created ? ERROR_SUCCESS : GetLastError();
+                                std::wstring authenticated_users_result =
+                                    L"localservice-caller-disable-authenticated-users;caller-created=" +
+                                    std::wstring(authenticated_users_clone_created ? L"1" : L"0") +
+                                    L";caller-win32=" + std::to_wstring(authenticated_users_clone_error);
+                                if (authenticated_users_clone_created) {
+                                    Handle authenticated_users_primary;
+                                    authenticated_users_primary.value = authenticated_users_clone_raw;
+                                    if (TokenUserSid(authenticated_users_primary.value) !=
+                                            TokenUserSid(source_token.value))
+                                        throw std::runtime_error(
+                                            "Authenticated Users adjustment changed LocalService caller identity");
+                                    if (TokenSidList(authenticated_users_primary.value, TokenRestrictedSids) !=
+                                            TokenSidList(source_token.value, TokenRestrictedSids))
+                                        throw std::runtime_error(
+                                            "Authenticated Users adjustment changed caller restricting SID membership");
+                                    const bool authenticated_users_enabled = HasEnabledSid(
+                                        authenticated_users_primary.value, TokenGroups, L"S-1-5-11");
+                                    authenticated_users_result +=
+                                        L";caller-user=" + TokenUserSid(authenticated_users_primary.value) +
+                                        L";authenticated-users-enabled=" +
+                                        std::wstring(authenticated_users_enabled ? L"1" : L"0") +
+                                        L";caller-groups=[" +
+                                        FormatSidAttributes(authenticated_users_primary.value, TokenGroups) +
+                                        L"];caller-restricting-sids=[" +
+                                        FormatSidAttributes(authenticated_users_primary.value,
+                                            TokenRestrictedSids) + L"]";
+                                    Handle authenticated_users_impersonation;
+                                    Check(DuplicateTokenEx(authenticated_users_primary.value,
+                                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                        SecurityImpersonation, TokenImpersonation,
+                                        &authenticated_users_impersonation.value),
+                                        "DuplicateTokenEx(Authenticated Users-adjusted LocalService caller)");
+                                    if (!ImpersonateLoggedOnUser(authenticated_users_impersonation.value))
+                                        throw std::runtime_error(
+                                            "ImpersonateLoggedOnUser(Authenticated Users-adjusted LocalService caller) failed;win32=" +
+                                            std::to_string(GetLastError()));
+                                    HANDLE authenticated_users_appcontainer = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL authenticated_users_api_created = create_appcontainer_token(
+                                        derived.value, &security, &authenticated_users_appcontainer);
+                                    const DWORD authenticated_users_api_error =
+                                        authenticated_users_api_created ? ERROR_SUCCESS : GetLastError();
+                                    if (authenticated_users_appcontainer)
+                                        CloseHandle(authenticated_users_appcontainer);
+                                    const BOOL authenticated_users_reverted = RevertToSelf();
+                                    const DWORD authenticated_users_revert_error =
+                                        authenticated_users_reverted ? ERROR_SUCCESS : GetLastError();
+                                    authenticated_users_result += L";appcontainer-" +
+                                        std::wstring(authenticated_users_api_created ? L"created" : L"failed") +
+                                        L";win32=" + std::to_wstring(authenticated_users_api_error) +
+                                        L";revert=" + std::to_wstring(authenticated_users_reverted ? 1 : 0) +
+                                        L";revert-win32=" + std::to_wstring(authenticated_users_revert_error);
+                                    if (!authenticated_users_reverted)
+                                        throw std::runtime_error(
+                                            "RevertToSelf(Authenticated Users-adjusted LocalService caller) failed;win32=" +
+                                            std::to_string(authenticated_users_revert_error));
+                                }
+                                result += L";" + authenticated_users_result;
                             }
                         }
                         if (appcontainer_output) {
