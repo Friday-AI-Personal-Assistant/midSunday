@@ -4219,6 +4219,7 @@ void RunBrokeredResourceHandleProbe(
         L"\\\\brokered-resource-handle-marker.bin";
     std::wstring excluded_handle_path =
         g_staging_root + L"\\\\brokered-resource-handle-excluded-canary.bin";
+    std::wstring pinned_resource_path = resource_path + L".pinned-original";
     // Scope-bound cleanup also runs on exceptions, after child/job and file
     // handles declared below have been terminated or closed.
     struct DeleteFileOnExit {
@@ -4495,7 +4496,6 @@ void RunBrokeredResourceHandleProbe(
     BY_HANDLE_FILE_INFORMATION original_resource_info{};
     Check(GetFileInformationByHandle(append_resource.value, &original_resource_info),
         "GetFileInformationByHandle(original brokered resource object)");
-    const std::wstring pinned_resource_path = resource_path + L".pinned-original";
     Check(MoveFileExW(resource_path.c_str(), pinned_resource_path.c_str(),
         MOVEFILE_WRITE_THROUGH),
         "MoveFileExW(rename original brokered resource while handles remain open)");
