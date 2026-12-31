@@ -604,6 +604,31 @@ extern "C" void WINAPI FixtureEntry() {
             ExitProcess(49);
         }
 
+        // Re-submit the file's existing basic metadata through the
+        // append-only handle. Even a no-op metadata update requires
+        // FILE_WRITE_ATTRIBUTES, which this handle must not possess.
+        FILE_BASIC_INFO existing_basic_info{};
+        if (!GetFileInformationByHandleEx(brokered_read_handle,
+                FileBasicInfo, &existing_basic_info,
+                sizeof(existing_basic_info))) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(88);
+        }
+        SetLastError(ERROR_SUCCESS);
+        if (SetFileInformationByHandle(brokered_resource_handle,
+                FileBasicInfo, &existing_basic_info,
+                sizeof(existing_basic_info))) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(89);
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(90);
+        }
+
         // Duplicating an inherited handle with a broader requested access
         // mask must not manufacture rights that the broker never granted.
         // These checks do not mutate the file; an unexpected successful
