@@ -4231,6 +4231,7 @@ void RunBrokeredResourceHandleProbe(
     DeleteFileOnExit resource_cleanup{ &resource_path };
     DeleteFileOnExit marker_cleanup{ &marker_path };
     DeleteFileOnExit excluded_handle_cleanup{ &excluded_handle_path };
+    DeleteFileOnExit replacement_resource_cleanup{ nullptr };
 
     // Exercise partial-acquisition rollback at each stage. The handles do
     // not grant FILE_SHARE_DELETE, so scope guards can delete created files
@@ -4481,6 +4482,45 @@ void RunBrokeredResourceHandleProbe(
         &resource_attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(read_resource.value != INVALID_HANDLE_VALUE,
         "CreateFileW(SYSTEM-only read resource handle)");
+
+    // Pin a broker-side reader to the original file object before changing
+    // the pathname. The Worker must continue using inherited handles even
+    // after the original name resolves to a different file.
+    Handle reader;
+    reader.value = CreateFileW(resource_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(reader.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(pin original brokered resource object for verification)");
+    BY_HANDLE_FILE_INFORMATION original_resource_info{};
+    Check(GetFileInformationByHandle(append_resource.value, &original_resource_info),
+        "GetFileInformationByHandle(original brokered resource object)");
+    const std::wstring pinned_resource_path = resource_path + L".pinned-original";
+    Check(MoveFileExW(resource_path.c_str(), pinned_resource_path.c_str(),
+        MOVEFILE_WRITE_THROUGH),
+        "MoveFileExW(rename original brokered resource while handles remain open)");
+    resource_cleanup.path = const_cast<std::wstring*>(&pinned_resource_path);
+
+    Handle replacement_resource;
+    replacement_resource.value = CreateFileW(resource_path.c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        &resource_attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(replacement_resource.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(create replacement at original brokered resource pathname)");
+    replacement_resource_cleanup.path = &resource_path;
+    replacement_resource_cleanup.armed = true;
+    BY_HANDLE_FILE_INFORMATION replacement_resource_info{};
+    Check(GetFileInformationByHandle(replacement_resource.value, &replacement_resource_info),
+        "GetFileInformationByHandle(replacement brokered resource object)");
+    if (original_resource_info.dwVolumeSerialNumber == replacement_resource_info.dwVolumeSerialNumber &&
+        original_resource_info.nFileIndexHigh == replacement_resource_info.nFileIndexHigh &&
+        original_resource_info.nFileIndexLow == replacement_resource_info.nFileIndexLow)
+        throw std::runtime_error("replacement pathname unexpectedly resolves to the original brokered resource object");
+    Check(CloseHandle(replacement_resource.value),
+        "CloseHandle(replacement brokered resource identity witness)");
+    replacement_resource.value = nullptr;
+    AppendReport(L"system-broker-resource-handle-path-substitution=original-open-handles-pinned=1;original-renamed-while-open=1;replacement-created-at-original-path=1;file-identities-distinct=1;worker-authority-remains-inherited-handles");
 
     // This third handle is inheritable on purpose, but must not cross the
     // boundary because it is omitted from PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
@@ -4874,12 +4914,6 @@ void RunBrokeredResourceHandleProbe(
             "brokered resource handles fixture failed its path or per-handle access assertion;exit=" +
             std::to_string(exit_code));
 
-    Handle reader;
-    reader.value = CreateFileW(resource_path.c_str(), GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    Check(reader.value != INVALID_HANDLE_VALUE,
-        "CreateFileW(read brokered resource handles canary)");
     char observed[sizeof(expected_payload)]{};
     DWORD read_bytes = 0;
     Check(ReadFile(reader.value, observed, sizeof(observed) - 1,
@@ -4902,8 +4936,10 @@ void RunBrokeredResourceHandleProbe(
     append_resource.value = nullptr;
     Check(CloseHandle(excluded_resource.value), "CloseHandle(excluded inheritable decoy handle)");
     excluded_resource.value = nullptr;
-    Check(DeleteFileW(resource_path.c_str()), "DeleteFileW(brokered resource handles canary)");
+    Check(DeleteFileW(pinned_resource_path.c_str()), "DeleteFileW(pinned original brokered resource canary)");
     resource_cleanup.path = nullptr;
+    Check(DeleteFileW(resource_path.c_str()), "DeleteFileW(replacement brokered resource canary)");
+    replacement_resource_cleanup.path = nullptr;
     Check(DeleteFileW(excluded_handle_path.c_str()), "DeleteFileW(excluded inheritable decoy canary)");
     excluded_handle_cleanup.path = nullptr;
     Check(DeleteFileW(marker_path.c_str()), "DeleteFileW(brokered resource handles marker)");
