@@ -695,6 +695,18 @@ mod tests {
     }
 
     #[test]
+    fn decode_rejects_payloads_for_ping_and_status_operations() {
+        for operation in [OP_PING, OP_STATUS] {
+            let mut req = request(1);
+            req.operation = operation;
+            let mut bytes = req.encode().unwrap();
+            bytes[8..12].copy_from_slice(&1_u32.to_le_bytes());
+            bytes.push(0xA5);
+            assert_eq!(Request::decode(&bytes), Err(ProtocolError::UnexpectedPayload));
+        }
+    }
+
+    #[test]
     fn rejects_oversized_and_mismatched_frames() {
         let mut bytes = request(1).encode().unwrap();
         bytes[8..12].copy_from_slice(&65u32.to_le_bytes());
