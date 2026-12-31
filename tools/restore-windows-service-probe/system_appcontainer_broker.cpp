@@ -6875,6 +6875,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
         protocol_stale_session_rejections != 1 ||
         protocol_version_rejections != 1 || protocol_operation_rejections != 1 ||
         protocol_status_rejections != 1 ||
+        protocol_zero_request_id_rejections != 1 ||
         protocol_magic_rejections != 1 || protocol_ack_replay_rejections != 1 || protocol_short_frame_rejections != 1 ||
         protocol_oversized_frame_rejections != 1 ||
         protocol_transport_oversized_frame_rejections != 1 ||
