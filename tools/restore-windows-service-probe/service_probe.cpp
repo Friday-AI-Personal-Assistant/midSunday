@@ -4043,6 +4043,64 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-protocol-negative=unsupported-operation;connection-closed;response-bytes=0");
     }
 
+    // STATUS is syntactically valid in the framing crate but has no Worker
+    // equivalent in this diagnostic bridge. It must be rejected at the
+    // authorization boundary without launching a Worker or writing a response.
+    {
+        ScopedPipeHandle negative_pipe;
+        const auto [negative_session_id, negative_nonce] =
+            open_authenticated_pipe(negative_pipe);
+        void* negative_client = midsunday_restore_client_create(
+            negative_session_id, negative_nonce);
+        if (!negative_client)
+            throw std::runtime_error("Rust broker STATUS-negative client creation failed");
+        struct StatusNegativeClientGuard {
+            void* value;
+            ~StatusNegativeClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } status_negative_client_guard{negative_client};
+        BYTE status_frame[100]{};
+        size_t status_frame_bytes = 0;
+        const int32_t status = midsunday_restore_client_create_ping(
+            negative_client, status_frame, sizeof(status_frame), &status_frame_bytes);
+        if (status != midsunday_restore_bridge_status_ok() || status_frame_bytes != 36)
+            throw std::runtime_error("Rust broker could not encode the STATUS-negative frame");
+        status_frame[6] = 2;
+        status_frame[7] = 0;
+        DWORD status_written = 0;
+        Check(WriteFile(negative_pipe.value, status_frame,
+            static_cast<DWORD>(status_frame_bytes), &status_written, nullptr),
+            "WriteFile(unauthorized STATUS frame to authenticated SYSTEM broker)");
+        if (status_written != status_frame_bytes)
+            throw std::runtime_error("unauthorized STATUS frame was partially written");
+        bool rejected_without_response = false;
+        const ULONGLONG status_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < status_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(negative_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(unauthorized STATUS rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for unauthorized STATUS operation");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close unauthorized STATUS connection without a response");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=status-operation;connection-closed;response-bytes=0");
+    }
+
     // A valid-sized frame with a corrupted magic value must be rejected
     // before the broker launches a Worker or writes a protocol response.
     {
@@ -9552,6 +9610,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-version;");
     const size_t protocol_unsupported_operation =
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-operation;");
+    const size_t protocol_status_operation =
+        count_report_lines(L"system-broker-pipe-protocol-negative=status-operation-not-authorized;");
     const size_t protocol_malformed_magic =
         count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;");
     const size_t protocol_short_frame =
@@ -9562,19 +9622,20 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;");
     const bool protocol_negative_records_valid =
         count_report_lines(L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0") == 2 &&
-        protocol_negative_total == 9 &&
+        protocol_negative_total == 10 &&
         protocol_negative_record ==
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" &&
         protocol_wrong_nonce == 1 &&
         count_report_lines(L"system-broker-pipe-protocol-negative=stale-session-replay;rejected=1;worker-launches=0;response-bytes=0") == 1 &&
         protocol_unsupported_version == 1 &&
         protocol_unsupported_operation == 1 &&
+        protocol_status_operation == 1 &&
         protocol_malformed_magic == 1 &&
         count_report_lines(L"system-broker-pipe-protocol-negative=response-ack-replay-as-request;rejected=1;worker-launches=0;response-bytes=0") == 1 &&
         protocol_short_frame == 1 &&
         protocol_oversized_frame == 1 &&
         protocol_transport_oversized_frame == 1 &&
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=9") == 1;
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=10") == 1;
     if (!protocol_negative_records_valid) {
         throw std::runtime_error(
             "SYSTEM broker protocol-negative report mismatch;total=" +
@@ -9583,6 +9644,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             ";stale-session-replay=" + std::to_string(count_report_lines(L"system-broker-pipe-protocol-negative=stale-session-replay;")) +
             ";unsupported-version=" + std::to_string(protocol_unsupported_version) +
             ";unsupported-operation=" + std::to_string(protocol_unsupported_operation) +
+            ";status-operation=" + std::to_string(protocol_status_operation) +
             ";malformed-magic=" + std::to_string(protocol_malformed_magic) +
             ";short-frame=" + std::to_string(protocol_short_frame) +
             ";oversized-frame=" + std::to_string(protocol_oversized_frame) +
