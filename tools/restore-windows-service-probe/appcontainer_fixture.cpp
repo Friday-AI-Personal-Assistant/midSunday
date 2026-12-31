@@ -45,6 +45,20 @@ static bool TryDuplicateHandleForInspection(HANDLE source,
     return true;
 }
 
+// Request rights that were deliberately not granted by either brokered
+// resource handle. DuplicateHandle must not turn a narrow inherited grant into
+// write-data, append-data, delete, DACL, or owner authority.
+static bool DuplicateRequestIsDenied(HANDLE source, DWORD requested_access) {
+    HANDLE duplicate = nullptr;
+    SetLastError(ERROR_SUCCESS);
+    if (DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(),
+            &duplicate, requested_access, FALSE, 0)) {
+        if (duplicate) CloseHandle(duplicate);
+        return false;
+    }
+    return GetLastError() == ERROR_ACCESS_DENIED;
+}
+
 static bool WriteMarker(const wchar_t* marker_path) {
     HANDLE marker = CreateFileW(marker_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -551,6 +565,38 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(47);
+        }
+        // Duplicating an inherited handle with a broader requested access
+        // mask must not manufacture rights that the broker never granted.
+        // These checks do not mutate the file; an unexpected successful
+        // duplicate is immediately closed and fails the fixture.
+        const bool append_no_write_data = DuplicateRequestIsDenied(
+            brokered_resource_handle, FILE_WRITE_DATA);
+        const bool append_no_read_data = DuplicateRequestIsDenied(
+            brokered_resource_handle, FILE_READ_DATA);
+        const bool append_no_delete = DuplicateRequestIsDenied(
+            brokered_resource_handle, DELETE);
+        const bool append_no_write_dac = DuplicateRequestIsDenied(
+            brokered_resource_handle, WRITE_DAC);
+        const bool append_no_write_owner = DuplicateRequestIsDenied(
+            brokered_resource_handle, WRITE_OWNER);
+        const bool read_no_write_data = DuplicateRequestIsDenied(
+            brokered_read_handle, FILE_WRITE_DATA);
+        const bool read_no_append_data = DuplicateRequestIsDenied(
+            brokered_read_handle, FILE_APPEND_DATA);
+        const bool read_no_delete = DuplicateRequestIsDenied(
+            brokered_read_handle, DELETE);
+        const bool read_no_write_dac = DuplicateRequestIsDenied(
+            brokered_read_handle, WRITE_DAC);
+        const bool read_no_write_owner = DuplicateRequestIsDenied(
+            brokered_read_handle, WRITE_OWNER);
+        if (!append_no_write_data || !append_no_read_data || !append_no_delete ||
+            !append_no_write_dac || !append_no_write_owner ||
+            !read_no_write_data || !read_no_append_data || !read_no_delete ||
+            !read_no_write_dac || !read_no_write_owner) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(59);
         }
         HeapFree(GetProcessHeap(), 0, brokered_resource_path);
     }
