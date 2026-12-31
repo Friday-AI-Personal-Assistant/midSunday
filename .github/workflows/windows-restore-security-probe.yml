@@ -36,6 +36,8 @@ jobs:
       - name: Test and build the native Rust broker bridge
         shell: pwsh
         run: |
+          cargo test --manifest-path tools/restore-broker-protocol/Cargo.toml -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Rust Restore broker protocol core tests failed." }
           cargo test --manifest-path tools/restore-native-bridge/Cargo.toml -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw "Native Rust broker bridge tests failed." }
           cargo build --manifest-path tools/restore-native-bridge/Cargo.toml --release
