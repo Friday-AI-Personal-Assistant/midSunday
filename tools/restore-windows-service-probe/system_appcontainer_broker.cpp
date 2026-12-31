@@ -4914,6 +4914,18 @@ void RunBrokeredResourceHandleProbe(
             "brokered resource handles fixture failed its path or per-handle access assertion;exit=" +
             std::to_string(exit_code));
 
+    // Re-check both object identities after the Worker exits. The original
+    // broker reader must still reference the object opened before the rename,
+    // while the original pathname must still resolve to the untouched
+    // replacement object rather than the Worker's inherited resource.
+    BY_HANDLE_FILE_INFORMATION original_after_worker_info{};
+    Check(GetFileInformationByHandle(reader.value, &original_after_worker_info),
+        "GetFileInformationByHandle(original brokered resource after Worker)");
+    if (original_after_worker_info.dwVolumeSerialNumber != original_resource_info.dwVolumeSerialNumber ||
+        original_after_worker_info.nFileIndexHigh != original_resource_info.nFileIndexHigh ||
+        original_after_worker_info.nFileIndexLow != original_resource_info.nFileIndexLow)
+        throw std::runtime_error("broker reader no longer identifies the original pinned resource object");
+
     char observed[sizeof(expected_payload)]{};
     DWORD read_bytes = 0;
     Check(ReadFile(reader.value, observed, sizeof(observed) - 1,
@@ -4921,6 +4933,29 @@ void RunBrokeredResourceHandleProbe(
     if (read_bytes != sizeof(expected_payload) - 1 ||
         memcmp(observed, expected_payload, sizeof(expected_payload) - 1) != 0)
         throw std::runtime_error("brokered resource handle canary contents did not match the expected append");
+
+    Handle replacement_after_worker;
+    replacement_after_worker.value = CreateFileW(resource_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check(replacement_after_worker.value != INVALID_HANDLE_VALUE,
+        "CreateFileW(reopen replacement pathname after Worker)");
+    BY_HANDLE_FILE_INFORMATION replacement_after_worker_info{};
+    Check(GetFileInformationByHandle(replacement_after_worker.value,
+        &replacement_after_worker_info),
+        "GetFileInformationByHandle(replacement pathname after Worker)");
+    if (replacement_after_worker_info.dwVolumeSerialNumber != replacement_resource_info.dwVolumeSerialNumber ||
+        replacement_after_worker_info.nFileIndexHigh != replacement_resource_info.nFileIndexHigh ||
+        replacement_after_worker_info.nFileIndexLow != replacement_resource_info.nFileIndexLow)
+        throw std::runtime_error("original pathname no longer identifies the replacement resource object after Worker");
+    LARGE_INTEGER replacement_after_worker_size{};
+    Check(GetFileSizeEx(replacement_after_worker.value, &replacement_after_worker_size),
+        "GetFileSizeEx(replacement pathname after Worker)");
+    if (replacement_after_worker_size.QuadPart != 0)
+        throw std::runtime_error("Worker modified the replacement file resolved by the original pathname");
+    Check(CloseHandle(replacement_after_worker.value),
+        "CloseHandle(replacement pathname post-Worker identity witness)");
+    replacement_after_worker.value = nullptr;
 
     const DWORD marker_attributes = GetFileAttributesW(marker_path.c_str());
     if (marker_attributes == INVALID_FILE_ATTRIBUTES ||
@@ -4944,7 +4979,7 @@ void RunBrokeredResourceHandleProbe(
     excluded_handle_cleanup.path = nullptr;
     Check(DeleteFileW(marker_path.c_str()), "DeleteFileW(brokered resource handles marker)");
     marker_cleanup.path = nullptr;
-    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;job-contained=1;cleanup=verified");
+    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;original-object-identity-stable-after-worker=1;replacement-path-identity-stable-after-worker=1;replacement-file-unchanged=1;job-contained=1;cleanup=verified");
 }
 
 std::vector<BYTE> RunAppContainerWorker(
