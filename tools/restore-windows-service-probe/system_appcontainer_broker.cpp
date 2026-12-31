@@ -4496,6 +4496,19 @@ void RunBrokeredResourceHandleProbe(
     BY_HANDLE_FILE_INFORMATION original_resource_info{};
     Check(GetFileInformationByHandle(append_resource.value, &original_resource_info),
         "GetFileInformationByHandle(original brokered resource object)");
+    const auto is_original_resource_object = [&](HANDLE handle, const char* label) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        Check(GetFileInformationByHandle(handle, &info), label);
+        return info.dwVolumeSerialNumber == original_resource_info.dwVolumeSerialNumber &&
+            info.nFileIndexHigh == original_resource_info.nFileIndexHigh &&
+            info.nFileIndexLow == original_resource_info.nFileIndexLow;
+    };
+    if (!is_original_resource_object(read_resource.value,
+            "GetFileInformationByHandle(read-only broker handle before rename)") ||
+        !is_original_resource_object(reader.value,
+            "GetFileInformationByHandle(broker verification handle before rename)"))
+        throw std::runtime_error(
+            "broker resource handles did not all reference the same original file object before pathname substitution");
     Check(MoveFileExW(resource_path.c_str(), pinned_resource_path.c_str(),
         MOVEFILE_WRITE_THROUGH),
         "MoveFileExW(rename original brokered resource while handles remain open)");
@@ -4925,6 +4938,12 @@ void RunBrokeredResourceHandleProbe(
         original_after_worker_info.nFileIndexHigh != original_resource_info.nFileIndexHigh ||
         original_after_worker_info.nFileIndexLow != original_resource_info.nFileIndexLow)
         throw std::runtime_error("broker reader no longer identifies the original pinned resource object");
+    if (!is_original_resource_object(append_resource.value,
+            "GetFileInformationByHandle(append handle after Worker)") ||
+        !is_original_resource_object(read_resource.value,
+            "GetFileInformationByHandle(read-only handle after Worker)"))
+        throw std::runtime_error(
+            "an inherited broker resource handle no longer identifies the original pinned file object after Worker exit");
 
     char observed[sizeof(expected_payload)]{};
     DWORD read_bytes = 0;
@@ -4979,7 +4998,7 @@ void RunBrokeredResourceHandleProbe(
     excluded_handle_cleanup.path = nullptr;
     Check(DeleteFileW(marker_path.c_str()), "DeleteFileW(brokered resource handles marker)");
     marker_cleanup.path = nullptr;
-    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;original-object-identity-stable-after-worker=1;replacement-path-identity-stable-after-worker=1;replacement-file-unchanged=1;job-contained=1;cleanup=verified");
+    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;original-object-identity-stable-after-worker=1;replacement-path-identity-stable-after-worker=1;replacement-file-unchanged=1;all-broker-resource-handles-same-object-before-and-after-worker=1;job-contained=1;cleanup=verified");
 }
 
 std::vector<BYTE> RunAppContainerWorker(
