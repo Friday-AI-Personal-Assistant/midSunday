@@ -265,7 +265,7 @@ jobs:
                       })
                     }
                     Write-Output "Kernel Object Manager ETW decoded event count: $($objectEvents.Count)"
-                    Write-Output "Kernel Object Manager ETW events from exact CreateAppContainerToken caller PID=$directApiPid TID=$directApiTid: $($objectCallerEvents.Count)"
+                    Write-Output "Kernel Object Manager ETW events from exact CreateAppContainerToken caller PID=${directApiPid} TID=${directApiTid}: $($objectCallerEvents.Count)"
                     Write-Output "Kernel Object Manager ETW events from all processes inside exact CreateAppContainerToken boundaries: $($objectExactWindowEvents.Count)"
                     $objectCallerEvents | Select-Object -First 250 | ForEach-Object {
                       $system = $_.SelectSingleNode("./*[local-name()='System']")
