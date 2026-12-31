@@ -10414,9 +10414,16 @@ static int RunLocalServiceApiCallerChild(
                             std::wstring counterfactual_sddl =
                                 children_security_descriptor;
                             const size_t dacl_position = counterfactual_sddl.find(L"D:");
+                            const size_t first_dacl_ace = dacl_position == std::wstring::npos
+                                ? std::wstring::npos
+                                : counterfactual_sddl.find(L"(", dacl_position + 2);
                             if (!restore_service_sid.empty() &&
-                                dacl_position != std::wstring::npos) {
-                                counterfactual_sddl.insert(dacl_position + 2,
+                                dacl_position != std::wstring::npos &&
+                                first_dacl_ace != std::wstring::npos) {
+                                // Preserve any DACL control flags (for example PAI)
+                                // between "D:" and the first ACE. Inserting before
+                                // those flags makes the SDDL invalid.
+                                counterfactual_sddl.insert(first_dacl_ace,
                                     service_sid_ace);
                                 PSECURITY_DESCRIPTOR counterfactual_descriptor = nullptr;
                                 if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
