@@ -2203,6 +2203,68 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     *target.second, WRITE_DAC | WRITE_OWNER | DELETE);
             }
 
+            // Capture owner, primary group, and DACL together for the exact
+            // AppContainer object-directory hierarchy. The earlier DACL-only
+            // snapshots cannot establish whether owner-derived rights differ
+            // between the bootstrap and SCM-created LocalService tokens.
+            // This is read-only: it does not alter any object security.
+            auto report_object_directory_security = [&](const wchar_t* label,
+                    const std::wstring& object_path) {
+                HANDLE security_handle = nullptr;
+                const NTSTATUS open_status = open_object_directory(
+                    object_path, READ_CONTROL, &security_handle);
+                std::wstringstream status_text;
+                status_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(open_status);
+                if (open_status < 0 || !security_handle) {
+                    AppendServiceReport(L"localservice-appcontainer-object-security-" +
+                        std::wstring(label) + L"=open-ntstatus=" + status_text.str());
+                    if (security_handle) CloseHandle(security_handle);
+                    return;
+                }
+                constexpr SECURITY_INFORMATION requested_information =
+                    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                    DACL_SECURITY_INFORMATION;
+                ULONG needed = 0;
+                NTSTATUS query_status = nt_query_security(
+                    security_handle, requested_information, nullptr, 0, &needed);
+                if (needed != 0) {
+                    std::vector<BYTE> descriptor(needed);
+                    query_status = nt_query_security(
+                        security_handle, requested_information,
+                        reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                        static_cast<ULONG>(descriptor.size()), &needed);
+                    if (query_status >= 0) {
+                        LPWSTR descriptor_text = nullptr;
+                        if (ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                                reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                                SDDL_REVISION_1, requested_information,
+                                &descriptor_text, nullptr)) {
+                            AppendServiceReport(
+                                L"localservice-appcontainer-object-security-" +
+                                std::wstring(label) + L"-owner-group-dacl=" +
+                                std::wstring(descriptor_text));
+                            LocalFree(descriptor_text);
+                        } else {
+                            AppendServiceReport(
+                                L"localservice-appcontainer-object-security-" +
+                                std::wstring(label) + L"-sddl-conversion-win32=" +
+                                std::to_wstring(GetLastError()));
+                        }
+                    }
+                }
+                std::wstringstream query_text;
+                query_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(query_status);
+                AppendServiceReport(L"localservice-appcontainer-object-security-" +
+                    std::wstring(label) + L"-query-ntstatus=" + query_text.str() +
+                    L";bytes=" + std::to_wstring(needed));
+                CloseHandle(security_handle);
+            };
+            report_object_directory_security(L"parent", parent_path);
+            report_object_directory_security(L"package", child_path);
+            report_object_directory_security(L"rpc-control", rpc_control_path);
+
             // Diagnostic: repeat native LowBox construction with the two
             // Object Manager directory handles that CreateAppContainerToken
             // normally prepares and captures (package namespace + RPC Control).
