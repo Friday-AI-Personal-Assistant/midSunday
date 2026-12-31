@@ -2160,6 +2160,49 @@ static void RunLocalServiceAppContainerStagingProbe() {
             report_object_handle(L"package-directory", precreated_package_directory);
             report_object_handle(L"rpc-control-directory", precreated_rpc_control_directory);
 
+            // Non-mutating access-right probe: the earlier handle inspection
+            // confirmed only the basic directory rights. Check whether the
+            // LocalService caller can obtain the standard rights that may be
+            // needed when CreateAppContainerToken prepares or secures these
+            // namespace directories. No security descriptor is changed.
+            auto probe_object_directory_right = [&](const wchar_t* label,
+                    const std::wstring& object_path, ACCESS_MASK desired) {
+                HANDLE probe_handle = nullptr;
+                const NTSTATUS status = open_object_directory(
+                    object_path, desired, &probe_handle);
+                std::wstringstream status_text;
+                status_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(status);
+                std::wstringstream desired_text;
+                desired_text << L"0x" << std::hex << std::uppercase
+                    << static_cast<unsigned long>(desired);
+                AppendServiceReport(L"localservice-appcontainer-object-right-" +
+                    std::wstring(label) + L";desired=" + desired_text.str() +
+                    L";ntstatus=" + status_text.str());
+                if (probe_handle) CloseHandle(probe_handle);
+            };
+            const std::wstring rpc_control_path = child_path + L"\\RPC Control";
+            for (const auto& target : {
+                    std::pair<const wchar_t*, const std::wstring*>{
+                        L"parent", &parent_path},
+                    std::pair<const wchar_t*, const std::wstring*>{
+                        L"package", &child_path},
+                    std::pair<const wchar_t*, const std::wstring*>{
+                        L"rpc-control", &rpc_control_path}}) {
+                probe_object_directory_right(
+                    (std::wstring(target.first) + L"-write-dac").c_str(),
+                    *target.second, WRITE_DAC);
+                probe_object_directory_right(
+                    (std::wstring(target.first) + L"-write-owner").c_str(),
+                    *target.second, WRITE_OWNER);
+                probe_object_directory_right(
+                    (std::wstring(target.first) + L"-delete").c_str(),
+                    *target.second, DELETE);
+                probe_object_directory_right(
+                    (std::wstring(target.first) + L"-combined-standard").c_str(),
+                    *target.second, WRITE_DAC | WRITE_OWNER | DELETE);
+            }
+
             // Diagnostic: repeat native LowBox construction with the two
             // Object Manager directory handles that CreateAppContainerToken
             // normally prepares and captures (package namespace + RPC Control).
