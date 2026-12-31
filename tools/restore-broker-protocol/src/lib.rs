@@ -25,6 +25,7 @@ pub enum ProtocolError {
     ZeroRequestId,
     ZeroSessionValue,
     RandomUnavailable,
+    UnauthorizedOperation,
     WrongSession,
     ReplayedOrOutOfOrderRequest,
     UnexpectedResponseOperation,
@@ -88,11 +89,10 @@ pub struct Response {
 }
 
 impl Response {
-    /// Construct one broker response by consuming a request that passed session validation.
+    /// Construct one broker response by consuming an explicitly authorized request.
     ///
-    /// Consuming the opaque token prevents it from being used to construct a second
-    /// response through this API. This is an in-process construction guard, not a
-    /// guarantee that a transport sends the resulting response only once.
+    /// The authorization capability is non-cloneable and can be consumed only once
+    /// through this API. This is an in-process guard, not a transport delivery guarantee.
     ///
     /// ```compile_fail
     /// use restore_broker_protocol::{Request, Response, Session, VERSION, OP_PING};
@@ -102,11 +102,12 @@ impl Response {
     /// };
     /// let accepted = Session::new(42, 77).unwrap()
     ///     .accept(&request.encode().unwrap()).unwrap();
-    /// let _first = Response::for_accepted_request(accepted);
-    /// let _second = Response::for_accepted_request(accepted);
+    /// let authorized = accepted.authorize().unwrap();
+    /// let _first = Response::for_authorized_request(authorized);
+    /// let _second = Response::for_authorized_request(authorized);
     /// ```
-    pub fn for_accepted_request(accepted: AcceptedRequest) -> Result<Self, ProtocolError> {
-        Self::for_request(accepted.request())
+    pub fn for_authorized_request(authorized: AuthorizedRequest) -> Result<Self, ProtocolError> {
+        Self::for_request(authorized.request())
     }
 
     fn for_request(request: &Request) -> Result<Self, ProtocolError> {
@@ -154,6 +155,36 @@ pub struct AcceptedRequest { request: Request }
 
 impl AcceptedRequest {
     pub fn request(&self) -> &Request { &self.request }
+
+    /// Apply the broker's explicit operation allow-list.
+    /// Framing acceptance alone never grants operation authority.
+    pub fn authorize(self) -> Result<AuthorizedRequest, ProtocolError> {
+        let operation = match self.request.operation {
+            OP_PING => AuthorizedOperation::Ping,
+            OP_STATUS => return Err(ProtocolError::UnauthorizedOperation),
+            _ => return Err(ProtocolError::UnknownOperation),
+        };
+        Ok(AuthorizedRequest { request: self.request, operation })
+    }
+}
+
+/// The only broker operation currently authorized to cross the Worker boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthorizedOperation {
+    Ping,
+}
+
+/// Non-cloneable capability proving that an accepted request passed the current
+/// broker operation allow-list. It grants Ping only; it does not grant Restore authority.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AuthorizedRequest {
+    request: Request,
+    operation: AuthorizedOperation,
+}
+
+impl AuthorizedRequest {
+    pub fn request(&self) -> &Request { &self.request }
+    pub fn operation(&self) -> AuthorizedOperation { self.operation }
 }
 
 /// A request registered by this endpoint for which one response is outstanding.
@@ -704,6 +735,24 @@ mod tests {
             bytes.push(0xA5);
             assert_eq!(Request::decode(&bytes), Err(ProtocolError::UnexpectedPayload));
         }
+    }
+
+    #[test]
+    fn accepted_requests_require_explicit_ping_authorization() {
+        let ping = request(1).encode().unwrap();
+        let accepted_ping = Session::new(42, 77).unwrap().accept(&ping).unwrap();
+        let authorized = accepted_ping.authorize().unwrap();
+        assert_eq!(authorized.operation(), AuthorizedOperation::Ping);
+        assert_eq!(authorized.request().operation, OP_PING);
+
+        let mut status_request = request(2);
+        status_request.operation = OP_STATUS;
+        let status = status_request.encode().unwrap();
+        let accepted_status = Session::new(42, 77).unwrap().accept(&status).unwrap();
+        assert_eq!(
+            accepted_status.authorize(),
+            Err(ProtocolError::UnauthorizedOperation)
+        );
     }
 
     #[test]

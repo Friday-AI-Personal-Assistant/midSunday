@@ -1,11 +1,11 @@
-use restore_broker_protocol::{AcceptedRequest, ProtocolError, Response, OP_PING};
+use restore_broker_protocol::{AcceptedRequest, AuthorizedRequest, ProtocolError, Response, AuthorizedOperation};
 use midsunday_restore_worker_protocol::{Request as WorkerRequest, Response as WorkerResponse, TransportError, WorkerCancellation, DEFAULT_WORKER_TIMEOUT};
 #[cfg(feature = "test-fixtures")]
 use std::ffi::OsStr;
 use std::{path::Path, time::Duration};
 
 #[derive(Debug)]
-pub struct WorkerBridgeExchange { accepted_broker_request: AcceptedRequest, worker_request: WorkerRequest }
+pub struct WorkerBridgeExchange { authorized_broker_request: AuthorizedRequest, worker_request: WorkerRequest }
 #[derive(Debug)]
 pub enum WorkerBridgeError {
     InvalidBrokerRequest(ProtocolError), UnsupportedBrokerOperation,
@@ -26,14 +26,23 @@ impl std::fmt::Display for WorkerBridgeError {
 impl std::error::Error for WorkerBridgeError {}
 impl WorkerBridgeExchange {
     pub fn begin(accepted_request: AcceptedRequest) -> Result<Self, WorkerBridgeError> {
-        if accepted_request.request().operation != OP_PING { return Err(WorkerBridgeError::UnsupportedBrokerOperation); }
+        let authorized_request = accepted_request.authorize().map_err(|error| {
+            if error == ProtocolError::UnauthorizedOperation {
+                WorkerBridgeError::UnsupportedBrokerOperation
+            } else {
+                WorkerBridgeError::InvalidBrokerRequest(error)
+            }
+        })?;
+        if authorized_request.operation() != AuthorizedOperation::Ping {
+            return Err(WorkerBridgeError::UnsupportedBrokerOperation);
+        }
         let worker_request = WorkerRequest::new_ping().map_err(WorkerBridgeError::WorkerRequestCreationFailed)?;
-        Ok(Self { accepted_broker_request: accepted_request, worker_request })
+        Ok(Self { authorized_broker_request: authorized_request, worker_request })
     }
     pub fn worker_request(&self) -> &WorkerRequest { &self.worker_request }
     pub fn complete(self, response: &WorkerResponse) -> Result<Response, WorkerBridgeError> {
         response.validate_for(&self.worker_request).map_err(WorkerBridgeError::InvalidWorkerResponse)?;
-        Response::for_accepted_request(self.accepted_broker_request).map_err(WorkerBridgeError::InvalidBrokerRequest)
+        Response::for_authorized_request(self.authorized_broker_request).map_err(WorkerBridgeError::InvalidBrokerRequest)
     }
     pub fn execute(request: AcceptedRequest, executable: &Path) -> Result<Response, WorkerBridgeError> {
         Self::execute_with_timeout(request, executable, DEFAULT_WORKER_TIMEOUT)

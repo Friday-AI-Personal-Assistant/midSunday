@@ -428,7 +428,7 @@ mod tests {
         let mut client = BrokerClientConnection::new(42, 77).unwrap();
         let request_bytes = client.create_ping().unwrap();
         let accepted = Session::new(42, 77).unwrap().accept(&request_bytes).unwrap();
-        let response_bytes = Response::for_accepted_request(accepted).unwrap().encode().unwrap();
+        let response_bytes = Response::for_authorized_request(accepted.authorize().unwrap()).unwrap().encode().unwrap();
         assert!(client.accept_response(&response_bytes).unwrap());
         assert_eq!(client.accept_response(&response_bytes), Err(STATUS_NO_PENDING_REQUEST));
     }
@@ -439,7 +439,7 @@ mod tests {
         let mut client = BrokerClientConnection::new(42, 77).unwrap();
         let request_bytes = client.create_ping().unwrap();
         let accepted = Session::new(42, 77).unwrap().accept(&request_bytes).unwrap();
-        let mut response = Response::for_accepted_request(accepted).unwrap();
+        let mut response = Response::for_authorized_request(accepted.authorize().unwrap()).unwrap();
         response.request_id += 1;
         let response_bytes = response.encode().unwrap();
         assert_eq!(client.accept_response(&response_bytes), Err(STATUS_REJECTED));
@@ -452,7 +452,7 @@ mod tests {
         let mut client = BrokerClientConnection::new(42, 77).unwrap();
         let request_bytes = client.create_ping().unwrap();
         let accepted = Session::new(42, 77).unwrap().accept(&request_bytes).unwrap();
-        let response_bytes = Response::for_accepted_request(accepted).unwrap().encode().unwrap();
+        let response_bytes = Response::for_authorized_request(accepted.authorize().unwrap()).unwrap().encode().unwrap();
         let split = 11;
         assert_eq!(client.accept_response(&response_bytes[..split]).unwrap(), false);
         assert_eq!(client.accept_response(&response_bytes[split..]).unwrap(), true);
