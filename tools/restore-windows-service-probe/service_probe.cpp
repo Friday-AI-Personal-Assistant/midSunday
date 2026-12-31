@@ -2023,7 +2023,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
 
             HANDLE parent_all_access_handle = nullptr;
             const NTSTATUS parent_all_access_status = open_object_directory(
-                parent_path, kDirectoryAllAccess | READ_CONTROL, &parent_all_access_handle);
+                parent_path, kDirectoryFullAccess | READ_CONTROL, &parent_all_access_handle);
             std::wstringstream parent_all_access_text;
             parent_all_access_text << L"0x" << std::hex << std::uppercase
                 << static_cast<unsigned long>(parent_all_access_status);
@@ -2037,7 +2037,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 session_id == 0 ? L"\\BaseNamedObjects" : session_base_path;
             HANDLE base_named_objects_handle = nullptr;
             const NTSTATUS base_named_objects_status = open_object_directory(
-                base_named_objects_path, kDirectoryAllAccess | READ_CONTROL,
+                base_named_objects_path, kDirectoryFullAccess | READ_CONTROL,
                 &base_named_objects_handle);
             std::wstringstream base_named_objects_text;
             base_named_objects_text << L"0x" << std::hex << std::uppercase
@@ -2103,7 +2103,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
             package_directory_attributes.SecurityDescriptor = object_directory_descriptor;
             HANDLE package_directory = nullptr;
             const NTSTATUS package_directory_create_status = nt_create_directory(
-                &package_directory, kDirectoryAllAccess | READ_CONTROL,
+                &package_directory, kDirectoryFullAccess | READ_CONTROL,
                 &package_directory_attributes);
             LocalFree(object_directory_descriptor);
             std::wstringstream package_directory_create_text;
@@ -2153,7 +2153,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
 
             HANDLE package_directory_read = nullptr;
             const NTSTATUS package_directory_status = open_object_directory(
-                child_path, kDirectoryAllAccess, &package_directory_read);
+                child_path, kDirectoryFullAccess, &package_directory_read);
             std::wstringstream package_directory_text;
             package_directory_text << L"0x" << std::hex << std::uppercase
                 << static_cast<unsigned long>(package_directory_status);
@@ -2191,7 +2191,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 rpc_control_attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_OPENIF;
                 const NTSTATUS rpc_control_status = nt_create_directory(
                     &precreated_rpc_control_directory,
-                    kDirectoryAllAccess | READ_CONTROL, &rpc_control_attributes);
+                    kDirectoryFullAccess | READ_CONTROL, &rpc_control_attributes);
                 std::wstringstream rpc_control_text;
                 rpc_control_text << L"0x" << std::hex << std::uppercase
                     << static_cast<unsigned long>(rpc_control_status);
