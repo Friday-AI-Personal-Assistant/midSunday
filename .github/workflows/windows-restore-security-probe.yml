@@ -148,6 +148,14 @@ jobs:
           # Capture the Windows Kernel-Registry ETW provider during the exact
           # native proof. ETW event headers retain ProcessID and ThreadID,
           # unlike the ProcMon CSV export used above.
+          # Capture kernel security access-check failure events. The
+          # KERNEL_GENERAL_SECURITY_ACCESSCHECK keyword (0x20) is emitted
+          # by Microsoft-Windows-Kernel-General for access-check diagnostics.
+          $accessCheckEtwName = "MidSundayRestoreKernelGeneralAccessCheck"
+          $accessCheckEtwGuid = "{A68CA8B7-004F-D7B6-A698-07E2DE0F1F5D}"
+          $accessCheckEtwTrace = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-access-check.etl"
+          $accessCheckEtwXml = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-access-check.xml"
+          $accessCheckEtwStarted = $false
           $registryEtwName = "MidSundayRestoreKernelRegistry"
           $registryEtwGuid = "{70EB4F03-C1DE-4F73-A051-33D13D5413BD}"
           $registryEtwTrace = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-registry.etl"
@@ -158,6 +166,21 @@ jobs:
           $directApiTid = $null
           $directApiTime = $null
           try {
+            try {
+              & logman.exe query providers "Microsoft-Windows-Kernel-General"
+              if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Microsoft-Windows-Kernel-General provider query failed; access-check ETW will still be attempted."
+              }
+              & logman.exe start $accessCheckEtwName -ets -o $accessCheckEtwTrace -p $accessCheckEtwGuid 0x20 5
+              if ($LASTEXITCODE -eq 0) {
+                $accessCheckEtwStarted = $true
+                Write-Output "Kernel-General security access-check ETW capture started: provider=$accessCheckEtwGuid keyword=0x20"
+              } else {
+                Write-Warning "Kernel-General security access-check ETW capture could not start (logman exit code $LASTEXITCODE); the authoritative proof will still run."
+              }
+            } catch {
+              Write-Warning "Kernel-General security access-check ETW capture could not start; the authoritative proof will still run: $($_.Exception.Message)"
+            }
             try {
               & logman.exe start $registryEtwName -ets -o $registryEtwTrace -p $registryEtwGuid 0xFFFFFFFFFFFFFFFF 5
               if ($LASTEXITCODE -eq 0) {
@@ -304,6 +327,85 @@ jobs:
                     } | ConvertTo-Json -Depth 5 -Compress
                   } catch {
                     Write-Warning "Kernel Object Manager ETW XML analysis failed; raw ETL/XML will remain available: $($_.Exception.Message)"
+                  }
+                }
+              }
+            }
+            if ($accessCheckEtwStarted) {
+              & logman.exe stop $accessCheckEtwName -ets
+              if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Kernel-General security access-check ETW stop returned exit code $LASTEXITCODE."
+              } else {
+                Write-Output "Kernel-General security access-check ETW capture stopped."
+              }
+              if (Test-Path $accessCheckEtwTrace) {
+                $accessCheckDecode = Start-Process -FilePath "tracerpt.exe" -ArgumentList @($accessCheckEtwTrace, "-o", $accessCheckEtwXml, "-of", "XML", "-y") -Wait -PassThru
+                if ($accessCheckDecode.ExitCode -ne 0) {
+                  Write-Warning "Kernel-General security access-check ETW XML decode returned exit code $($accessCheckDecode.ExitCode)."
+                } elseif (Test-Path $accessCheckEtwXml) {
+                  try {
+                    [xml]$accessCheckDocument = Get-Content -LiteralPath $accessCheckEtwXml -Raw
+                    $accessCheckEvents = @($accessCheckDocument.SelectNodes("//*[local-name()='Event']"))
+                    $accessCheckCallerEvents = @()
+                    $accessCheckExactWindowEvents = @()
+                    if ($directApiPid -and $directApiTid) {
+                      $accessCheckCallerEvents = @($accessCheckEvents | Where-Object {
+                        $system = $_.SelectSingleNode("./*[local-name()='System']")
+                        $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                        $execution -and
+                          $execution.GetAttribute("ProcessID") -eq [string]$directApiPid -and
+                          $execution.GetAttribute("ThreadID") -eq [string]$directApiTid
+                      })
+                      $apiLocalDate = [DateTime]::Today
+                      $apiStartUtc = $apiLocalDate.Add($directApiBeforeTime).ToUniversalTime()
+                      $apiEndUtc = $apiLocalDate.Add($directApiAfterTime).ToUniversalTime()
+                      $accessCheckExactWindowEvents = @($accessCheckEvents | Where-Object {
+                        $system = $_.SelectSingleNode("./*[local-name()='System']")
+                        $created = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                        if (-not $created) { return $false }
+                        try {
+                          $eventUtc = [DateTime]::Parse($created.GetAttribute("SystemTime")).ToUniversalTime()
+                          return $eventUtc -ge $apiStartUtc -and $eventUtc -le $apiEndUtc
+                        } catch { return $false }
+                      })
+                    }
+                    $securityAccessCheckEvents = @($accessCheckEvents | Where-Object {
+                      $system = $_.SelectSingleNode("./*[local-name()='System']")
+                      $eventId = if ($system) { $system.SelectSingleNode("./*[local-name()='EventID']") } else { $null }
+                      $eventId -and $eventId.InnerText -eq "14"
+                    })
+                    Write-Output "Kernel-General access-check ETW decoded event count: $($accessCheckEvents.Count)"
+                    Write-Output "Kernel-General SECURITY_ACCESSCHECK event count (EventID 14): $($securityAccessCheckEvents.Count)"
+                    Write-Output "Kernel-General access-check events from exact CreateAppContainerToken caller PID=${directApiPid} TID=${directApiTid}: $($accessCheckCallerEvents.Count)"
+                    Write-Output "Kernel-General access-check events from all processes inside exact CreateAppContainerToken boundaries: $($accessCheckExactWindowEvents.Count)"
+                    $accessCheckCallerEvents | Select-Object -First 250 | ForEach-Object {
+                      $system = $_.SelectSingleNode("./*[local-name()='System']")
+                      $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                      $time = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                      $eventData = $_.SelectSingleNode("./*[local-name()='EventData']")
+                      [pscustomobject]@{
+                        TimeUtc = if ($time) { $time.GetAttribute("SystemTime") } else { $null }
+                        EventId = if ($system) { $system.SelectSingleNode("./*[local-name()='EventID']").InnerText } else { $null }
+                        ProcessId = if ($execution) { $execution.GetAttribute("ProcessID") } else { $null }
+                        ThreadId = if ($execution) { $execution.GetAttribute("ThreadID") } else { $null }
+                        Data = if ($eventData) { $eventData.InnerXml } else { $null }
+                      }
+                    } | ConvertTo-Json -Depth 8 -Compress
+                    $accessCheckExactWindowEvents | Select-Object -First 250 | ForEach-Object {
+                      $system = $_.SelectSingleNode("./*[local-name()='System']")
+                      $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                      $time = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                      $eventData = $_.SelectSingleNode("./*[local-name()='EventData']")
+                      [pscustomobject]@{
+                        TimeUtc = if ($time) { $time.GetAttribute("SystemTime") } else { $null }
+                        EventId = if ($system) { $system.SelectSingleNode("./*[local-name()='EventID']").InnerText } else { $null }
+                        ProcessId = if ($execution) { $execution.GetAttribute("ProcessID") } else { $null }
+                        ThreadId = if ($execution) { $execution.GetAttribute("ThreadID") } else { $null }
+                        Data = if ($eventData) { $eventData.InnerXml } else { $null }
+                      }
+                    } | ConvertTo-Json -Depth 8 -Compress
+                  } catch {
+                    Write-Warning "Kernel-General security access-check ETW XML analysis failed; raw ETL/XML will remain available: $($_.Exception.Message)"
                   }
                 }
               }
@@ -521,6 +623,8 @@ jobs:
             ${{ runner.temp }}/midsunday-restore-access-denied.csv
             ${{ runner.temp }}/midsunday-restore-service-access-denied.csv
             ${{ runner.temp }}/midsunday-restore-probe-events.csv
+            ${{ runner.temp }}/midsunday-restore-kernel-access-check.etl
+            ${{ runner.temp }}/midsunday-restore-kernel-access-check.xml
             ${{ runner.temp }}/midsunday-restore-kernel-registry.etl
             ${{ runner.temp }}/midsunday-restore-kernel-registry.xml
             ${{ runner.temp }}/midsunday-restore-kernel-object.etl
