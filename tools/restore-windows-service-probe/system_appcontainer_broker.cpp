@@ -8394,13 +8394,21 @@ void RunBroker() {
                                             "Added-restriction caller identity is not LocalService");
                                     const auto actual_restricting_sids =
                                         TokenSidList(localservice_user_primary.value, TokenRestrictedSids);
-                                    if (actual_restricting_sids.size() !=
-                                            preserved_caller_restricting_sids.size() + 1 ||
+                                    const bool localservice_user_sid_retained =
+                                        actual_restricting_sids.size() ==
+                                            preserved_caller_restricting_sids.size() + 1 &&
                                         std::find(actual_restricting_sids.begin(),
-                                            actual_restricting_sids.end(), L"S-1-5-19") ==
-                                            actual_restricting_sids.end())
-                                        throw std::runtime_error(
-                                            "Added-restriction caller did not retain four SCM SIDs plus LocalService SID");
+                                            actual_restricting_sids.end(), L"S-1-5-19") !=
+                                            actual_restricting_sids.end();
+                                    if (!localservice_user_sid_retained) {
+                                        localservice_user_result +=
+                                            L";caller-user=" + TokenUserSid(localservice_user_primary.value) +
+                                            L";requested-restricting-sid-count=" +
+                                            std::to_wstring(localservice_user_restricting_sids.size()) +
+                                            L";actual-restricting-sid-count=" +
+                                            std::to_wstring(actual_restricting_sids.size()) +
+                                            L";localservice-user-sid-retained=0;appcontainer=not-run";
+                                    } else {
                                     localservice_user_result +=
                                         L";caller-user=" + TokenUserSid(localservice_user_primary.value) +
                                         L";caller-restricting-sids=[" +
@@ -8436,6 +8444,7 @@ void RunBroker() {
                                         throw std::runtime_error(
                                             "RevertToSelf(LocalService-user-restricted caller) failed;win32=" +
                                             std::to_string(localservice_user_revert_error));
+                                    }
                                 }
                                 result += L";" + localservice_user_result;
                             }
