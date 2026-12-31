@@ -10273,6 +10273,7 @@ static int RunLocalServiceApiCallerChild(
     std::wstring leaf_individual_rights;
     std::wstring children_individual_rights;
     std::wstring children_security_descriptor;
+    std::wstring children_accesscheck_results;
     LSTATUS children_security_status = ERROR_INVALID_HANDLE;
     if (current_user_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
@@ -10352,6 +10353,58 @@ static int RunLocalServiceApiCallerChild(
                             &descriptor_sddl, nullptr)) {
                         children_security_descriptor = descriptor_sddl;
                         LocalFree(descriptor_sddl);
+
+                        // Compare the exact restricted LocalService child token's
+                        // Windows AccessCheck result with the real RegOpenKeyEx
+                        // probes above. This is read-only and does not alter ACLs.
+                        ScopedTokenHandle access_source_token;
+                        ScopedTokenHandle access_impersonation_token;
+                        if (OpenProcessToken(GetCurrentProcess(),
+                                TOKEN_QUERY | TOKEN_DUPLICATE,
+                                &access_source_token.value) &&
+                            DuplicateTokenEx(access_source_token.value, TOKEN_QUERY,
+                                nullptr, SecurityImpersonation, TokenImpersonation,
+                                &access_impersonation_token.value)) {
+                            GENERIC_MAPPING registry_mapping{};
+                            registry_mapping.GenericRead = KEY_READ;
+                            registry_mapping.GenericWrite = KEY_WRITE;
+                            registry_mapping.GenericExecute = KEY_EXECUTE;
+                            registry_mapping.GenericAll = KEY_ALL_ACCESS;
+                            const std::pair<const wchar_t*, DWORD> access_masks[] = {
+                                {L"query-value", KEY_QUERY_VALUE},
+                                {L"set-value", KEY_SET_VALUE},
+                                {L"create-subkey", KEY_CREATE_SUB_KEY},
+                                {L"read", KEY_READ},
+                                {L"write", KEY_WRITE},
+                                {L"all-access", KEY_ALL_ACCESS}
+                            };
+                            for (const auto& access_mask : access_masks) {
+                                PRIVILEGE_SET privileges{};
+                                DWORD privilege_bytes = sizeof(privileges);
+                                DWORD granted_access = 0;
+                                BOOL access_allowed = FALSE;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL access_check_ok = AccessCheck(
+                                    reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+                                    access_impersonation_token.value,
+                                    access_mask.second, &registry_mapping,
+                                    &privileges, &privilege_bytes,
+                                    &granted_access, &access_allowed);
+                                const DWORD access_check_error = access_check_ok
+                                    ? ERROR_SUCCESS : GetLastError();
+                                if (!children_accesscheck_results.empty())
+                                    children_accesscheck_results += L",";
+                                children_accesscheck_results += access_mask.first;
+                                children_accesscheck_results +=
+                                    L":call=" + std::to_wstring(access_check_ok ? 1 : 0) +
+                                    L":allowed=" + std::to_wstring(access_allowed ? 1 : 0) +
+                                    L":granted=" + std::to_wstring(granted_access) +
+                                    L":error=" + std::to_wstring(access_check_error);
+                            }
+                        } else {
+                            children_accesscheck_results =
+                                L"token-setup-failed:" + std::to_wstring(GetLastError());
+                        }
                     } else {
                         children_security_status = GetLastError();
                     }
@@ -10494,6 +10547,7 @@ static int RunLocalServiceApiCallerChild(
         L";package-children-individual-rights=" + children_individual_rights +
         L";package-children-security-status=" + std::to_wstring(children_security_status) +
         L";package-children-security-sddl=" + children_security_descriptor +
+        L";package-children-accesscheck=" + children_accesscheck_results +
         L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
         L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
         L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
