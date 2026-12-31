@@ -8355,6 +8355,89 @@ void RunBroker() {
                                             std::to_string(authenticated_users_revert_error));
                                 }
                                 result += L";" + authenticated_users_result;
+
+                                // Test whether the LocalService user SID itself must
+                                // participate in the caller's restricting-SID check.
+                                // Preserve all four SCM restrictions and append only
+                                // S-1-5-19 on a disposable caller-token copy.
+                                LocalSid localservice_user_sid;
+                                if (!ConvertStringSidToSidW(L"S-1-5-19",
+                                        &localservice_user_sid.value))
+                                    throw std::runtime_error(
+                                        "ConvertStringSidToSidW(LocalService user) failed;win32=" +
+                                        std::to_string(GetLastError()));
+                                std::vector<SID_AND_ATTRIBUTES> localservice_user_restricting_sids =
+                                    preserved_caller_restricting_sids;
+                                SID_AND_ATTRIBUTES localservice_user_restriction{};
+                                localservice_user_restriction.Sid = localservice_user_sid.value;
+                                localservice_user_restriction.Attributes = 0;
+                                localservice_user_restricting_sids.push_back(
+                                    localservice_user_restriction);
+                                HANDLE localservice_user_clone_raw = nullptr;
+                                SetLastError(ERROR_SUCCESS);
+                                const BOOL localservice_user_clone_created = CreateRestrictedToken(
+                                    source_token.value, 0, 0, nullptr, 0, nullptr,
+                                    static_cast<DWORD>(localservice_user_restricting_sids.size()),
+                                    localservice_user_restricting_sids.data(),
+                                    &localservice_user_clone_raw);
+                                const DWORD localservice_user_clone_error =
+                                    localservice_user_clone_created ? ERROR_SUCCESS : GetLastError();
+                                std::wstring localservice_user_result =
+                                    L"localservice-caller-add-user-sid-to-restricting-list;caller-created=" +
+                                    std::wstring(localservice_user_clone_created ? L"1" : L"0") +
+                                    L";caller-win32=" + std::to_wstring(localservice_user_clone_error);
+                                if (localservice_user_clone_created) {
+                                    Handle localservice_user_primary;
+                                    localservice_user_primary.value = localservice_user_clone_raw;
+                                    if (TokenUserSid(localservice_user_primary.value) != L"S-1-5-19")
+                                        throw std::runtime_error(
+                                            "Added-restriction caller identity is not LocalService");
+                                    const auto actual_restricting_sids =
+                                        TokenSidList(localservice_user_primary.value, TokenRestrictedSids);
+                                    if (actual_restricting_sids.size() !=
+                                            preserved_caller_restricting_sids.size() + 1 ||
+                                        std::find(actual_restricting_sids.begin(),
+                                            actual_restricting_sids.end(), L"S-1-5-19") ==
+                                            actual_restricting_sids.end())
+                                        throw std::runtime_error(
+                                            "Added-restriction caller did not retain four SCM SIDs plus LocalService SID");
+                                    localservice_user_result +=
+                                        L";caller-user=" + TokenUserSid(localservice_user_primary.value) +
+                                        L";caller-restricting-sids=[" +
+                                        FormatSidAttributes(localservice_user_primary.value,
+                                            TokenRestrictedSids) + L"]";
+                                    Handle localservice_user_impersonation;
+                                    Check(DuplicateTokenEx(localservice_user_primary.value,
+                                        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                        SecurityImpersonation, TokenImpersonation,
+                                        &localservice_user_impersonation.value),
+                                        "DuplicateTokenEx(LocalService-user-restricted caller)");
+                                    if (!ImpersonateLoggedOnUser(localservice_user_impersonation.value))
+                                        throw std::runtime_error(
+                                            "ImpersonateLoggedOnUser(LocalService-user-restricted caller) failed;win32=" +
+                                            std::to_string(GetLastError()));
+                                    HANDLE localservice_user_appcontainer = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL localservice_user_api_created = create_appcontainer_token(
+                                        derived.value, &security, &localservice_user_appcontainer);
+                                    const DWORD localservice_user_api_error =
+                                        localservice_user_api_created ? ERROR_SUCCESS : GetLastError();
+                                    if (localservice_user_appcontainer)
+                                        CloseHandle(localservice_user_appcontainer);
+                                    const BOOL localservice_user_reverted = RevertToSelf();
+                                    const DWORD localservice_user_revert_error =
+                                        localservice_user_reverted ? ERROR_SUCCESS : GetLastError();
+                                    localservice_user_result += L";appcontainer-" +
+                                        std::wstring(localservice_user_api_created ? L"created" : L"failed") +
+                                        L";win32=" + std::to_wstring(localservice_user_api_error) +
+                                        L";revert=" + std::to_wstring(localservice_user_reverted ? 1 : 0) +
+                                        L";revert-win32=" + std::to_wstring(localservice_user_revert_error);
+                                    if (!localservice_user_reverted)
+                                        throw std::runtime_error(
+                                            "RevertToSelf(LocalService-user-restricted caller) failed;win32=" +
+                                            std::to_string(localservice_user_revert_error));
+                                }
+                                result += L";" + localservice_user_result;
                             }
                         }
                         if (appcontainer_output) {
