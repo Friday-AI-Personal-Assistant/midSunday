@@ -45,9 +45,9 @@ static bool TryDuplicateHandleForInspection(HANDLE source,
     return true;
 }
 
-// Request rights that were deliberately not granted by either brokered
-// resource handle. DuplicateHandle must not turn a narrow inherited grant into
-// write-data, append-data, delete, DACL, or owner authority.
+// Request individual and broad generic rights that were deliberately not
+// granted by either brokered resource handle. DuplicateHandle must not turn a
+// narrow inherited grant into write, delete, DACL, or owner authority.
 static bool DuplicateRequestIsDenied(HANDLE source, DWORD requested_access) {
     HANDLE duplicate = nullptr;
     SetLastError(ERROR_SUCCESS);
@@ -584,6 +584,10 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_resource_handle, FILE_WRITE_ATTRIBUTES);
         const bool append_no_write_ea = DuplicateRequestIsDenied(
             brokered_resource_handle, FILE_WRITE_EA);
+        const bool append_no_generic_write = DuplicateRequestIsDenied(
+            brokered_resource_handle, GENERIC_WRITE);
+        const bool append_no_generic_all = DuplicateRequestIsDenied(
+            brokered_resource_handle, GENERIC_ALL);
         const bool read_no_write_data = DuplicateRequestIsDenied(
             brokered_read_handle, FILE_WRITE_DATA);
         const bool read_no_append_data = DuplicateRequestIsDenied(
@@ -598,12 +602,18 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_read_handle, FILE_WRITE_ATTRIBUTES);
         const bool read_no_write_ea = DuplicateRequestIsDenied(
             brokered_read_handle, FILE_WRITE_EA);
+        const bool read_no_generic_write = DuplicateRequestIsDenied(
+            brokered_read_handle, GENERIC_WRITE);
+        const bool read_no_generic_all = DuplicateRequestIsDenied(
+            brokered_read_handle, GENERIC_ALL);
         if (!append_no_write_data || !append_no_read_data || !append_no_delete ||
             !append_no_write_dac || !append_no_write_owner ||
             !append_no_write_attributes || !append_no_write_ea ||
+            !append_no_generic_write || !append_no_generic_all ||
             !read_no_write_data || !read_no_append_data || !read_no_delete ||
             !read_no_write_dac || !read_no_write_owner ||
-            !read_no_write_attributes || !read_no_write_ea) {
+            !read_no_write_attributes || !read_no_write_ea ||
+            !read_no_generic_write || !read_no_generic_all) {
             HeapFree(GetProcessHeap(), 0, brokered_resource_path);
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(59);
