@@ -8447,6 +8447,159 @@ void RunBroker() {
                                     }
                                 }
                                 result += L";" + localservice_user_result;
+
+                                // Test whether the remaining enabled ordinary groups on
+                                // the actual SCM LocalService caller explain the API
+                                // denial. This changes only a disposable token copy:
+                                // keep Everyone enabled, disable every other enabled
+                                // ordinary group, and preserve the exact four SCM
+                                // restricting SIDs. Never modify the live SCM token.
+                                {
+                                    const auto caller_groups_buffer =
+                                        TokenBuffer(source_token.value, TokenGroups);
+                                    if (caller_groups_buffer.size() <
+                                            offsetof(TOKEN_GROUPS, Groups))
+                                        throw std::runtime_error(
+                                            "LocalService all-other-groups source list is truncated");
+                                    const auto* caller_groups =
+                                        reinterpret_cast<const TOKEN_GROUPS*>(
+                                            caller_groups_buffer.data());
+                                    if (caller_groups->GroupCount >
+                                            (caller_groups_buffer.size() -
+                                                offsetof(TOKEN_GROUPS, Groups)) /
+                                                sizeof(SID_AND_ATTRIBUTES))
+                                        throw std::runtime_error(
+                                            "LocalService all-other-groups source list is invalid");
+
+                                    std::vector<SID_AND_ATTRIBUTES> disabled_groups;
+                                    std::vector<std::wstring> disabled_group_names;
+                                    for (DWORD group_index = 0;
+                                            group_index < caller_groups->GroupCount;
+                                            ++group_index) {
+                                        const auto& group = caller_groups->Groups[group_index];
+                                        if ((group.Attributes & SE_GROUP_ENABLED) == 0 ||
+                                            (group.Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0)
+                                            continue;
+                                        const std::wstring candidate = SidText(group.Sid);
+                                        if (_wcsicmp(candidate.c_str(), L"S-1-1-0") == 0 ||
+                                            candidate.rfind(L"S-1-16-", 0) == 0)
+                                            continue;
+                                        disabled_groups.push_back(group);
+                                        disabled_group_names.push_back(candidate);
+                                    }
+
+                                    std::wstring all_other_groups_result =
+                                        L"localservice-caller-disable-all-enabled-groups-except-everyone";
+                                    all_other_groups_result +=
+                                        L";requested-disable-count=" +
+                                        std::to_wstring(disabled_groups.size());
+                                    if (disabled_groups.empty()) {
+                                        all_other_groups_result +=
+                                            L";caller-created=0;reason=no-eligible-groups;appcontainer=not-run";
+                                    } else {
+                                        HANDLE all_other_groups_raw = nullptr;
+                                        SetLastError(ERROR_SUCCESS);
+                                        const BOOL all_other_groups_created =
+                                            CreateRestrictedToken(source_token.value, 0,
+                                                static_cast<DWORD>(disabled_groups.size()),
+                                                disabled_groups.data(), 0, nullptr,
+                                                static_cast<DWORD>(
+                                                    preserved_caller_restricting_sids.size()),
+                                                preserved_caller_restricting_sids.data(),
+                                                &all_other_groups_raw);
+                                        const DWORD all_other_groups_create_error =
+                                            all_other_groups_created ? ERROR_SUCCESS : GetLastError();
+                                        all_other_groups_result +=
+                                            L";caller-created=" +
+                                            std::wstring(all_other_groups_created ? L"1" : L"0") +
+                                            L";caller-win32=" +
+                                            std::to_wstring(all_other_groups_create_error);
+                                        if (all_other_groups_created) {
+                                            Handle all_other_groups_primary;
+                                            all_other_groups_primary.value = all_other_groups_raw;
+                                            const auto actual_restricting_sids =
+                                                TokenSidList(all_other_groups_primary.value,
+                                                    TokenRestrictedSids);
+                                            const auto actual_groups =
+                                                TokenSidList(all_other_groups_primary.value,
+                                                    TokenGroups);
+                                            bool token_shape_valid =
+                                                TokenUserSid(all_other_groups_primary.value) ==
+                                                    L"S-1-5-19" &&
+                                                actual_restricting_sids.size() ==
+                                                    preserved_caller_restricting_sids.size() &&
+                                                Contains(actual_restricting_sids, L"S-1-5-80-3185712124-1030841936-1433015508-661210989-3444412681") &&
+                                                Contains(actual_restricting_sids, L"S-1-1-0") &&
+                                                Contains(actual_restricting_sids, L"S-1-5-5-0-3209593") &&
+                                                Contains(actual_restricting_sids, L"S-1-5-33") &&
+                                                Contains(actual_groups, L"S-1-1-0") &&
+                                                HasEnabledSid(all_other_groups_primary.value,
+                                                    TokenGroups, L"S-1-1-0");
+                                            for (const auto& disabled_name :
+                                                    disabled_group_names) {
+                                                if (Contains(actual_groups, disabled_name) &&
+                                                    HasEnabledSid(all_other_groups_primary.value,
+                                                        TokenGroups, disabled_name))
+                                                    token_shape_valid = false;
+                                            }
+                                            all_other_groups_result +=
+                                                L";caller-user=" +
+                                                TokenUserSid(all_other_groups_primary.value) +
+                                                L";caller-restricting-sids=[" +
+                                                FormatSidAttributes(all_other_groups_primary.value,
+                                                    TokenRestrictedSids) +
+                                                L"];caller-groups=[" +
+                                                FormatSidAttributes(all_other_groups_primary.value,
+                                                    TokenGroups) + L"]";
+                                            if (!token_shape_valid) {
+                                                all_other_groups_result +=
+                                                    L";token-validation=failed;appcontainer=not-run";
+                                            } else {
+                                                Handle all_other_groups_impersonation;
+                                                Check(DuplicateTokenEx(
+                                                    all_other_groups_primary.value,
+                                                    TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                                    SecurityImpersonation, TokenImpersonation,
+                                                    &all_other_groups_impersonation.value),
+                                                    "DuplicateTokenEx(LocalService all-other-groups caller)");
+                                                if (!ImpersonateLoggedOnUser(
+                                                        all_other_groups_impersonation.value))
+                                                    throw std::runtime_error(
+                                                        "ImpersonateLoggedOnUser(LocalService all-other-groups caller) failed;win32=" +
+                                                        std::to_string(GetLastError()));
+                                                HANDLE all_other_groups_appcontainer = nullptr;
+                                                SetLastError(ERROR_SUCCESS);
+                                                const BOOL all_other_groups_api_created =
+                                                    create_appcontainer_token(derived.value,
+                                                        &security, &all_other_groups_appcontainer);
+                                                const DWORD all_other_groups_api_error =
+                                                    all_other_groups_api_created
+                                                        ? ERROR_SUCCESS : GetLastError();
+                                                if (all_other_groups_appcontainer)
+                                                    CloseHandle(all_other_groups_appcontainer);
+                                                const BOOL all_other_groups_reverted = RevertToSelf();
+                                                const DWORD all_other_groups_revert_error =
+                                                    all_other_groups_reverted
+                                                        ? ERROR_SUCCESS : GetLastError();
+                                                all_other_groups_result +=
+                                                    L";appcontainer-" +
+                                                    std::wstring(all_other_groups_api_created
+                                                        ? L"created" : L"failed") +
+                                                    L";win32=" +
+                                                    std::to_wstring(all_other_groups_api_error) +
+                                                    L";revert=" +
+                                                    std::to_wstring(all_other_groups_reverted ? 1 : 0) +
+                                                    L";revert-win32=" +
+                                                    std::to_wstring(all_other_groups_revert_error);
+                                                if (!all_other_groups_reverted)
+                                                    throw std::runtime_error(
+                                                        "RevertToSelf(LocalService all-other-groups caller) failed;win32=" +
+                                                        std::to_string(all_other_groups_revert_error));
+                                            }
+                                        }
+                                    }
+                                    result += L";" + all_other_groups_result;
+                                }
                             }
                         }
                         if (appcontainer_output) {
