@@ -9670,6 +9670,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-protocol-negative=unsupported-operation;");
     const size_t protocol_status_operation =
         count_report_lines(L"system-broker-pipe-protocol-negative=status-operation-not-authorized;");
+    const size_t protocol_zero_request_id =
+        count_report_lines(L"system-broker-pipe-protocol-negative=zero-request-id;");
     const size_t protocol_malformed_magic =
         count_report_lines(L"system-broker-pipe-protocol-negative=malformed-magic;");
     const size_t protocol_short_frame =
@@ -9680,7 +9682,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-protocol-negative=transport-oversized-frame;");
     const bool protocol_negative_records_valid =
         count_report_lines(L"system-broker-pipe-frame-timeout=expired;rejected=1;worker-launches=0;worker-response-bytes=0") == 2 &&
-        protocol_negative_total == 10 &&
+        protocol_negative_total == 11 &&
         protocol_negative_record ==
             L"system-broker-pipe-protocol-negative=wrong-nonce;rejected=1;worker-launches=0;response-bytes=0" &&
         protocol_wrong_nonce == 1 &&
@@ -9688,12 +9690,13 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         protocol_unsupported_version == 1 &&
         protocol_unsupported_operation == 1 &&
         protocol_status_operation == 1 &&
+        protocol_zero_request_id == 1 &&
         protocol_malformed_magic == 1 &&
         count_report_lines(L"system-broker-pipe-protocol-negative=response-ack-replay-as-request;rejected=1;worker-launches=0;response-bytes=0") == 1 &&
         protocol_short_frame == 1 &&
         protocol_oversized_frame == 1 &&
         protocol_transport_oversized_frame == 1 &&
-        count_report_lines(L"system-broker-pipe-protocol-negative-count=10") == 1;
+        count_report_lines(L"system-broker-pipe-protocol-negative-count=11") == 1;
     if (!protocol_negative_records_valid) {
         throw std::runtime_error(
             "SYSTEM broker protocol-negative report mismatch;total=" +
@@ -9703,6 +9706,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             ";unsupported-version=" + std::to_string(protocol_unsupported_version) +
             ";unsupported-operation=" + std::to_string(protocol_unsupported_operation) +
             ";status-operation=" + std::to_string(protocol_status_operation) +
+            ";zero-request-id=" + std::to_string(protocol_zero_request_id) +
             ";malformed-magic=" + std::to_string(protocol_malformed_magic) +
             ";short-frame=" + std::to_string(protocol_short_frame) +
             ";oversized-frame=" + std::to_string(protocol_oversized_frame) +
