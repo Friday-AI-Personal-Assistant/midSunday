@@ -10271,6 +10271,7 @@ static int RunLocalServiceApiCallerChild(
     std::wstring leaf_subkey_details;
     std::wstring root_individual_rights;
     std::wstring leaf_individual_rights;
+    std::wstring children_individual_rights;
     if (current_user_status == ERROR_SUCCESS) {
         const std::wstring mapping_path =
             L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
@@ -10316,6 +10317,10 @@ static int RunLocalServiceApiCallerChild(
         probe_key(current_user, package_path, leaf_read, leaf_set, leaf_create);
         root_individual_rights = probe_individual_rights(current_user, mapping_path);
         leaf_individual_rights = probe_individual_rights(current_user, package_path);
+        // The registered package mapping contains a Children subkey. Probe its
+        // individual open rights read-only as well, without changing its ACL or data.
+        children_individual_rights = probe_individual_rights(
+            current_user, package_path + L"\\Children");
 
         // Read-only snapshot of the registered package mapping. This checks
         // whether the profile leaf exists and exposes metadata before the API
@@ -10448,6 +10453,7 @@ static int RunLocalServiceApiCallerChild(
         L";package-leaf-create-subkey=" + std::to_wstring(leaf_create) +
         L";mapping-root-individual-rights=" + root_individual_rights +
         L";package-leaf-individual-rights=" + leaf_individual_rights +
+        L";package-children-individual-rights=" + children_individual_rights +
         L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
         L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
         L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
