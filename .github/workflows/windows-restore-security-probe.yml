@@ -108,11 +108,30 @@ jobs:
             Write-Warning "ProcMon capture could not be started; the authoritative security proof will still run: $($_.Exception.Message)"
           }
 
+          # Capture the Windows Kernel-Registry ETW provider during the exact
+          # native proof. ETW event headers retain ProcessID and ThreadID,
+          # unlike the ProcMon CSV export used above.
+          $registryEtwName = "MidSundayRestoreKernelRegistry"
+          $registryEtwGuid = "{70EB4F03-C1DE-4F73-A051-33D13D5413BD}"
+          $registryEtwTrace = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-registry.etl"
+          $registryEtwXml = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-registry.xml"
+          $registryEtwStarted = $false
           $proofExitCode = 0
           $directApiPid = $null
           $directApiTid = $null
           $directApiTime = $null
           try {
+            try {
+              & logman.exe start $registryEtwName -ets -o $registryEtwTrace -p $registryEtwGuid 0xFFFFFFFFFFFFFFFF 5
+              if ($LASTEXITCODE -eq 0) {
+                $registryEtwStarted = $true
+                Write-Output "Kernel-Registry ETW capture started: provider=$registryEtwGuid"
+              } else {
+                Write-Warning "Kernel-Registry ETW capture could not start (logman exit code $LASTEXITCODE); the authoritative proof will still run."
+              }
+            } catch {
+              Write-Warning "Kernel-Registry ETW capture could not start; the authoritative proof will still run: $($_.Exception.Message)"
+            }
             $proofOutput = @(& $exe $minimalExe $fixtureForService 2>&1)
             $proofExitCode = $LASTEXITCODE
             $proofOutput | ForEach-Object { Write-Output $_ }
@@ -174,6 +193,54 @@ jobs:
               Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
             }
           } finally {
+            if ($registryEtwStarted) {
+              & logman.exe stop $registryEtwName -ets
+              if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Kernel-Registry ETW stop returned exit code $LASTEXITCODE."
+              } else {
+                Write-Output "Kernel-Registry ETW capture stopped."
+              }
+              if (Test-Path $registryEtwTrace) {
+                $decode = Start-Process -FilePath "tracerpt.exe" -ArgumentList @($registryEtwTrace, "-o", $registryEtwXml, "-of", "XML", "-y") -Wait -PassThru
+                if ($decode.ExitCode -ne 0) {
+                  Write-Warning "Kernel-Registry ETW XML decode returned exit code $($decode.ExitCode)."
+                } elseif (Test-Path $registryEtwXml) {
+                  try {
+                    [xml]$etwDocument = Get-Content -LiteralPath $registryEtwXml -Raw
+                    $etwEvents = @($etwDocument.SelectNodes("//*[local-name()='Event']"))
+                    $callerThreadEvents = @()
+                    if ($directApiPid -and $directApiTid) {
+                      $callerThreadEvents = @($etwEvents | Where-Object {
+                        $system = $_.SelectSingleNode("./*[local-name()='System']")
+                        $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                        $execution -and
+                          $execution.GetAttribute("ProcessID") -eq [string]$directApiPid -and
+                          $execution.GetAttribute("ThreadID") -eq [string]$directApiTid
+                      })
+                    }
+                    Write-Output "Kernel-Registry ETW decoded event count: $($etwEvents.Count)"
+                    Write-Output "Kernel-Registry ETW events from exact CreateAppContainerToken caller PID=$directApiPid TID=$directApiTid: $($callerThreadEvents.Count)"
+                    $callerThreadEvents | Select-Object -First 300 | ForEach-Object {
+                      $system = $_.SelectSingleNode("./*[local-name()='System']")
+                      $provider = if ($system) { $system.SelectSingleNode("./*[local-name()='Provider']") } else { $null }
+                      $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                      $time = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                      $eventData = $_.SelectSingleNode("./*[local-name()='EventData']")
+                      [pscustomobject]@{
+                        TimeUtc = if ($time) { $time.GetAttribute("SystemTime") } else { $null }
+                        Provider = if ($provider) { $provider.GetAttribute("Name") } else { $null }
+                        EventId = if ($system) { $system.SelectSingleNode("./*[local-name()='EventID']").InnerText } else { $null }
+                        ProcessId = if ($execution) { $execution.GetAttribute("ProcessID") } else { $null }
+                        ThreadId = if ($execution) { $execution.GetAttribute("ThreadID") } else { $null }
+                        Data = if ($eventData) { $eventData.InnerXml } else { $null }
+                      }
+                    } | ConvertTo-Json -Depth 5 -Compress
+                  } catch {
+                    Write-Warning "Kernel-Registry ETW XML analysis failed; raw ETL/XML will remain available: $($_.Exception.Message)"
+                  }
+                }
+              }
+            }
             if ($procmonStarted) {
               & $procmonExe /Terminate /Quiet
               if ($LASTEXITCODE -ne 0) { Write-Warning "ProcMon termination returned exit code $LASTEXITCODE." }
@@ -339,6 +406,8 @@ jobs:
             ${{ runner.temp }}/midsunday-restore-access-denied.csv
             ${{ runner.temp }}/midsunday-restore-service-access-denied.csv
             ${{ runner.temp }}/midsunday-restore-probe-events.csv
+            ${{ runner.temp }}/midsunday-restore-kernel-registry.etl
+            ${{ runner.temp }}/midsunday-restore-kernel-registry.xml
           if-no-files-found: ignore
           retention-days: 2
 
