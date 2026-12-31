@@ -1,7 +1,8 @@
 // Included inside ReportLocalServiceAppContainerRegistryAccess after RevertToSelf.
 AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
-// Diagnostic-only: grant the three individually denied rights to this run's service SID
-// on the run's LocalService AppContainer mapping keys, test, then restore exact DACLs.
+// Diagnostic-only: grant only the rights observed denied by ProcMon to this run's
+// service SID on the mapping root, package key, and Children key; test, then restore
+// every original DACL byte-for-byte. No persistent permission change is permitted.
 {
     struct ProbeKey {
         HKEY handle = nullptr;
@@ -10,15 +11,21 @@ AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
         std::vector<BYTE> descriptor;
         PACL original_dacl = nullptr;
         PACL modified_dacl = nullptr;
+        ACCESS_MASK diagnostic_rights = 0;
         bool changed = false;
     };
     const std::wstring root_path =
         L"S-1-5-19\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
-    ProbeKey keys[2];
+    ProbeKey keys[3];
     keys[0].label = L"mapping-root";
     keys[0].path = root_path;
+    keys[0].diagnostic_rights = DELETE | WRITE_DAC | WRITE_OWNER;
     keys[1].label = L"package-mapping";
     keys[1].path = root_path + L"\\" + g_package_sid;
+    keys[1].diagnostic_rights = DELETE | WRITE_DAC | WRITE_OWNER;
+    keys[2].label = L"package-children";
+    keys[2].path = root_path + L"\\" + g_package_sid + L"\\Children";
+    keys[2].diagnostic_rights = KEY_SET_VALUE | KEY_CREATE_SUB_KEY | DELETE | WRITE_DAC | WRITE_OWNER;
 
     DWORD setup_error = ERROR_SUCCESS;
     bool ready = !g_service_sid.empty() && !g_package_sid.empty();
@@ -65,14 +72,13 @@ AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
         setup_error = GetLastError();
     }
 
-    const ACCESS_MASK diagnostic_rights = DELETE | WRITE_DAC | WRITE_OWNER;
     if (ready) {
-        EXPLICIT_ACCESSW entry{};
-        entry.grfAccessPermissions = diagnostic_rights;
-        entry.grfAccessMode = GRANT_ACCESS;
-        entry.grfInheritance = NO_INHERITANCE;
-        BuildTrusteeWithSidW(&entry.Trustee, service_sid);
         for (auto& key : keys) {
+            EXPLICIT_ACCESSW entry{};
+            entry.grfAccessPermissions = key.diagnostic_rights;
+            entry.grfAccessMode = GRANT_ACCESS;
+            entry.grfInheritance = NO_INHERITANCE;
+            BuildTrusteeWithSidW(&entry.Trustee, service_sid);
             const DWORD acl_status = SetEntriesInAclW(1, &entry,
                 key.original_dacl, &key.modified_dacl);
             if (acl_status != ERROR_SUCCESS) {
@@ -117,15 +123,20 @@ AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
         if (duplicate_created) {
             impersonated = ImpersonateLoggedOnUser(impersonation_token) != FALSE;
             if (impersonated) {
-                HKEY root_test = nullptr, profile_test = nullptr;
+                HKEY root_test = nullptr, profile_test = nullptr, children_test = nullptr;
                 const LSTATUS root_status = RegOpenKeyExW(HKEY_USERS,
                     keys[0].path.c_str(), 0, KEY_ALL_ACCESS, &root_test);
                 const LSTATUS profile_status = RegOpenKeyExW(HKEY_USERS,
                     keys[1].path.c_str(), 0, KEY_ALL_ACCESS, &profile_test);
-                all_access_opened =
-                    root_status == ERROR_SUCCESS && profile_status == ERROR_SUCCESS;
+                const ACCESS_MASK children_required = KEY_SET_VALUE | KEY_CREATE_SUB_KEY |
+                    DELETE | WRITE_DAC | WRITE_OWNER | READ_CONTROL;
+                const LSTATUS children_status = RegOpenKeyExW(HKEY_USERS,
+                    keys[2].path.c_str(), 0, children_required, &children_test);
+                all_access_opened = root_status == ERROR_SUCCESS &&
+                    profile_status == ERROR_SUCCESS && children_status == ERROR_SUCCESS;
                 if (root_test) RegCloseKey(root_test);
                 if (profile_test) RegCloseKey(profile_test);
+                if (children_test) RegCloseKey(children_test);
 
                 if (all_access_opened) {
                     if (ConvertStringSidToSidW(g_package_sid.c_str(), &package_sid)) {
@@ -218,7 +229,8 @@ AppendReport(L"system-broker-profile-registry-all-access-acl-probe=entered");
     result << L"system-broker-profile-registry-all-access-acl-probe="
         << L"ready=" << (ready ? 1 : 0)
         << L";setup-win32=" << setup_error
-        << L";granted-mask=0x" << std::hex << diagnostic_rights << std::dec
+        << L";granted-root-leaf-mask=0x" << std::hex << keys[0].diagnostic_rights
+        << L";granted-children-mask=0x" << keys[2].diagnostic_rights << std::dec
         << L";duplicate=" << (duplicate_created ? L"success" : L"failed")
         << L";duplicate-win32=" << duplicate_error
         << L";all-access-opened=" << (all_access_opened ? 1 : 0)
