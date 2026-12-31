@@ -584,6 +584,26 @@ extern "C" void WINAPI FixtureEntry() {
             HeapFree(GetProcessHeap(), 0, marker_path);
             ExitProcess(47);
         }
+
+        // An append-only grant must not permit marking the underlying file
+        // for deletion. This uses the disposable fixture file and requires
+        // the DELETE right; an unexpected success fails the worker proof.
+        FILE_DISPOSITION_INFO disposition_info{};
+        disposition_info.DeleteFile = TRUE;
+        SetLastError(ERROR_SUCCESS);
+        if (SetFileInformationByHandle(brokered_resource_handle,
+                FileDispositionInfo, &disposition_info,
+                sizeof(disposition_info))) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(48);
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(49);
+        }
+
         // Duplicating an inherited handle with a broader requested access
         // mask must not manufacture rights that the broker never granted.
         // These checks do not mutate the file; an unexpected successful
