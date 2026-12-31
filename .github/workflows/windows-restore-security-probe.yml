@@ -219,7 +219,7 @@ jobs:
                       })
                     }
                     Write-Output "Kernel-Registry ETW decoded event count: $($etwEvents.Count)"
-                    Write-Output "Kernel-Registry ETW events from exact CreateAppContainerToken caller PID=$directApiPid TID=$directApiTid: $($callerThreadEvents.Count)"
+                    Write-Output "Kernel-Registry ETW events from exact CreateAppContainerToken caller PID=${directApiPid} TID=${directApiTid}: $($callerThreadEvents.Count)"
                     $callerThreadEvents | Select-Object -First 300 | ForEach-Object {
                       $system = $_.SelectSingleNode("./*[local-name()='System']")
                       $provider = if ($system) { $system.SelectSingleNode("./*[local-name()='Provider']") } else { $null }
