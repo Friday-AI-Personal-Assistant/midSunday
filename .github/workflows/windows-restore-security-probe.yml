@@ -244,6 +244,16 @@ jobs:
                     })
                     Write-Output "ProcMon CSV exposes TID column: $procmonCsvHasTid"
                     Write-Output "ProcMon all-process events inside exact CreateAppContainerToken call boundaries (no tolerance): $($exactApiWindowEvents.Count)"
+                    $exactApiWindowDenied = @($exactApiWindowEvents | Where-Object { $_.Result -eq "ACCESS DENIED" })
+                    Write-Output "ProcMon all-process ACCESS DENIED events inside exact CreateAppContainerToken call boundaries: $($exactApiWindowDenied.Count)"
+                    $exactApiWindowDenied |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+                    $preciseApiWindowDenied = @($preciseApiWindowEvents | Where-Object { $_.Result -eq "ACCESS DENIED" })
+                    Write-Output "ProcMon all-process ACCESS DENIED events within precise API interval (+/-10ms): $($preciseApiWindowDenied.Count)"
+                    $preciseApiWindowDenied |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
                     Write-Output "ProcMon exact-boundary events from direct caller process (PID only; thread attribution unavailable unless CSV includes TID): $($exactApiCallerProcessEvents.Count)"
                     Write-Output "ProcMon exact-boundary ACCESS DENIED events from direct caller process (PID only): $(@($exactApiCallerProcessEvents | Where-Object { $_.Result -eq 'ACCESS DENIED' }).Count)"
                     $exactApiWindowEvents |
