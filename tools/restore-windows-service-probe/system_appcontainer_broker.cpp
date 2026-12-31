@@ -4998,7 +4998,7 @@ void RunBrokeredResourceHandleProbe(
     excluded_handle_cleanup.path = nullptr;
     Check(DeleteFileW(marker_path.c_str()), "DeleteFileW(brokered resource handles marker)");
     marker_cleanup.path = nullptr;
-    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;original-object-identity-stable-after-worker=1;replacement-path-identity-stable-after-worker=1;replacement-file-unchanged=1;all-broker-resource-handles-same-object-before-and-after-worker=1;duplicate-handle-rights-escalation-denied=write-data,read-data,append-data,delete,write-dac,write-owner,write-attributes,write-ea,generic-write,generic-all;job-contained=1;cleanup=verified");
+    AppendReport(L"system-broker-resource-handle-grant=explicit-two-handles;positive-control=valid-handle-duplicate-verified;unlisted-inheritable-handle=excluded;append=FILE_APPEND_DATA;read=FILE_READ_DATA;path-open=denied;append-write=verified;read-handle-write=denied;truncate=denied;original-object-identity-stable-after-worker=1;replacement-path-identity-stable-after-worker=1;replacement-file-unchanged=1;all-broker-resource-handles-same-object-before-and-after-worker=1;duplicate-handle-rights-escalation-denied=write-data,read-data,append-data,delete,write-dac,write-owner,write-attributes,write-ea,generic-write,generic-all,read-attributes,read-ea,read-control,generic-read;job-contained=1;cleanup=verified");
 }
 
 std::vector<BYTE> RunAppContainerWorker(
