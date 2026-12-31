@@ -2802,6 +2802,14 @@ static void AppendHandshakeClientReport(const std::wstring& line) {
     out.flush();
     if (!out) throw std::runtime_error("cannot flush handshake client report");
 }
+static void AppendLifecycleClientReport(const std::wstring& line) {
+    const std::wstring path = g_report_path + L".lifecycle-client";
+    std::wofstream out(std::filesystem::path(path), std::ios::app);
+    if (!out) throw std::runtime_error("cannot append lifecycle client report");
+    out << line << L"\n";
+    out.flush();
+    if (!out) throw std::runtime_error("cannot flush lifecycle client report");
+}
 static unsigned short ReadU16(const BYTE* p) { return static_cast<unsigned short>(p[0] | (static_cast<unsigned short>(p[1]) << 8)); }
 static unsigned int ReadU32(const BYTE* p) {
     return static_cast<unsigned int>(p[0]) | (static_cast<unsigned int>(p[1]) << 8) |
@@ -5257,9 +5265,12 @@ static void ConnectToSystemBrokerPipe() {
         throw std::runtime_error("second valid Ping after session closure failed for an unexpected reason;win32=" +
             std::to_string(second_request_write_error));
     }
-    AppendServiceReport(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;second-write=" +
+    // Keep final client lifecycle confirmations out of the shared broker
+    // report. The SYSTEM broker and LocalService append concurrently, so the
+    // two independent records use a dedicated sidecar with strict validation.
+    AppendLifecycleClientReport(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;second-write=" +
         std::wstring(duplicate_ack_write_succeeded ? L"accepted-before-close" : L"rejected-after-close"));
-    AppendServiceReport(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;second-write=" +
+    AppendLifecycleClientReport(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;second-write=" +
         std::wstring(second_request_write_succeeded ? L"accepted-before-close" : L"rejected-after-close"));
     AppendServiceReport(L"broker-pipe-client=connected;rust-ping-sent;frame-bytes=36;response-accepted=1;response-acknowledged=1;response-bytes=" +
         std::to_wstring(broker_response_bytes));
@@ -9629,12 +9640,22 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;";
     const std::wstring duplicate_ack_client_prefix =
         L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;";
+    std::wstring lifecycle_client_report;
+    const auto count_lifecycle_client_lines = [&lifecycle_client_report](const std::wstring& prefix) {
+        size_t count = 0;
+        std::wistringstream input(lifecycle_client_report);
+        std::wstring current;
+        while (std::getline(input, current))
+            if (current.rfind(prefix, 0) == 0) ++count;
+        return count;
+    };
     // 1,200 bounded polls at 50 ms provide the documented 60-second
-    // handoff window. Keep the exact-one-record requirement unchanged.
+    // handoff window. The isolated sidecar prevents concurrent broker writes
+    // from dropping or interleaving either LocalService confirmation.
     for (int attempt = 0; attempt < 1200; ++attempt) {
-        report = ReadFile(cleanup.report);
-        if (count_report_lines(one_request_client_prefix) == 1 &&
-            count_report_lines(duplicate_ack_client_prefix) == 1)
+        lifecycle_client_report = ReadFile(cleanup.report + L".lifecycle-client");
+        if (count_lifecycle_client_lines(one_request_client_prefix) == 1 &&
+            count_lifecycle_client_lines(duplicate_ack_client_prefix) == 1)
             break;
         Sleep(50);
     }
@@ -9668,9 +9689,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         count_report_lines(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;") != 1 ||
         count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1") != 1 ||
         count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1") != 1 ||
-        count_report_lines(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;") != 1 ||
+        count_lifecycle_client_lines(duplicate_ack_client_prefix) != 1 ||
         count_report_lines(L"system-broker-pipe-session=one-request-completed;additional-request-processing=0;connection-closed=1;worker-launches=1") != 1 ||
-        count_report_lines(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;") != 1) {
+        count_lifecycle_client_lines(one_request_client_prefix) != 1) {
         throw std::runtime_error(
             "SYSTEM broker response lifecycle counts: validated=" +
             std::to_string(worker_response_validated_count) +
@@ -9686,9 +9707,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             ";disconnect-broker=" + std::to_string(count_report_lines(L"system-broker-pipe-response-ack-disconnect=rejected=1;worker-terminated=1;")) +
             ";disconnect-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-disconnect=connection-closed;response-validated=1;ack-sent=0;worker-terminated=1")) +
             ";partial-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-partial=connection-closed;extra-response-bytes=0;worker-terminated=1")) +
-            ";duplicate-client=" + std::to_string(count_report_lines(L"broker-pipe-client-response-ack-duplicate=attempted=1;connection-closed=1;extra-response-bytes=0;ack-accepted-count=1;owner-crash-worker-retained=1;")) +
+            ";duplicate-client=" + std::to_string(count_lifecycle_client_lines(duplicate_ack_client_prefix)) +
             ";one-request-broker=" + std::to_string(count_report_lines(L"system-broker-pipe-session=one-request-completed;additional-request-processing=0;connection-closed=1;worker-launches=1")) +
-            ";one-request-client=" + std::to_string(count_report_lines(L"broker-pipe-client-one-request-per-session=second-request-attempted=1;connection-closed=1;extra-response-bytes=0;worker-launches=1;")));
+            ";one-request-client=" + std::to_string(count_lifecycle_client_lines(one_request_client_prefix)));
     }
     const std::wstring bootstrap_token_comparison_record =
         find_report_line(L"token-comparison-bootstrap-source=");
