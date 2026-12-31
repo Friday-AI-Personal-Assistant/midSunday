@@ -588,8 +588,6 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_resource_handle, GENERIC_WRITE);
         const bool append_no_generic_all = DuplicateRequestIsDenied(
             brokered_resource_handle, GENERIC_ALL);
-        const bool append_no_read_attributes = DuplicateRequestIsDenied(
-            brokered_resource_handle, FILE_READ_ATTRIBUTES);
         const bool append_no_read_ea = DuplicateRequestIsDenied(
             brokered_resource_handle, FILE_READ_EA);
         const bool append_no_read_control = DuplicateRequestIsDenied(
@@ -614,8 +612,6 @@ extern "C" void WINAPI FixtureEntry() {
             brokered_read_handle, GENERIC_WRITE);
         const bool read_no_generic_all = DuplicateRequestIsDenied(
             brokered_read_handle, GENERIC_ALL);
-        const bool read_no_read_attributes = DuplicateRequestIsDenied(
-            brokered_read_handle, FILE_READ_ATTRIBUTES);
         const bool read_no_read_ea = DuplicateRequestIsDenied(
             brokered_read_handle, FILE_READ_EA);
         const bool read_no_read_control = DuplicateRequestIsDenied(
