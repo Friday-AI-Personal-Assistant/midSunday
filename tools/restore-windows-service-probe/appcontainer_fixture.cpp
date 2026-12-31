@@ -526,6 +526,24 @@ extern "C" void WINAPI FixtureEntry() {
             ExitProcess(42);
         }
 
+        // Verify the append-only grant behaviorally as well as through
+        // DuplicateHandle rights checks: it must not permit reading file data.
+        char append_read_probe[sizeof(payload)]{};
+        DWORD append_read_bytes = 0;
+        SetLastError(ERROR_SUCCESS);
+        if (ReadFile(brokered_resource_handle, append_read_probe,
+                static_cast<DWORD>(sizeof(append_read_probe) - 1),
+                &append_read_bytes, nullptr)) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(86);
+        }
+        if (GetLastError() != ERROR_ACCESS_DENIED) {
+            HeapFree(GetProcessHeap(), 0, brokered_resource_path);
+            HeapFree(GetProcessHeap(), 0, marker_path);
+            ExitProcess(87);
+        }
+
         char observed[sizeof(payload)]{};
         DWORD read_bytes = 0;
         if (!ReadFile(brokered_read_handle, observed, sizeof(observed) - 1,
