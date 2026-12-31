@@ -124,24 +124,25 @@ jobs:
           }
           if ($xperfExe) {
             try {
-              $kernelFlags = @(& $xperfExe -providers kf 2>&1 | Out-String)
-              if ($kernelFlags -match "(?im)^\\s*OB_HANDLE\\b" -and
-                  $kernelFlags -match "(?im)^\\s*OB_OBJECT\\b") {
-                & $xperfExe -on PROC_THREAD+LOADER+OB_HANDLE+OB_OBJECT -f $objectEtwTrace
-                if ($LASTEXITCODE -eq 0) {
-                  $objectEtwStarted = $true
-                  Write-Output "Kernel Object Manager ETW capture started with PROC_THREAD, LOADER, OB_HANDLE and OB_OBJECT."
-                } else {
-                  Write-Warning "Kernel Object Manager ETW capture could not start (xperf exit code $LASTEXITCODE); the authoritative proof will still run."
-                }
+              # Record the runner's advertised kernel flags for diagnosis, but
+              # let xperf's actual start result decide availability. OB_HANDLE
+              # is the required handle-operation trace; OB_OBJECT is optional.
+              $kernelFlagsOutput = @(& $xperfExe -providers kf 2>&1)
+              $kernelFlagsText = ($kernelFlagsOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+              Write-Output "xperf -providers kf output:"
+              Write-Output $kernelFlagsText
+              & $xperfExe -on PROC_THREAD+LOADER+OB_HANDLE -f $objectEtwTrace
+              if ($LASTEXITCODE -eq 0) {
+                $objectEtwStarted = $true
+                Write-Output "Kernel Object Manager handle ETW capture started with PROC_THREAD, LOADER and OB_HANDLE."
               } else {
-                Write-Warning "xperf is present, but the required OB_HANDLE/OB_OBJECT kernel flags were not reported; object tracing is unavailable."
+                Write-Warning "Kernel Object Manager handle ETW capture could not start (xperf exit code $LASTEXITCODE); the authoritative proof will still run."
               }
             } catch {
-              Write-Warning "Kernel Object Manager ETW capture could not start; the authoritative proof will still run: $($_.Exception.Message)"
+              Write-Warning "Kernel Object Manager handle ETW capture could not start; the authoritative proof will still run: $($_.Exception.Message)"
             }
           } else {
-            Write-Warning "xperf.exe is not installed on this runner; Object Manager ETW capture is unavailable."
+            Write-Warning "xperf.exe is not installed on this runner; Object Manager handle ETW capture is unavailable."
           }
 
           # Capture the Windows Kernel-Registry ETW provider during the exact
@@ -252,8 +253,12 @@ jobs:
                           $execution.GetAttribute("ProcessID") -eq [string]$directApiPid -and
                           $execution.GetAttribute("ThreadID") -eq [string]$directApiTid
                       })
-                      $apiStartUtc = [DateTime]::UtcNow.Date.Add($directApiBeforeTime)
-                      $apiEndUtc = [DateTime]::UtcNow.Date.Add($directApiAfterTime)
+                      # Native markers contain local time-of-day values, while
+                      # ETW SystemTime is UTC. Build local timestamps for the
+                      # runner's date, then convert both boundaries to UTC.
+                      $apiLocalDate = [DateTime]::Today
+                      $apiStartUtc = $apiLocalDate.Add($directApiBeforeTime).ToUniversalTime()
+                      $apiEndUtc = $apiLocalDate.Add($directApiAfterTime).ToUniversalTime()
                       $objectExactWindowEvents = @($objectEvents | Where-Object {
                         $system = $_.SelectSingleNode("./*[local-name()='System']")
                         $created = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
