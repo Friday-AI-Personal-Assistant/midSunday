@@ -10266,6 +10266,7 @@ static int RunLocalServiceApiCallerChild(
     LSTATUS leaf_set = ERROR_INVALID_HANDLE, leaf_create = ERROR_INVALID_HANDLE;
     LSTATUS leaf_query_info = ERROR_INVALID_HANDLE;
     DWORD leaf_value_count = 0, leaf_subkey_count = 0;
+    FILETIME leaf_last_write{};
     std::wstring leaf_value_names;
     std::wstring leaf_subkey_details;
     if (current_user_status == ERROR_SUCCESS) {
@@ -10298,16 +10299,17 @@ static int RunLocalServiceApiCallerChild(
         if (leaf_query_info == ERROR_SUCCESS) {
             leaf_query_info = RegQueryInfoKeyW(
                 package_key, nullptr, nullptr, nullptr, &leaf_subkey_count, nullptr,
-                nullptr, &leaf_value_count, nullptr, nullptr, nullptr, nullptr);
+                nullptr, &leaf_value_count, nullptr, nullptr, nullptr, &leaf_last_write);
             if (leaf_query_info == ERROR_SUCCESS) {
                 const DWORD inspect_count = leaf_value_count < static_cast<DWORD>(32) ? leaf_value_count : static_cast<DWORD>(32);
                 for (DWORD i = 0; i < inspect_count; ++i) {
                     wchar_t value_name[512]{};
                     DWORD value_name_length = static_cast<DWORD>(std::size(value_name));
                     DWORD value_type = 0;
+                    DWORD value_data_size = 0;
                     const LSTATUS enum_status = RegEnumValueW(
                         package_key, i, value_name, &value_name_length,
-                        nullptr, &value_type, nullptr, nullptr);
+                        nullptr, &value_type, nullptr, &value_data_size);
                     if (enum_status != ERROR_SUCCESS) {
                         leaf_value_names += L"<enum-error:" + std::to_wstring(enum_status) + L">";
                         break;
@@ -10316,6 +10318,8 @@ static int RunLocalServiceApiCallerChild(
                     leaf_value_names += value_name;
                     leaf_value_names += L":";
                     leaf_value_names += std::to_wstring(value_type);
+                    leaf_value_names += L":";
+                    leaf_value_names += std::to_wstring(value_data_size);
                 }
                 if (leaf_value_count > inspect_count) leaf_value_names += L",<truncated>";
 
@@ -10417,6 +10421,8 @@ static int RunLocalServiceApiCallerChild(
         L";package-leaf-query-info=" + std::to_wstring(leaf_query_info) +
         L";package-leaf-value-count=" + std::to_wstring(leaf_value_count) +
         L";package-leaf-subkey-count=" + std::to_wstring(leaf_subkey_count) +
+        L";package-leaf-last-write-low=" + std::to_wstring(leaf_last_write.dwLowDateTime) +
+        L";package-leaf-last-write-high=" + std::to_wstring(leaf_last_write.dwHighDateTime) +
         L";package-leaf-values=" + leaf_value_names +
         L";package-leaf-subkeys=" + leaf_subkey_details);
 
