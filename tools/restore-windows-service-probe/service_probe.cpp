@@ -4101,6 +4101,64 @@ static void ConnectToSystemBrokerPipe() {
         AppendServiceReport(L"broker-pipe-client-protocol-negative=status-operation;connection-closed;response-bytes=0");
     }
 
+    // A correctly authenticated Ping with request_id zero is malformed and
+    // must be rejected before the broker launches a Worker or writes a response.
+    {
+        ScopedPipeHandle negative_pipe;
+        const auto [negative_session_id, negative_nonce] =
+            open_authenticated_pipe(negative_pipe);
+        void* negative_client = midsunday_restore_client_create(
+            negative_session_id, negative_nonce);
+        if (!negative_client)
+            throw std::runtime_error("Rust broker zero-request-id client creation failed");
+        struct ZeroRequestIdClientGuard {
+            void* value;
+            ~ZeroRequestIdClientGuard() {
+                if (value) midsunday_restore_client_destroy(value);
+            }
+        } zero_request_id_client_guard{negative_client};
+        BYTE zero_request_id_frame[100]{};
+        size_t zero_request_id_frame_bytes = 0;
+        const int32_t negative_status = midsunday_restore_client_create_ping(
+            negative_client, zero_request_id_frame, sizeof(zero_request_id_frame),
+            &zero_request_id_frame_bytes);
+        if (negative_status != midsunday_restore_bridge_status_ok() ||
+            zero_request_id_frame_bytes != 36)
+            throw std::runtime_error("Rust broker could not encode the zero-request-id Ping frame");
+        memset(zero_request_id_frame + 12, 0, 8);
+        DWORD negative_written = 0;
+        Check(WriteFile(negative_pipe.value, zero_request_id_frame,
+            static_cast<DWORD>(zero_request_id_frame_bytes), &negative_written, nullptr),
+            "WriteFile(zero-request-id Ping to authenticated SYSTEM broker)");
+        if (negative_written != zero_request_id_frame_bytes)
+            throw std::runtime_error("zero-request-id Ping frame was partially written");
+        bool rejected_without_response = false;
+        const ULONGLONG negative_deadline = GetTickCount64() + 7000;
+        while (GetTickCount64() < negative_deadline) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(negative_pipe.value, nullptr, 0, nullptr,
+                    &available, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED) {
+                    rejected_without_response = true;
+                    break;
+                }
+                if (error == ERROR_NO_DATA) {
+                    Sleep(10);
+                    continue;
+                }
+                throw std::runtime_error("PeekNamedPipe(zero-request-id rejection) failed;win32=" +
+                    std::to_string(error));
+            }
+            if (available != 0)
+                throw std::runtime_error("SYSTEM broker wrote a response for zero-request-id Ping");
+            Sleep(10);
+        }
+        if (!rejected_without_response)
+            throw std::runtime_error("SYSTEM broker did not close zero-request-id connection without a response");
+        AppendServiceReport(L"broker-pipe-client-protocol-negative=zero-request-id;connection-closed;response-bytes=0");
+    }
+
     // A valid-sized frame with a corrupted magic value must be rejected
     // before the broker launches a Worker or writes a protocol response.
     {

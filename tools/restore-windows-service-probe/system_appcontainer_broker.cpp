@@ -6393,6 +6393,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned protocol_version_rejections = 0;
     unsigned protocol_operation_rejections = 0;
     unsigned protocol_status_rejections = 0;
+    unsigned protocol_zero_request_id_rejections = 0;
     unsigned protocol_magic_rejections = 0;
     unsigned protocol_ack_replay_rejections = 0;
     unsigned protocol_short_frame_rejections = 0;
@@ -6407,7 +6408,7 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
     unsigned handshake_short_frame_rejections = 0;
     unsigned handshake_malformed_frame_rejections = 0;
     unsigned handshake_transport_oversized_frame_rejections = 0;
-    for (unsigned attempt = 0; attempt < 24 && !authenticated; ++attempt) {
+    for (unsigned attempt = 0; attempt < 25 && !authenticated; ++attempt) {
         bool connected = false;
         const ULONGLONG connect_deadline = GetTickCount64() + 15000;
         while (GetTickCount64() < connect_deadline) {
@@ -6688,6 +6689,12 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 frame_nonce == bridge_nonce && protocol_nonce_rejections == 1 &&
                 protocol_version_rejections == 1 && protocol_operation_rejections == 1 &&
                 protocol_status_rejections == 0;
+            const bool zero_request_id =
+                payload_bytes == 0 && frame_request_id == 0 &&
+                frame_session_id == bridge_session_id && frame_nonce == bridge_nonce &&
+                worker_request_bytes == 0 && memcmp(frame, "MSRB", 4) == 0 &&
+                frame_operation == 1 && frame_version == 1 &&
+                protocol_status_rejections == 1 && protocol_zero_request_id_rejections == 0;
             const bool malformed_magic =
                 common_fields && memcmp(frame, "MSRB", 4) != 0 &&
                 frame_operation == 1 && frame_version == 1 &&
@@ -6702,9 +6709,9 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
                 frame_operation == 1 && frame_version == 1 &&
                 protocol_stale_session_rejections == 0;
             if (!wrong_nonce && !unsupported_version && !unsupported_operation &&
-                !status_operation && !malformed_magic && !stale_session_replay)
+                !status_operation && !zero_request_id && !malformed_magic && !stale_session_replay)
                 throw std::runtime_error(
-                    "Rust broker rejected a frame outside the five explicitly expected negative protocol cases");
+                    "Rust broker rejected a frame outside the six explicitly expected negative protocol cases");
             Check(DisconnectNamedPipe(pipe.value),
                 "DisconnectNamedPipe(SYSTEM broker after protocol rejection)");
             if (wrong_nonce) {
@@ -6719,6 +6726,9 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             } else if (status_operation) {
                 ++protocol_status_rejections;
                 AppendReport(L"system-broker-pipe-protocol-negative=status-operation-not-authorized;rejected=1;worker-launches=0;response-bytes=0");
+            } else if (zero_request_id) {
+                ++protocol_zero_request_id_rejections;
+                AppendReport(L"system-broker-pipe-protocol-negative=zero-request-id;rejected=1;worker-launches=0;response-bytes=0");
             } else if (stale_session_replay) {
                 ++protocol_stale_session_rejections;
                 AppendReport(L"system-broker-pipe-protocol-negative=stale-session-replay;rejected=1;worker-launches=0;response-bytes=0");
@@ -6894,13 +6904,14 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
             std::to_wstring(protocol_response_ack_timeout_rejections) + L";response-ack-malformed:" +
             std::to_wstring(protocol_response_ack_malformed_rejections) + L";response-ack-disconnect:" +
              std::to_wstring(protocol_response_ack_disconnect_rejections));
-        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the ten protocol-negative cases, one pre-frame disconnect, two authenticated frame timeouts, one response-ACK disconnect, and each of the three handshake-negative cases");
+        throw std::runtime_error("SYSTEM broker did not observe exactly one hostile process rejection, each of the eleven protocol-negative cases, one pre-frame disconnect, two authenticated frame timeouts, one response-ACK disconnect, and each of the three handshake-negative cases");
     }
     AppendReport(L"system-broker-pipe-hostile-process-rejections=" +
         std::to_wstring(hostile_processes_rejected));
     AppendReport(L"system-broker-pipe-protocol-negative-count=" +
         std::to_wstring(protocol_nonce_rejections + protocol_stale_session_rejections +
-            protocol_version_rejections + protocol_operation_rejections + protocol_status_rejections + protocol_magic_rejections +
+            protocol_version_rejections + protocol_operation_rejections + protocol_status_rejections +
+            protocol_zero_request_id_rejections + protocol_magic_rejections +
             protocol_ack_replay_rejections + protocol_short_frame_rejections + protocol_oversized_frame_rejections +
             protocol_transport_oversized_frame_rejections));
     AppendReport(L"system-broker-pipe-protocol-disconnect-rejections=" +
