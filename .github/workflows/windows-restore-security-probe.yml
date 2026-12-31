@@ -8,6 +8,7 @@ on:
       - ".github/workflows/windows-restore-security-probe.yml"
       - "tools/restore-windows-service-probe/**"
       - "tools/restore-native-bridge/**"
+      - "tools/restore-broker-protocol/**"
       - "tools/restore-worker-protocol/**"
   workflow_dispatch:
 
