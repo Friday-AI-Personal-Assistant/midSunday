@@ -10402,6 +10402,63 @@ static int RunLocalServiceApiCallerChild(
                                     L":error=" + std::to_wstring(access_check_error);
                             }
 
+                            // Counterfactual only: add an allow ACE for the
+                            // exact Restore service SID to an in-memory copy of
+                            // the Children descriptor. This tests whether the
+                            // token's restricting service SID is the missing
+                            // matching trustee; the registry ACL is never changed.
+                            const std::wstring restore_service_sid =
+                                LookupServiceSid(g_service_name);
+                            const std::wstring service_sid_ace =
+                                L"(A;;0x6;;;" + restore_service_sid + L")";
+                            std::wstring counterfactual_sddl =
+                                children_security_descriptor;
+                            const size_t dacl_position = counterfactual_sddl.find(L"D:");
+                            if (!restore_service_sid.empty() &&
+                                dacl_position != std::wstring::npos) {
+                                counterfactual_sddl.insert(dacl_position + 2,
+                                    service_sid_ace);
+                                PSECURITY_DESCRIPTOR counterfactual_descriptor = nullptr;
+                                if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                                        counterfactual_sddl.c_str(), SDDL_REVISION_1,
+                                        &counterfactual_descriptor, nullptr)) {
+                                    for (const auto& access_mask : access_masks) {
+                                        if (access_mask.first != L"set-value" &&
+                                            access_mask.first != L"create-subkey")
+                                            continue;
+                                        PRIVILEGE_SET privileges{};
+                                        DWORD privilege_bytes = sizeof(privileges);
+                                        DWORD granted_access = 0;
+                                        BOOL access_allowed = FALSE;
+                                        SetLastError(ERROR_SUCCESS);
+                                        const BOOL access_check_ok = AccessCheck(
+                                            counterfactual_descriptor,
+                                            access_impersonation_token.value,
+                                            access_mask.second, &registry_mapping,
+                                            &privileges, &privilege_bytes,
+                                            &granted_access, &access_allowed);
+                                        const DWORD access_check_error = access_check_ok
+                                            ? ERROR_SUCCESS : GetLastError();
+                                        if (!children_accesscheck_results.empty())
+                                            children_accesscheck_results += L",";
+                                        children_accesscheck_results +=
+                                            L"service-sid-ace-control-" + access_mask.first +
+                                            L":call=" + std::to_wstring(access_check_ok ? 1 : 0) +
+                                            L":allowed=" + std::to_wstring(access_allowed ? 1 : 0) +
+                                            L":granted=" + std::to_wstring(granted_access) +
+                                            L":error=" + std::to_wstring(access_check_error);
+                                    }
+                                    LocalFree(counterfactual_descriptor);
+                                } else {
+                                    children_accesscheck_results +=
+                                        L",service-sid-ace-control-sddl-error=" +
+                                        std::to_wstring(GetLastError());
+                                }
+                            } else {
+                                children_accesscheck_results +=
+                                    L",service-sid-ace-control-setup-error=1";
+                            }
+
                             // Disposable control: create a diagnostic-only
                             // restricted-token clone with the AppContainer package
                             // SID added to its restricting SID set. No process is
