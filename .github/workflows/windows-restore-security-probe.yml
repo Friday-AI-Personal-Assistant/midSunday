@@ -108,6 +108,42 @@ jobs:
             Write-Warning "ProcMon capture could not be started; the authoritative security proof will still run: $($_.Exception.Message)"
           }
 
+          # Capture Object Manager handle/object activity with the NT Kernel Logger.
+          # Microsoft documents OB_HANDLE and OB_OBJECT as Object Manager event flags.
+          # This is a separate diagnostic trace; it does not change token or ACL state.
+          $objectEtwTrace = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-object.etl"
+          $objectEtwXml = Join-Path $env:RUNNER_TEMP "midsunday-restore-kernel-object.xml"
+          $xperfExe = $null
+          $objectEtwStarted = $false
+          $xperfCommand = Get-Command "xperf.exe" -ErrorAction SilentlyContinue
+          if ($xperfCommand) {
+            $xperfExe = $xperfCommand.Source
+          } else {
+            $candidateXperf = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/Windows Performance Toolkit/xperf.exe"
+            if (Test-Path $candidateXperf) { $xperfExe = $candidateXperf }
+          }
+          if ($xperfExe) {
+            try {
+              $kernelFlags = @(& $xperfExe -providers kf 2>&1 | Out-String)
+              if ($kernelFlags -match "(?im)^\\s*OB_HANDLE\\b" -and
+                  $kernelFlags -match "(?im)^\\s*OB_OBJECT\\b") {
+                & $xperfExe -on PROC_THREAD+LOADER+OB_HANDLE+OB_OBJECT -f $objectEtwTrace
+                if ($LASTEXITCODE -eq 0) {
+                  $objectEtwStarted = $true
+                  Write-Output "Kernel Object Manager ETW capture started with PROC_THREAD, LOADER, OB_HANDLE and OB_OBJECT."
+                } else {
+                  Write-Warning "Kernel Object Manager ETW capture could not start (xperf exit code $LASTEXITCODE); the authoritative proof will still run."
+                }
+              } else {
+                Write-Warning "xperf is present, but the required OB_HANDLE/OB_OBJECT kernel flags were not reported; object tracing is unavailable."
+              }
+            } catch {
+              Write-Warning "Kernel Object Manager ETW capture could not start; the authoritative proof will still run: $($_.Exception.Message)"
+            }
+          } else {
+            Write-Warning "xperf.exe is not installed on this runner; Object Manager ETW capture is unavailable."
+          }
+
           # Capture the Windows Kernel-Registry ETW provider during the exact
           # native proof. ETW event headers retain ProcessID and ThreadID,
           # unlike the ProcMon CSV export used above.
@@ -193,6 +229,80 @@ jobs:
               Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
             }
           } finally {
+            if ($objectEtwStarted) {
+              & $xperfExe -stop -d $objectEtwTrace
+              if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Kernel Object Manager ETW stop returned exit code $LASTEXITCODE."
+              } elseif (Test-Path $objectEtwTrace) {
+                Write-Output "Kernel Object Manager ETW capture stopped."
+                $objectDecode = Start-Process -FilePath "tracerpt.exe" -ArgumentList @($objectEtwTrace, "-o", $objectEtwXml, "-of", "XML", "-y") -Wait -PassThru
+                if ($objectDecode.ExitCode -ne 0) {
+                  Write-Warning "Kernel Object Manager ETW XML decode returned exit code $($objectDecode.ExitCode)."
+                } elseif (Test-Path $objectEtwXml) {
+                  try {
+                    [xml]$objectDocument = Get-Content -LiteralPath $objectEtwXml -Raw
+                    $objectEvents = @($objectDocument.SelectNodes("//*[local-name()='Event']"))
+                    $objectCallerEvents = @()
+                    $objectExactWindowEvents = @()
+                    if ($directApiPid -and $directApiTid) {
+                      $objectCallerEvents = @($objectEvents | Where-Object {
+                        $system = $_.SelectSingleNode("./*[local-name()='System']")
+                        $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                        $execution -and
+                          $execution.GetAttribute("ProcessID") -eq [string]$directApiPid -and
+                          $execution.GetAttribute("ThreadID") -eq [string]$directApiTid
+                      })
+                      $apiStartUtc = [DateTime]::UtcNow.Date.Add($directApiBeforeTime)
+                      $apiEndUtc = [DateTime]::UtcNow.Date.Add($directApiAfterTime)
+                      $objectExactWindowEvents = @($objectEvents | Where-Object {
+                        $system = $_.SelectSingleNode("./*[local-name()='System']")
+                        $created = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                        if (-not $created) { return $false }
+                        try {
+                          $eventUtc = [DateTime]::Parse($created.GetAttribute("SystemTime")).ToUniversalTime()
+                          return $eventUtc -ge $apiStartUtc -and $eventUtc -le $apiEndUtc
+                        } catch { return $false }
+                      })
+                    }
+                    Write-Output "Kernel Object Manager ETW decoded event count: $($objectEvents.Count)"
+                    Write-Output "Kernel Object Manager ETW events from exact CreateAppContainerToken caller PID=$directApiPid TID=$directApiTid: $($objectCallerEvents.Count)"
+                    Write-Output "Kernel Object Manager ETW events from all processes inside exact CreateAppContainerToken boundaries: $($objectExactWindowEvents.Count)"
+                    $objectCallerEvents | Select-Object -First 250 | ForEach-Object {
+                      $system = $_.SelectSingleNode("./*[local-name()='System']")
+                      $provider = if ($system) { $system.SelectSingleNode("./*[local-name()='Provider']") } else { $null }
+                      $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                      $time = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                      $eventData = $_.SelectSingleNode("./*[local-name()='EventData']")
+                      [pscustomobject]@{
+                        TimeUtc = if ($time) { $time.GetAttribute("SystemTime") } else { $null }
+                        Provider = if ($provider) { $provider.GetAttribute("Name") } else { $null }
+                        EventId = if ($system) { $system.SelectSingleNode("./*[local-name()='EventID']").InnerText } else { $null }
+                        Task = if ($system) { $system.SelectSingleNode("./*[local-name()='Task']").InnerText } else { $null }
+                        Opcode = if ($system) { $system.SelectSingleNode("./*[local-name()='Opcode']").InnerText } else { $null }
+                        ProcessId = if ($execution) { $execution.GetAttribute("ProcessID") } else { $null }
+                        ThreadId = if ($execution) { $execution.GetAttribute("ThreadID") } else { $null }
+                        Data = if ($eventData) { $eventData.InnerXml } else { $null }
+                      }
+                    } | ConvertTo-Json -Depth 5 -Compress
+                    $objectExactWindowEvents | Select-Object -First 250 | ForEach-Object {
+                      $system = $_.SelectSingleNode("./*[local-name()='System']")
+                      $execution = if ($system) { $system.SelectSingleNode("./*[local-name()='Execution']") } else { $null }
+                      $time = if ($system) { $system.SelectSingleNode("./*[local-name()='TimeCreated']") } else { $null }
+                      $eventData = $_.SelectSingleNode("./*[local-name()='EventData']")
+                      [pscustomobject]@{
+                        TimeUtc = if ($time) { $time.GetAttribute("SystemTime") } else { $null }
+                        EventId = if ($system) { $system.SelectSingleNode("./*[local-name()='EventID']").InnerText } else { $null }
+                        ProcessId = if ($execution) { $execution.GetAttribute("ProcessID") } else { $null }
+                        ThreadId = if ($execution) { $execution.GetAttribute("ThreadID") } else { $null }
+                        Data = if ($eventData) { $eventData.InnerXml } else { $null }
+                      }
+                    } | ConvertTo-Json -Depth 5 -Compress
+                  } catch {
+                    Write-Warning "Kernel Object Manager ETW XML analysis failed; raw ETL/XML will remain available: $($_.Exception.Message)"
+                  }
+                }
+              }
+            }
             if ($registryEtwStarted) {
               & logman.exe stop $registryEtwName -ets
               if ($LASTEXITCODE -ne 0) {
@@ -408,6 +518,8 @@ jobs:
             ${{ runner.temp }}/midsunday-restore-probe-events.csv
             ${{ runner.temp }}/midsunday-restore-kernel-registry.etl
             ${{ runner.temp }}/midsunday-restore-kernel-registry.xml
+            ${{ runner.temp }}/midsunday-restore-kernel-object.etl
+            ${{ runner.temp }}/midsunday-restore-kernel-object.xml
           if-no-files-found: ignore
           retention-days: 2
 
