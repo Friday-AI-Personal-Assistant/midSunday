@@ -9533,6 +9533,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-nt-lowbox-with-object-handles=",
         L"localservice-appcontainer-object-handle-package-directory=",
         L"localservice-appcontainer-object-handle-rpc-control-directory=",
+        L"localservice-appcontainer-object-right-",
         L"localservice-create-appcontainer-token-after-object-precreate=",
         L"localservice-lowbox-token-createprocessasuser=" ,
         L"localservice-create-appcontainer-token=" ,
