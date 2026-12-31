@@ -8062,6 +8062,94 @@ void RunBroker() {
                                             "RevertToSelf(augmented LocalService caller) failed;win32=" +
                                             std::to_string(localservice_augmented_revert_error));
                                 }
+
+                                // Keep the real LocalService identity and vary only
+                                // its restricting-SID composition. SYSTEM is deliberately
+                                // excluded because Windows did not retain that SID when
+                                // requested on the LocalService token in the preceding test.
+                                // Every requested list is verified against the resulting token.
+                                for (unsigned mask = 0; mask < 8; ++mask) {
+                                    std::vector<SID_AND_ATTRIBUTES> caller_restrictions;
+                                    caller_restrictions.push_back(everyone_entry);
+                                    std::wstring selected_sids;
+                                    for (size_t bit = 0; bit < localservice_only_entries.size(); ++bit) {
+                                        if ((mask & (1u << bit)) == 0)
+                                            continue;
+                                        caller_restrictions.push_back(localservice_only_entries[bit]);
+                                        if (!selected_sids.empty()) selected_sids += L",";
+                                        selected_sids += SidText(localservice_only_entries[bit].Sid);
+                                    }
+
+                                    HANDLE matrix_primary_raw = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL matrix_caller_created = CreateRestrictedToken(
+                                        source_token.value, 0, 0, nullptr, 0, nullptr,
+                                        static_cast<DWORD>(caller_restrictions.size()),
+                                        caller_restrictions.data(), &matrix_primary_raw);
+                                    const DWORD matrix_caller_error = matrix_caller_created
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    std::wstring matrix_result =
+                                        L"localservice-caller-everyone-plus-source-restrictions;mask=" +
+                                        std::to_wstring(mask) +
+                                        L";selected-localservice-sids=[" + selected_sids + L"]" +
+                                        L";caller-created=" +
+                                        std::wstring(matrix_caller_created ? L"1" : L"0") +
+                                        L";caller-win32=" + std::to_wstring(matrix_caller_error);
+                                    if (matrix_caller_created) {
+                                        Handle matrix_primary;
+                                        matrix_primary.value = matrix_primary_raw;
+                                        const auto actual = TokenSidList(matrix_primary.value,
+                                            TokenRestrictedSids);
+                                        if (actual.size() != caller_restrictions.size())
+                                            throw std::runtime_error(
+                                                "LocalService caller restriction matrix count mismatch");
+                                        if (!Contains(actual, L"S-1-1-0"))
+                                            throw std::runtime_error(
+                                                "LocalService caller restriction matrix omitted Everyone");
+                                        for (const auto& entry : caller_restrictions) {
+                                            const std::wstring expected = SidText(entry.Sid);
+                                            if (!Contains(actual, expected))
+                                                throw std::runtime_error(
+                                                    "LocalService caller restriction matrix omitted requested SID " +
+                                                    std::string(expected.begin(), expected.end()));
+                                        }
+                                        matrix_result += L";caller-user=" +
+                                            TokenUserSid(matrix_primary.value) +
+                                            L";caller-restricting-sids=[" +
+                                            FormatSidAttributes(matrix_primary.value,
+                                                TokenRestrictedSids) + L"]";
+                                        Handle matrix_impersonation;
+                                        Check(DuplicateTokenEx(matrix_primary.value,
+                                            TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                            SecurityImpersonation, TokenImpersonation,
+                                            &matrix_impersonation.value),
+                                            "DuplicateTokenEx(LocalService caller restriction matrix)");
+                                        HANDLE matrix_appcontainer = nullptr;
+                                        if (!ImpersonateLoggedOnUser(matrix_impersonation.value))
+                                            throw std::runtime_error(
+                                                "ImpersonateLoggedOnUser(LocalService caller restriction matrix) failed;win32=" +
+                                                std::to_string(GetLastError()));
+                                        SetLastError(ERROR_SUCCESS);
+                                        const BOOL matrix_api_created = create_appcontainer_token(
+                                            derived.value, &security, &matrix_appcontainer);
+                                        const DWORD matrix_api_error = matrix_api_created
+                                            ? ERROR_SUCCESS : GetLastError();
+                                        if (matrix_appcontainer) CloseHandle(matrix_appcontainer);
+                                        const BOOL matrix_reverted = RevertToSelf();
+                                        const DWORD matrix_revert_error = matrix_reverted
+                                            ? ERROR_SUCCESS : GetLastError();
+                                        matrix_result += L";appcontainer-" +
+                                            std::wstring(matrix_api_created ? L"created" : L"failed") +
+                                            L";win32=" + std::to_wstring(matrix_api_error) +
+                                            L";revert=" + std::to_wstring(matrix_reverted ? 1 : 0) +
+                                            L";revert-win32=" + std::to_wstring(matrix_revert_error);
+                                        if (!matrix_reverted)
+                                            throw std::runtime_error(
+                                                "RevertToSelf(LocalService caller restriction matrix) failed;win32=" +
+                                                std::to_string(matrix_revert_error));
+                                    }
+                                    AppendReport(matrix_result);
+                                }
                             }
                         }
                         if (appcontainer_output) {
