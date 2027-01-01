@@ -26,6 +26,7 @@
 namespace {
 std::wstring g_service_name;
 std::wstring g_source_service_name;
+std::wstring g_bootstrap_token_service_name;
 std::wstring g_report_path;
 std::wstring g_package_sid;
 std::wstring g_service_sid;
@@ -6996,6 +6997,90 @@ void RunBroker() {
         impersonation_type != TokenImpersonation)
         throw std::runtime_error("LocalService context token is not an impersonation token");
 
+    // Compare a genuine unrestricted LocalService service-process token as
+    // the effective caller while preserving the exact SCM Restore source token.
+    // The keeper is a separate disposable LocalService service and is verified
+    // through SCM PID plus its real process primary token; no token is synthesized.
+    {
+        ScHandle keeper_manager;
+        keeper_manager.value = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+        Check(keeper_manager.value != nullptr,
+            "OpenSCManagerW(LocalService bootstrap token keeper)");
+        ScHandle keeper_service;
+        keeper_service.value = OpenServiceW(keeper_manager.value,
+            g_bootstrap_token_service_name.c_str(), SERVICE_QUERY_STATUS);
+        Check(keeper_service.value != nullptr,
+            "OpenServiceW(LocalService bootstrap token keeper)");
+        SERVICE_STATUS_PROCESS keeper_status{};
+        DWORD keeper_status_bytes = 0;
+        Check(QueryServiceStatusEx(keeper_service.value, SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&keeper_status), sizeof(keeper_status),
+            &keeper_status_bytes),
+            "QueryServiceStatusEx(LocalService bootstrap token keeper)");
+        if (keeper_status_bytes < sizeof(keeper_status) ||
+            keeper_status.dwCurrentState != SERVICE_RUNNING || keeper_status.dwProcessId == 0)
+            throw std::runtime_error("SCM did not identify a running LocalService bootstrap token keeper");
+        Handle keeper_process;
+        keeper_process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+            FALSE, keeper_status.dwProcessId);
+        Check(keeper_process.value != nullptr,
+            "OpenProcess(SCM-identified LocalService bootstrap token keeper)");
+        DWORD keeper_exit = 0;
+        Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+            "GetExitCodeProcess(LocalService bootstrap token keeper)");
+        if (keeper_exit != STILL_ACTIVE)
+            throw std::runtime_error("LocalService bootstrap token keeper exited before token inspection");
+        Handle keeper_primary;
+        Check(OpenProcessToken(keeper_process.value, TOKEN_QUERY | TOKEN_DUPLICATE,
+            &keeper_primary.value),
+            "OpenProcessToken(genuine LocalService bootstrap token keeper)");
+        if (_wcsicmp(TokenUserSid(keeper_primary.value).c_str(), L"S-1-5-19") != 0)
+            throw std::runtime_error("bootstrap token keeper primary token is not LocalService");
+        TOKEN_TYPE keeper_type = TokenImpersonation;
+        DWORD keeper_type_bytes = 0;
+        Check(GetTokenInformation(keeper_primary.value, TokenType, &keeper_type,
+            sizeof(keeper_type), &keeper_type_bytes),
+            "GetTokenInformation(bootstrap keeper TokenType)");
+        if (keeper_type_bytes != sizeof(keeper_type) || keeper_type != TokenPrimary)
+            throw std::runtime_error("bootstrap token keeper did not expose a primary process token");
+        const auto keeper_restricting_sids = TokenSidList(
+            keeper_primary.value, TokenRestrictedSids);
+        if (!keeper_restricting_sids.empty())
+            throw std::runtime_error("bootstrap token keeper token unexpectedly has restricting SIDs");
+        Handle keeper_impersonation;
+        Check(DuplicateTokenEx(keeper_primary.value,
+            TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+            TokenImpersonation, &keeper_impersonation.value),
+            "DuplicateTokenEx(genuine bootstrap LocalService caller token)");
+        HANDLE keeper_appcontainer_raw = nullptr;
+        BOOL keeper_created = FALSE;
+        DWORD keeper_create_error = ERROR_SUCCESS;
+        if (!ImpersonateLoggedOnUser(keeper_impersonation.value))
+            throw std::runtime_error("ImpersonateLoggedOnUser(genuine bootstrap LocalService caller) failed;win32=" +
+                std::to_string(GetLastError()));
+        SetLastError(ERROR_SUCCESS);
+        keeper_created = create_appcontainer_token(source_token.value,
+            nullptr, &keeper_appcontainer_raw);
+        keeper_create_error = keeper_created ? ERROR_SUCCESS : GetLastError();
+        const BOOL keeper_reverted = RevertToSelf();
+        const DWORD keeper_revert_error = keeper_reverted ? ERROR_SUCCESS : GetLastError();
+        Handle keeper_appcontainer;
+        keeper_appcontainer.value = keeper_appcontainer_raw;
+        if (!keeper_reverted)
+            throw std::runtime_error("RevertToSelf after genuine bootstrap caller test failed;win32=" +
+                std::to_string(keeper_revert_error));
+        Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+            "GetExitCodeProcess(LocalService bootstrap token keeper after API call)");
+        if (keeper_exit != STILL_ACTIVE)
+            throw std::runtime_error("LocalService bootstrap token keeper exited during API comparison");
+        AppendReport(L"bootstrap-localservice-caller-isolation=verified;scm-pid=" +
+            std::to_wstring(keeper_status.dwProcessId) +
+            L";user=S-1-5-19;primary-token=1;restricting-sid-count=0;appcontainer=" +
+            (keeper_created ? L"created" : L"failed") +
+            L";create-win32=" + std::to_wstring(keeper_create_error) +
+            L";revert=1;revert-win32=0;keeper-alive-after=1");
+    }
+
     // Confirm that the broker can independently resolve and open the exact
     // window station and private desktop before attempting process creation.
     VerifyBrokerDesktopAccess(local_service_impersonation_token.value);
@@ -11913,7 +11998,7 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 12 || std::wstring(argv[1]) != L"--service") return 2;
+    if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
     g_package_sid = argv[4];
@@ -11924,10 +12009,12 @@ int wmain(int argc, wchar_t** argv) {
     g_desktop_path = argv[9];
     g_source_service_name = argv[10];
     g_worker_path = argv[11];
+    g_bootstrap_token_service_name = argv[12];
     if (g_service_name.empty() || g_report_path.empty() ||
         g_source_service_name.empty() || g_package_sid.empty() ||
         g_service_sid.empty() || g_fixture_path.empty() ||
-        g_staging_root.empty() || g_marker_path.empty() || g_desktop_path.empty())
+        g_staging_root.empty() || g_marker_path.empty() || g_desktop_path.empty() ||
+        g_bootstrap_token_service_name.empty())
         return 2;
     const DWORD worker_attributes = GetFileAttributesW(g_worker_path.c_str());
     if (worker_attributes == INVALID_FILE_ATTRIBUTES || (worker_attributes & FILE_ATTRIBUTE_DIRECTORY))

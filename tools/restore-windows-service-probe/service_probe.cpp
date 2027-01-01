@@ -43,6 +43,7 @@ static std::wstring g_fixture_path;
 static bool g_provision_appcontainer_profile_only = false;
 static bool g_prepare_station_dacl_only = false;
 static bool g_restore_station_dacl_only = false;
+static bool g_hold_localservice_bootstrap_token = false;
 // Diagnostic token-composition matrix (see token_matrix.inc). Additive only; 0 = not in matrix mode.
 static int g_token_matrix_mode = 0;
 static std::wstring g_token_matrix_profile_name;
@@ -6587,6 +6588,17 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         return;
     }
     try {
+        if (g_hold_localservice_bootstrap_token) {
+            AppendServiceReport(L"bootstrap-token-keeper=ready;user=S-1-5-19;service-sid-type=unrestricted;process-token=real-scm-primary");
+            if (!ReportStatus(SERVICE_RUNNING))
+                throw std::runtime_error("SetServiceStatus(bootstrap token keeper running) failed;win32=" + std::to_string(GetLastError()));
+            const DWORD keeper_wait = g_stop_event.Wait(30000);
+            AppendServiceReport(keeper_wait == WAIT_OBJECT_0
+                ? L"bootstrap-token-keeper=stopped-by-controller"
+                : L"bootstrap-token-keeper=bounded-timeout");
+            if (!ReportStatus(SERVICE_STOPPED))
+                throw std::runtime_error("SetServiceStatus(bootstrap token keeper stopped) failed;win32=" + std::to_string(GetLastError()));
+        } else {
         WriteIdentityReport();
         // This proof includes a separate SYSTEM broker launch and can take longer
         // than the SCM's short default startup window. Refresh the bounded hint
@@ -6612,6 +6624,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
         out.flush();
         if (!out) throw std::runtime_error("service could not record staging marker cleanup");
         ReportStatus(SERVICE_STOPPED);
+        }
     } catch (const std::exception& error) {
         // A failed launch must not strand a protected directory that only the
         // LocalService owner can remove. Clean it here before reporting failure.
@@ -6688,6 +6701,8 @@ struct ServiceCleanup {
     SC_HANDLE service = nullptr;
     SC_HANDLE system_broker_service = nullptr;
     std::wstring system_broker_service_name;
+    SC_HANDLE bootstrap_token_keeper_service = nullptr;
+    std::wstring bootstrap_token_keeper_service_name;
     std::wstring system_broker_executable;
     std::wstring executable;
     std::wstring report;
@@ -6710,6 +6725,18 @@ struct ServiceCleanup {
     std::wstring malformed_progress;
     std::wstring same_sid_progress;
     ~ServiceCleanup() {
+        if (bootstrap_token_keeper_service) {
+            SERVICE_STATUS keeper_status{};
+            if (ControlService(bootstrap_token_keeper_service, SERVICE_CONTROL_STOP, &keeper_status)) {
+                for (int i = 0; i < 100; ++i) {
+                    if (!QueryServiceStatus(bootstrap_token_keeper_service, &keeper_status) ||
+                        keeper_status.dwCurrentState == SERVICE_STOPPED) break;
+                    Sleep(100);
+                }
+            }
+            DeleteService(bootstrap_token_keeper_service);
+            CloseServiceHandle(bootstrap_token_keeper_service);
+        }
         if (system_broker_service) {
             SERVICE_STATUS broker_status{};
             if (ControlService(system_broker_service, SERVICE_CONTROL_STOP, &broker_status)) {
@@ -8430,7 +8457,7 @@ static void WriteBrokerMarker(const std::wstring& path) {
 static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         const std::wstring& package_sid, const std::wstring& service_sid,
         const std::wstring& staging_root, const std::wstring& desktop_path,
-        const std::wstring& worker_path) {
+        const std::wstring& worker_path, const std::wstring& bootstrap_token_service_name) {
     cleanup.system_broker_service_name = L"midSundayRestoreSystemBroker_" +
         std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
     const std::wstring marker_path = staging_root + L"\\appcontainer-private\\worker-marker.bin";
@@ -8439,7 +8466,8 @@ static bool RunSystemBrokerAppContainerProbe(ServiceCleanup& cleanup,
         Quote(cleanup.system_broker_service_name) + L" " + Quote(cleanup.report) + L" " +
         Quote(package_sid) + L" " + Quote(service_sid) + L" " + Quote(fixture_path) + L" " +
         Quote(staging_root) + L" " + Quote(marker_path) + L" " + Quote(desktop_path) + L" " +
-        Quote(cleanup.service_name) + L" " + Quote(worker_path);
+        Quote(cleanup.service_name) + L" " + Quote(worker_path) + L" " +
+        Quote(bootstrap_token_service_name);
     cleanup.system_broker_service = CreateServiceW(cleanup.manager,
         cleanup.system_broker_service_name.c_str(), cleanup.system_broker_service_name.c_str(),
         SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
@@ -9578,8 +9606,76 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring broker_desktop_path = report.substr(desktop_value_start,
         desktop_value_end == std::wstring::npos ? std::wstring::npos :
         desktop_value_end - desktop_value_start);
+    // Keep a genuine, unrestricted LocalService service process alive while the
+    // SYSTEM broker tests its primary token as the effective caller. This is a
+    // separate disposable service; the Restore service token is never altered.
+    cleanup.bootstrap_token_keeper_service_name = L"midSundayRestoreBootstrapTokenKeeper_" +
+        std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    const std::wstring keeper_report = cleanup.report + L".bootstrap-token-keeper";
+    const std::wstring keeper_command = Quote(executable) + L" --service " +
+        Quote(cleanup.bootstrap_token_keeper_service_name) + L" " + Quote(keeper_report) +
+        L" " + Quote(L"") + L" " + Quote(L"") + L" " + Quote(L"") +
+        L" --hold-bootstrap-token";
+    cleanup.bootstrap_token_keeper_service = CreateServiceW(cleanup.manager,
+        cleanup.bootstrap_token_keeper_service_name.c_str(),
+        cleanup.bootstrap_token_keeper_service_name.c_str(),
+        SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
+        SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
+        keeper_command.c_str(), nullptr, nullptr, nullptr,
+        L"NT AUTHORITY\\LocalService", nullptr);
+    Check(cleanup.bootstrap_token_keeper_service != nullptr,
+        "CreateServiceW(LocalService bootstrap token keeper)");
+    SERVICE_SID_INFO keeper_sid_info{};
+    keeper_sid_info.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
+    Check(ChangeServiceConfig2W(cleanup.bootstrap_token_keeper_service,
+        SERVICE_CONFIG_SERVICE_SID_INFO, &keeper_sid_info),
+        "ChangeServiceConfig2W(unrestricted bootstrap token keeper service SID)");
+    ApplyAndVerifyServiceObjectDacl(cleanup.bootstrap_token_keeper_service);
+    Check(StartServiceW(cleanup.bootstrap_token_keeper_service, 0, nullptr),
+        "StartServiceW(LocalService bootstrap token keeper)");
+    bool keeper_ready = false;
+    for (int attempt = 0; attempt < 150; ++attempt) {
+        const std::wstring keeper_state = ReadFile(keeper_report);
+        SERVICE_STATUS_PROCESS keeper_status{};
+        DWORD keeper_status_bytes = 0;
+        Check(QueryServiceStatusEx(cleanup.bootstrap_token_keeper_service,
+            SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&keeper_status),
+            sizeof(keeper_status), &keeper_status_bytes),
+            "QueryServiceStatusEx(LocalService bootstrap token keeper)");
+        if (keeper_state.find(L"bootstrap-token-keeper=ready;user=S-1-5-19;") != std::wstring::npos &&
+            keeper_status.dwCurrentState == SERVICE_RUNNING && keeper_status.dwProcessId != 0) {
+            keeper_ready = true;
+            break;
+        }
+        if (keeper_status.dwCurrentState == SERVICE_STOPPED) break;
+        Sleep(100);
+    }
+    if (!keeper_ready)
+        throw std::runtime_error("genuine LocalService bootstrap token keeper did not become SCM-verified RUNNING");
     (void)RunSystemBrokerAppContainerProbe(cleanup, package_sid_text, service_sid,
-        cleanup.staging_root, broker_desktop_path, service_worker);
+        cleanup.staging_root, broker_desktop_path, service_worker,
+        cleanup.bootstrap_token_keeper_service_name);
+    SERVICE_STATUS keeper_stop_status{};
+    Check(ControlService(cleanup.bootstrap_token_keeper_service, SERVICE_CONTROL_STOP,
+        &keeper_stop_status), "ControlService(stop LocalService bootstrap token keeper)");
+    bool keeper_stopped = false;
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        Check(QueryServiceStatus(cleanup.bootstrap_token_keeper_service, &keeper_stop_status),
+            "QueryServiceStatus(LocalService bootstrap token keeper stop)");
+        if (keeper_stop_status.dwCurrentState == SERVICE_STOPPED) {
+            keeper_stopped = true;
+            break;
+        }
+        Sleep(50);
+    }
+    if (!keeper_stopped)
+        throw std::runtime_error("LocalService bootstrap token keeper did not stop after the broker comparison");
+    Check(DeleteService(cleanup.bootstrap_token_keeper_service),
+        "DeleteService(LocalService bootstrap token keeper)");
+    Check(CloseServiceHandle(cleanup.bootstrap_token_keeper_service),
+        "CloseServiceHandle(LocalService bootstrap token keeper)");
+    cleanup.bootstrap_token_keeper_service = nullptr;
+    cleanup.bootstrap_token_keeper_service_name.clear();
 
     for (int i = 0; i < 150; ++i) {
         report = ReadFile(cleanup.report);
@@ -11287,6 +11383,8 @@ int wmain(int argc, wchar_t** argv) {
                 std::wstring(argv[7]) == L"--prepare-station-dacl";
             g_restore_station_dacl_only = argc >= 8 &&
                 std::wstring(argv[7]) == L"--restore-station-dacl";
+            g_hold_localservice_bootstrap_token = argc >= 8 &&
+                std::wstring(argv[7]) == L"--hold-bootstrap-token";
             if (argc == 8) {
                 g_token_matrix_mode = TokenMatrixParseMode(argv[7]);
                 if (g_token_matrix_mode != 0) g_token_matrix_profile_name = argv[5];
