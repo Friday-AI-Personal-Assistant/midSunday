@@ -9892,6 +9892,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"bootstrap-localservice-restricted-caller-control=",
         L"bootstrap-localservice-single-restricting-sid-control=",
         L"bootstrap-localservice-primary-process-caller-control=",
+        L"bootstrap-localservice-primary-path-access=",
         L"bootstrap-create-appcontainer-token=",
         L"token-comparison-bootstrap-source=",
         L"token-comparison-scm-source=",
