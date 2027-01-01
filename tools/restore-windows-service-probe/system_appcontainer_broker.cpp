@@ -206,6 +206,29 @@ bool HasEnabledSid(HANDLE token, TOKEN_INFORMATION_CLASS information_class,
     return false;
 }
 
+bool HasDenyOnlySid(HANDLE token, TOKEN_INFORMATION_CLASS information_class,
+    const std::wstring& wanted) {
+    const auto buffer = TokenBuffer(token, information_class);
+    if (buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+        throw std::runtime_error("token SID-list buffer is truncated while checking deny-only attributes");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    const size_t count = groups->GroupCount;
+    if (count > (buffer.size() - offsetof(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        throw std::runtime_error("token SID-list count exceeds its buffer while checking deny-only attributes");
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        if (_wcsicmp(SidText(groups->Groups[i].Sid).c_str(), wanted.c_str()) == 0)
+            return (groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0 &&
+                (groups->Groups[i].Attributes & SE_GROUP_ENABLED) == 0;
+    }
+    return false;
+}
+DWORD TokenHasRestrictionsValue(HANDLE token) {
+    const auto buffer = TokenBuffer(token, TokenHasRestrictions);
+    if (buffer.size() < sizeof(DWORD))
+        throw std::runtime_error("TokenHasRestrictions buffer is truncated");
+    return *reinterpret_cast<const DWORD*>(buffer.data());
+}
+
 bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted) {
     return std::any_of(values.begin(), values.end(), [&](const std::wstring& value) {
         return _wcsicmp(value.c_str(), wanted.c_str()) == 0;
@@ -7439,6 +7462,105 @@ void RunBroker() {
             L";create-win32=" + std::to_wstring(synthetic_sid_create_error) +
             L";revert=1;revert-win32=0;keeper-alive-after=1");
     }
+
+
+    // Control: create a filtered LocalService token with no restricting SIDs.
+    // One ordinary group is changed to deny-only; TokenHasRestrictions must
+    // report filtering while TokenRestrictedSids remains empty. This separates
+    // the presence of restricting SIDs from the broader filtered-token state.
+    const std::wstring filtered_control_sid_text = L"S-1-5-32-545";
+    LocalSid filtered_control_sid;
+    Check(ConvertStringSidToSidW(filtered_control_sid_text.c_str(),
+        &filtered_control_sid.value),
+        "ConvertStringSidToSidW(no-restricting-SIDs filtered-token control)");
+    if (!Contains(TokenSidList(keeper_primary.value, TokenGroups),
+            filtered_control_sid_text) ||
+        !HasEnabledSid(keeper_primary.value, TokenGroups,
+            filtered_control_sid_text))
+        throw std::runtime_error("LocalService keeper does not have the expected enabled BUILTIN\\Users group");
+    SID_AND_ATTRIBUTES filtered_control_disabled_sid{};
+    filtered_control_disabled_sid.Sid = filtered_control_sid.value;
+    filtered_control_disabled_sid.Attributes = 0;
+    Handle no_restricting_sids_keeper_primary;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL no_restricting_sids_clone_created = CreateRestrictedToken(
+        keeper_primary.value, 0, 1, &filtered_control_disabled_sid,
+        0, nullptr, 0, nullptr, &no_restricting_sids_keeper_primary.value);
+    const DWORD no_restricting_sids_clone_error =
+        no_restricting_sids_clone_created ? ERROR_SUCCESS : GetLastError();
+    if (!no_restricting_sids_clone_created)
+        throw std::runtime_error("CreateRestrictedToken(no restricting SIDs filtered control) failed;win32=" +
+            std::to_string(no_restricting_sids_clone_error));
+    const auto no_restricting_sids_observed =
+        TokenSidList(no_restricting_sids_keeper_primary.value, TokenRestrictedSids);
+    const auto no_restricting_sids_groups =
+        TokenSidList(no_restricting_sids_keeper_primary.value, TokenGroups);
+    const bool no_restricting_sids_user_matches =
+        _wcsicmp(TokenUserSid(no_restricting_sids_keeper_primary.value).c_str(),
+            L"S-1-5-19") == 0;
+    const DWORD no_restricting_sids_has_restrictions =
+        TokenHasRestrictionsValue(no_restricting_sids_keeper_primary.value);
+    const bool filtered_control_sid_present =
+        Contains(no_restricting_sids_groups, filtered_control_sid_text);
+    const bool filtered_control_sid_deny_only =
+        HasDenyOnlySid(no_restricting_sids_keeper_primary.value, TokenGroups,
+            filtered_control_sid_text);
+    const bool filtered_control_sid_not_enabled =
+        !HasEnabledSid(no_restricting_sids_keeper_primary.value, TokenGroups,
+            filtered_control_sid_text);
+    if (!no_restricting_sids_user_matches ||
+        !no_restricting_sids_observed.empty() ||
+        no_restricting_sids_has_restrictions == 0 ||
+        !filtered_control_sid_present || !filtered_control_sid_deny_only ||
+        !filtered_control_sid_not_enabled)
+        throw std::runtime_error("No-restricting-SIDs filtered LocalService token failed exact validation");
+    Handle no_restricting_sids_impersonation;
+    Check(DuplicateTokenEx(no_restricting_sids_keeper_primary.value,
+        TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+        TokenImpersonation, &no_restricting_sids_impersonation.value),
+        "DuplicateTokenEx(no restricting SIDs filtered caller)");
+    if (!ImpersonateLoggedOnUser(no_restricting_sids_impersonation.value))
+        throw std::runtime_error("ImpersonateLoggedOnUser(no restricting SIDs filtered caller) failed;win32=" +
+            std::to_string(GetLastError()));
+    BOOL no_restricting_sids_appcontainer_created = FALSE;
+    DWORD no_restricting_sids_create_error = ERROR_SUCCESS;
+    HANDLE no_restricting_sids_appcontainer_raw = nullptr;
+    try {
+        Handle effective_no_restricting_sids_thread_token;
+        Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+            &effective_no_restricting_sids_thread_token.value),
+            "OpenThreadToken(effective no restricting SIDs filtered caller)");
+        ReportTokenSnapshot(
+            L"broker-bootstrap-localservice-single-restricting-sid-caller-no-restricting-sids",
+            effective_no_restricting_sids_thread_token.value);
+        SetLastError(ERROR_SUCCESS);
+        no_restricting_sids_appcontainer_created = keeper_create_appcontainer_token(
+            source_token.value, &security, &no_restricting_sids_appcontainer_raw);
+        no_restricting_sids_create_error =
+            no_restricting_sids_appcontainer_created ? ERROR_SUCCESS : GetLastError();
+    } catch (...) {
+        (void)RevertToSelf();
+        throw;
+    }
+    const BOOL no_restricting_sids_reverted = RevertToSelf();
+    const DWORD no_restricting_sids_revert_error =
+        no_restricting_sids_reverted ? ERROR_SUCCESS : GetLastError();
+    Handle no_restricting_sids_appcontainer;
+    no_restricting_sids_appcontainer.value = no_restricting_sids_appcontainer_raw;
+    if (!no_restricting_sids_reverted)
+        throw std::runtime_error("RevertToSelf after no restricting SIDs filtered caller test failed;win32=" +
+            std::to_string(no_restricting_sids_revert_error));
+    Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+        "GetExitCodeProcess(LocalService keeper after no restricting SIDs filtered caller test)");
+    if (keeper_exit != STILL_ACTIVE)
+        throw std::runtime_error("LocalService keeper exited during no restricting SIDs filtered caller comparison");
+    AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=none;user=S-1-5-19;verified=1;restricted-sid-count=0;token-has-restrictions=" +
+        std::to_wstring(no_restricting_sids_has_restrictions) +
+        L";disabled-group=" + filtered_control_sid_text +
+        L";disabled-group-present=1;disabled-group-deny-only=1;disabled-group-enabled=0;appcontainer=" +
+        (no_restricting_sids_appcontainer_created ? L"created" : L"failed") +
+        L";create-win32=" + std::to_wstring(no_restricting_sids_create_error) +
+        L";revert=1;revert-win32=0;keeper-alive-after=1");
 
 
     VerifyLaunchPaths();
