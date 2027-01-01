@@ -11517,6 +11517,22 @@ int wmain(int argc, wchar_t** argv) {
                 diagnostic.flush();
             }
         }
+        if (argc == 4 && std::wstring(argv[1]) == L"--localservice-api-child") {
+            // Child stderr is not inherited by the service process. Preserve the
+            // exact exception in the service report so a nonzero child exit can
+            // be diagnosed without guessing from its exit code.
+            try {
+                std::wofstream diagnostic(std::filesystem::path(argv[3]), std::ios::app);
+                if (diagnostic) {
+                    diagnostic << L"localservice-api-child-error=";
+                    for (const unsigned char* p =
+                            reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
+                        diagnostic << static_cast<wchar_t>(*p);
+                    diagnostic << L"\\n";
+                    diagnostic.flush();
+                }
+            } catch (...) {}
+        }
         std::cerr << "FAIL: " << error.what() << "\n";
         return 1;
     }
