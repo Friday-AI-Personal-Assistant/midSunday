@@ -11239,10 +11239,12 @@ static int RunLocalServiceApiCallerChild(
         L";package-leaf-subkeys=" + leaf_subkey_details);
 
     HANDLE appcontainer_raw = nullptr;
+    const std::wstring child_api_before_time_text = precise_local_time_text();
     SetLastError(ERROR_SUCCESS);
     const BOOL created = create_appcontainer_token(
         caller_token.value, &security, &appcontainer_raw);
     const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+    const std::wstring child_api_after_time_text = precise_local_time_text();
     ScopedTokenHandle appcontainer_token;
     appcontainer_token.value = appcontainer_raw;
     DWORD is_appcontainer = 0;
@@ -11256,6 +11258,10 @@ static int RunLocalServiceApiCallerChild(
         L"localservice-create-appcontainer-token-child-result=" +
         std::wstring(created ? L"success" : L"failed") +
         L";win32=" + std::to_wstring(create_error) +
+        L";pid=" + std::to_wstring(GetCurrentProcessId()) +
+        L";tid=" + std::to_wstring(GetCurrentThreadId()) +
+        L";before-local-time=" + child_api_before_time_text +
+        L";after-local-time=" + child_api_after_time_text +
         L";is-appcontainer=" +
         std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
         L";query-win32=" +
