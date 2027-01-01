@@ -9619,7 +9619,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     cleanup.bootstrap_token_keeper_service = CreateServiceW(cleanup.manager,
         cleanup.bootstrap_token_keeper_service_name.c_str(),
         cleanup.bootstrap_token_keeper_service_name.c_str(),
-        SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
+        SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE | READ_CONTROL | WRITE_DAC,
         SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
         keeper_command.c_str(), nullptr, nullptr, nullptr,
         L"NT AUTHORITY\\LocalService", nullptr);
