@@ -628,22 +628,34 @@ jobs:
                     # Use flushed marker WriteFile events as boundaries in
                     # ProcMon's own chronological CSV order. This avoids
                     # comparing ProcMon's clock with the child's wall clock.
+                    # ProcMon records the marker's successful file creation
+                    # reliably; WriteFile events may be absent from its CSV
+                    # projection for temporary/write-through marker files.
+                    # Match the unique marker filename suffix, not the path
+                    # spelling, which can differ between short and long names.
+                    $beforeMarkerLeaf = [IO.Path]::GetFileName($childApiBeforeMarkerPath)
+                    $afterMarkerLeaf = [IO.Path]::GetFileName($childApiAfterMarkerPath)
                     $beforeMarkerEvents = @($allEvents | Where-Object {
                       $_.PID -eq [string]$childApiPid -and
                         $_."Process Name" -eq "midsunday-restore-service-probe.exe" -and
-                        $_.Operation -eq "WriteFile" -and
-                        $_.Path -eq $childApiBeforeMarkerPath -and
+                        $_.Operation -eq "CreateFile" -and
+                        $_.Path -like "*$beforeMarkerLeaf" -and
                         $_.Result -eq "SUCCESS"
                     })
                     $afterMarkerEvents = @($allEvents | Where-Object {
                       $_.PID -eq [string]$childApiPid -and
                         $_."Process Name" -eq "midsunday-restore-service-probe.exe" -and
-                        $_.Operation -eq "WriteFile" -and
-                        $_.Path -eq $childApiAfterMarkerPath -and
+                        $_.Operation -eq "CreateFile" -and
+                        $_.Path -like "*$afterMarkerLeaf" -and
                         $_.Result -eq "SUCCESS"
                     })
                     if ($beforeMarkerEvents.Count -ne 1 -or $afterMarkerEvents.Count -ne 1) {
-                      throw "Expected exactly one successful ProcMon WriteFile event for each child API boundary marker; before=$($beforeMarkerEvents.Count);after=$($afterMarkerEvents.Count)."
+                      $markerDiagnostics = @($allEvents | Where-Object {
+                        $_.PID -eq [string]$childApiPid -and
+                          $_."Process Name" -eq "midsunday-restore-service-probe.exe" -and
+                          ($_.Path -like "*.procmon-before" -or $_.Path -like "*.procmon-after")
+                      } | Select-Object -First 30 "Time of Day", "Operation", "Path", "Result", "Detail" | ConvertTo-Json -Compress)
+                      throw "Expected exactly one successful ProcMon CreateFile event for each child API boundary marker; before=$($beforeMarkerEvents.Count);after=$($afterMarkerEvents.Count);observed=$markerDiagnostics"
                     }
                     $beforeMarkerIndex = [Array]::IndexOf($allEvents, $beforeMarkerEvents[0])
                     $afterMarkerIndex = [Array]::IndexOf($allEvents, $afterMarkerEvents[0])
