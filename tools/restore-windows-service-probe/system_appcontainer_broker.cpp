@@ -7088,6 +7088,16 @@ void RunBroker() {
             TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
             TokenImpersonation, &keeper_impersonation.value),
             "DuplicateTokenEx(genuine bootstrap LocalService caller token)");
+        using BootstrapCreateAppContainerTokenFunction =
+            BOOL (WINAPI *)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+        HMODULE keeper_kernelbase = GetModuleHandleW(L"kernelbase.dll");
+        auto keeper_create_appcontainer_token = keeper_kernelbase
+            ? reinterpret_cast<BootstrapCreateAppContainerTokenFunction>(
+                GetProcAddress(keeper_kernelbase, "CreateAppContainerToken"))
+            : nullptr;
+        if (!keeper_create_appcontainer_token)
+            throw std::runtime_error("CreateAppContainerToken export unavailable for bootstrap caller comparison;win32=" +
+                std::to_string(GetLastError()));
         HANDLE keeper_appcontainer_raw = nullptr;
         BOOL keeper_created = FALSE;
         DWORD keeper_create_error = ERROR_SUCCESS;
@@ -7095,7 +7105,7 @@ void RunBroker() {
             throw std::runtime_error("ImpersonateLoggedOnUser(genuine bootstrap LocalService caller) failed;win32=" +
                 std::to_string(GetLastError()));
         SetLastError(ERROR_SUCCESS);
-        keeper_created = create_appcontainer_token(source_token.value,
+        keeper_created = keeper_create_appcontainer_token(source_token.value,
             &security, &keeper_appcontainer_raw);
         keeper_create_error = keeper_created ? ERROR_SUCCESS : GetLastError();
         const BOOL keeper_reverted = RevertToSelf();
