@@ -28,6 +28,7 @@ std::wstring g_service_name;
 std::wstring g_source_service_name;
 std::wstring g_bootstrap_token_service_name;
 std::wstring g_report_path;
+std::wofstream g_report_stream;
 std::wstring g_package_sid;
 std::wstring g_service_sid;
 std::wstring g_fixture_path;
@@ -115,11 +116,16 @@ struct AttributeList {
 };
 
 void AppendReport(const std::wstring& line) {
-    std::wofstream out(std::filesystem::path(g_report_path), std::ios::app);
-    if (!out) throw std::runtime_error("cannot append SYSTEM broker report");
-    out << line << L"\n";
-    out.flush();
-    if (!out) throw std::runtime_error("cannot flush SYSTEM broker report");
+    // Open the report once under the broker's SYSTEM process identity.
+    // Re-opening the path for every line performs a fresh filesystem access
+    // check and can fail while the service thread is impersonating a
+    // restricted LocalService caller. Reuse the already-authorized handle.
+    if (!g_report_stream.is_open())
+        throw std::runtime_error("SYSTEM broker report stream is not initialized");
+    g_report_stream << line << L"\\n";
+    g_report_stream.flush();
+    if (!g_report_stream)
+        throw std::runtime_error("cannot flush SYSTEM broker report stream");
 }
 std::wstring Widen(const std::string& value) {
     return std::wstring(value.begin(), value.end());
@@ -12244,6 +12250,11 @@ int wmain(int argc, wchar_t** argv) {
         g_staging_root.empty() || g_marker_path.empty() || g_desktop_path.empty() ||
         g_bootstrap_token_service_name.empty())
         return 2;
+    // Acquire the report file while running as SYSTEM, before any caller
+    // impersonation. AppendReport reuses this handle throughout ServiceMain.
+    g_report_stream.open(std::filesystem::path(g_report_path), std::ios::app);
+    if (!g_report_stream)
+        throw std::runtime_error("cannot initialize SYSTEM broker report stream");
     const DWORD worker_attributes = GetFileAttributesW(g_worker_path.c_str());
     if (worker_attributes == INVALID_FILE_ATTRIBUTES || (worker_attributes & FILE_ATTRIBUTE_DIRECTORY))
         throw std::runtime_error("staged Rust Restore Worker executable is missing or is not a regular file;win32=" + std::to_string(GetLastError()));
