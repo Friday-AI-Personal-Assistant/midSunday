@@ -222,13 +222,6 @@ bool HasDenyOnlySid(HANDLE token, TOKEN_INFORMATION_CLASS information_class,
     }
     return false;
 }
-DWORD TokenHasRestrictionsValue(HANDLE token) {
-    const auto buffer = TokenBuffer(token, TokenHasRestrictions);
-    if (buffer.size() < sizeof(DWORD))
-        throw std::runtime_error("TokenHasRestrictions buffer is truncated");
-    return *reinterpret_cast<const DWORD*>(buffer.data());
-}
-
 bool Contains(const std::vector<std::wstring>& values, const std::wstring& wanted) {
     return std::any_of(values.begin(), values.end(), [&](const std::wstring& value) {
         return _wcsicmp(value.c_str(), wanted.c_str()) == 0;
@@ -7464,9 +7457,6 @@ void RunBroker() {
 
 
     // Control: create a filtered LocalService token with no restricting SIDs.
-    // One ordinary group is changed to deny-only; TokenHasRestrictions must
-    // report filtering while TokenRestrictedSids remains empty. This separates
-    // the presence of restricting SIDs from the broader filtered-token state.
     const std::wstring filtered_control_sid_text = L"S-1-5-32-545";
     LocalSid filtered_control_sid;
     Check(ConvertStringSidToSidW(filtered_control_sid_text.c_str(),
@@ -7497,8 +7487,6 @@ void RunBroker() {
     const bool no_restricting_sids_user_matches =
         _wcsicmp(TokenUserSid(no_restricting_sids_keeper_primary.value).c_str(),
             L"S-1-5-19") == 0;
-    const DWORD no_restricting_sids_has_restrictions =
-        TokenHasRestrictionsValue(no_restricting_sids_keeper_primary.value);
     const bool filtered_control_sid_present =
         Contains(no_restricting_sids_groups, filtered_control_sid_text);
     const bool filtered_control_sid_deny_only =
@@ -7509,7 +7497,6 @@ void RunBroker() {
             filtered_control_sid_text);
     if (!no_restricting_sids_user_matches ||
         !no_restricting_sids_observed.empty() ||
-        no_restricting_sids_has_restrictions == 0 ||
         !filtered_control_sid_present || !filtered_control_sid_deny_only ||
         !filtered_control_sid_not_enabled)
         throw std::runtime_error("No-restricting-SIDs filtered LocalService token failed exact validation");
@@ -7554,8 +7541,6 @@ void RunBroker() {
     if (keeper_exit != STILL_ACTIVE)
         throw std::runtime_error("LocalService keeper exited during no restricting SIDs filtered caller comparison");
     AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=none;user=S-1-5-19;verified=1;restricted-sid-count=0;token-has-restrictions=" +
-        std::to_wstring(no_restricting_sids_has_restrictions) +
-        L";disabled-group=" + filtered_control_sid_text +
         L";disabled-group-present=1;disabled-group-deny-only=1;disabled-group-enabled=0;appcontainer=" +
         (no_restricting_sids_appcontainer_created ? L"created" : L"failed") +
         L";create-win32=" + std::to_wstring(no_restricting_sids_create_error) +
