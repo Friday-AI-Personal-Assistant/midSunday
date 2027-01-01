@@ -6997,6 +6997,42 @@ void RunBroker() {
         impersonation_type != TokenImpersonation)
         throw std::runtime_error("LocalService context token is not an impersonation token");
 
+    // Confirm that the broker can independently resolve and open the exact
+    // window station and private desktop before attempting process creation.
+    VerifyBrokerDesktopAccess(local_service_impersonation_token.value);
+
+    LocalSid package_sid;
+    Check(ConvertStringSidToSidW(g_package_sid.c_str(), &package_sid.value),
+        "ConvertStringSidToSidW(AppContainer package SID)");
+    if (!package_sid.value || !IsValidSid(package_sid.value) ||
+        _wcsicmp(SidText(package_sid.value).c_str(), g_package_sid.c_str()) != 0)
+        throw std::runtime_error("AppContainer package SID argument is invalid");
+
+    // GetAppContainerFolderPath resolves the profile in the effective user
+    // context. Compare LocalSystem process context with the exact LocalService
+    // source-token thread context before attempting AppContainer launch.
+    ReportProfileFolderContexts(local_service_impersonation_token.value);
+    ReportLocalServiceAppContainerRegistryAccess(local_service_impersonation_token.value, source_token.value);
+    ReportLocalServicePathAccess(local_service_impersonation_token.value);
+
+    SIZE_T attribute_bytes = 0;
+    SetLastError(ERROR_SUCCESS);
+    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
+        throw std::runtime_error("InitializeProcThreadAttributeList sizing failed;win32=" +
+            std::to_string(GetLastError()));
+    AttributeList attributes;
+    attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        HeapAlloc(GetProcessHeap(), 0, attribute_bytes));
+    if (!attributes.value) throw std::runtime_error("HeapAlloc(process attribute list) failed");
+    Check(InitializeProcThreadAttributeList(attributes.value, 1, 0, &attribute_bytes),
+        "InitializeProcThreadAttributeList");
+    SECURITY_CAPABILITIES security{};
+    security.AppContainerSid = package_sid.value;
+    Check(UpdateProcThreadAttribute(attributes.value, 0,
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security, sizeof(security), nullptr, nullptr),
+        "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
+
     // Compare a genuine unrestricted LocalService service-process token as
     // the effective caller while preserving the exact SCM Restore source token.
     // The keeper is a separate disposable LocalService service and is verified
@@ -7060,7 +7096,7 @@ void RunBroker() {
                 std::to_string(GetLastError()));
         SetLastError(ERROR_SUCCESS);
         keeper_created = create_appcontainer_token(source_token.value,
-            nullptr, &keeper_appcontainer_raw);
+            &security, &keeper_appcontainer_raw);
         keeper_create_error = keeper_created ? ERROR_SUCCESS : GetLastError();
         const BOOL keeper_reverted = RevertToSelf();
         const DWORD keeper_revert_error = keeper_reverted ? ERROR_SUCCESS : GetLastError();
@@ -7081,41 +7117,6 @@ void RunBroker() {
             L";revert=1;revert-win32=0;keeper-alive-after=1");
     }
 
-    // Confirm that the broker can independently resolve and open the exact
-    // window station and private desktop before attempting process creation.
-    VerifyBrokerDesktopAccess(local_service_impersonation_token.value);
-
-    LocalSid package_sid;
-    Check(ConvertStringSidToSidW(g_package_sid.c_str(), &package_sid.value),
-        "ConvertStringSidToSidW(AppContainer package SID)");
-    if (!package_sid.value || !IsValidSid(package_sid.value) ||
-        _wcsicmp(SidText(package_sid.value).c_str(), g_package_sid.c_str()) != 0)
-        throw std::runtime_error("AppContainer package SID argument is invalid");
-
-    // GetAppContainerFolderPath resolves the profile in the effective user
-    // context. Compare LocalSystem process context with the exact LocalService
-    // source-token thread context before attempting AppContainer launch.
-    ReportProfileFolderContexts(local_service_impersonation_token.value);
-    ReportLocalServiceAppContainerRegistryAccess(local_service_impersonation_token.value, source_token.value);
-    ReportLocalServicePathAccess(local_service_impersonation_token.value);
-
-    SIZE_T attribute_bytes = 0;
-    SetLastError(ERROR_SUCCESS);
-    if (InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_bytes) ||
-        GetLastError() != ERROR_INSUFFICIENT_BUFFER || attribute_bytes == 0)
-        throw std::runtime_error("InitializeProcThreadAttributeList sizing failed;win32=" +
-            std::to_string(GetLastError()));
-    AttributeList attributes;
-    attributes.value = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
-        HeapAlloc(GetProcessHeap(), 0, attribute_bytes));
-    if (!attributes.value) throw std::runtime_error("HeapAlloc(process attribute list) failed");
-    Check(InitializeProcThreadAttributeList(attributes.value, 1, 0, &attribute_bytes),
-        "InitializeProcThreadAttributeList");
-    SECURITY_CAPABILITIES security{};
-    security.AppContainerSid = package_sid.value;
-    Check(UpdateProcThreadAttribute(attributes.value, 0,
-        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security, sizeof(security), nullptr, nullptr),
-        "UpdateProcThreadAttribute(SECURITY_CAPABILITIES)");
 
     VerifyLaunchPaths();
     StagingPathPins staging_path_pins;
