@@ -669,7 +669,13 @@ jobs:
                     $childApiProcmonWindowDenied = @($childApiProcmonWindowEvents | Where-Object {
                       $_.Result -eq "ACCESS DENIED"
                     })
-                    $childApiProcmonWindowChildEvents = @($childApiProcmonWindowEvents | Where-Object {
+                    $childApiProcmonWindowMonitorEvents = @($childApiProcmonWindowEvents | Where-Object {
+                      $_."Process Name" -eq "Procmon64.exe"
+                    })
+                    $childApiProcmonWindowNonMonitorEvents = @($childApiProcmonWindowEvents | Where-Object {
+                      $_."Process Name" -ne "Procmon64.exe"
+                    })
+                    $childApiProcmonWindowChildEvents = @($childApiProcmonWindowNonMonitorEvents | Where-Object {
                       $_.PID -eq [string]$childApiPid -and
                         $_."Process Name" -eq "midsunday-restore-service-probe.exe"
                     })
@@ -679,10 +685,12 @@ jobs:
                     Write-Output "ProcMon child API before-marker event: $($beforeMarkerEvents[0] | ConvertTo-Json -Compress)"
                     Write-Output "ProcMon child API after-marker event: $($afterMarkerEvents[0] | ConvertTo-Json -Compress)"
                     Write-Output "ProcMon all-process events between child API marker writes: $($childApiProcmonWindowEvents.Count)"
+                    Write-Output "ProcMon self-monitoring events in child API marker window: $($childApiProcmonWindowMonitorEvents.Count)"
+                    Write-Output "ProcMon non-monitor process events in child API marker window: $($childApiProcmonWindowNonMonitorEvents.Count)"
                     Write-Output "ProcMon child PID events between child API marker writes: $($childApiProcmonWindowChildEvents.Count)"
                     Write-Output "ProcMon all-process ACCESS DENIED events between child API marker writes: $($childApiProcmonWindowDenied.Count)"
                     Write-Output "ProcMon child PID ACCESS DENIED events between child API marker writes: $($childApiProcmonWindowChildDenied.Count)"
-                    $childApiProcmonWindowEvents |
+                    $childApiProcmonWindowNonMonitorEvents |
                       Select-Object -First 300 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
                       ConvertTo-Json -Depth 4 -Compress
                   }
