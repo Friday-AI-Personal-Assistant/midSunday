@@ -7072,6 +7072,7 @@ void RunBroker() {
             "OpenProcessToken(genuine LocalService bootstrap token keeper)");
         if (_wcsicmp(TokenUserSid(keeper_primary.value).c_str(), L"S-1-5-19") != 0)
             throw std::runtime_error("bootstrap token keeper primary token is not LocalService");
+        ReportTokenSnapshot(L"broker-bootstrap-localservice-caller-primary", keeper_primary.value);
         TOKEN_TYPE keeper_type = TokenImpersonation;
         DWORD keeper_type_bytes = 0;
         Check(GetTokenInformation(keeper_primary.value, TokenType, &keeper_type,
@@ -7104,6 +7105,12 @@ void RunBroker() {
         if (!ImpersonateLoggedOnUser(keeper_impersonation.value))
             throw std::runtime_error("ImpersonateLoggedOnUser(genuine bootstrap LocalService caller) failed;win32=" +
                 std::to_string(GetLastError()));
+        Handle effective_keeper_thread_token;
+        Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+            &effective_keeper_thread_token.value),
+            "OpenThreadToken(effective genuine bootstrap LocalService caller)");
+        ReportTokenSnapshot(L"broker-bootstrap-localservice-caller-effective-thread",
+            effective_keeper_thread_token.value);
         SetLastError(ERROR_SUCCESS);
         keeper_created = keeper_create_appcontainer_token(source_token.value,
             &security, &keeper_appcontainer_raw);
