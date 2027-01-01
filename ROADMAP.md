@@ -5601,16 +5601,3 @@ midSunday must support the informal Roman Urdu style commonly used in everyday P
 ### Diagnostic history corruption and compatibility handling (2026-12-15)
 - Distinguish a genuinely empty history from malformed, oversized, or unsupported stored data. Keep the public display parser's empty-list fallback for compatibility, but prevent incident recording and native-marker import from replacing data they cannot safely interpret.
 - Surface unavailable/corrupt history as a distinct privacy-safe UI state instead of reporting that there are no incidents; keep Clear history disabled until stored history can be read.
-
-
-### Windows Restore — next restricted-token discriminator (2027-01-01)
-
-- [ ] Correct the parent diagnostic allowlist so the synthetic restricting-SID control record and its token snapshot are emitted in the Windows Restore workflow output; require exactly one of each.
-- [ ] Re-run the controlled LocalService comparison and validate the synthetic SID is the sole `TokenRestrictedSids` entry, is absent from ordinary `TokenGroups`, and leaves the user SID at `S-1-5-19`.
-- [ ] Record the synthetic control's exact `CreateAppContainerToken` result, `RevertToSelf` result, and keeper-process survival. A workflow pass without these records is not an accepted experiment result.
-- [ ] If the synthetic SID also reproduces Win32 5, investigate whether Windows permits a meaningful, verifiable restricted-token-state control with no restricting SID entries before drawing a broader conclusion. If it does not, document that API limitation rather than inventing a substitute.
-- [ ] If the synthetic SID succeeds, design the next comparison around the differences between the synthetic SID and the four Restore SIDs, changing one controlled property at a time.
-- [ ] Preserve the genuine SCM Restore LocalService direct `CreateAppContainerToken` call as the authoritative test. Do not treat bootstrap, SYSTEM broker, disposable clones, synthetic SIDs, or `NtCreateLowBoxToken` as a fix.
-- [ ] Do not alter the actual SCM Restore token, add privileges, relax ACLs, weaken broker/Job Object containment, or change production Restore permissions to make a diagnostic pass.
-
-**Acceptance boundary:** The current evidence associates Win32 5 with tested LocalService restricted-token configurations, but the synthetic control result is not yet visible and the original direct Restore call remains failing. Keep the next experiment observational and narrowly controlled; no root cause or production readiness claim is permitted until the original direct route is independently resolved and verified.
