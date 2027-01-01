@@ -9882,6 +9882,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-create-appcontainer-token-after-object-precreate=",
         L"localservice-lowbox-token-createprocessasuser=" ,
         L"localservice-create-appcontainer-token-query-source-handle=",
+        L"localservice-create-appcontainer-token-caller-state;",
         L"localservice-create-appcontainer-token-source-disable-write-restricted=",
         L"localservice-create-appcontainer-token=" ,
         L"localservice-direct-appcontainer-create=" ,
