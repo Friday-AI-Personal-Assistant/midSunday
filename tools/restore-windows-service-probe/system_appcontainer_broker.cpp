@@ -122,7 +122,7 @@ void AppendReport(const std::wstring& line) {
     // restricted LocalService caller. Reuse the already-authorized handle.
     if (!g_report_stream.is_open())
         throw std::runtime_error("SYSTEM broker report stream is not initialized");
-    g_report_stream << line << L"\\n";
+    g_report_stream << line << L"\n";
     g_report_stream.flush();
     if (!g_report_stream)
         throw std::runtime_error("cannot flush SYSTEM broker report stream");
