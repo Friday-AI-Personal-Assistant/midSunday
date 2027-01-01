@@ -7659,6 +7659,77 @@ void RunBroker() {
                     std::to_string(GetLastError()));
             const std::wstring module_path(
                 module_path_buffer.data(), module_path_length);
+
+            // Read-only effective-access diagnostics for the exact primary
+            // token that will launch the child. AccessCheck requires an
+            // impersonation token, so derive a query-only duplicate; the
+            // process launch continues to use the unchanged primary token.
+            Handle accesscheck_token;
+            Check(DuplicateTokenEx(launch_token.value, TOKEN_QUERY | TOKEN_IMPERSONATE,
+                nullptr, SecurityImpersonation, TokenImpersonation,
+                &accesscheck_token.value),
+                "DuplicateTokenEx(primary caller path AccessCheck token)");
+            const std::filesystem::path executable_path(module_path);
+            std::vector<std::filesystem::path> launch_paths;
+            launch_paths.push_back(executable_path);
+            for (auto parent = executable_path.parent_path(); !parent.empty();
+                    parent = parent.parent_path()) {
+                launch_paths.push_back(parent);
+                if (parent == parent.root_path()) break;
+            }
+            const GENERIC_MAPPING file_mapping{
+                FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+                FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+            for (const auto& checked_path : launch_paths) {
+                PSECURITY_DESCRIPTOR path_descriptor = nullptr;
+                const DWORD descriptor_status = GetNamedSecurityInfoW(
+                    const_cast<LPWSTR>(checked_path.c_str()), SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr,
+                    nullptr, &path_descriptor);
+                ACCESS_MASK granted = 0;
+                DWORD privilege_bytes = 4096;
+                std::vector<BYTE> privilege_storage(privilege_bytes);
+                BOOL allowed = FALSE;
+                BOOL accesscheck_ok = FALSE;
+                DWORD accesscheck_error = ERROR_SUCCESS;
+                const bool is_directory = checked_path != executable_path;
+                ACCESS_MASK desired = is_directory ? FILE_TRAVERSE :
+                    (FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+                if (descriptor_status == ERROR_SUCCESS && path_descriptor) {
+                    MapGenericMask(&desired, const_cast<PGENERIC_MAPPING>(&file_mapping));
+                    accesscheck_ok = AccessCheck(path_descriptor,
+                        accesscheck_token.value, desired,
+                        const_cast<PGENERIC_MAPPING>(&file_mapping),
+                        reinterpret_cast<PPRIVILEGE_SET>(privilege_storage.data()),
+                        &privilege_bytes, &granted, &allowed);
+                    if (!accesscheck_ok) accesscheck_error = GetLastError();
+                }
+                std::wstring path_record =
+                    L"bootstrap-localservice-primary-path-access=case=" +
+                    std::wstring(label) + L";kind=" +
+                    (is_directory ? L"directory" : L"executable") +
+                    L";path=" + checked_path.wstring() +
+                    L";descriptor-win32=" + std::to_wstring(descriptor_status) +
+                    L";accesscheck-ok=" + std::to_wstring(accesscheck_ok ? 1 : 0) +
+                    L";allowed=" + std::to_wstring(accesscheck_ok && allowed ? 1 : 0) +
+                    L";desired=0x";
+                {
+                    std::wstringstream mask;
+                    mask << std::hex << desired;
+                    path_record += mask.str();
+                }
+                path_record += L";granted=0x";
+                {
+                    std::wstringstream mask;
+                    mask << std::hex << granted;
+                    path_record += mask.str();
+                }
+                path_record += L";accesscheck-win32=" +
+                    std::to_wstring(accesscheck_error);
+                AppendReport(path_record);
+                if (path_descriptor) LocalFree(path_descriptor);
+            }
+
             const std::wstring command = L"\"" + module_path +
                 L"\" --primary-caller-token-child \"" + g_package_sid +
                 L"\" \"" + expected_restricting_sid + L"\"";
