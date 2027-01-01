@@ -7247,6 +7247,101 @@ void RunBroker() {
                     L";revert=1;revert-win32=0;keeper-alive-after=1");
             }
         }
+
+        // Identify which individual Restore restricting SID(s) are sufficient
+        // to reproduce the failure. Each case is an independent disposable
+        // clone of the same genuine unrestricted LocalService keeper token.
+        // No real service token, ordinary group, or privilege is modified.
+        for (size_t sid_index = 0; sid_index < restore_restricting_sids.size(); ++sid_index) {
+            LocalSid single_restricting_sid;
+            Check(ConvertStringSidToSidW(restore_restricting_sids[sid_index].c_str(),
+                    &single_restricting_sid.value),
+                "ConvertStringSidToSidW(single Restore restricting SID caller control)");
+            SID_AND_ATTRIBUTES single_restricting_entry{};
+            single_restricting_entry.Sid = single_restricting_sid.value;
+            single_restricting_entry.Attributes = 0;
+            Handle single_sid_keeper_primary;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL single_sid_clone_created = CreateRestrictedToken(
+                keeper_primary.value, 0, 0, nullptr, 0, nullptr, 1,
+                &single_restricting_entry, &single_sid_keeper_primary.value);
+            const DWORD single_sid_clone_error =
+                single_sid_clone_created ? ERROR_SUCCESS : GetLastError();
+            if (!single_sid_clone_created) {
+                AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=" +
+                    std::to_wstring(sid_index) + L";sid=" +
+                    restore_restricting_sids[sid_index] +
+                    L";clone-failed;win32=" + std::to_wstring(single_sid_clone_error));
+                continue;
+            }
+            const auto single_sid_observed =
+                TokenSidList(single_sid_keeper_primary.value, TokenRestrictedSids);
+            const bool single_sid_user_matches =
+                _wcsicmp(TokenUserSid(single_sid_keeper_primary.value).c_str(),
+                    L"S-1-5-19") == 0;
+            const bool single_sid_list_matches =
+                single_sid_observed.size() == 1 &&
+                _wcsicmp(single_sid_observed.front().c_str(),
+                    restore_restricting_sids[sid_index].c_str()) == 0;
+            if (!single_sid_user_matches || !single_sid_list_matches) {
+                AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=" +
+                    std::to_wstring(sid_index) + L";sid=" +
+                    restore_restricting_sids[sid_index] +
+                    L";clone-validation-failed;user-localservice=" +
+                    std::to_wstring(single_sid_user_matches ? 1 : 0) +
+                    L";exact-single-sid=" + std::to_wstring(single_sid_list_matches ? 1 : 0) +
+                    L";actual-count=" + std::to_wstring(single_sid_observed.size()));
+                continue;
+            }
+            Handle single_sid_impersonation;
+            Check(DuplicateTokenEx(single_sid_keeper_primary.value,
+                TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                TokenImpersonation, &single_sid_impersonation.value),
+                "DuplicateTokenEx(single-SID genuine LocalService caller)");
+            if (!ImpersonateLoggedOnUser(single_sid_impersonation.value))
+                throw std::runtime_error("ImpersonateLoggedOnUser(single-SID genuine LocalService caller) failed;win32=" +
+                    std::to_string(GetLastError()));
+            BOOL single_sid_created = FALSE;
+            DWORD single_sid_create_error = ERROR_SUCCESS;
+            HANDLE single_sid_appcontainer_raw = nullptr;
+            try {
+                Handle effective_single_sid_thread_token;
+                Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+                    &effective_single_sid_thread_token.value),
+                    "OpenThreadToken(effective single-SID genuine LocalService caller)");
+                ReportTokenSnapshot(
+                    L"broker-bootstrap-localservice-single-restricting-sid-caller-" +
+                        std::to_wstring(sid_index),
+                    effective_single_sid_thread_token.value);
+                SetLastError(ERROR_SUCCESS);
+                single_sid_created = keeper_create_appcontainer_token(
+                    source_token.value, &security, &single_sid_appcontainer_raw);
+                single_sid_create_error =
+                    single_sid_created ? ERROR_SUCCESS : GetLastError();
+            } catch (...) {
+                (void)RevertToSelf();
+                throw;
+            }
+            const BOOL single_sid_reverted = RevertToSelf();
+            const DWORD single_sid_revert_error =
+                single_sid_reverted ? ERROR_SUCCESS : GetLastError();
+            Handle single_sid_appcontainer;
+            single_sid_appcontainer.value = single_sid_appcontainer_raw;
+            if (!single_sid_reverted)
+                throw std::runtime_error("RevertToSelf after single-SID LocalService caller test failed;win32=" +
+                    std::to_string(single_sid_revert_error));
+            Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+                "GetExitCodeProcess(LocalService keeper after single-SID caller test)");
+            if (keeper_exit != STILL_ACTIVE)
+                throw std::runtime_error("LocalService keeper exited during single-SID caller comparison");
+            AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=" +
+                std::to_wstring(sid_index) + L";sid=" +
+                restore_restricting_sids[sid_index] +
+                L";verified=1;appcontainer=" +
+                (single_sid_created ? L"created" : L"failed") +
+                L";create-win32=" + std::to_wstring(single_sid_create_error) +
+                L";revert=1;revert-win32=0;keeper-alive-after=1");
+        }
     }
 
 
