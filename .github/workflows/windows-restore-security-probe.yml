@@ -258,22 +258,22 @@ jobs:
             # mistaken for operations performed inside CreateAppContainerToken.
             $childApiRecords = [regex]::Matches(
               $proofText,
-              "(?m)^DIAGNOSTIC: localservice-create-appcontainer-token-child-result=[^\\r\\n]*")
+              "(?m)^DIAGNOSTIC: localservice-create-appcontainer-token-child-result=[^\r\n]*")
             if ($childApiRecords.Count -eq 1) {
               $childApiRecord = $childApiRecords[0].Value
               $childApiMatch = [regex]::Match(
                 $childApiRecord,
-                "pid=(\\d+);tid=(\\d+);before-local-time=(\\d{2}:\\d{2}:\\d{2}\\.\\d{7});after-local-time=(\\d{2}:\\d{2}:\\d{2}\\.\\d{7})")
+                "pid=(\d+);tid=(\d+);before-local-time=(\d{2}:\d{2}:\d{2}\.\d{7});after-local-time=(\d{2}:\d{2}:\d{2}\.\d{7})")
               if ($childApiMatch.Success) {
                 $childApiPid = [int]$childApiMatch.Groups[1].Value
                 $childApiTid = [int]$childApiMatch.Groups[2].Value
                 $childApiBeforeText = $childApiMatch.Groups[3].Value
                 $childApiAfterText = $childApiMatch.Groups[4].Value
                 $childApiBeforeTime = [TimeSpan]::ParseExact(
-                  $childApiBeforeText, "hh\\:mm\\:ss\\.fffffff",
+                  $childApiBeforeText, "hh\:mm\:ss\.fffffff",
                   [Globalization.CultureInfo]::InvariantCulture)
                 $childApiAfterTime = [TimeSpan]::ParseExact(
-                  $childApiAfterText, "hh\\:mm\\:ss\\.fffffff",
+                  $childApiAfterText, "hh\:mm\:ss\.fffffff",
                   [Globalization.CultureInfo]::InvariantCulture)
                 if ($childApiAfterTime -lt $childApiBeforeTime) {
                   throw "Child API after timestamp precedes before timestamp; exact ProcMon correlation is invalid."
