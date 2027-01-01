@@ -252,6 +252,42 @@ jobs:
             } else {
               Write-Warning "Direct API PID/time marker could not be parsed; exact ProcMon correlation will be unavailable."
             }
+
+            # The child call has its own PID/TID and timing boundary. Parse it
+            # separately so its deliberate pre-call registry probes cannot be
+            # mistaken for operations performed inside CreateAppContainerToken.
+            $childApiRecords = [regex]::Matches(
+              $proofText,
+              "(?m)^DIAGNOSTIC: localservice-create-appcontainer-token-child-result=[^\\r\\n]*")
+            if ($childApiRecords.Count -eq 1) {
+              $childApiRecord = $childApiRecords[0].Value
+              $childApiMatch = [regex]::Match(
+                $childApiRecord,
+                "pid=(\\d+);tid=(\\d+);before-local-time=(\\d{2}:\\d{2}:\\d{2}\\.\\d{7});after-local-time=(\\d{2}:\\d{2}:\\d{2}\\.\\d{7})")
+              if ($childApiMatch.Success) {
+                $childApiPid = [int]$childApiMatch.Groups[1].Value
+                $childApiTid = [int]$childApiMatch.Groups[2].Value
+                $childApiBeforeText = $childApiMatch.Groups[3].Value
+                $childApiAfterText = $childApiMatch.Groups[4].Value
+                $childApiBeforeTime = [TimeSpan]::ParseExact(
+                  $childApiBeforeText, "hh\\:mm\\:ss\\.fffffff",
+                  [Globalization.CultureInfo]::InvariantCulture)
+                $childApiAfterTime = [TimeSpan]::ParseExact(
+                  $childApiAfterText, "hh\\:mm\\:ss\\.fffffff",
+                  [Globalization.CultureInfo]::InvariantCulture)
+                if ($childApiAfterTime -lt $childApiBeforeTime) {
+                  throw "Child API after timestamp precedes before timestamp; exact ProcMon correlation is invalid."
+                }
+                Write-Output "ProcMon child API correlation target: PID=$childApiPid TID=$childApiTid before=$childApiBeforeText after=$childApiAfterText"
+                Write-Output "ProcMon child API result marker: $childApiRecord"
+              } else {
+                Write-Warning "Child API result marker was present but its PID/TID/time fields could not be parsed."
+              }
+            } elseif ($childApiRecords.Count -eq 0) {
+              Write-Warning "Child API result marker was not present; child ProcMon correlation is unavailable."
+            } else {
+              throw "Expected exactly one LocalService child API result marker; found $($childApiRecords.Count)."
+            }
           } finally {
             if ($objectEtwStarted) {
               & $xperfExe -stop -d $objectEtwTrace
@@ -583,6 +619,46 @@ jobs:
                       ConvertTo-Json -Depth 4 -Compress
                     $directApiSystemWindowEvents |
                       Select-Object -First 400 "Time of Day", "Process Name", "PID", "TID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+                  }
+                  if ($childApiPid -and $childApiBeforeTime -and $childApiAfterTime) {
+                    $childApiProcessEvents = @($allEvents | Where-Object {
+                      $_.PID -eq [string]$childApiPid -and
+                        $_."Process Name" -eq "midsunday-restore-service-probe.exe"
+                    })
+                    $childApiExactEvents = @($allEvents | Where-Object {
+                      try {
+                        $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
+                        return $eventTime -ge $childApiBeforeTime -and
+                          $eventTime -le $childApiAfterTime
+                      } catch { return $false }
+                    })
+                    $childApiExactProcessEvents = @($childApiExactEvents | Where-Object {
+                      $_.PID -eq [string]$childApiPid -and
+                        $_."Process Name" -eq "midsunday-restore-service-probe.exe"
+                    })
+                    $childApiExactDenied = @($childApiExactEvents | Where-Object {
+                      $_.Result -eq "ACCESS DENIED"
+                    })
+                    $childApiNearDenied = @($allEvents | Where-Object {
+                      if ($_.PID -ne [string]$childApiPid -or
+                          $_."Process Name" -ne "midsunday-restore-service-probe.exe" -or
+                          $_.Result -ne "ACCESS DENIED") { return $false }
+                      try {
+                        $eventTime = [DateTime]::Parse($_."Time of Day").TimeOfDay
+                        return [Math]::Abs(($eventTime - $childApiBeforeTime).TotalSeconds) -le 0.5
+                      } catch { return $false }
+                    })
+                    Write-Output "ProcMon child API caller PID event count: $($childApiProcessEvents.Count)"
+                    Write-Output "ProcMon all-process events inside exact child API boundaries: $($childApiExactEvents.Count)"
+                    Write-Output "ProcMon child PID events inside exact child API boundaries: $($childApiExactProcessEvents.Count)"
+                    Write-Output "ProcMon all-process ACCESS DENIED events inside exact child API boundaries: $($childApiExactDenied.Count)"
+                    Write-Output "ProcMon child PID ACCESS DENIED events within +/-500ms of child API: $($childApiNearDenied.Count)"
+                    $childApiExactEvents |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
+                      ConvertTo-Json -Depth 4 -Compress
+                    $childApiNearDenied |
+                      Select-Object -First 200 "Time of Day", "Process Name", "PID", "Operation", "Path", "Result", "Detail" |
                       ConvertTo-Json -Depth 4 -Compress
                   }
                   $probeEventsCsv = Join-Path $env:RUNNER_TEMP "midsunday-restore-probe-events.csv"
