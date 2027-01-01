@@ -7455,6 +7455,94 @@ void RunBroker() {
             L";create-win32=" + std::to_wstring(synthetic_sid_create_error) +
             L";revert=1;revert-win32=0;keeper-alive-after=1");
 
+        // Control: use Everyone as the sole restricting SID. Unlike the
+        // synthetic SID, Everyone is already an enabled ordinary group in
+        // the genuine LocalService keeper token. This checks whether the
+        // failure follows merely from a restricting SID being present, or
+        // depends on the SID also being available in the ordinary group set.
+        const std::wstring everyone_restricting_sid_text = L"S-1-1-0";
+        LocalSid everyone_restricting_sid;
+        Check(ConvertStringSidToSidW(everyone_restricting_sid_text.c_str(),
+                &everyone_restricting_sid.value),
+            "ConvertStringSidToSidW(Everyone restricting SID control)");
+        SID_AND_ATTRIBUTES everyone_restricting_entry{};
+        everyone_restricting_entry.Sid = everyone_restricting_sid.value;
+        everyone_restricting_entry.Attributes = 0;
+        Handle everyone_sid_keeper_primary;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL everyone_sid_clone_created = CreateRestrictedToken(
+            keeper_primary.value, 0, 0, nullptr, 0, nullptr, 1,
+            &everyone_restricting_entry, &everyone_sid_keeper_primary.value);
+        const DWORD everyone_sid_clone_error =
+            everyone_sid_clone_created ? ERROR_SUCCESS : GetLastError();
+        if (!everyone_sid_clone_created)
+            throw std::runtime_error("CreateRestrictedToken(Everyone restricting SID control) failed;win32=" +
+                std::to_string(everyone_sid_clone_error));
+        const auto everyone_sid_observed =
+            TokenSidList(everyone_sid_keeper_primary.value, TokenRestrictedSids);
+        const auto everyone_sid_ordinary_groups =
+            TokenSidList(everyone_sid_keeper_primary.value, TokenGroups);
+        const bool everyone_sid_user_matches =
+            _wcsicmp(TokenUserSid(everyone_sid_keeper_primary.value).c_str(),
+                L"S-1-5-19") == 0;
+        const bool everyone_sid_list_matches =
+            everyone_sid_observed.size() == 1 &&
+            _wcsicmp(everyone_sid_observed.front().c_str(),
+                everyone_restricting_sid_text.c_str()) == 0;
+        const bool everyone_sid_is_ordinary_group =
+            Contains(everyone_sid_ordinary_groups, everyone_restricting_sid_text) &&
+            HasEnabledSid(everyone_sid_keeper_primary.value, TokenGroups,
+                everyone_restricting_sid_text);
+        if (!everyone_sid_user_matches || !everyone_sid_list_matches ||
+            !everyone_sid_is_ordinary_group)
+            throw std::runtime_error("Everyone restricting SID caller clone failed exact validation");
+        Handle everyone_sid_impersonation;
+        Check(DuplicateTokenEx(everyone_sid_keeper_primary.value,
+            TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+            TokenImpersonation, &everyone_sid_impersonation.value),
+            "DuplicateTokenEx(Everyone restricting SID caller)");
+        if (!ImpersonateLoggedOnUser(everyone_sid_impersonation.value))
+            throw std::runtime_error("ImpersonateLoggedOnUser(Everyone restricting SID caller) failed;win32=" +
+                std::to_string(GetLastError()));
+        BOOL everyone_sid_created = FALSE;
+        DWORD everyone_sid_create_error = ERROR_SUCCESS;
+        HANDLE everyone_sid_appcontainer_raw = nullptr;
+        try {
+            Handle effective_everyone_sid_thread_token;
+            Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+                &effective_everyone_sid_thread_token.value),
+                "OpenThreadToken(effective Everyone restricting SID caller)");
+            ReportTokenSnapshot(
+                L"broker-bootstrap-localservice-single-restricting-sid-caller-everyone",
+                effective_everyone_sid_thread_token.value);
+            SetLastError(ERROR_SUCCESS);
+            everyone_sid_created = keeper_create_appcontainer_token(
+                source_token.value, &security, &everyone_sid_appcontainer_raw);
+            everyone_sid_create_error =
+                everyone_sid_created ? ERROR_SUCCESS : GetLastError();
+        } catch (...) {
+            (void)RevertToSelf();
+            throw;
+        }
+        const BOOL everyone_sid_reverted = RevertToSelf();
+        const DWORD everyone_sid_revert_error =
+            everyone_sid_reverted ? ERROR_SUCCESS : GetLastError();
+        Handle everyone_sid_appcontainer;
+        everyone_sid_appcontainer.value = everyone_sid_appcontainer_raw;
+        if (!everyone_sid_reverted)
+            throw std::runtime_error("RevertToSelf after Everyone restricting SID caller test failed;win32=" +
+                std::to_string(everyone_sid_revert_error));
+        Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+            "GetExitCodeProcess(LocalService keeper after Everyone restricting SID caller test)");
+        if (keeper_exit != STILL_ACTIVE)
+            throw std::runtime_error("LocalService keeper exited during Everyone restricting SID caller comparison");
+        AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=everyone;sid=" +
+            everyone_restricting_sid_text +
+            L";verified=1;sid-enabled-in-ordinary-groups=1;appcontainer=" +
+            (everyone_sid_created ? L"created" : L"failed") +
+            L";create-win32=" + std::to_wstring(everyone_sid_create_error) +
+            L";revert=1;revert-win32=0;keeper-alive-after=1");
+
 
     // Control: create a filtered LocalService token with no restricting SIDs.
     const std::wstring filtered_control_sid_text = L"S-1-5-32-545";
