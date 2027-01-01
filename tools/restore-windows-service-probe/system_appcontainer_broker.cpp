@@ -7310,8 +7310,8 @@ void RunBroker() {
                     &effective_single_sid_thread_token.value),
                     "OpenThreadToken(effective single-SID genuine LocalService caller)");
                 ReportTokenSnapshot(
-                    L"broker-bootstrap-localservice-single-restricting-sid-caller-" +
-                        std::to_wstring(sid_index),
+                    (L"broker-bootstrap-localservice-single-restricting-sid-caller-" +
+                        std::to_wstring(sid_index)).c_str(),
                     effective_single_sid_thread_token.value);
                 SetLastError(ERROR_SUCCESS);
                 single_sid_created = keeper_create_appcontainer_token(
