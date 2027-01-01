@@ -7868,6 +7868,51 @@ void RunBroker() {
             individual_restricted_primary.value,
             std::vector<std::wstring>{restore_restricting_sids[sid_index]});
     }
+
+    // Leave-one-out controls retain three of the four exact Restore
+    // restricting SIDs. This tests whether any single SID is necessary for
+    // the API failure while preserving the primary-process execution path.
+    for (size_t omitted_index = 0;
+            omitted_index < restore_restricting_sids.size(); ++omitted_index) {
+        std::vector<LocalSid> leave_one_out_sid_storage;
+        std::vector<SID_AND_ATTRIBUTES> leave_one_out_sid_entries;
+        leave_one_out_sid_storage.reserve(restore_restricting_sids.size() - 1);
+        leave_one_out_sid_entries.reserve(restore_restricting_sids.size() - 1);
+        std::vector<std::wstring> expected_leave_one_out_sids;
+        for (size_t sid_index = 0;
+                sid_index < restore_restricting_sids.size(); ++sid_index) {
+            if (sid_index == omitted_index) continue;
+            LocalSid sid;
+            Check(ConvertStringSidToSidW(restore_restricting_sids[sid_index].c_str(),
+                &sid.value),
+                "ConvertStringSidToSidW(Restore leave-one-out restricting SID)");
+            SID_AND_ATTRIBUTES entry{};
+            entry.Sid = sid.value;
+            entry.Attributes = 0;
+            leave_one_out_sid_entries.push_back(entry);
+            leave_one_out_sid_storage.push_back(std::move(sid));
+            expected_leave_one_out_sids.push_back(restore_restricting_sids[sid_index]);
+        }
+        Handle leave_one_out_primary;
+        Check(CreateRestrictedToken(keeper_primary.value, 0, 0, nullptr, 0,
+            nullptr, static_cast<DWORD>(leave_one_out_sid_entries.size()),
+            leave_one_out_sid_entries.data(), &leave_one_out_primary.value),
+            "CreateRestrictedToken(Restore leave-one-out primary child)");
+        const auto observed_leave_one_out_sids =
+            TokenSidList(leave_one_out_primary.value, TokenRestrictedSids);
+        if (observed_leave_one_out_sids.size() != expected_leave_one_out_sids.size() ||
+            _wcsicmp(TokenUserSid(leave_one_out_primary.value).c_str(),
+                L"S-1-5-19") != 0)
+            throw std::runtime_error("Restore leave-one-out primary token failed exact validation");
+        for (const auto& expected_sid : expected_leave_one_out_sids) {
+            if (!Contains(observed_leave_one_out_sids, expected_sid))
+                throw std::runtime_error("Restore leave-one-out primary token has an unexpected restricting-SID set");
+        }
+        const std::wstring case_label =
+            L"restore-without-sid-" + std::to_wstring(omitted_index);
+        run_primary_caller_process_control(case_label.c_str(),
+            leave_one_out_primary.value, expected_leave_one_out_sids);
+    }
     }
 
 
