@@ -7348,6 +7348,96 @@ void RunBroker() {
                 L";create-win32=" + std::to_wstring(single_sid_create_error) +
                 L";revert=1;revert-win32=0;keeper-alive-after=1");
         }
+
+        // Control: use a valid synthetic restricting SID that is not present
+        // in the keeper's ordinary groups. This distinguishes a general
+        // restricted-token effect from a property of the four Restore SIDs.
+        const std::wstring synthetic_restricting_sid_text =
+            L"S-1-5-21-111111111-222222222-333333333-4444";
+        LocalSid synthetic_restricting_sid;
+        Check(ConvertStringSidToSidW(synthetic_restricting_sid_text.c_str(),
+                &synthetic_restricting_sid.value),
+            "ConvertStringSidToSidW(synthetic restricting SID control)");
+        SID_AND_ATTRIBUTES synthetic_restricting_entry{};
+        synthetic_restricting_entry.Sid = synthetic_restricting_sid.value;
+        synthetic_restricting_entry.Attributes = 0;
+        Handle synthetic_sid_keeper_primary;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL synthetic_sid_clone_created = CreateRestrictedToken(
+            keeper_primary.value, 0, 0, nullptr, 0, nullptr, 1,
+            &synthetic_restricting_entry, &synthetic_sid_keeper_primary.value);
+        const DWORD synthetic_sid_clone_error =
+            synthetic_sid_clone_created ? ERROR_SUCCESS : GetLastError();
+        if (!synthetic_sid_clone_created)
+            throw std::runtime_error("CreateRestrictedToken(synthetic restricting SID control) failed;win32=" +
+                std::to_string(synthetic_sid_clone_error));
+        const auto synthetic_sid_observed =
+            TokenSidList(synthetic_sid_keeper_primary.value, TokenRestrictedSids);
+        const auto synthetic_sid_ordinary_groups =
+            TokenSidList(synthetic_sid_keeper_primary.value, TokenGroups);
+        const bool synthetic_sid_user_matches =
+            _wcsicmp(TokenUserSid(synthetic_sid_keeper_primary.value).c_str(),
+                L"S-1-5-19") == 0;
+        const bool synthetic_sid_list_matches =
+            synthetic_sid_observed.size() == 1 &&
+            _wcsicmp(synthetic_sid_observed.front().c_str(),
+                synthetic_restricting_sid_text.c_str()) == 0;
+        const bool synthetic_sid_absent_from_groups =
+            std::none_of(synthetic_sid_ordinary_groups.begin(),
+                synthetic_sid_ordinary_groups.end(),
+                [&](const std::wstring& sid) {
+                    return _wcsicmp(sid.c_str(),
+                        synthetic_restricting_sid_text.c_str()) == 0;
+                });
+        if (!synthetic_sid_user_matches || !synthetic_sid_list_matches ||
+            !synthetic_sid_absent_from_groups)
+            throw std::runtime_error("Synthetic restricting SID caller clone failed exact validation");
+        Handle synthetic_sid_impersonation;
+        Check(DuplicateTokenEx(synthetic_sid_keeper_primary.value,
+            TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+            TokenImpersonation, &synthetic_sid_impersonation.value),
+            "DuplicateTokenEx(synthetic restricting SID caller)");
+        if (!ImpersonateLoggedOnUser(synthetic_sid_impersonation.value))
+            throw std::runtime_error("ImpersonateLoggedOnUser(synthetic restricting SID caller) failed;win32=" +
+                std::to_string(GetLastError()));
+        BOOL synthetic_sid_created = FALSE;
+        DWORD synthetic_sid_create_error = ERROR_SUCCESS;
+        HANDLE synthetic_sid_appcontainer_raw = nullptr;
+        try {
+            Handle effective_synthetic_sid_thread_token;
+            Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+                &effective_synthetic_sid_thread_token.value),
+                "OpenThreadToken(effective synthetic restricting SID caller)");
+            ReportTokenSnapshot(
+                L"broker-bootstrap-localservice-single-restricting-sid-caller-synthetic",
+                effective_synthetic_sid_thread_token.value);
+            SetLastError(ERROR_SUCCESS);
+            synthetic_sid_created = keeper_create_appcontainer_token(
+                source_token.value, &security, &synthetic_sid_appcontainer_raw);
+            synthetic_sid_create_error =
+                synthetic_sid_created ? ERROR_SUCCESS : GetLastError();
+        } catch (...) {
+            (void)RevertToSelf();
+            throw;
+        }
+        const BOOL synthetic_sid_reverted = RevertToSelf();
+        const DWORD synthetic_sid_revert_error =
+            synthetic_sid_reverted ? ERROR_SUCCESS : GetLastError();
+        Handle synthetic_sid_appcontainer;
+        synthetic_sid_appcontainer.value = synthetic_sid_appcontainer_raw;
+        if (!synthetic_sid_reverted)
+            throw std::runtime_error("RevertToSelf after synthetic restricting SID caller test failed;win32=" +
+                std::to_string(synthetic_sid_revert_error));
+        Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+            "GetExitCodeProcess(LocalService keeper after synthetic SID caller test)");
+        if (keeper_exit != STILL_ACTIVE)
+            throw std::runtime_error("LocalService keeper exited during synthetic SID caller comparison");
+        AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=synthetic;sid=" +
+            synthetic_restricting_sid_text +
+            L";verified=1;sid-absent-from-ordinary-groups=1;appcontainer=" +
+            (synthetic_sid_created ? L"created" : L"failed") +
+            L";create-win32=" + std::to_wstring(synthetic_sid_create_error) +
+            L";revert=1;revert-win32=0;keeper-alive-after=1");
     }
 
 
