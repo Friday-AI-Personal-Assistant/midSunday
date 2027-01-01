@@ -1672,6 +1672,50 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
                 if (appcontainer_token) CloseHandle(appcontainer_token);
 
+                // Compare the same SCM source token through a separately opened
+                // handle that also grants TOKEN_QUERY_SOURCE, matching the
+                // successful bootstrap handle's requested access mask. This is
+                // diagnostic only; the service token and its security state are
+                // never changed.
+                {
+                    ScopedTokenHandle query_source_token;
+                    if (!OpenProcessToken(GetCurrentProcess(),
+                            TOKEN_QUERY | TOKEN_QUERY_SOURCE | TOKEN_DUPLICATE,
+                            &query_source_token.value)) {
+                        AppendServiceReport(
+                            L"localservice-create-appcontainer-token-query-source-handle=open-failed;win32=" +
+                            std::to_wstring(GetLastError()));
+                    } else {
+                        HANDLE query_source_appcontainer_raw = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL query_source_created =
+                            create_appcontainer_token(query_source_token.value,
+                                &security, &query_source_appcontainer_raw);
+                        const DWORD query_source_error = query_source_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        ScopedTokenHandle query_source_appcontainer;
+                        query_source_appcontainer.value = query_source_appcontainer_raw;
+                        DWORD query_source_is_appcontainer = 0;
+                        DWORD query_source_returned = 0;
+                        const BOOL query_source_query_ok = query_source_created &&
+                            query_source_appcontainer.value &&
+                            GetTokenInformation(query_source_appcontainer.value,
+                                TokenIsAppContainer, &query_source_is_appcontainer,
+                                sizeof(query_source_is_appcontainer),
+                                &query_source_returned);
+                        AppendServiceReport(
+                            L"localservice-create-appcontainer-token-query-source-handle=" +
+                            std::wstring(query_source_created ? L"success" : L"failed") +
+                            L";win32=" + std::to_wstring(query_source_error) +
+                            L";is-appcontainer=" +
+                            std::to_wstring(query_source_query_ok &&
+                                query_source_is_appcontainer ? 1 : 0) +
+                            L";query-win32=" +
+                            std::to_wstring(query_source_query_ok
+                                ? ERROR_SUCCESS : GetLastError()));
+                    }
+                }
+
                 // Run the same API from a fresh child process that inherits this
                 // service's primary LocalService token. This separates process-
                 // local state from the token identity without changing the token.
