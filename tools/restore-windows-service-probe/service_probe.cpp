@@ -11528,7 +11528,7 @@ int wmain(int argc, wchar_t** argv) {
                     for (const unsigned char* p =
                             reinterpret_cast<const unsigned char*>(error.what()); *p; ++p)
                         diagnostic << static_cast<wchar_t>(*p);
-                    diagnostic << L"\\n";
+                    diagnostic << L"\n";
                     diagnostic.flush();
                 }
             } catch (...) {}
