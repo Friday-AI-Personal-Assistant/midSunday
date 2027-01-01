@@ -7838,6 +7838,36 @@ void RunBroker() {
     // independently verifies the expected restricting-SID count.
     run_primary_caller_process_control(L"restore-source-exact",
         source_token.value, restore_restricting_sids);
+
+    // Isolate each original Restore restricting SID in its own disposable
+    // LocalService primary-token child. The keeper remains unchanged; each
+    // clone adds exactly one restricting SID and is validated before launch.
+    for (size_t sid_index = 0; sid_index < restore_restricting_sids.size(); ++sid_index) {
+        LocalSid individual_restricting_sid;
+        Check(ConvertStringSidToSidW(restore_restricting_sids[sid_index].c_str(),
+            &individual_restricting_sid.value),
+            "ConvertStringSidToSidW(individual Restore restricting SID child)");
+        SID_AND_ATTRIBUTES individual_entry{};
+        individual_entry.Sid = individual_restricting_sid.value;
+        individual_entry.Attributes = 0;
+        Handle individual_restricted_primary;
+        Check(CreateRestrictedToken(keeper_primary.value, 0, 0, nullptr, 0,
+            nullptr, 1, &individual_entry, &individual_restricted_primary.value),
+            "CreateRestrictedToken(individual Restore restricting SID child)");
+        const auto observed_individual_sids =
+            TokenSidList(individual_restricted_primary.value, TokenRestrictedSids);
+        if (observed_individual_sids.size() != 1 ||
+            _wcsicmp(observed_individual_sids.front().c_str(),
+                restore_restricting_sids[sid_index].c_str()) != 0 ||
+            _wcsicmp(TokenUserSid(individual_restricted_primary.value).c_str(),
+                L"S-1-5-19") != 0)
+            throw std::runtime_error("Individual Restore restricting-SID primary token failed exact validation");
+        const std::wstring case_label = L"restore-single-sid-" +
+            std::to_wstring(sid_index);
+        run_primary_caller_process_control(case_label.c_str(),
+            individual_restricted_primary.value,
+            std::vector<std::wstring>{restore_restricting_sids[sid_index]});
+    }
     }
 
 
