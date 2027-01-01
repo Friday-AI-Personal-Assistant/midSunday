@@ -7736,16 +7736,23 @@ void RunBroker() {
             DWORD child_exit = MAXDWORD;
             Check(GetExitCodeProcess(child_process.value, &child_exit),
                 "GetExitCodeProcess(primary-process caller child)");
+            const bool child_api_succeeded = child_exit == ERROR_SUCCESS;
+            const bool child_api_failed_win32 = child_exit > ERROR_SUCCESS &&
+                child_exit < 0xC0000000UL;
             AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
                 std::wstring(label) + L";user=S-1-5-19;primary-token=1;restricting-sid-count=" +
                 std::to_wstring(observed_restricting_sids.size()) +
-                L";job-contained=1;child-exited=1;appcontainer=" +
-                (child_exit == ERROR_SUCCESS ? L"created" : L"failed") +
-                L";create-win32=" + std::to_wstring(child_exit));
+                L";job-contained=1;child-exited=1;api-result=" +
+                (child_api_succeeded ? L"created" :
+                    child_api_failed_win32 ? L"failed" : L"not-reached-or-unclassified") +
+                L";child-exit-code=" + std::to_wstring(child_exit));
         };
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value, L"-");
-    run_primary_caller_process_control(L"synthetic-restricted",
-        synthetic_sid_keeper_primary.value, synthetic_restricting_sid_text);
+    // Everyone has an ordinary-group ACE path on standard Windows resources,
+    // unlike the synthetic SID. This makes the restricted primary child a
+    // meaningful API test rather than a possible image-loader access denial.
+    run_primary_caller_process_control(L"everyone-restricted",
+        everyone_sid_keeper_primary.value, everyone_restricting_sid_text);
     }
 
 
