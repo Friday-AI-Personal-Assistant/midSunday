@@ -11238,6 +11238,28 @@ static int RunLocalServiceApiCallerChild(
         L";package-leaf-values=" + leaf_value_names +
         L";package-leaf-subkeys=" + leaf_subkey_details);
 
+    // Keep this timestamp helper local to the child entry point. The similarly
+    // named lambda in the main service probe is scoped to that separate block.
+    const auto precise_local_time_text = []() {
+        FILETIME utc_time{};
+        FILETIME local_time{};
+        SYSTEMTIME local_system_time{};
+        GetSystemTimePreciseAsFileTime(&utc_time);
+        if (!FileTimeToLocalFileTime(&utc_time, &local_time) ||
+            !FileTimeToSystemTime(&local_time, &local_system_time)) {
+            return std::wstring(L"unavailable");
+        }
+        ULARGE_INTEGER ticks{};
+        ticks.LowPart = local_time.dwLowDateTime;
+        ticks.HighPart = local_time.dwHighDateTime;
+        std::wostringstream value;
+        value << std::setfill(L'0')
+            << std::setw(2) << local_system_time.wHour << L":"
+            << std::setw(2) << local_system_time.wMinute << L":"
+            << std::setw(2) << local_system_time.wSecond << L"."
+            << std::setw(7) << (ticks.QuadPart % 10000000ULL);
+        return value.str();
+    };
     HANDLE appcontainer_raw = nullptr;
     const std::wstring child_api_before_time_text = precise_local_time_text();
     SetLastError(ERROR_SUCCESS);
