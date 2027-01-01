@@ -7633,6 +7633,119 @@ void RunBroker() {
         (no_restricting_sids_appcontainer_created ? L"created" : L"failed") +
         L";create-win32=" + std::to_wstring(no_restricting_sids_create_error) +
         L";revert=1;revert-win32=0;keeper-alive-after=1");
+
+    // Primary-process control: launch a disposable child whose actual primary
+    // process token is either the unrestricted LocalService keeper token or
+    // the one-synthetic-restricting-SID clone. The child calls
+    // CreateAppContainerToken using its own process token as the source token.
+    // This removes SYSTEM-broker thread impersonation from the comparison.
+    auto run_primary_caller_process_control =
+        [&](const wchar_t* label, HANDLE source_primary,
+            const std::wstring& expected_restricting_sid) {
+            Handle launch_token;
+            Check(DuplicateTokenEx(source_primary,
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                nullptr, SecurityImpersonation, TokenPrimary,
+                &launch_token.value),
+                "DuplicateTokenEx(primary-process caller control token)");
+
+            std::vector<wchar_t> module_path_buffer(32768, L'\\0');
+            const DWORD module_path_length = GetModuleFileNameW(nullptr,
+                module_path_buffer.data(),
+                static_cast<DWORD>(module_path_buffer.size()));
+            if (!module_path_length ||
+                module_path_length >= module_path_buffer.size())
+                throw std::runtime_error("GetModuleFileNameW(primary-process caller control) failed;win32=" +
+                    std::to_string(GetLastError()));
+            const std::wstring module_path(
+                module_path_buffer.data(), module_path_length);
+            const std::wstring command = L"\"" + module_path +
+                L"\" --primary-caller-token-child \"" + g_package_sid +
+                L"\" \"" + expected_restricting_sid + L"\"";
+            std::vector<wchar_t> mutable_command(command.begin(), command.end());
+            mutable_command.push_back(L'\\0');
+
+            Handle child_job;
+            child_job.value = CreateJobObjectW(nullptr, nullptr);
+            Check(child_job.value != nullptr,
+                "CreateJobObjectW(primary-process caller control)");
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION child_limits{};
+            child_limits.BasicLimitInformation.LimitFlags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            Check(SetInformationJobObject(child_job.value,
+                JobObjectExtendedLimitInformation, &child_limits,
+                sizeof(child_limits)),
+                "SetInformationJobObject(primary-process caller kill-on-close)");
+
+            STARTUPINFOW startup{};
+            startup.cb = sizeof(startup);
+            PROCESS_INFORMATION information{};
+            if (!CreateProcessAsUserW(launch_token.value, module_path.c_str(),
+                    mutable_command.data(), nullptr, nullptr, FALSE,
+                    CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
+                    g_staging_root.c_str(), &startup, &information))
+                throw std::runtime_error("CreateProcessAsUserW(primary-process caller control) failed;win32=" +
+                    std::to_string(GetLastError()));
+            Handle child_process;
+            child_process.value = information.hProcess;
+            Handle child_thread;
+            child_thread.value = information.hThread;
+            Check(AssignProcessToJobObject(child_job.value, child_process.value),
+                "AssignProcessToJobObject(primary-process caller control)");
+            BOOL child_in_job = FALSE;
+            Check(IsProcessInJob(child_process.value, child_job.value,
+                &child_in_job) && child_in_job,
+                "IsProcessInJob(primary-process caller control)");
+
+            Handle observed_child_token;
+            Check(OpenProcessToken(child_process.value, TOKEN_QUERY,
+                &observed_child_token.value),
+                "OpenProcessToken(primary-process caller child validation)");
+            const auto observed_restricting_sids =
+                TokenSidList(observed_child_token.value, TokenRestrictedSids);
+            const bool observed_user_matches =
+                _wcsicmp(TokenUserSid(observed_child_token.value).c_str(),
+                    L"S-1-5-19") == 0;
+            const bool observed_restrictions_match =
+                expected_restricting_sid == L"-"
+                    ? observed_restricting_sids.empty()
+                    : observed_restricting_sids.size() == 1 &&
+                        _wcsicmp(observed_restricting_sids.front().c_str(),
+                            expected_restricting_sid.c_str()) == 0;
+            TOKEN_TYPE observed_type = TokenImpersonation;
+            DWORD observed_type_bytes = 0;
+            Check(GetTokenInformation(observed_child_token.value, TokenType,
+                &observed_type, sizeof(observed_type), &observed_type_bytes),
+                "GetTokenInformation(primary-process caller child TokenType)");
+            if (!observed_user_matches || !observed_restrictions_match ||
+                observed_type_bytes != sizeof(observed_type) ||
+                observed_type != TokenPrimary)
+                throw std::runtime_error("primary-process caller child token failed exact identity/type/restriction validation");
+
+            if (ResumeThread(child_thread.value) == static_cast<DWORD>(-1))
+                throw std::runtime_error("ResumeThread(primary-process caller control) failed;win32=" +
+                    std::to_string(GetLastError()));
+            const DWORD wait = WaitForSingleObject(child_process.value, 10000);
+            if (wait != WAIT_OBJECT_0) {
+                const DWORD error = wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT;
+                (void)TerminateProcess(child_process.value, ERROR_PROCESS_ABORTED);
+                (void)WaitForSingleObject(child_process.value, 5000);
+                throw std::runtime_error("primary-process caller child did not exit within bounded wait;win32=" +
+                    std::to_string(error));
+            }
+            DWORD child_exit = MAXDWORD;
+            Check(GetExitCodeProcess(child_process.value, &child_exit),
+                "GetExitCodeProcess(primary-process caller child)");
+            AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
+                std::wstring(label) + L";user=S-1-5-19;primary-token=1;restricting-sid-count=" +
+                std::to_wstring(observed_restricting_sids.size()) +
+                L";job-contained=1;child-exited=1;appcontainer=" +
+                (child_exit == ERROR_SUCCESS ? L"created" : L"failed") +
+                L";create-win32=" + std::to_wstring(child_exit));
+        };
+    run_primary_caller_process_control(L"unrestricted", keeper_primary.value, L"-");
+    run_primary_caller_process_control(L"synthetic-restricted",
+        synthetic_sid_keeper_primary.value, synthetic_restricting_sid_text);
     }
 
 
@@ -12486,6 +12599,66 @@ void RunBroker() {
     throw std::runtime_error("Rust AppContainer Worker exited before the controller terminated its SYSTEM broker");
 }
 
+DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
+        const wchar_t* expected_restricting_sid_text) {
+    try {
+        LocalSid package_sid;
+        Check(ConvertStringSidToSidW(package_sid_text, &package_sid.value),
+            "ConvertStringSidToSidW(primary caller child package SID)");
+        SECURITY_CAPABILITIES security{};
+        security.AppContainerSid = package_sid.value;
+        security.Capabilities = nullptr;
+        security.CapabilityCount = 0;
+
+        Handle caller_token;
+        Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+            &caller_token.value),
+            "OpenProcessToken(primary caller child)");
+        if (_wcsicmp(TokenUserSid(caller_token.value).c_str(), L"S-1-5-19") != 0)
+            return ERROR_INVALID_OWNER;
+        TOKEN_TYPE token_type = TokenImpersonation;
+        DWORD returned = 0;
+        Check(GetTokenInformation(caller_token.value, TokenType, &token_type,
+            sizeof(token_type), &returned),
+            "GetTokenInformation(primary caller child TokenType)");
+        if (returned != sizeof(token_type) || token_type != TokenPrimary)
+            return ERROR_BAD_TOKEN_TYPE;
+
+        const auto restricting_sids =
+            TokenSidList(caller_token.value, TokenRestrictedSids);
+        if (expected_restricting_sid_text &&
+            _wcsicmp(expected_restricting_sid_text, L"-") == 0) {
+            if (!restricting_sids.empty()) return ERROR_INVALID_DATA;
+        } else {
+            if (!expected_restricting_sid_text ||
+                restricting_sids.size() != 1 ||
+                _wcsicmp(restricting_sids.front().c_str(),
+                    expected_restricting_sid_text) != 0)
+                return ERROR_INVALID_DATA;
+        }
+
+        HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
+        using CreateAppContainerTokenFunction =
+            BOOL (WINAPI *)(HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+        auto create_appcontainer_token = kernelbase
+            ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                GetProcAddress(kernelbase, "CreateAppContainerToken"))
+            : nullptr;
+        if (!create_appcontainer_token) return ERROR_PROC_NOT_FOUND;
+
+        HANDLE appcontainer_raw = nullptr;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL created = create_appcontainer_token(
+            caller_token.value, &security, &appcontainer_raw);
+        const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+        Handle appcontainer_token;
+        appcontainer_token.value = appcontainer_raw;
+        return create_error;
+    } catch (...) {
+        return ERROR_GEN_FAILURE;
+    }
+}
+
 void WINAPI ServiceMain(DWORD, LPWSTR*) {
     g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name.c_str(),
         [](DWORD, DWORD, LPVOID, LPVOID) -> DWORD { return NO_ERROR; }, nullptr);
@@ -12517,6 +12690,8 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 4 && std::wstring(argv[1]) == L"--primary-caller-token-child")
+        return static_cast<int>(RunPrimaryCallerTokenChild(argv[2], argv[3]));
     if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
