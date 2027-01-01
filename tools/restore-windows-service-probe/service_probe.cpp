@@ -10578,6 +10578,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wstring direct_call_after;
     std::wstring child_call_caller_state;
     std::wstring child_call_result;
+    std::wstring child_call_expanded_handle_result;
     std::wstring child_lowbox_result;
     std::wstring child_lowbox_access_matrix;
     std::wstring child_registry_access;
@@ -10589,6 +10590,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         size_t after_count = 0;
         size_t child_caller_state_count = 0;
         size_t child_result_count = 0;
+        size_t child_expanded_handle_result_count = 0;
         size_t child_lowbox_result_count = 0;
         size_t child_lowbox_access_matrix_count = 0;
         size_t child_registry_access_count = 0;
@@ -10614,6 +10616,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 child_call_result = report_line;
                 ++child_result_count;
             } else if (report_line.rfind(
+                           L"localservice-create-appcontainer-token-child-expanded-handle-result=", 0) == 0) {
+                child_call_expanded_handle_result = report_line;
+                ++child_expanded_handle_result_count;
+            } else if (report_line.rfind(
                            L"localservice-create-appcontainer-token-child-lowbox-result=", 0) == 0) {
                 child_lowbox_result = report_line;
                 ++child_lowbox_result_count;
@@ -10635,12 +10641,15 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 std::to_string(before_count) + ";after=" + std::to_string(after_count));
         }
         if (child_caller_state_count != 1 || child_result_count != 1 ||
+            child_expanded_handle_result_count != 1 ||
             child_lowbox_result_count != 1 || child_lowbox_access_matrix_count != 1 ||
             child_registry_access_count != 1) {
             throw std::runtime_error(
                 "fresh LocalService child API caller/result/access-matrix records were missing or duplicated; "
                 "caller-state=" + std::to_string(child_caller_state_count) +
                 ";result=" + std::to_string(child_result_count) +
+                ";expanded-handle-result=" +
+                std::to_string(child_expanded_handle_result_count) +
                 ";lowbox-result=" + std::to_string(child_lowbox_result_count) +
                 ";lowbox-access-matrix=" + std::to_string(child_lowbox_access_matrix_count) +
                 ";registry-access=" + std::to_string(child_registry_access_count));
@@ -10653,6 +10662,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"DIAGNOSTIC: " << direct_call_after << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_call_caller_state << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_call_result << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << child_call_expanded_handle_result << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_lowbox_result << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_lowbox_access_matrix << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_registry_access << L"\n";
@@ -11325,6 +11335,49 @@ static int RunLocalServiceApiCallerChild(
         std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
         L";query-win32=" +
         std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
+
+    // Compare CreateAppContainerToken with a separately opened maximum-rights
+    // handle to the exact same unchanged LocalService primary token. No token
+    // information is adjusted; this only tests whether the original handle's
+    // granted access mask is insufficient for the Win32 API.
+    ScopedTokenHandle expanded_access_token;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL expanded_opened = OpenProcessToken(
+        GetCurrentProcess(), TOKEN_ALL_ACCESS, &expanded_access_token.value);
+    const DWORD expanded_open_error = expanded_opened
+        ? ERROR_SUCCESS : GetLastError();
+    BOOL expanded_created = FALSE;
+    DWORD expanded_create_error = ERROR_INVALID_HANDLE;
+    ScopedTokenHandle expanded_appcontainer_token;
+    DWORD expanded_is_appcontainer = 0;
+    DWORD expanded_query_error = ERROR_INVALID_HANDLE;
+    if (expanded_opened) {
+        HANDLE expanded_raw = nullptr;
+        SetLastError(ERROR_SUCCESS);
+        expanded_created = create_appcontainer_token(
+            expanded_access_token.value, &security, &expanded_raw);
+        expanded_create_error = expanded_created
+            ? ERROR_SUCCESS : GetLastError();
+        expanded_appcontainer_token.value = expanded_raw;
+        if (expanded_created && expanded_appcontainer_token.value) {
+            DWORD expanded_returned = 0;
+            if (GetTokenInformation(expanded_appcontainer_token.value,
+                    TokenIsAppContainer, &expanded_is_appcontainer,
+                    sizeof(expanded_is_appcontainer), &expanded_returned)) {
+                expanded_query_error = ERROR_SUCCESS;
+            } else {
+                expanded_query_error = GetLastError();
+            }
+        }
+    }
+    AppendServiceReport(
+        L"localservice-create-appcontainer-token-child-expanded-handle-result="
+        L"open=" + std::wstring(expanded_opened ? L"success" : L"failed") +
+        L";open-win32=" + std::to_wstring(expanded_open_error) +
+        L";create=" + std::wstring(expanded_created ? L"success" : L"failed") +
+        L";create-win32=" + std::to_wstring(expanded_create_error) +
+        L";is-appcontainer=" + std::to_wstring(expanded_is_appcontainer) +
+        L";query-win32=" + std::to_wstring(expanded_query_error));
 
     // Paired same-process control: use the exact same LocalService primary
     // token and AppContainer SID with the native LowBox token constructor.
