@@ -6592,7 +6592,7 @@ static void WINAPI ServiceMain(DWORD, LPWSTR*) {
             AppendServiceReport(L"bootstrap-token-keeper=ready;user=S-1-5-19;service-sid-type=unrestricted;process-token=real-scm-primary");
             if (!ReportStatus(SERVICE_RUNNING))
                 throw std::runtime_error("SetServiceStatus(bootstrap token keeper running) failed;win32=" + std::to_string(GetLastError()));
-            const DWORD keeper_wait = g_stop_event.Wait(30000);
+            const DWORD keeper_wait = g_stop_event.Wait(120000);
             AppendServiceReport(keeper_wait == WAIT_OBJECT_0
                 ? L"bootstrap-token-keeper=stopped-by-controller"
                 : L"bootstrap-token-keeper=bounded-timeout");
