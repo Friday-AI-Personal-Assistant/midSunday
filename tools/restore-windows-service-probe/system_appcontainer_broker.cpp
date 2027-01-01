@@ -7649,7 +7649,7 @@ void RunBroker() {
                 &launch_token.value),
                 "DuplicateTokenEx(primary-process caller control token)");
 
-            std::vector<wchar_t> module_path_buffer(32768, L'\\0');
+            std::vector<wchar_t> module_path_buffer(32768, L'\0');
             const DWORD module_path_length = GetModuleFileNameW(nullptr,
                 module_path_buffer.data(),
                 static_cast<DWORD>(module_path_buffer.size()));
@@ -7663,7 +7663,7 @@ void RunBroker() {
                 L"\" --primary-caller-token-child \"" + g_package_sid +
                 L"\" \"" + expected_restricting_sid + L"\"";
             std::vector<wchar_t> mutable_command(command.begin(), command.end());
-            mutable_command.push_back(L'\\0');
+            mutable_command.push_back(L'\0');
 
             Handle child_job;
             child_job.value = CreateJobObjectW(nullptr, nullptr);
