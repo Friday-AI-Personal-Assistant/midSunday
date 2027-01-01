@@ -1716,6 +1716,89 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     }
                 }
 
+                // Diagnostic-only source-token comparison: disable the
+                // Write Restricted group on a disposable copy of the actual SCM
+                // LocalService source token. The real service token and its
+                // groups/restricting SIDs remain untouched. This isolates whether
+                // that ordinary-group membership on the SOURCE token contributes
+                // to CreateAppContainerToken's access-denied result.
+                {
+                    ScopedLocalAllocation<PSID> write_restricted_sid;
+                    Check(ConvertStringSidToSidW(L"S-1-5-33",
+                            &write_restricted_sid.value),
+                        "ConvertStringSidToSidW(Write Restricted source-token probe)");
+                    SID_AND_ATTRIBUTES disabled_group{};
+                    disabled_group.Sid = write_restricted_sid.value;
+                    disabled_group.Attributes = 0;
+                    ScopedTokenHandle filtered_source;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL filtered_created = CreateRestrictedToken(
+                        lowbox_source_token.value, 0, 1, &disabled_group,
+                        0, nullptr, 0, nullptr, &filtered_source.value);
+                    const DWORD filtered_create_error =
+                        filtered_created ? ERROR_SUCCESS : GetLastError();
+                    if (!filtered_created) {
+                        AppendServiceReport(
+                            L"localservice-create-appcontainer-token-source-disable-write-restricted="
+                            L"clone-failed;win32=" +
+                            std::to_wstring(filtered_create_error));
+                    } else {
+                        const auto original_restricting_sids =
+                            TokenSidList(lowbox_source_token.value, TokenRestrictedSids);
+                        const auto filtered_restricting_sids =
+                            TokenSidList(filtered_source.value, TokenRestrictedSids);
+                        const DWORD filtered_group_attributes =
+                            TokenGroupAttributesForSid(filtered_source.value, L"S-1-5-33");
+                        const bool identity_preserved =
+                            TokenUserSid(filtered_source.value) == L"S-1-5-19";
+                        const bool restrictions_preserved =
+                            original_restricting_sids == filtered_restricting_sids;
+                        const bool write_restricted_disabled =
+                            filtered_group_attributes != 0 &&
+                            ((filtered_group_attributes & SE_GROUP_ENABLED) == 0 ||
+                             (filtered_group_attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0);
+                        if (!identity_preserved || !restrictions_preserved ||
+                            !write_restricted_disabled) {
+                            AppendServiceReport(
+                                L"localservice-create-appcontainer-token-source-disable-write-restricted="
+                                L"clone-validation-failed;identity-preserved=" +
+                                std::to_wstring(identity_preserved ? 1 : 0) +
+                                L";restrictions-preserved=" +
+                                std::to_wstring(restrictions_preserved ? 1 : 0) +
+                                L";group-attributes=" +
+                                std::to_wstring(filtered_group_attributes));
+                        } else {
+                            HANDLE filtered_appcontainer_raw = nullptr;
+                            SetLastError(ERROR_SUCCESS);
+                            const BOOL filtered_api_created =
+                                create_appcontainer_token(filtered_source.value,
+                                    &security, &filtered_appcontainer_raw);
+                            const DWORD filtered_api_error = filtered_api_created
+                                ? ERROR_SUCCESS : GetLastError();
+                            ScopedTokenHandle filtered_appcontainer;
+                            filtered_appcontainer.value = filtered_appcontainer_raw;
+                            DWORD filtered_is_appcontainer = 0;
+                            DWORD filtered_returned = 0;
+                            const BOOL filtered_query_ok = filtered_api_created &&
+                                filtered_appcontainer.value &&
+                                GetTokenInformation(filtered_appcontainer.value,
+                                    TokenIsAppContainer, &filtered_is_appcontainer,
+                                    sizeof(filtered_is_appcontainer), &filtered_returned);
+                            AppendServiceReport(
+                                L"localservice-create-appcontainer-token-source-disable-write-restricted=" +
+                                std::wstring(filtered_api_created ? L"success" : L"failed") +
+                                L";win32=" + std::to_wstring(filtered_api_error) +
+                                L";is-appcontainer=" +
+                                std::to_wstring(filtered_query_ok && filtered_is_appcontainer ? 1 : 0) +
+                                L";identity-preserved=1;restrictions-preserved=1"
+                                L";write-restricted-disabled=1;group-attributes=" +
+                                std::to_wstring(filtered_group_attributes) +
+                                L";query-win32=" +
+                                std::to_wstring(filtered_query_ok ? ERROR_SUCCESS : GetLastError()));
+                        }
+                    }
+                }
+
                 // Run the same API from a fresh child process that inherits this
                 // service's primary LocalService token. This separates process-
                 // local state from the token identity without changing the token.
@@ -9703,6 +9786,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-create-appcontainer-token-after-object-precreate=",
         L"localservice-lowbox-token-createprocessasuser=" ,
         L"localservice-create-appcontainer-token-query-source-handle=",
+        L"localservice-create-appcontainer-token-source-disable-write-restricted=",
         L"localservice-create-appcontainer-token=" ,
         L"localservice-direct-appcontainer-create=" ,
         L"localservice-appcontainer-inherited-desktop=",
