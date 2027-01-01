@@ -11264,8 +11264,15 @@ static int RunLocalServiceApiCallerChild(
     // GetSystemTimePreciseAsFileTime at this sub-millisecond scale. Use two
     // flushed, child-owned file-write markers so ProcMon's own CSV event order
     // brackets the API call without relying on cross-clock comparison.
-    const std::wstring procmon_before_marker_path = report_path + L".procmon-before";
-    const std::wstring procmon_after_marker_path = report_path + L".procmon-after";
+    // Multiple diagnostic children append to the same identity report. Give
+    // each child's ProcMon boundary files a PID-qualified name so CREATE_NEW
+    // cannot collide with markers left by an earlier child using that report.
+    const std::wstring procmon_marker_child_suffix =
+        L"." + std::to_wstring(GetCurrentProcessId());
+    const std::wstring procmon_before_marker_path =
+        report_path + procmon_marker_child_suffix + L".procmon-before";
+    const std::wstring procmon_after_marker_path =
+        report_path + procmon_marker_child_suffix + L".procmon-after";
     auto write_procmon_boundary_marker = [](
             const std::wstring& marker_path, const std::string& marker_text) {
         ScopedFileHandle marker;
