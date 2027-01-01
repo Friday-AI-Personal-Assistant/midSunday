@@ -11260,6 +11260,32 @@ static int RunLocalServiceApiCallerChild(
             << std::setw(7) << (ticks.QuadPart % 10000000ULL);
         return value.str();
     };
+    // ProcMon's exported wall-clock timestamps did not align reliably with
+    // GetSystemTimePreciseAsFileTime at this sub-millisecond scale. Use two
+    // flushed, child-owned file-write markers so ProcMon's own CSV event order
+    // brackets the API call without relying on cross-clock comparison.
+    const std::wstring procmon_before_marker_path = report_path + L".procmon-before";
+    const std::wstring procmon_after_marker_path = report_path + L".procmon-after";
+    auto write_procmon_boundary_marker = [](
+            const std::wstring& marker_path, const std::string& marker_text) {
+        ScopedFileHandle marker;
+        marker.value = CreateFileW(marker_path.c_str(), GENERIC_WRITE,
+            FILE_SHARE_READ, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_WRITE_THROUGH, nullptr);
+        Check(marker.value != INVALID_HANDLE_VALUE,
+            "CreateFileW(ProcMon API boundary marker)");
+        DWORD written = 0;
+        Check(WriteFile(marker.value, marker_text.data(),
+            static_cast<DWORD>(marker_text.size()), &written, nullptr),
+            "WriteFile(ProcMon API boundary marker)");
+        if (written != marker_text.size())
+            throw std::runtime_error("ProcMon API boundary marker write was incomplete");
+        Check(FlushFileBuffers(marker.value),
+            "FlushFileBuffers(ProcMon API boundary marker)");
+        marker.CloseChecked("CloseHandle(ProcMon API boundary marker)");
+    };
+    write_procmon_boundary_marker(
+        procmon_before_marker_path, "MIDSUNDAY-CHILD-API-BEFORE");
     HANDLE appcontainer_raw = nullptr;
     const std::wstring child_api_before_time_text = precise_local_time_text();
     SetLastError(ERROR_SUCCESS);
@@ -11267,6 +11293,8 @@ static int RunLocalServiceApiCallerChild(
         caller_token.value, &security, &appcontainer_raw);
     const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
     const std::wstring child_api_after_time_text = precise_local_time_text();
+    write_procmon_boundary_marker(
+        procmon_after_marker_path, "MIDSUNDAY-CHILD-API-AFTER");
     ScopedTokenHandle appcontainer_token;
     appcontainer_token.value = appcontainer_raw;
     DWORD is_appcontainer = 0;
@@ -11284,6 +11312,8 @@ static int RunLocalServiceApiCallerChild(
         L";tid=" + std::to_wstring(GetCurrentThreadId()) +
         L";before-local-time=" + child_api_before_time_text +
         L";after-local-time=" + child_api_after_time_text +
+        L";procmon-before-marker=" + procmon_before_marker_path +
+        L";procmon-after-marker=" + procmon_after_marker_path +
         L";is-appcontainer=" +
         std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
         L";query-win32=" +
