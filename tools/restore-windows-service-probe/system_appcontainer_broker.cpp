@@ -7540,7 +7540,7 @@ void RunBroker() {
         "GetExitCodeProcess(LocalService keeper after no restricting SIDs filtered caller test)");
     if (keeper_exit != STILL_ACTIVE)
         throw std::runtime_error("LocalService keeper exited during no restricting SIDs filtered caller comparison");
-    AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=none;user=S-1-5-19;verified=1;restricted-sid-count=0;token-has-restrictions=" +
+    AppendReport(L"bootstrap-localservice-single-restricting-sid-control=index=none;user=S-1-5-19;verified=1;restricted-sid-count=0;disabled-group=" + filtered_control_sid_text +
         L";disabled-group-present=1;disabled-group-deny-only=1;disabled-group-enabled=0;appcontainer=" +
         (no_restricting_sids_appcontainer_created ? L"created" : L"failed") +
         L";create-win32=" + std::to_wstring(no_restricting_sids_create_error) +
