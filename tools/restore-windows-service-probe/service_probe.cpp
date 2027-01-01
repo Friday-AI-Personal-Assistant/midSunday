@@ -9887,6 +9887,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-direct-appcontainer-create=" ,
         L"localservice-appcontainer-inherited-desktop=",
         L"localservice-added-user-sid-restricting-clone=",
+        L"bootstrap-localservice-caller-isolation=",
         L"bootstrap-create-appcontainer-token=",
         L"token-comparison-bootstrap-source=",
         L"token-comparison-scm-source=",
