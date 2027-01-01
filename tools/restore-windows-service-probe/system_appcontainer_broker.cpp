@@ -7132,6 +7132,121 @@ void RunBroker() {
             (keeper_created ? L"created" : L"failed") +
             L";create-win32=" + std::to_wstring(keeper_create_error) +
             L";revert=1;revert-win32=0;keeper-alive-after=1");
+
+        // Controlled counterfactual: start from the same genuine, unrestricted
+        // LocalService keeper primary token, then add only the exact restricting
+        // SID set observed on the real Restore SCM source token. No ordinary
+        // groups or privileges are adjusted, and neither service token is changed.
+        const auto restore_restricting_sids =
+            TokenSidList(source_token.value, TokenRestrictedSids);
+        std::vector<LocalSid> restore_restricting_sid_storage;
+        std::vector<SID_AND_ATTRIBUTES> restore_restricting_sid_entries;
+        restore_restricting_sid_storage.reserve(restore_restricting_sids.size());
+        restore_restricting_sid_entries.reserve(restore_restricting_sids.size());
+        for (const auto& sid_text : restore_restricting_sids) {
+            LocalSid sid;
+            Check(ConvertStringSidToSidW(sid_text.c_str(), &sid.value),
+                "ConvertStringSidToSidW(Restore restricting SID caller control)");
+            SID_AND_ATTRIBUTES entry{};
+            entry.Sid = sid.value;
+            entry.Attributes = 0;
+            restore_restricting_sid_entries.push_back(entry);
+            restore_restricting_sid_storage.push_back(std::move(sid));
+        }
+        Handle restricted_keeper_primary;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL restricted_keeper_created = CreateRestrictedToken(
+            keeper_primary.value, 0, 0, nullptr, 0, nullptr,
+            static_cast<DWORD>(restore_restricting_sid_entries.size()),
+            restore_restricting_sid_entries.empty()
+                ? nullptr : restore_restricting_sid_entries.data(),
+            &restricted_keeper_primary.value);
+        const DWORD restricted_keeper_error =
+            restricted_keeper_created ? ERROR_SUCCESS : GetLastError();
+        if (!restricted_keeper_created) {
+            AppendReport(L"bootstrap-localservice-restricted-caller-control=clone-failed;win32=" +
+                std::to_wstring(restricted_keeper_error) +
+                L";source-restricting-sid-count=" +
+                std::to_wstring(restore_restricting_sids.size()));
+        } else {
+            const auto observed_restricting_sids =
+                TokenSidList(restricted_keeper_primary.value, TokenRestrictedSids);
+            bool restricting_sids_match =
+                observed_restricting_sids.size() == restore_restricting_sids.size();
+            if (restricting_sids_match) {
+                for (size_t i = 0; i < restore_restricting_sids.size(); ++i) {
+                    if (_wcsicmp(observed_restricting_sids[i].c_str(),
+                            restore_restricting_sids[i].c_str()) != 0) {
+                        restricting_sids_match = false;
+                        break;
+                    }
+                }
+            }
+            const bool restricted_user_matches =
+                _wcsicmp(TokenUserSid(restricted_keeper_primary.value).c_str(),
+                    L"S-1-5-19") == 0;
+            if (!restricting_sids_match || !restricted_user_matches) {
+                AppendReport(L"bootstrap-localservice-restricted-caller-control=clone-validation-failed;user-localservice=" +
+                    std::to_wstring(restricted_user_matches ? 1 : 0) +
+                    L";restricting-sids-match=" +
+                    std::to_wstring(restricting_sids_match ? 1 : 0) +
+                    L";expected-count=" +
+                    std::to_wstring(restore_restricting_sids.size()) +
+                    L";actual-count=" +
+                    std::to_wstring(observed_restricting_sids.size()));
+            } else {
+                ReportTokenSnapshot(L"broker-bootstrap-localservice-restricted-caller-primary",
+                    restricted_keeper_primary.value);
+                Handle restricted_keeper_impersonation;
+                Check(DuplicateTokenEx(restricted_keeper_primary.value,
+                    TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation,
+                    TokenImpersonation, &restricted_keeper_impersonation.value),
+                    "DuplicateTokenEx(restricted genuine LocalService caller)");
+                if (!ImpersonateLoggedOnUser(restricted_keeper_impersonation.value))
+                    throw std::runtime_error("ImpersonateLoggedOnUser(restricted genuine LocalService caller) failed;win32=" +
+                        std::to_string(GetLastError()));
+                BOOL restricted_created = FALSE;
+                DWORD restricted_create_error = ERROR_SUCCESS;
+                HANDLE restricted_appcontainer_raw = nullptr;
+                BOOL restricted_reverted = FALSE;
+                DWORD restricted_revert_error = ERROR_SUCCESS;
+                try {
+                    Handle effective_restricted_keeper_thread_token;
+                    Check(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+                        &effective_restricted_keeper_thread_token.value),
+                        "OpenThreadToken(effective restricted genuine LocalService caller)");
+                    ReportTokenSnapshot(
+                        L"broker-bootstrap-localservice-restricted-caller-effective-thread",
+                        effective_restricted_keeper_thread_token.value);
+                    SetLastError(ERROR_SUCCESS);
+                    restricted_created = keeper_create_appcontainer_token(
+                        source_token.value, &security, &restricted_appcontainer_raw);
+                    restricted_create_error =
+                        restricted_created ? ERROR_SUCCESS : GetLastError();
+                } catch (...) {
+                    (void)RevertToSelf();
+                    throw;
+                }
+                restricted_reverted = RevertToSelf();
+                restricted_revert_error =
+                    restricted_reverted ? ERROR_SUCCESS : GetLastError();
+                Handle restricted_appcontainer;
+                restricted_appcontainer.value = restricted_appcontainer_raw;
+                if (!restricted_reverted)
+                    throw std::runtime_error("RevertToSelf after restricted genuine LocalService caller test failed;win32=" +
+                        std::to_string(restricted_revert_error));
+                Check(GetExitCodeProcess(keeper_process.value, &keeper_exit),
+                    "GetExitCodeProcess(LocalService bootstrap token keeper after restricted caller API call)");
+                if (keeper_exit != STILL_ACTIVE)
+                    throw std::runtime_error("LocalService bootstrap token keeper exited during restricted caller comparison");
+                AppendReport(L"bootstrap-localservice-restricted-caller-control=verified;user=S-1-5-19;source-restricting-sid-count=" +
+                    std::to_wstring(restore_restricting_sids.size()) +
+                    L";caller-restricting-sids-match=1;ordinary-groups-and-privileges-adjusted=0;appcontainer=" +
+                    (restricted_created ? L"created" : L"failed") +
+                    L";create-win32=" + std::to_wstring(restricted_create_error) +
+                    L";revert=1;revert-win32=0;keeper-alive-after=1");
+            }
+        }
     }
 
 
