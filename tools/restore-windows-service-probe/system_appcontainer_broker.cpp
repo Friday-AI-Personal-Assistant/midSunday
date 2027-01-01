@@ -7461,7 +7461,6 @@ void RunBroker() {
             (synthetic_sid_created ? L"created" : L"failed") +
             L";create-win32=" + std::to_wstring(synthetic_sid_create_error) +
             L";revert=1;revert-win32=0;keeper-alive-after=1");
-    }
 
 
     // Control: create a filtered LocalService token with no restricting SIDs.
@@ -7561,6 +7560,7 @@ void RunBroker() {
         (no_restricting_sids_appcontainer_created ? L"created" : L"failed") +
         L";create-win32=" + std::to_wstring(no_restricting_sids_create_error) +
         L";revert=1;revert-win32=0;keeper-alive-after=1");
+    }
 
 
     VerifyLaunchPaths();
