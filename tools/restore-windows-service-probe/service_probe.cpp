@@ -1942,6 +1942,12 @@ static void RunLocalServiceAppContainerStagingProbe() {
                 mapping.GenericExecute = 0x00020000 | kDirectoryTraverse; // STANDARD_RIGHTS_EXECUTE
                 mapping.GenericAll = kDirectoryFullAccess;
                 for (size_t index = 0; index < std::size(desired_accesses); ++index) {
+                    // AccessCheck expects generic bits to have been mapped by
+                    // the caller. Map a local copy so the generic-right probes
+                    // exercise the directory-specific mapping instead of
+                    // passing GENERIC_* through as invalid access bits.
+                    ACCESS_MASK mapped_desired_access = desired_accesses[index];
+                    MapGenericMask(&mapped_desired_access, &mapping);
                     std::vector<ULONG_PTR> privilege_storage(512);
                     DWORD privilege_storage_bytes = static_cast<DWORD>(
                         privilege_storage.size() * sizeof(ULONG_PTR));
@@ -1949,7 +1955,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     BOOL access_status = FALSE;
                     SetLastError(ERROR_SUCCESS);
                     const BOOL checked = AccessCheck(descriptor,
-                        accesscheck_impersonation_token, desired_accesses[index],
+                        accesscheck_impersonation_token, mapped_desired_access,
                         &mapping,
                         reinterpret_cast<PPRIVILEGE_SET>(privilege_storage.data()),
                         &privilege_storage_bytes, &granted_access, &access_status);
@@ -1959,6 +1965,7 @@ static void RunLocalServiceAppContainerStagingProbe() {
                            << L";allowed=" << (checked && access_status ? 1 : 0)
                            << L";desired=0x" << std::hex << std::uppercase
                            << desired_accesses[index]
+                           << L";mapped=0x" << mapped_desired_access
                            << L";granted=0x" << granted_access
                            << L";win32=" << std::dec << check_error;
                     AppendServiceReport(
