@@ -9702,6 +9702,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         L"localservice-appcontainer-object-dacl-accesscheck-",
         L"localservice-create-appcontainer-token-after-object-precreate=",
         L"localservice-lowbox-token-createprocessasuser=" ,
+        L"localservice-create-appcontainer-token-query-source-handle=",
         L"localservice-create-appcontainer-token=" ,
         L"localservice-direct-appcontainer-create=" ,
         L"localservice-appcontainer-inherited-desktop=",
