@@ -167,10 +167,12 @@ static std::wstring RegistryAccessCheckText(HKEY key, HANDLE impersonation_token
         L";granted=0x" + Hex(granted) + L";error=" + std::to_wstring(error);
 }
 
-// Read-only comparison of the same AppContainer mapping-key DACL against a
-// supplied token. The key is opened for KEY_READ only; AccessCheck evaluates
-// write rights without attempting any registry modification.
-static std::wstring ProbeMappingWriteAccessForToken(HANDLE source_token) {
+// Read-only comparison of the AppContainer mapping registry DACLs against a
+// supplied token. Keys are opened for KEY_READ only. AccessCheck evaluates the
+// exact rights observed as denied in the ProcMon trace; no registry modification
+// or permission change is attempted.
+static std::wstring ProbeMappingWriteAccessForToken(HANDLE source_token,
+    const std::wstring& package_sid) {
     HANDLE impersonation = nullptr;
     SetLastError(ERROR_SUCCESS);
     const BOOL duplicated = DuplicateTokenEx(source_token, TOKEN_QUERY, nullptr,
@@ -183,22 +185,55 @@ static std::wstring ProbeMappingWriteAccessForToken(HANDLE source_token) {
         CloseHandle(impersonation);
         return L"current-user-open-failed;status=" + std::to_wstring(current_user_status);
     }
-    const std::wstring path =
+    const std::wstring mapping_path =
         L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
-    HKEY mapping = nullptr;
-    const LSTATUS mapping_status = RegOpenKeyExW(current_user, path.c_str(), 0,
-        KEY_READ, &mapping);
-    std::wstring result;
-    if (mapping_status == ERROR_SUCCESS) {
-        result = L"set-value={" + RegistryAccessCheckText(mapping, impersonation, KEY_SET_VALUE) +
-            L"};create-subkey={" + RegistryAccessCheckText(mapping, impersonation, KEY_CREATE_SUB_KEY) + L"}";
-        RegCloseKey(mapping);
-    } else {
-        result = L"mapping-read-open-failed;status=" + std::to_wstring(mapping_status);
+    struct MappingRight {
+        const wchar_t* name;
+        ACCESS_MASK mask;
+    };
+    constexpr MappingRight rights[] = {
+        {L"query-value", KEY_QUERY_VALUE},
+        {L"set-value", KEY_SET_VALUE},
+        {L"create-subkey", KEY_CREATE_SUB_KEY},
+        {L"enumerate-subkeys", KEY_ENUMERATE_SUB_KEYS},
+        {L"notify", KEY_NOTIFY},
+        {L"delete", DELETE},
+        {L"read-control", READ_CONTROL},
+        {L"write-dac", WRITE_DAC},
+        {L"write-owner", WRITE_OWNER}
+    };
+    const std::wstring paths[] = {
+        L"root=" + mapping_path,
+        L"profile=" + mapping_path + L"\\" + package_sid,
+        L"children=" + mapping_path + L"\\" + package_sid + L"\\Children"
+    };
+    std::wstringstream output;
+    bool first_path = true;
+    for (const auto& named_path : paths) {
+        const size_t separator = named_path.find(L'=');
+        const std::wstring label = named_path.substr(0, separator);
+        const std::wstring key_path = named_path.substr(separator + 1);
+        HKEY key = nullptr;
+        const LSTATUS open_status = RegOpenKeyExW(current_user, key_path.c_str(), 0,
+            KEY_READ, &key);
+        if (!first_path) output << L";";
+        first_path = false;
+        output << label << L"={";
+        if (open_status != ERROR_SUCCESS) {
+            output << L"open-read-failed;status=" << open_status << L"}";
+            continue;
+        }
+        for (size_t i = 0; i < std::size(rights); ++i) {
+            if (i) output << L",";
+            output << rights[i].name << L"={" <<
+                RegistryAccessCheckText(key, impersonation, rights[i].mask) << L"}";
+        }
+        output << L"}";
+        RegCloseKey(key);
     }
     RegCloseKey(current_user);
     CloseHandle(impersonation);
-    return result;
+    return output.str();
 }
 
 // ---------------------------------------------------------------- token snapshots
@@ -1137,7 +1172,7 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
         HANDLE test_token = spec.direct ? source : derived;
         if (spec.id == L"M5-full" || spec.id == L"R-direct") {
             ReportText(L"mx.case[" + label + L"].mapping-write-access-token={" +
-                ProbeMappingWriteAccessForToken(test_token) + L"}");
+                ProbeMappingWriteAccessForToken(test_token, ctx.package_sid_text) + L"}");
         }
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
             HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
