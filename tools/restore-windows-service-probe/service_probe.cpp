@@ -6961,11 +6961,15 @@ static std::string DescribeDirectoryAcl(const std::wstring& path) {
 }
 static void CreateProtectedDirectory(const std::wstring& path, const std::wstring& service_sid,
     const std::wstring& harness_sid, bool allow_peer_traverse,
-    const std::wstring& appcontainer_sid = L"") {
-    // The harness identity is explicitly trusted for fixture inspection and
-    // cleanup. The unrelated standard-user peer remains absent from this ACL.
+    const std::wstring& appcontainer_sid = L"", bool deny_harness_delete_child = false) {
+    // The harness identity is trusted for fixture inspection and cleanup.
+    // On the service staging root, omit FILE_DELETE_CHILD while retaining
+    // DELETE on individual inherited children. This prevents the harness from
+    // deleting a protected child directory through its parent DACL.
+    const std::wstring harness_rights = deny_harness_delete_child
+        ? L"0x001F01BF" : L"FA";
     std::wstring sddl = L"O:LSD:P(A;OICI;FA;;;LS)(A;OICI;FA;;;" + service_sid +
-        L")(A;OICI;FA;;;SY)(A;OICI;FA;;;" + harness_sid + L")";
+        L")(A;OICI;FA;;;SY)(A;OICI;" + harness_rights + L";;;" + harness_sid + L")";
     if (allow_peer_traverse) sddl += L"(A;OICI;0x001200A9;;;AU)";
     // The exact AppContainer SID can traverse this root to reach its executable,
     // but cannot enumerate it or inherit access to unrelated staged files.
@@ -6984,7 +6988,7 @@ static void CreateProtectedDirectory(const std::wstring& path, const std::wstrin
 }
 static void VerifyProtectedDirectory(const std::wstring& path, const std::wstring& service_sid,
     const std::wstring& harness_sid, bool allow_peer_traverse,
-    const std::wstring& appcontainer_sid = L"") {
+    const std::wstring& appcontainer_sid = L"", bool deny_harness_delete_child = false) {
     PSID owner = nullptr;
     PACL dacl = nullptr;
     ScopedLocalAllocation<PSECURITY_DESCRIPTOR> descriptor;
@@ -7034,7 +7038,9 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
                 if(ace->Mask!=FILE_ALL_ACCESS || service_ace) unexpected=true;
                 service_ace=true;
             } else if(EqualSid(sid,expected_harness.value)) {
-                if(ace->Mask!=FILE_ALL_ACCESS || harness_ace) unexpected=true;
+                const DWORD expected_harness_mask = deny_harness_delete_child
+                    ? (FILE_ALL_ACCESS & ~FILE_DELETE_CHILD) : FILE_ALL_ACCESS;
+                if(ace->Mask!=expected_harness_mask || harness_ace) unexpected=true;
                 harness_ace=true;
             } else if(EqualSid(sid,expected_system.value)) {
                 if(ace->Mask!=FILE_ALL_ACCESS || system_ace) unexpected=true;
@@ -7057,7 +7063,7 @@ static void VerifyProtectedDirectory(const std::wstring& path, const std::wstrin
     if (!valid_owner || !local_service_ace || !service_ace || !harness_ace || !system_ace ||
         (allow_peer_traverse && !authenticated_ace) || (!appcontainer_sid.empty() && !appcontainer_ace) ||
         !protected_dacl || !dacl || unexpected)
-        throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional peer/AppContainer traversal ACEs");
+        throw std::runtime_error("staging directory DACL is not the exact protected service/harness/SYSTEM allow-list with only the optional peer/AppContainer traversal ACEs and configured harness delete-child policy");
 }
 static void SetAndVerifyAppContainerExecutableFileSecurity(const std::wstring& path,
     const std::wstring& service_sid, const std::wstring& harness_sid, const std::wstring& appcontainer_sid) {
@@ -9904,9 +9910,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     // traverse-only access on both levels; do not grant enumeration or inherit
     // access to sibling content.
     CreateProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true, package_sid_text);
-    CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false, package_sid_text);
+    CreateProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false,
+        package_sid_text, true);
     VerifyProtectedDirectory(cleanup.staging_parent, service_sid, harness_sid, true, package_sid_text);
-    VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false, package_sid_text);
+    VerifyProtectedDirectory(cleanup.staging_root, service_sid, harness_sid, false,
+        package_sid_text, true);
 
     // The workflow initially places the fixture in the interactive runner's
     // temporary directory. LocalService must not depend on that user's TEMP ACL
