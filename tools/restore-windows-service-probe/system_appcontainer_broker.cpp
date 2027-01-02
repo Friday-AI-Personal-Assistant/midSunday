@@ -6985,17 +6985,79 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
             L";result=duplicate-failed;win32=" + std::to_wstring(GetLastError()));
         return;
     }
-    if (!ImpersonateLoggedOnUser(impersonation_token.value)) {
-        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
-            L";result=impersonation-failed;win32=" + std::to_wstring(GetLastError()));
-        return;
-    }
-
     const wchar_t* section_names[] = {
         L"\\KnownDlls\\ntdll.dll",
         L"\\KnownDlls\\kernel32.dll",
         L"\\KnownDlls\\KernelBase.dll"
     };
+    using NtQuerySecurityObjectFunction = LONG (NTAPI *)(
+        HANDLE, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, ULONG, PULONG);
+    auto nt_query_security_object = ntdll
+        ? reinterpret_cast<NtQuerySecurityObjectFunction>(
+            GetProcAddress(ntdll, "NtQuerySecurityObject"))
+        : nullptr;
+    if (!nt_query_security_object) {
+        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            L";result=security-query-unavailable;win32=" + std::to_wstring(GetLastError()));
+        return;
+    }
+
+    // Query the real object security descriptors while the broker retains its
+    // SYSTEM process identity. This is read-only: no DACL or object state is changed.
+    std::vector<std::wstring> section_security_descriptors;
+    section_security_descriptors.reserve(std::size(section_names));
+    for (const wchar_t* section_name : section_names) {
+        ProbeUnicodeString name{};
+        name.Length = static_cast<USHORT>(wcslen(section_name) * sizeof(wchar_t));
+        name.MaximumLength = name.Length;
+        name.Buffer = const_cast<PWSTR>(section_name);
+        ProbeObjectAttributes attributes{};
+        attributes.Length = sizeof(attributes);
+        attributes.ObjectName = &name;
+        attributes.Attributes = 0x40; // OBJ_CASE_INSENSITIVE
+        HANDLE section = nullptr;
+        const LONG open_status = nt_open_section(&section, READ_CONTROL, &attributes);
+        if (open_status < 0 || !section) {
+            wchar_t status_hex[16]{};
+            swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(open_status));
+            throw std::runtime_error("SYSTEM could not open KnownDll section for READ_CONTROL;ntstatus=" +
+                std::string(status_hex));
+        }
+        ULONG required = 0;
+        const SECURITY_INFORMATION security_information =
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        (void)nt_query_security_object(section, security_information, nullptr, 0, &required);
+        if (required == 0) {
+            CloseHandle(section);
+            throw std::runtime_error("NtQuerySecurityObject did not report a security descriptor size");
+        }
+        std::vector<BYTE> descriptor(required);
+        const LONG query_status = nt_query_security_object(
+            section, security_information,
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+            static_cast<ULONG>(descriptor.size()), &required);
+        if (query_status < 0) {
+            CloseHandle(section);
+            wchar_t status_hex[16]{};
+            swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(query_status));
+            throw std::runtime_error("NtQuerySecurityObject failed;ntstatus=" +
+                std::string(status_hex));
+        }
+        LPWSTR sddl = nullptr;
+        Check(ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            reinterpret_cast<PSECURITY_DESCRIPTOR>(descriptor.data()),
+            SDDL_REVISION_1, security_information, &sddl, nullptr),
+            "ConvertSecurityDescriptorToStringSecurityDescriptorW(KnownDll)");
+        section_security_descriptors.emplace_back(sddl);
+        LocalFree(sddl);
+        CloseHandle(section);
+    }
+
+    if (!ImpersonateLoggedOnUser(impersonation_token.value)) {
+        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            L";result=impersonation-failed;win32=" + std::to_wstring(GetLastError()));
+        return;
+    }
     struct AccessCase { const wchar_t* label; ACCESS_MASK mask; };
     const AccessCase access_cases[] = {
         {L"SECTION_QUERY", 0x0001},
@@ -7003,6 +7065,7 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
         {L"SECTION_MAP_EXECUTE", 0x0008},
         {L"combined", 0x0001 | 0x0004 | 0x0008}
     };
+    size_t section_index = 0;
     for (const wchar_t* section_name : section_names) {
         for (const auto& access_case : access_cases) {
             ProbeUnicodeString name{};
@@ -7019,14 +7082,19 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
             wchar_t mask_hex[16]{};
             swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(status));
             swprintf_s(mask_hex, L"%08X", static_cast<unsigned long>(access_case.mask));
-            AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            std::wstring access_record =
+                L"known-dll-section-access=case=" + std::wstring(label) +
                 L";object=" + section_name +
                 L";access=" + access_case.label +
                 L";mask=0x" + mask_hex +
                 L";ntstatus=0x" + status_hex +
-                L";opened=" + (status >= 0 ? std::wstring(L"1") : std::wstring(L"0")));
+                L";opened=" + (status >= 0 ? std::wstring(L"1") : std::wstring(L"0"));
+            if (_wcsicmp(access_case.label, L"SECTION_QUERY") == 0)
+                access_record += L";security-descriptor=" + section_security_descriptors.at(section_index);
+            AppendReport(access_record);
             if (status >= 0 && section) CloseHandle(section);
         }
+        ++section_index;
     }
     const BOOL reverted = RevertToSelf();
     if (!reverted)
