@@ -6948,6 +6948,81 @@ void AuthenticateSourceServicePipe(HANDLE source_process, DWORD source_pid,
 }
 
 
+// Read-only diagnostic: compare restricted-token access to the KnownDlls
+// section objects used during process startup. No object ACLs are modified.
+void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
+    struct ProbeUnicodeString {
+        USHORT Length;
+        USHORT MaximumLength;
+        PWSTR Buffer;
+    };
+    struct ProbeObjectAttributes {
+        ULONG Length;
+        HANDLE RootDirectory;
+        ProbeUnicodeString* ObjectName;
+        ULONG Attributes;
+        PVOID SecurityDescriptor;
+        PVOID SecurityQualityOfService;
+    };
+    using NtOpenSectionFunction = LONG (NTAPI *)(
+        PHANDLE, ACCESS_MASK, ProbeObjectAttributes*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto nt_open_section = ntdll
+        ? reinterpret_cast<NtOpenSectionFunction>(
+            GetProcAddress(ntdll, "NtOpenSection"))
+        : nullptr;
+    if (!nt_open_section) {
+        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            L";result=unavailable;win32=" + std::to_wstring(GetLastError()));
+        return;
+    }
+
+    Handle impersonation_token;
+    if (!DuplicateTokenEx(primary_token, TOKEN_QUERY | TOKEN_IMPERSONATE,
+            nullptr, SecurityImpersonation, TokenImpersonation,
+            &impersonation_token.value)) {
+        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            L";result=duplicate-failed;win32=" + std::to_wstring(GetLastError()));
+        return;
+    }
+    if (!ImpersonateLoggedOnUser(impersonation_token.value)) {
+        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            L";result=impersonation-failed;win32=" + std::to_wstring(GetLastError()));
+        return;
+    }
+
+    const wchar_t* section_names[] = {
+        L"\\KnownDlls\\ntdll.dll",
+        L"\\KnownDlls\\kernel32.dll",
+        L"\\KnownDlls\\KernelBase.dll"
+    };
+    for (const wchar_t* section_name : section_names) {
+        ProbeUnicodeString name{};
+        name.Length = static_cast<USHORT>(wcslen(section_name) * sizeof(wchar_t));
+        name.MaximumLength = name.Length;
+        name.Buffer = const_cast<PWSTR>(section_name);
+        ProbeObjectAttributes attributes{};
+        attributes.Length = sizeof(attributes);
+        attributes.ObjectName = &name;
+        attributes.Attributes = 0x40; // OBJ_CASE_INSENSITIVE
+        HANDLE section = nullptr;
+        constexpr ACCESS_MASK section_access = 0x0001 | 0x0004 | 0x0008;
+        const LONG status = nt_open_section(&section, section_access, &attributes);
+        wchar_t status_hex[16]{};
+        swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(status));
+        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+            L";object=" + section_name +
+            L";ntstatus=0x" + status_hex +
+            L";opened=" + (status >= 0 ? std::wstring(L"1") : std::wstring(L"0")));
+        if (status >= 0 && section) CloseHandle(section);
+    }
+    const BOOL reverted = RevertToSelf();
+    if (!reverted)
+        throw std::runtime_error("RevertToSelf(KnownDll section diagnostic) failed;win32=" +
+            std::to_string(GetLastError()));
+}
+
+
 void RunBroker() {
     const DWORD source_pid = VerifyScmSourceService();
     Handle own_token;
@@ -7941,6 +8016,8 @@ void RunBroker() {
             !Contains(actual_reduced_sids, L"S-1-5-18") ||
             !Contains(actual_reduced_sids, L"S-1-1-0"))
             throw std::runtime_error("Reduced SYSTEM primary caller token failed exact SID validation");
+        ProbeKnownDllSectionAccess(L"system-plus-everyone",
+            reduced_system_primary.value);
         run_primary_caller_process_control(L"system-reduced-privileges",
             reduced_system_primary.value,
             std::vector<std::wstring>{L"S-1-5-18", L"S-1-1-0"},
@@ -7976,6 +8053,8 @@ void RunBroker() {
             actual_system_only_sids.size() != 1 ||
             !Contains(actual_system_only_sids, L"S-1-5-18"))
             throw std::runtime_error("SYSTEM-only primary caller token failed exact SID validation");
+        ProbeKnownDllSectionAccess(L"system-only",
+            system_only_primary.value);
         run_primary_caller_process_control(L"system-only-restricted",
             system_only_primary.value,
             std::vector<std::wstring>{L"S-1-5-18"},
