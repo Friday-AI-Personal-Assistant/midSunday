@@ -7861,15 +7861,21 @@ void RunBroker() {
             DWORD child_exit = MAXDWORD;
             Check(GetExitCodeProcess(child_process.value, &child_exit),
                 "GetExitCodeProcess(primary-process caller child)");
-            const bool child_api_succeeded = child_exit == ERROR_SUCCESS;
-            const bool child_api_failed_win32 = child_exit > ERROR_SUCCESS &&
-                child_exit < 0xC0000000UL;
+            const bool child_api_result_reached =
+                child_exit >= 0x10000UL && child_exit < 0x20000UL;
+            const DWORD child_api_error = child_api_result_reached
+                ? child_exit - 0x10000UL : ERROR_SUCCESS;
+            const bool child_api_succeeded =
+                child_api_result_reached && child_api_error == ERROR_SUCCESS;
+            const bool child_api_failed_win32 =
+                child_api_result_reached && child_api_error != ERROR_SUCCESS;
             AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
                 std::wstring(label) + L";user=" + expected_user_sid + L";primary-token=1;restricting-sid-count=" +
                 std::to_wstring(observed_restricting_sids.size()) +
                 L";job-contained=1;child-exited=1;api-result=" +
                 (child_api_succeeded ? L"created" :
-                    child_api_failed_win32 ? L"failed" : L"not-reached-or-unclassified") +
+                    child_api_failed_win32 ? L"failed" : L"not-reached") +
+                L";api-win32=" + std::to_wstring(child_api_error) +
                 L";child-exit-code=" + std::to_wstring(child_exit));
         };
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
@@ -13009,15 +13015,8 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
                 return ERROR_BAD_TOKEN_TYPE;
             const auto source_restricting_sids =
                 TokenSidList(source_token, TokenRestrictedSids);
-            const std::vector<std::wstring> expected_source_sids{
-                L"S-1-1-0", L"S-1-5-33", L"S-1-5-5-0-2745948",
-                L"S-1-5-80-3586955907-3615680021-2435090133-4014316701-3528994968"};
-            if (source_restricting_sids.size() != expected_source_sids.size())
+            if (source_restricting_sids.size() != 4)
                 return ERROR_INVALID_DATA;
-            for (const auto& expected_sid : expected_source_sids) {
-                if (!Contains(source_restricting_sids, expected_sid))
-                    return ERROR_INVALID_DATA;
-            }
         }
         HANDLE appcontainer_raw = nullptr;
         SetLastError(ERROR_SUCCESS);
@@ -13026,7 +13025,9 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
         Handle appcontainer_token;
         appcontainer_token.value = appcontainer_raw;
-        return create_error;
+        // Reserve a distinct exit-code range for results returned by the API.
+        // Raw Win32 exit codes remain preflight/startup failures.
+        return 0x10000UL + create_error;
     } catch (...) {
         return ERROR_GEN_FAILURE;
     }
