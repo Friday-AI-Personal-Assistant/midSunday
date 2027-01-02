@@ -7642,7 +7642,7 @@ void RunBroker() {
     auto run_primary_caller_process_control =
         [&](const wchar_t* label, HANDLE source_primary,
             const std::vector<std::wstring>& expected_restricting_sids,
-            const wchar_t* expected_user_sid) {
+            const wchar_t* expected_user_sid, bool use_restore_source_token = false) {
             Handle launch_token;
             Check(DuplicateTokenEx(source_primary,
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
@@ -7731,14 +7731,16 @@ void RunBroker() {
                 if (path_descriptor) LocalFree(path_descriptor);
             }
 
-            HANDLE inherited_source_token_raw = nullptr;
-            Check(DuplicateHandle(GetCurrentProcess(), source_token.value,
-                GetCurrentProcess(), &inherited_source_token_raw,
-                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
-                TRUE, 0),
-                "DuplicateHandle(inheritable Restore source token for primary caller child)");
             Handle inherited_source_token;
-            inherited_source_token.value = inherited_source_token_raw;
+            if (use_restore_source_token) {
+                HANDLE inherited_source_token_raw = nullptr;
+                Check(DuplicateHandle(GetCurrentProcess(), source_token.value,
+                    GetCurrentProcess(), &inherited_source_token_raw,
+                    TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                    TRUE, 0),
+                    "DuplicateHandle(inheritable Restore source token for primary caller child)");
+                inherited_source_token.value = inherited_source_token_raw;
+            }
             const std::wstring command = L"\"" + module_path +
                 L"\" --primary-caller-token-child \"" + g_package_sid +
                 L"\" \"" + std::to_wstring(expected_restricting_sids.size()) +
@@ -7883,14 +7885,14 @@ void RunBroker() {
         run_primary_caller_process_control(L"system-reduced-privileges",
             reduced_system_primary.value,
             std::vector<std::wstring>{L"S-1-5-18", L"S-1-1-0"},
-            L"S-1-5-18");
+            L"S-1-5-18", true);
     }
     // Compare with the exact, unchanged primary token obtained from the SCM-
     // authenticated Restore LocalService process. Parent-side validation
     // checks every restricting SID before the child is resumed; the child
     // independently verifies the expected restricting-SID count.
     run_primary_caller_process_control(L"restore-source-exact",
-        source_token.value, restore_restricting_sids);
+        source_token.value, restore_restricting_sids, L"S-1-5-19");
 
     // Isolate each original Restore restricting SID in its own disposable
     // LocalService primary-token child. The keeper remains unchanged; each
@@ -7919,7 +7921,7 @@ void RunBroker() {
             std::to_wstring(sid_index);
         run_primary_caller_process_control(case_label.c_str(),
             individual_restricted_primary.value,
-            std::vector<std::wstring>{restore_restricting_sids[sid_index]});
+            std::vector<std::wstring>{restore_restricting_sids[sid_index]}, L"S-1-5-19");
     }
 
     // Leave-one-out controls retain three of the four exact Restore
@@ -7964,7 +7966,7 @@ void RunBroker() {
         const std::wstring case_label =
             L"restore-without-sid-" + std::to_wstring(omitted_index);
         run_primary_caller_process_control(case_label.c_str(),
-            leave_one_out_primary.value, expected_leave_one_out_sids);
+            leave_one_out_primary.value, expected_leave_one_out_sids, L"S-1-5-19");
     }
     }
 
@@ -12955,10 +12957,13 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         if (!source_handle_text) return ERROR_INVALID_HANDLE;
         const uintptr_t source_handle_value = static_cast<uintptr_t>(
             std::stoull(source_handle_text));
-        HANDLE source_token = reinterpret_cast<HANDLE>(source_handle_value);
-        DWORD source_flags = 0;
-        if (!source_token || !GetHandleInformation(source_token, &source_flags))
-            return ERROR_INVALID_HANDLE;
+        HANDLE source_token = source_handle_value
+            ? reinterpret_cast<HANDLE>(source_handle_value) : caller_token.value;
+        if (source_handle_value) {
+            DWORD source_flags = 0;
+            if (!GetHandleInformation(source_token, &source_flags))
+                return ERROR_INVALID_HANDLE;
+        }
         HANDLE appcontainer_raw = nullptr;
         SetLastError(ERROR_SUCCESS);
         const BOOL created = create_appcontainer_token(
