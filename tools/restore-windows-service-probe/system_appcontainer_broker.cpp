@@ -8053,6 +8053,16 @@ void RunBroker() {
         };
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
         std::vector<std::wstring>{}, L"S-1-5-19");
+    // Matched source-token/caller-token control: keep the caller as the
+    // genuine unrestricted LocalService primary token, but pass the exact
+    // unchanged SCM Restore source token through the same single inherited
+    // handle path used by the SYSTEM controls. This separates caller-token
+    // restrictions from source-token restrictions without changing either
+    // token or the production service configuration.
+    run_primary_caller_process_control(
+        L"bootstrap-localservice-caller-exact-restore-source",
+        keeper_primary.value, std::vector<std::wstring>{},
+        L"S-1-5-19", true);
     // Everyone has an ordinary-group ACE path on standard Windows resources,
     // unlike the synthetic SID. This makes the restricted primary child a
     // meaningful API test rather than a possible image-loader access denial.
