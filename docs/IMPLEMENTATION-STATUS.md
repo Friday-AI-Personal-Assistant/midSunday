@@ -157,9 +157,9 @@
 
 # Implementation status
 
-**Audit date:** 2026-12-24  
+**Audit date:** 2027-01-02  
 **Audited branch:** `main`  
-**Latest checked cross-platform run:** #1381 — Windows, Linux, and the repository history secret scan passed; macOS was still queued at the last check. The Windows Restore Worker protocol tests passed 31/31 (one ignored), and the Windows core suite passed 663/663. This test-only correction does not change Restore readiness. The latest focused Windows Restore security probe, #372, passed its disposable SYSTEM-broker proof, but direct restricted-LocalService `CreateAppContainerToken` still fails with Win32 error 5. Restore remains unavailable.
+**Latest checked cross-platform run:** #1485 — Windows, Linux, macOS, and the Gitleaks repository-history scan all passed. The #1433–#1485 ledger records 52 successful runs and one failed intermediate run (#1465); #1466 corrected the missing Worker Bridge test import and all four jobs passed. The #1485 same-user access check is limited to a disposable CI workspace and is not proof of the real application data directory's ACL or restricted-token isolation. The focused Windows Restore security probe is separate: #794 failed and #795 is queued; #795 uses an ordinary same-user child process and is not restricted-token proof. Direct restricted-LocalService `CreateAppContainerToken` still returns Win32 error 5. Restore remains unavailable.
 
 ## Restore Worker process transport
 
@@ -646,6 +646,88 @@ The focused Windows probe now verifies a two-handle resource grant with distinct
 - #1410–#1431 all passed. They were triggered by documentation/audit commits: Worker owner-crash proof notes (#1410–#1412), broker threat-model updates (#1413, #1417, #1421), Restore and authenticated-pipe run documentation (#1414–#1420, #1423–#1424, #1428–#1431), and repository-audit records (#1422, #1425–#1427). The individual run links are recorded in the matching #1409–#1432 ledger in `CHANGELOG.md`.
 - #1432 passed after the #460 shared Rust bridge change. Windows, Linux, macOS, and Gitleaks jobs succeeded. Windows-specific AppContainer and handle-bound deletion checks were skipped on Linux/macOS. [#1432](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52467644189)
 - These cross-platform passes do not replace the focused Windows Restore workflow. The Windows Restore #460 job passed its new bridge regression (8/8) and Worker protocol tests (31 passed, 0 failed, 1 ignored), but direct restricted-LocalService `CreateAppContainerToken` still returns Win32 error 5. Restore remains unavailable; no production security boundary was relaxed.
+
+
+## 2026-12-29 to 2027-01-02 — Cross-platform build run ledger (#1433–#1485)
+
+This ledger continues the earlier #1409–#1432 record. It covers 53 consecutive runs of **midSunday — Cross-platform build**. **52 passed and one intermediate run (#1465) failed.** The failed attempt is retained below; the correction in #1466 passed. Every run below is linked individually so the audit trail remains verifiable.
+
+### Run-by-run record
+
+- **#1433 passed** — Record Windows Restore probe runs #457–#460. [Run #1433](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52471542567)
+- **#1434 passed** — Record cross-platform build runs #1409–#1432. [Run #1434](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52471622627)
+- **#1435 passed** — Record Windows Restore diagnostics #461–#466. [Run #1435](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52478151287)
+- **#1436 passed** — Record Windows Restore diagnostics #461–#466. [Run #1436](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52478174345)
+- **#1437 passed** — Record Windows Restore diagnostics #467–#472. [Run #1437](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52486145499)
+- **#1438 passed** — Record Windows Restore diagnostics #467–#472. [Run #1438](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52486154901)
+- **#1439 passed** — Record Windows Restore runs #473–#490. [Run #1439](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52504049334)
+- **#1440 passed** — Record Windows Restore status through #490. [Run #1440](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52504054968)
+- **#1441 passed** — Record Windows Restore runs #491–#497. [Run #1441](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52512258095)
+- **#1442 passed** — Record Windows Restore probe runs #498–#506. [Run #1442](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52520123137)
+- **#1443 passed** — Record Windows Restore probe runs #498–#506. [Run #1443](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52520131407)
+- **#1444 passed** — Record Windows Restore probe runs #507–#514. [Run #1444](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52525502212)
+- **#1445 passed** — Record Windows Restore probe runs #507–#514. [Run #1445](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52525509847)
+- **#1446 passed** — Record Windows Restore probe runs #515–#525. [Run #1446](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52541316079)
+- **#1447 passed** — Record Windows Restore probe runs #526–#534. [Run #1447](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52554440566)
+- **#1448 passed** — Record Windows Restore probe runs #526–#534. [Run #1448](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52554449425)
+- **#1449 passed** — Record Windows Restore probe runs #535–#545. [Run #1449](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52690039881)
+- **#1450 passed** — Record Windows Restore probe runs #535–#545. [Run #1450](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52690047554)
+- **#1451 passed** — Record Windows Restore probe runs #546–#557. [Run #1451](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52695874511)
+- **#1452 passed** — Record Windows Restore probe runs #546–#557. [Run #1452](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52696685033)
+- **#1453 passed** — Record Windows Restore probe findings through #564. [Run #1453](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52701752443)
+- **#1454 passed** — Record Windows Restore token comparison runs #565–#573. [Run #1454](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52705412425)
+- **#1455 passed** — Document Windows Restore probe runs #558–#573 in changelog. [Run #1455](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52707318646)
+- **#1456 passed** — Document Windows Restore diagnostics #574–#588. [Run #1456](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52727808915)
+- **#1457 passed** — Document Windows Restore probe results #589–#600. [Run #1457](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52743054715)
+- **#1458 passed** — Document Windows Restore probe runs #601–#613. [Run #1458](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52761279831)
+- **#1459 passed** — Document Windows Restore probe runs #614–#621. [Run #1459](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52771472196)
+- **#1460 passed** — Document Windows Restore probe runs #622–#628. [Run #1460](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52781076852)
+- **#1461 passed** — Document Windows Restore probe runs #629–#639. [Run #1461](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52921227736)
+- **#1462 passed** — Document Windows Restore probe runs #640–#656. [Run #1462](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52938636286)
+- **#1463 passed** — Document Windows Restore probe runs #657–#667. [Run #1463](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52949537796)
+- **#1464 passed** — Test broker rejection of unexpected operation payloads. [Run #1464](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52959796560)
+- **#1465 FAILED** — Require explicit broker operation authorization. [Run #1465](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52963190958)
+- **#1466 passed** — Fix Worker Bridge test operation import. [Run #1466](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52965072255)
+- **#1467 passed** — Document Windows Restore probe runs #668–#686. [Run #1467](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52976471703)
+- **#1468 passed** — Document Windows Restore findings through run 695. [Run #1468](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/52994046250)
+- **#1469 passed** — Document Windows Restore findings through #716; expose synthetic restricting-SID control. [Run #1469](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53126950049)
+- **#1470 passed** — Correct Windows Restore documentation and restore Roadmap. [Run #1470](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53127309463)
+- **#1471 passed** — Document Windows Restore probe results #717–#727. [Run #1471](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53142246234)
+- **#1472 passed** — Update Changelog with Windows Restore runs #717–#727. [Run #1472](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53142273536)
+- **#1473 passed** — Document Windows Restore probe results #728–#742. [Run #1473](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53152886521)
+- **#1474 passed** — Update changelog for Windows Restore probe #728–#742. [Run #1474](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53152893783)
+- **#1475 passed** — Document Windows Restore probe evidence #743–#754. [Run #1475](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53243980848)
+- **#1476 passed** — Update changelog with Windows Restore probe #743–#754. [Run #1476](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53244004997)
+- **#1477 passed** — Document Windows Restore diagnostics #755–#775. [Run #1477](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53258501223)
+- **#1478 passed** — Test unrestricted LocalService caller with exact Restore source token. [Run #1478](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53258713816)
+- **#1479 passed** — Document Windows Restore investigation #776–#784. [Run #1479](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53264168917)
+- **#1480 passed** — Add read-only Windows Restore workspace DACL probe. [Run #1480](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53270926812)
+- **#1481 passed** — Fix Windows Restore ACL probe path lifetime. [Run #1481](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53270947090)
+- **#1482 passed** — Validate and expose Windows Restore ACL probe report. [Run #1482](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53274756532)
+- **#1483 passed** — Require complete Windows Restore ACL report fields. [Run #1483](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53274781789)
+- **#1484 passed** — Require and emit complete Windows Restore ACL entries. [Run #1484](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53276897668)
+- **#1485 passed** — Probe same-user access to disposable Restore workspace. [Run #1485](https://github.com/Friday-AI-Personal-Assistant/midSunday/actions/runs/53279054811)
+
+### What these runs verified
+
+- **#1433–#1463 and #1467–#1477, #1479:** documentation and audit-history commits recording the concurrent Windows Restore investigation. These runs are CI verification of those repository commits; they are not 40-plus separate cross-platform feature changes. The paired entries are kept separate because each was a distinct workflow run and commit.
+- **#1464:** added a protocol regression proving that Ping and Status requests carrying unexpected payload bytes are rejected as `UnexpectedPayload`. The cross-platform workflow passed.
+- **#1465:** introduced an explicit, non-cloneable broker-operation authorization capability and updated the Worker Bridge to require it. The workflow failed in the bounded Restore Worker bridge/process integration test on Windows, Linux, and macOS; the Gitleaks history scan passed. This was a test-code integration failure, not evidence that the protocol accepted an unauthorized operation.
+- **#1466:** imported the missing `OP_PING` test constant used by the updated Worker Bridge tests. All four jobs then passed, correcting the #1465 regression.
+- **#1478:** added a matched diagnostic control: an unrestricted LocalService caller was given the exact unchanged SCM Restore source token through the existing handle path. This isolates caller-token restrictions from source-token restrictions; it does not modify either token or production service configuration. The cross-platform workflow passed.
+- **#1480:** added read-only Windows ACL reporting for disposable app-data-shaped fixtures, including the Restore data directory, workspace root, and plaintext workspace. It reports owner SID, inheritance protection, SDDL, and access-control entries; it does not change ACLs.
+- **#1481:** fixed the lifetime of the workspace-root path used by that diagnostic.
+- **#1482:** parsed and validated the PowerShell JSON report, requiring owner SID, inheritance-protection state, SDDL, and an access-entry array.
+- **#1483:** strengthened the report checks so owner SID and SDDL must be non-empty.
+- **#1484:** required at least one access-control entry and emitted the complete report to the workflow log.
+- **#1485:** added a separate ordinary PowerShell process under the same Windows user to test listing, reading, writing, renaming, and deleting a disposable plaintext canary. The run passed all four workflow jobs. The disposable same-user test demonstrates access in the CI fixture; it does **not** prove the real application data directory has the same ACL, does not test a restricted token, and does not establish a secure Restore boundary.
+
+### CI result and evidence boundary
+
+Across #1433–#1485, the Windows, Linux, and macOS build jobs and the Gitleaks repository-history scan passed in 52 runs. In #1465, the three platform build/test jobs failed at the same bounded Worker bridge/process integration step while Gitleaks passed; #1466 corrected the missing test import and all four jobs passed. In #1480–#1485, the Windows Restore workspace ACL work remained read-only or confined to disposable fixtures. Linux/macOS results are cross-platform build/test results, not execution of Windows-only ACL APIs.
+
+These cross-platform passes do not replace the focused Windows Restore security probe. They do not prove restricted-token isolation, production app-data ACLs, production broker installation/authorization, crash-safe transaction recovery, or physical Windows 10/11 readiness. The direct restricted-LocalService `CreateAppContainerToken` failure (Win32 error 5) remains unresolved. Restore remains unavailable; no production security boundary or permission was weakened.
+
 
 
 ### Windows Restore — AppContainer caller-context diagnostics (#461–#466, 2026-12-29)
