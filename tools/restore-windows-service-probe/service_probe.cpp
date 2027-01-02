@@ -10644,8 +10644,8 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         }
         wchar_t runner_temp[MAX_PATH]{};
         const DWORD runner_temp_length = GetEnvironmentVariableW(
-            L"RUNNER_TEMP", runner_temp, static_cast<DWORD>(std::size(runner_temp)));
-        if (runner_temp_length == 0 || runner_temp_length >= std::size(runner_temp))
+            L"RUNNER_TEMP", runner_temp, static_cast<DWORD>(MAX_PATH));
+        if (runner_temp_length == 0 || runner_temp_length >= MAX_PATH)
             throw std::runtime_error("RUNNER_TEMP is unavailable for the KnownDll diagnostic artifact");
         const auto known_dll_output_path = std::filesystem::path(runner_temp) /
             L"midsunday-known-dll-section-access.txt";
