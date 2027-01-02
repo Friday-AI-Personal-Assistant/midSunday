@@ -7798,8 +7798,7 @@ void RunBroker() {
         [&](const wchar_t* label, HANDLE source_primary,
             const std::vector<std::wstring>& expected_restricting_sids,
             const wchar_t* expected_user_sid, bool use_restore_source_token = false,
-            bool impersonate_restore_source = false,
-            bool impersonate_process_caller = false) {
+            unsigned long thread_impersonation_mode = 0) {
             Handle launch_token;
             Check(DuplicateTokenEx(source_primary,
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
@@ -7904,8 +7903,7 @@ void RunBroker() {
                 L"\" \"" + expected_user_sid + L"\" \"" +
                 std::to_wstring(reinterpret_cast<uintptr_t>(inherited_source_token.value)) +
                 L"\" \"" + g_service_sid + L"\" \"" +
-                (impersonate_restore_source ? L"1" :
-                    (impersonate_process_caller ? L"2" : L"0")) + L"\"";
+                std::to_wstring(thread_impersonation_mode) + L"\"";
             std::vector<wchar_t> mutable_command(command.begin(), command.end());
             mutable_command.push_back(L'\0');
 
@@ -8075,7 +8073,7 @@ void RunBroker() {
     run_primary_caller_process_control(
         L"bootstrap-localservice-thread-impersonation-exact-restore-source",
         keeper_primary.value, std::vector<std::wstring>{},
-        L"S-1-5-19", true, true);
+        L"S-1-5-19", true, 1);
     // Keep the exact Restore source token as the API input, but use an
     // unrestricted LocalService impersonation token derived from the child
     // process caller. This distinguishes thread impersonation itself from
@@ -8083,7 +8081,26 @@ void RunBroker() {
     run_primary_caller_process_control(
         L"bootstrap-localservice-thread-impersonation-unrestricted-exact-restore-source",
         keeper_primary.value, std::vector<std::wstring>{},
-        L"S-1-5-19", true, false, true);
+        L"S-1-5-19", true, 2);
+    // Isolate the four exact Restore-source restricting SIDs in thread
+    // impersonation context. Each child keeps the unrestricted LocalService
+    // primary process token and the exact unchanged Restore source API input;
+    // only its disposable thread impersonation token receives the selected
+    // restricting SID(s). Modes 3-6 test one SID each; mode 7 tests all four.
+    for (size_t sid_index = 0; sid_index < restore_restricting_sids.size(); ++sid_index) {
+        const std::wstring label =
+            L"bootstrap-localservice-thread-impersonation-single-restore-restricting-sid-" +
+            std::to_wstring(sid_index) + L"-" + restore_restricting_sids[sid_index];
+        run_primary_caller_process_control(label.c_str(),
+            keeper_primary.value, std::vector<std::wstring>{},
+            L"S-1-5-19", true,
+            static_cast<unsigned long>(3U + sid_index));
+    }
+    run_primary_caller_process_control(
+        L"bootstrap-localservice-thread-impersonation-all-restore-restricting-sids-derived",
+        keeper_primary.value, std::vector<std::wstring>{},
+        L"S-1-5-19", true, 7);
+
     // Everyone has an ordinary-group ACE path on standard Windows resources,
     // unlike the synthetic SID. This makes the restricted primary child a
     // meaningful API test rather than a possible image-loader access denial.
@@ -13323,30 +13340,83 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             if (source_restricting_sids.size() != 4)
                 return ERROR_INVALID_DATA;
         }
-        const std::wstring impersonation_mode = impersonate_source_text
-            ? std::wstring(impersonate_source_text) : L"0";
+        const unsigned long impersonation_mode = impersonate_source_text
+            ? std::stoul(impersonate_source_text) : 0UL;
+        if (impersonation_mode > 7UL) return ERROR_INVALID_PARAMETER;
         Handle source_impersonation_token;
-        if (impersonation_mode == L"1" || impersonation_mode == L"2") {
-            HANDLE impersonation_source = impersonation_mode == L"1"
+        if (impersonation_mode == 1UL || impersonation_mode == 2UL) {
+            HANDLE impersonation_source = impersonation_mode == 1UL
                 ? source_token : caller_token.value;
             Check(DuplicateTokenEx(impersonation_source,
                 TOKEN_QUERY | TOKEN_IMPERSONATE,
                 nullptr, SecurityImpersonation, TokenImpersonation,
                 &source_impersonation_token.value),
-                impersonation_mode == L"1"
+                impersonation_mode == 1UL
                     ? "DuplicateTokenEx(exact Restore source impersonation token)"
                     : "DuplicateTokenEx(unrestricted LocalService caller impersonation token)");
             const size_t expected_impersonation_restrictions =
-                impersonation_mode == L"1" ? 4 : 0;
+                impersonation_mode == 1UL ? 4 : 0;
             if (_wcsicmp(TokenUserSid(source_impersonation_token.value).c_str(),
                     L"S-1-5-19") != 0 ||
                 TokenSidList(source_impersonation_token.value,
                     TokenRestrictedSids).size() != expected_impersonation_restrictions)
                 return ERROR_INVALID_DATA;
+        } else if (impersonation_mode >= 3UL && impersonation_mode <= 7UL) {
+            // Derive a disposable impersonation token from the same
+            // unrestricted LocalService process caller, adding only one
+            // selected Restore-source restricting SID (modes 3-6), or all
+            // four as a composition control (mode 7). The API input remains
+            // the exact, unchanged SCM Restore source token.
+            const auto source_restriction_buffer =
+                TokenBuffer(source_token, TokenRestrictedSids);
+            if (source_restriction_buffer.size() < offsetof(TOKEN_GROUPS, Groups))
+                return ERROR_INVALID_DATA;
+            const auto* source_restrictions =
+                reinterpret_cast<const TOKEN_GROUPS*>(source_restriction_buffer.data());
+            if (source_restrictions->GroupCount != 4 ||
+                source_restrictions->GroupCount >
+                    (source_restriction_buffer.size() - offsetof(TOKEN_GROUPS, Groups)) /
+                        sizeof(SID_AND_ATTRIBUTES))
+                return ERROR_INVALID_DATA;
+            const size_t first = impersonation_mode == 7UL
+                ? 0U : static_cast<size_t>(impersonation_mode - 3UL);
+            const size_t count = impersonation_mode == 7UL
+                ? 4U : 1U;
+            std::vector<SID_AND_ATTRIBUTES> selected_restrictions;
+            std::vector<std::wstring> expected_selected_sids;
+            selected_restrictions.reserve(count);
+            expected_selected_sids.reserve(count);
+            for (size_t i = first; i < first + count; ++i) {
+                selected_restrictions.push_back(source_restrictions->Groups[i]);
+                expected_selected_sids.push_back(
+                    SidText(source_restrictions->Groups[i].Sid));
+            }
+            HANDLE restricted_primary_raw = nullptr;
+            Check(CreateRestrictedToken(caller_token.value, 0, 0, nullptr,
+                0, nullptr, static_cast<DWORD>(selected_restrictions.size()),
+                selected_restrictions.data(), &restricted_primary_raw),
+                "CreateRestrictedToken(LocalService thread impersonation SID subset)");
+            Handle restricted_primary;
+            restricted_primary.value = restricted_primary_raw;
+            const auto actual_selected_sids =
+                TokenSidList(restricted_primary.value, TokenRestrictedSids);
+            if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
+                    L"S-1-5-19") != 0 ||
+                actual_selected_sids.size() != expected_selected_sids.size())
+                return ERROR_INVALID_DATA;
+            for (const auto& sid : expected_selected_sids) {
+                if (!Contains(actual_selected_sids, sid))
+                    return ERROR_INVALID_DATA;
+            }
+            Check(DuplicateTokenEx(restricted_primary.value,
+                TOKEN_QUERY | TOKEN_IMPERSONATE,
+                nullptr, SecurityImpersonation, TokenImpersonation,
+                &source_impersonation_token.value),
+                "DuplicateTokenEx(LocalService thread impersonation SID subset)");
+        }
+        if (impersonation_mode != 0UL) {
             Check(SetThreadToken(nullptr, source_impersonation_token.value),
-                impersonation_mode == L"1"
-                    ? "SetThreadToken(exact Restore source impersonation control)"
-                    : "SetThreadToken(unrestricted LocalService impersonation control)");
+                "SetThreadToken(LocalService controlled impersonation token)");
         }
 
         HANDLE appcontainer_raw = nullptr;
@@ -13354,8 +13424,7 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         const BOOL created = create_appcontainer_token(
             source_token, &security, &appcontainer_raw);
         const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
-        if ((impersonation_mode == L"1" || impersonation_mode == L"2") &&
-            !RevertToSelf())
+        if (impersonation_mode != 0UL && !RevertToSelf())
             return ERROR_GEN_FAILURE;
         Handle appcontainer_token;
         appcontainer_token.value = appcontainer_raw;
