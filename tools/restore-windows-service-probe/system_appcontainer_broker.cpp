@@ -8053,6 +8053,17 @@ void RunBroker() {
                     return std::wstring(hex);
                 }());
         };
+
+    // Missing matched control: make the unchanged SCM Restore token the
+    // child's actual primary process token AND pass that same token object
+    // as CreateAppContainerToken's source handle. This distinguishes a
+    // restricted primary caller from the already-tested unrestricted
+    // LocalService caller that supplies the exact same source token. The
+    // child is disposable, explicitly handle-limited, and Job-contained.
+    run_primary_caller_process_control(
+        L"restore-source-primary-caller-exact-source",
+        source_token, restore_restricting_sids, L"S-1-5-19", true);
+
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
         std::vector<std::wstring>{}, L"S-1-5-19");
     // Matched source-token/caller-token control: keep the caller as the
