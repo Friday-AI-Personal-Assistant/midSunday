@@ -8494,47 +8494,29 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
 static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
     const std::wstring& executable, const std::wstring& root,
     const std::wstring& marker, const std::wstring& parent) {
+    // Launch a distinct ordinary process under the current interactive user.
+    // This hosted-runner-safe check proves same-user process isolation; it does
+    // not claim that the child has Administrators disabled or privileges removed.
     ScopedTokenHandle process_token;
-    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY,
         &process_token.value), "OpenProcessToken(separate same-user staging probe)");
     const std::wstring expected_user = TokenUserSid(process_token.value);
-
-    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
-    ScopedSidAllocation administrators_sid;
-    Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID,
-        DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &administrators_sid.value),
-        "AllocateAndInitializeSid(separate same-user Administrators)");
-    SID_AND_ATTRIBUTES disabled_group{};
-    disabled_group.Sid = administrators_sid.value;
-    disabled_group.Attributes = 0;
-    ScopedTokenHandle restricted_primary;
-    Check(CreateRestrictedToken(process_token.value, DISABLE_MAX_PRIVILEGE,
-        1, &disabled_group, 0, nullptr, 0, nullptr, &restricted_primary.value),
-        "CreateRestrictedToken(separate same-user staging probe)");
-    if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
-            expected_user.c_str()) != 0)
-        throw std::runtime_error("separate same-user probe changed the interactive user SID");
-    const DWORD administrators_attributes =
-        TokenGroupAttributesForSid(restricted_primary.value, L"S-1-5-32-544");
-    if ((administrators_attributes & SE_GROUP_ENABLED) != 0 ||
-        (administrators_attributes & SE_GROUP_USE_FOR_DENY_ONLY) == 0)
-        throw std::runtime_error("separate same-user probe did not disable Administrators membership");
 
     const std::wstring command = Quote(executable) +
         L" --same-user-private-staging-child " + Quote(root) + L" " +
         Quote(marker) + L" " + Quote(parent);
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
-    mutable_command.push_back(L'\0');
+    mutable_command.push_back(L'\\0');
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION information{};
     SetLastError(ERROR_SUCCESS);
-    const BOOL child_created = CreateProcessWithTokenW(restricted_primary.value, 0,
-        executable.c_str(), mutable_command.data(), CREATE_NO_WINDOW,
+    const BOOL child_created = CreateProcessW(executable.c_str(),
+        mutable_command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
         nullptr, nullptr, &startup, &information);
     const DWORD child_create_error = child_created ? ERROR_SUCCESS : GetLastError();
     if (!child_created)
-        throw std::runtime_error("CreateProcessWithTokenW(separate same-user private-staging probe) failed with Win32 error " +
+        throw std::runtime_error("CreateProcessW(separate same-user private-staging probe) failed with Win32 error " +
             std::to_string(child_create_error));
 
     ScopedFileHandle child_process;
@@ -8552,8 +8534,7 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         "GetExitCodeProcess(separate same-user private-staging probe)");
     const DWORD expected_denial_mask = 1 | 2 | 4 | 8;
     std::wcout << L"RESTORE-SAME-USER-SEPARATE-PROCESS: same-user-sid=verified;"
-        << L"administrators=deny-only;privileges=disabled;"
-        << L"read=" << ((result & 1) ? L"allowed" : L"denied")
+        << L"token=current-user;read=" << ((result & 1) ? L"allowed" : L"denied")
         << L";enumerate=" << ((result & 2) ? L"allowed" : L"denied")
         << L";create=" << ((result & 4) ? L"allowed" : L"denied")
         << L";marker-delete=" << ((result & 8) ? L"allowed" : L"denied")
