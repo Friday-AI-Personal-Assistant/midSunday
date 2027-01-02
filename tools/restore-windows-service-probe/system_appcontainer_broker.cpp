@@ -7761,14 +7761,49 @@ void RunBroker() {
                 sizeof(child_limits)),
                 "SetInformationJobObject(primary-process caller kill-on-close)");
 
-            STARTUPINFOW startup{};
-            startup.cb = sizeof(startup);
+            STARTUPINFOEXW startup{};
+            startup.StartupInfo.cb = sizeof(startup);
             PROCESS_INFORMATION information{};
-            if (!CreateProcessAsUserW(launch_token.value, module_path.c_str(),
-                    mutable_command.data(), nullptr, nullptr, TRUE,
-                    CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
-                    g_staging_root.c_str(), &startup, &information)) {
-                const DWORD launch_error = GetLastError();
+            std::vector<BYTE> attribute_storage;
+            bool attribute_list_initialized = false;
+            BOOL process_created = FALSE;
+            DWORD launch_error = ERROR_SUCCESS;
+            if (use_restore_source_token) {
+                SIZE_T attribute_bytes = 0;
+                (void)InitializeProcThreadAttributeList(nullptr, 1, 0,
+                    &attribute_bytes);
+                if (attribute_bytes == 0)
+                    throw std::runtime_error("InitializeProcThreadAttributeList(size) failed;win32=" +
+                        std::to_string(GetLastError()));
+                attribute_storage.resize(attribute_bytes);
+                startup.lpAttributeList =
+                    reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+                        attribute_storage.data());
+                if (!InitializeProcThreadAttributeList(startup.lpAttributeList,
+                        1, 0, &attribute_bytes))
+                    throw std::runtime_error("InitializeProcThreadAttributeList failed;win32=" +
+                        std::to_string(GetLastError()));
+                attribute_list_initialized = true;
+                HANDLE inherited_handles[] = { inherited_source_token.value };
+                if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0,
+                        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited_handles,
+                        sizeof(inherited_handles), nullptr, nullptr)) {
+                    const DWORD attribute_error = GetLastError();
+                    DeleteProcThreadAttributeList(startup.lpAttributeList);
+                    throw std::runtime_error("UpdateProcThreadAttribute(handle list) failed;win32=" +
+                        std::to_string(attribute_error));
+                }
+            }
+            const DWORD creation_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW |
+                (use_restore_source_token ? EXTENDED_STARTUPINFO_PRESENT : 0);
+            process_created = CreateProcessAsUserW(launch_token.value,
+                module_path.c_str(), mutable_command.data(), nullptr, nullptr,
+                use_restore_source_token ? TRUE : FALSE, creation_flags, nullptr,
+                g_staging_root.c_str(), &startup.StartupInfo, &information);
+            if (!process_created) launch_error = GetLastError();
+            if (attribute_list_initialized)
+                DeleteProcThreadAttributeList(startup.lpAttributeList);
+            if (!process_created) {
                 AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
                     std::wstring(label) + L";user=" + expected_user_sid + L";primary-token=1;restricting-sid-count=" +
                     std::to_wstring(expected_restricting_sids.size()) +
@@ -12963,6 +12998,26 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             DWORD source_flags = 0;
             if (!GetHandleInformation(source_token, &source_flags))
                 return ERROR_INVALID_HANDLE;
+            if (_wcsicmp(TokenUserSid(source_token).c_str(), L"S-1-5-19") != 0)
+                return ERROR_INVALID_OWNER;
+            TOKEN_TYPE source_type = TokenImpersonation;
+            DWORD source_type_bytes = 0;
+            if (!GetTokenInformation(source_token, TokenType, &source_type,
+                    sizeof(source_type), &source_type_bytes) ||
+                source_type_bytes != sizeof(source_type) ||
+                source_type != TokenPrimary)
+                return ERROR_BAD_TOKEN_TYPE;
+            const auto source_restricting_sids =
+                TokenSidList(source_token, TokenRestrictedSids);
+            const std::vector<std::wstring> expected_source_sids{
+                L"S-1-1-0", L"S-1-5-33", L"S-1-5-5-0-2745948",
+                L"S-1-5-80-3586955907-3615680021-2435090133-4014316701-3528994968"};
+            if (source_restricting_sids.size() != expected_source_sids.size())
+                return ERROR_INVALID_DATA;
+            for (const auto& expected_sid : expected_source_sids) {
+                if (!Contains(source_restricting_sids, expected_sid))
+                    return ERROR_INVALID_DATA;
+            }
         }
         HANDLE appcontainer_raw = nullptr;
         SetLastError(ERROR_SUCCESS);
