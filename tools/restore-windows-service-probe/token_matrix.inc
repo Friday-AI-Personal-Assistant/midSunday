@@ -1562,16 +1562,22 @@ static void RunPhase(wchar_t phase) {
         add(L"R-direct", L"AUTHORITATIVE-SCM-TOKEN", L"service's own SCM-created RESTRICTED token, CreateProcessW (authoritative call shape)").direct = true;
         add(L"R-dup", L"AUTHORITATIVE-SCM-TOKEN", L"DuplicateTokenEx primary copy of the SCM-created RESTRICTED token, CreateProcessAsUserW").duplicate_only = true;
         // The SCM token contains S-1-5-33 (Write Restricted) both as an enabled
-        // group and in its restricting-SID list. The simulated M5 token in phase
-        // A has the same restricting list but does not carry S-1-5-33 as a normal
-        // group. Ask CreateRestrictedToken to disable only that group without
-        // adding another restricting list; the snapshot will show whether Windows
-        // preserves the SCM token's existing restricting SIDs in this derivative.
+        // ordinary group and in its restricting-SID list. The simulated M5 token
+        // has the same four restricting SIDs but omits S-1-5-33 from ordinary
+        // groups. On a disposable SCM-token derivative, disable only the ordinary
+        // group entry while explicitly passing the exact existing restricting-SID
+        // list. CreateRestrictedToken intersects this list with the source token's
+        // existing restrictions, so this preserves the four-SID restriction set.
+        // The source SCM token itself is never changed.
+        const std::vector<std::wstring> scm_restricting_sids = {
+            ctx.service_sid, L"S-1-1-0", ctx.logon_sid, L"S-1-5-33"};
         CaseSpec& write_restricted_group = add(
             L"R-disable-writerestricted-group", sim,
-            L"CreateRestrictedToken attempt to disable S-1-5-33 as a normal group; no new restricting SIDs requested");
+            L"CreateRestrictedToken disables S-1-5-33 as an ordinary group while retaining the exact four restricting SIDs");
         write_restricted_group.restricted_api = true;
+        write_restricted_group.write_restricted = true;
         write_restricted_group.disable_sids = {L"S-1-5-33"};
+        write_restricted_group.restrict_sids = scm_restricting_sids;
         CaseSpec& adjusted_write_restricted_group = add(
             L"R-adjust-writerestricted-group", sim,
             L"Duplicate the exact SCM token, disable S-1-5-33 only as a normal group with AdjustTokenGroups, retain all restricting SIDs, then CreateProcessAsUserW");
