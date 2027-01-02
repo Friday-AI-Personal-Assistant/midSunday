@@ -33,6 +33,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Rust installation failed; native broker bridge tests cannot be skipped." }
           ($env:USERPROFILE + '\\.cargo\\bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      - name: Run focused Windows Restore workspace security probe
+        working-directory: prototype/desktop-shell
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --lib report_read_only_dacl_for_restore_data_root_and_plaintext_workspace -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Focused Windows Restore workspace security probe failed." }
+
       - name: Test and build the native Rust broker bridge
         shell: pwsh
         run: |
