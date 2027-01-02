@@ -738,6 +738,7 @@ jobs:
             ${{ runner.temp }}/midsunday-restore-kernel-registry.xml
             ${{ runner.temp }}/midsunday-restore-kernel-object.etl
             ${{ runner.temp }}/midsunday-restore-kernel-object.xml
+            ${{ runner.temp }}/midsunday-known-dll-section-access.txt
           if-no-files-found: ignore
           retention-days: 2
 
