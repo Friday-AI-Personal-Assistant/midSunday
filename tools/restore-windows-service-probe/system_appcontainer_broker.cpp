@@ -6996,25 +6996,37 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
         L"\\KnownDlls\\kernel32.dll",
         L"\\KnownDlls\\KernelBase.dll"
     };
+    struct AccessCase { const wchar_t* label; ACCESS_MASK mask; };
+    const AccessCase access_cases[] = {
+        {L"SECTION_QUERY", 0x0001},
+        {L"SECTION_MAP_READ", 0x0004},
+        {L"SECTION_MAP_EXECUTE", 0x0008},
+        {L"combined", 0x0001 | 0x0004 | 0x0008}
+    };
     for (const wchar_t* section_name : section_names) {
-        ProbeUnicodeString name{};
-        name.Length = static_cast<USHORT>(wcslen(section_name) * sizeof(wchar_t));
-        name.MaximumLength = name.Length;
-        name.Buffer = const_cast<PWSTR>(section_name);
-        ProbeObjectAttributes attributes{};
-        attributes.Length = sizeof(attributes);
-        attributes.ObjectName = &name;
-        attributes.Attributes = 0x40; // OBJ_CASE_INSENSITIVE
-        HANDLE section = nullptr;
-        constexpr ACCESS_MASK section_access = 0x0001 | 0x0004 | 0x0008;
-        const LONG status = nt_open_section(&section, section_access, &attributes);
-        wchar_t status_hex[16]{};
-        swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(status));
-        AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
-            L";object=" + section_name +
-            L";ntstatus=0x" + status_hex +
-            L";opened=" + (status >= 0 ? std::wstring(L"1") : std::wstring(L"0")));
-        if (status >= 0 && section) CloseHandle(section);
+        for (const auto& access_case : access_cases) {
+            ProbeUnicodeString name{};
+            name.Length = static_cast<USHORT>(wcslen(section_name) * sizeof(wchar_t));
+            name.MaximumLength = name.Length;
+            name.Buffer = const_cast<PWSTR>(section_name);
+            ProbeObjectAttributes attributes{};
+            attributes.Length = sizeof(attributes);
+            attributes.ObjectName = &name;
+            attributes.Attributes = 0x40; // OBJ_CASE_INSENSITIVE
+            HANDLE section = nullptr;
+            const LONG status = nt_open_section(&section, access_case.mask, &attributes);
+            wchar_t status_hex[16]{};
+            wchar_t mask_hex[16]{};
+            swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(status));
+            swprintf_s(mask_hex, L"%08X", static_cast<unsigned long>(access_case.mask));
+            AppendReport(L"known-dll-section-access=case=" + std::wstring(label) +
+                L";object=" + section_name +
+                L";access=" + access_case.label +
+                L";mask=0x" + mask_hex +
+                L";ntstatus=0x" + status_hex +
+                L";opened=" + (status >= 0 ? std::wstring(L"1") : std::wstring(L"0")));
+            if (status >= 0 && section) CloseHandle(section);
+        }
     }
     const BOOL reverted = RevertToSelf();
     if (!reverted)
