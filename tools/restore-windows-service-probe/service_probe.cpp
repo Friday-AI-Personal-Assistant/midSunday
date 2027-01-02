@@ -9430,6 +9430,68 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         throw std::runtime_error("RegOpenKeyExW(disposable package mapping key for ACL) failed with Win32 error " +
             std::to_string(package_mapping_open_status));
     grant_registry_service_sid(disposable_package_mapping, L"package-mapping-key");
+
+    // Diagnostic-only candidate: the exact LocalService token can write the
+    // Mappings root and package leaf, but its Children subkey denies
+    // KEY_SET_VALUE and KEY_CREATE_SUB_KEY. Test the intersection of the
+    // ordinary and restricting SID checks by granting only those two rights
+    // to the already-present WRITE_RESTRICTED_CODE SID on this disposable
+    // package's Children key. This is a temporary runner profile, not a
+    // shipped or system-wide ACL change; no DELETE, WRITE_DAC, or WRITE_OWNER
+    // rights are granted.
+    ScopedLocalAllocation<PSID> write_restricted_sid;
+    Check(ConvertStringSidToSidW(L"S-1-5-33", &write_restricted_sid.value),
+        "ConvertStringSidToSidW(WRITE_RESTRICTED_CODE diagnostic SID)");
+    HKEY disposable_children = nullptr;
+    const LSTATUS children_open_status = RegOpenKeyExW(
+        disposable_package_mapping, L"Children", 0,
+        READ_CONTROL | WRITE_DAC, &disposable_children);
+    if (children_open_status != ERROR_SUCCESS)
+        throw std::runtime_error(
+            "RegOpenKeyExW(disposable package Children key for diagnostic ACL) failed with Win32 error " +
+            std::to_string(children_open_status));
+    EXPLICIT_ACCESSW children_access{};
+    children_access.grfAccessPermissions = KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+    children_access.grfAccessMode = GRANT_ACCESS;
+    children_access.grfInheritance = NO_INHERITANCE;
+    children_access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    children_access.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
+    children_access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(write_restricted_sid.value);
+    PACL children_existing_dacl = nullptr;
+    PSECURITY_DESCRIPTOR children_existing_descriptor = nullptr;
+    const DWORD children_query_status = GetSecurityInfo(
+        disposable_children, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, &children_existing_dacl, nullptr,
+        &children_existing_descriptor);
+    if (children_query_status != ERROR_SUCCESS)
+        throw std::runtime_error(
+            "GetSecurityInfo(disposable Children DACL) failed;win32=" +
+            std::to_string(children_query_status));
+    PACL children_updated_dacl = nullptr;
+    const DWORD children_acl_status = SetEntriesInAclW(
+        1, &children_access, children_existing_dacl, &children_updated_dacl);
+    LocalFree(children_existing_descriptor);
+    if (children_acl_status != ERROR_SUCCESS)
+        throw std::runtime_error(
+            "SetEntriesInAclW(disposable Children WRITE_RESTRICTED_CODE grant) failed;win32=" +
+            std::to_string(children_acl_status));
+    const DWORD children_set_status = SetSecurityInfo(
+        disposable_children, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, children_updated_dacl, nullptr);
+    LocalFree(children_updated_dacl);
+    if (children_set_status != ERROR_SUCCESS)
+        throw std::runtime_error(
+            "SetSecurityInfo(disposable Children WRITE_RESTRICTED_CODE grant) failed;win32=" +
+            std::to_string(children_set_status));
+    {
+        std::wofstream report(std::filesystem::path(cleanup.report), std::ios::app);
+        if (!report) throw std::runtime_error("cannot append disposable Children ACL report");
+        report << L"disposable-profile-restricted-sid-grant=package-mapping-children"
+               << L";sid=S-1-5-33;rights=KEY_SET_VALUE|KEY_CREATE_SUB_KEY;status=0\\n";
+        report.flush();
+        if (!report) throw std::runtime_error("cannot flush disposable Children ACL report");
+    }
+    RegCloseKey(disposable_children);
     RegCloseKey(disposable_package_mapping);
     RegCloseKey(disposable_mapping_root);
     SERVICE_STATUS bootstrap_status{};
