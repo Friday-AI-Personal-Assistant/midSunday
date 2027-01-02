@@ -8062,7 +8062,7 @@ void RunBroker() {
     // child is disposable, explicitly handle-limited, and Job-contained.
     run_primary_caller_process_control(
         L"restore-source-primary-caller-exact-source",
-        source_token, restore_restricting_sids, L"S-1-5-19", true);
+        source_token.value, restore_restricting_sids, L"S-1-5-19", true);
 
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
         std::vector<std::wstring>{}, L"S-1-5-19");
