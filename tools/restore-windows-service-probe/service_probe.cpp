@@ -8503,7 +8503,14 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
     if (parent_delete_child.value != INVALID_HANDLE_VALUE) unexpected_access |= 16;
     else {
         parent_delete_child_error = GetLastError();
-        if (parent_delete_child_error != ERROR_ACCESS_DENIED) unexpected_access |= 512;
+        // The parent directory is beneath a protected ancestor. When that
+        // ancestor denies traversal, Windows may report PATH_NOT_FOUND rather
+        // than ACCESS_DENIED for the final component. The harness verifies
+        // that the parent exists before launching this ordinary same-user
+        // child, so this result means the child cannot reach the parent at all.
+        if (parent_delete_child_error != ERROR_ACCESS_DENIED &&
+            parent_delete_child_error != ERROR_PATH_NOT_FOUND)
+            unexpected_access |= 512;
     }
 
     // The child stdout handles are not inherited by CreateProcessW, so
@@ -8524,6 +8531,11 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
     // Launch a distinct ordinary process under the current interactive user.
     // This hosted-runner-safe check proves same-user process isolation; it does
     // not claim that the child has Administrators disabled or privileges removed.
+    const DWORD parent_attributes = GetFileAttributesW(parent.c_str());
+    if (parent_attributes == INVALID_FILE_ATTRIBUTES ||
+        (parent_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+        throw std::runtime_error("same-user staging parent is not an existing directory in the trusted harness;win32=" +
+            std::to_string(GetLastError()));
     ScopedTokenHandle process_token;
     Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY,
         &process_token.value), "OpenProcessToken(separate same-user staging probe)");
@@ -8565,7 +8577,9 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         << L";enumerate=" << ((result & 2) ? L"allowed" : L"denied")
         << L";create=" << ((result & 4) ? L"allowed" : L"denied")
         << L";marker-delete=" << ((result & 8) ? L"allowed" : L"denied")
-        << L";parent-delete-child=" << ((result & 16) ? L"allowed" : L"denied")
+        << L";parent-delete-child=" << ((result & 16) ? L"allowed" :
+            ((((result >> 10) & 0xffff) == ERROR_PATH_NOT_FOUND)
+                ? L"ancestor-unreachable" : L"access-denied"))
         << L";unexpected-win32-mask=0x" << std::hex << (result & (32 | 64 | 128 | 256 | 512))
         << std::dec << L";parent-delete-child-win32=" << ((result >> 10) & 0xffff)
         << std::endl;
