@@ -13392,31 +13392,48 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
                     SidText(source_restrictions->Groups[i].Sid));
             }
             HANDLE restricted_primary_raw = nullptr;
-            Check(CreateRestrictedToken(caller_token.value, 0, 0, nullptr,
-                0, nullptr, static_cast<DWORD>(selected_restrictions.size()),
-                selected_restrictions.data(), &restricted_primary_raw),
-                "CreateRestrictedToken(LocalService thread impersonation SID subset)");
+            try {
+                Check(CreateRestrictedToken(caller_token.value, 0, 0, nullptr,
+                    0, nullptr, static_cast<DWORD>(selected_restrictions.size()),
+                    selected_restrictions.data(), &restricted_primary_raw),
+                    "CreateRestrictedToken(LocalService thread impersonation SID subset)");
+            } catch (...) {
+                return 0x40001UL;
+            }
             Handle restricted_primary;
             restricted_primary.value = restricted_primary_raw;
-            const auto actual_selected_sids =
-                TokenSidList(restricted_primary.value, TokenRestrictedSids);
-            if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
-                    L"S-1-5-19") != 0 ||
-                actual_selected_sids.size() != expected_selected_sids.size())
-                return ERROR_INVALID_DATA;
-            for (const auto& sid : expected_selected_sids) {
-                if (!Contains(actual_selected_sids, sid))
-                    return ERROR_INVALID_DATA;
+            std::vector<std::wstring> actual_selected_sids;
+            try {
+                actual_selected_sids =
+                    TokenSidList(restricted_primary.value, TokenRestrictedSids);
+                if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
+                        L"S-1-5-19") != 0 ||
+                    actual_selected_sids.size() != expected_selected_sids.size())
+                    return 0x40002UL;
+                for (const auto& sid : expected_selected_sids) {
+                    if (!Contains(actual_selected_sids, sid))
+                        return 0x40003UL;
+                }
+            } catch (...) {
+                return 0x40004UL;
             }
-            Check(DuplicateTokenEx(restricted_primary.value,
-                TOKEN_QUERY | TOKEN_IMPERSONATE,
-                nullptr, SecurityImpersonation, TokenImpersonation,
-                &source_impersonation_token.value),
-                "DuplicateTokenEx(LocalService thread impersonation SID subset)");
+            try {
+                Check(DuplicateTokenEx(restricted_primary.value,
+                    TOKEN_QUERY | TOKEN_IMPERSONATE,
+                    nullptr, SecurityImpersonation, TokenImpersonation,
+                    &source_impersonation_token.value),
+                    "DuplicateTokenEx(LocalService thread impersonation SID subset)");
+            } catch (...) {
+                return 0x40005UL;
+            }
         }
         if (impersonation_mode != 0UL) {
-            Check(SetThreadToken(nullptr, source_impersonation_token.value),
-                "SetThreadToken(LocalService controlled impersonation token)");
+            try {
+                Check(SetThreadToken(nullptr, source_impersonation_token.value),
+                    "SetThreadToken(LocalService controlled impersonation token)");
+            } catch (...) {
+                return 0x40006UL;
+            }
         }
 
         HANDLE appcontainer_raw = nullptr;
