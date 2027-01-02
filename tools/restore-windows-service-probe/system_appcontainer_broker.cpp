@@ -5719,7 +5719,8 @@ std::vector<BYTE> RunAppContainerWorker(
                                     const BOOL e2e_created = CreateProcessAsUserW(
                                         lowbox_token.value, g_worker_path.c_str(),
                                         e2e_command.data(), nullptr, nullptr, TRUE,
-                                        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+                                        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT |
+                                            CREATE_NO_WINDOW,
                                         nullptr, g_staging_root.c_str(),
                                         &e2e_startup.StartupInfo, &e2e_information);
                                     const DWORD e2e_create_error = e2e_created
