@@ -7877,7 +7877,10 @@ void RunBroker() {
             AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
                 std::wstring(label) + L";user=" + expected_user_sid + L";primary-token=1;restricting-sid-count=" +
                 std::to_wstring(observed_restricting_sids.size()) +
-                L";job-contained=1;child-exited=1;api-result=" +
+                L";job-contained=1;child-exited=1;child-pid=" +
+                std::to_wstring(information.dwProcessId) +
+                L";child-thread-id=" + std::to_wstring(information.dwThreadId) +
+                L";api-result=" +
                 (child_api_created ? L"created" :
                     child_api_failed_win32 ? L"failed" : L"not-reached") +
                 L";output-token=" +
@@ -7886,7 +7889,12 @@ void RunBroker() {
                 L";api-win32=" + std::to_wstring(child_api_error) +
                 L";token-validation-code=" +
                 std::to_wstring(child_token_validation_error) +
-                L";child-exit-code=" + std::to_wstring(child_exit));
+                L";child-exit-code=" + std::to_wstring(child_exit) +
+                L";child-exit-code-hex=0x" + [&]() {
+                    wchar_t hex[16]{};
+                    swprintf_s(hex, L"%08X", child_exit);
+                    return std::wstring(hex);
+                }());
         };
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
         std::vector<std::wstring>{}, L"S-1-5-19");
