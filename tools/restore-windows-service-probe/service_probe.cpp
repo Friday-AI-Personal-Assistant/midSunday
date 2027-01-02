@@ -8559,7 +8559,8 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring
 }
 
 static int RunSameUserPrivateStagingChild(const std::wstring& root,
-    const std::wstring& marker, const std::wstring& parent) {
+    const std::wstring& marker, const std::wstring& parent,
+    const std::wstring& report_path) {
     // Bit flags report access unexpectedly granted to an ordinary process
     // running under the same interactive user token. This is not a restricted
     // token test: Administrators membership and privileges remain unchanged.
@@ -8614,6 +8615,25 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
     // The immediate parent may independently grant FILE_DELETE_CHILD. Report
     // that authority separately: it can permit rename/delete of the protected
     // child directory even when the child's own DACL denies direct access.
+    DWORD parent_attributes = GetFileAttributesW(parent.c_str());
+    DWORD full_path_length = GetFullPathNameW(parent.c_str(), 0, nullptr, nullptr);
+    std::vector<wchar_t> full_parent_path(full_path_length ? full_path_length : 1);
+    DWORD full_path_written = full_path_length
+        ? GetFullPathNameW(parent.c_str(), full_path_length, full_parent_path.data(), nullptr)
+        : 0;
+    {
+        std::wofstream diagnostic(std::filesystem::path(report_path), std::ios::app);
+        if (diagnostic) {
+            diagnostic << L"same-user-child-parent-path;length=" << parent.size()
+                << L";attributes=" << parent_attributes
+                << L";full-path-length=" << full_path_length
+                << L";full-path-written=" << full_path_written
+                << L";parent=" << parent
+                << L";full-parent=" << (full_path_written ? full_parent_path.data() : L"<unavailable>")
+                << L"\n";
+            diagnostic.flush();
+        }
+    }
     ScopedFileHandle parent_delete_child;
     parent_delete_child.value = CreateFileW(parent.c_str(), FILE_DELETE_CHILD,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -8645,7 +8665,8 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
 
 static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
     const std::wstring& executable, const std::wstring& root,
-    const std::wstring& marker, const std::wstring& parent) {
+    const std::wstring& marker, const std::wstring& parent,
+    const std::wstring& report_path) {
     // Launch a distinct ordinary process under the current interactive user.
     // This hosted-runner-safe check proves same-user process isolation; it does
     // not claim that the child has Administrators disabled or privileges removed.
@@ -8661,7 +8682,7 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
 
     const std::wstring command = Quote(executable) +
         L" --same-user-private-staging-child " + Quote(root) + L" " +
-        Quote(marker) + L" " + Quote(parent);
+        Quote(marker) + L" " + Quote(parent) + L" " + Quote(report_path);
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\\0');
     STARTUPINFOW startup{};
@@ -8685,6 +8706,16 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         TerminateProcess(child_process.value, ERROR_TIMEOUT);
         WaitForSingleObject(child_process.value, 5000);
         throw std::runtime_error("separate same-user private-staging probe timed out");
+    }
+    const std::wstring child_report = ReadFile(report_path);
+    const std::wstring path_marker = L"same-user-child-parent-path;";
+    const size_t path_marker_position = child_report.rfind(path_marker);
+    if (path_marker_position != std::wstring::npos) {
+        const size_t path_marker_end = child_report.find(L'\n', path_marker_position);
+        std::wcout << L"RESTORE-SAME-USER-CHILD-PATH: "
+            << child_report.substr(path_marker_position,
+                path_marker_end == std::wstring::npos ? std::wstring::npos : path_marker_end - path_marker_position)
+            << std::endl;
     }
     DWORD result = 0;
     Check(GetExitCodeProcess(child_process.value, &result),
@@ -10040,7 +10071,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         appcontainer_private_root, appcontainer_private_marker);
     VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         executable, appcontainer_private_root, appcontainer_private_marker,
-        cleanup.staging_root);
+        cleanup.staging_root, cleanup.report);
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.pipe_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.pipe_progress, cleanup.peer_user_sid);
@@ -11864,8 +11895,8 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (argc == 4 && std::wstring(argv[1]) == L"--localservice-api-child")
             return RunLocalServiceApiCallerChild(argv[2], argv[3]);
-        if (argc == 5 && std::wstring(argv[1]) == L"--same-user-private-staging-child")
-            return RunSameUserPrivateStagingChild(argv[2], argv[3], argv[4]);
+        if (argc == 6 && std::wstring(argv[1]) == L"--same-user-private-staging-child")
+            return RunSameUserPrivateStagingChild(argv[2], argv[3], argv[4], argv[5]);
         // Dedicated child modes let the cleanup test exercise both a live
         // resumed process and one that exits naturally before guard teardown.
         if (argc == 2 && std::wstring(argv[1]) == L"--cleanup-guard-child") {
