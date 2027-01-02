@@ -7745,7 +7745,8 @@ void RunBroker() {
                 L"\" --primary-caller-token-child \"" + g_package_sid +
                 L"\" \"" + std::to_wstring(expected_restricting_sids.size()) +
                 L"\" \"" + expected_user_sid + L"\" \"" +
-                std::to_wstring(reinterpret_cast<uintptr_t>(inherited_source_token.value)) + L"\"";
+                std::to_wstring(reinterpret_cast<uintptr_t>(inherited_source_token.value)) +
+                L"\" \"" + g_service_sid + L"\"";
             std::vector<wchar_t> mutable_command(command.begin(), command.end());
             mutable_command.push_back(L'\0');
 
@@ -12962,8 +12963,15 @@ void RunBroker() {
 
 DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         const wchar_t* expected_restricting_sid_count_text,
-        const wchar_t* expected_user_sid_text, const wchar_t* source_handle_text) {
+        const wchar_t* expected_user_sid_text, const wchar_t* source_handle_text,
+        const wchar_t* service_sid_text) {
     try {
+        if (!service_sid_text || !*service_sid_text)
+            return ERROR_INVALID_SID;
+        LocalSid expected_service_sid;
+        Check(ConvertStringSidToSidW(service_sid_text, &expected_service_sid.value),
+            "ConvertStringSidToSidW(primary caller child Restore service SID)");
+        g_service_sid = service_sid_text;
         LocalSid package_sid;
         Check(ConvertStringSidToSidW(package_sid_text, &package_sid.value),
             "ConvertStringSidToSidW(primary caller child package SID)");
@@ -13177,8 +13185,9 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 6 && std::wstring(argv[1]) == L"--primary-caller-token-child")
-        return static_cast<int>(RunPrimaryCallerTokenChild(argv[2], argv[3], argv[4], argv[5]));
+    if (argc == 7 && std::wstring(argv[1]) == L"--primary-caller-token-child")
+        return static_cast<int>(RunPrimaryCallerTokenChild(
+            argv[2], argv[3], argv[4], argv[5], argv[6]));
     if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
