@@ -7797,7 +7797,8 @@ void RunBroker() {
     auto run_primary_caller_process_control =
         [&](const wchar_t* label, HANDLE source_primary,
             const std::vector<std::wstring>& expected_restricting_sids,
-            const wchar_t* expected_user_sid, bool use_restore_source_token = false) {
+            const wchar_t* expected_user_sid, bool use_restore_source_token = false,
+            bool impersonate_restore_source = false) {
             Handle launch_token;
             Check(DuplicateTokenEx(source_primary,
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
@@ -7901,7 +7902,8 @@ void RunBroker() {
                 L"\" \"" + std::to_wstring(expected_restricting_sids.size()) +
                 L"\" \"" + expected_user_sid + L"\" \"" +
                 std::to_wstring(reinterpret_cast<uintptr_t>(inherited_source_token.value)) +
-                L"\" \"" + g_service_sid + L"\"";
+                L"\" \"" + g_service_sid + L"\" \"" +
+                (impersonate_restore_source ? L"1" : L"0") + L"\"";
             std::vector<wchar_t> mutable_command(command.begin(), command.end());
             mutable_command.push_back(L'\0');
 
@@ -8063,6 +8065,15 @@ void RunBroker() {
         L"bootstrap-localservice-caller-exact-restore-source",
         keeper_primary.value, std::vector<std::wstring>{},
         L"S-1-5-19", true);
+    // Hold the process caller constant as the unrestricted LocalService
+    // primary token, but install an impersonation token duplicated from the
+    // exact unchanged SCM Restore source token on the child thread. This
+    // isolates thread impersonation from process-token restrictions while
+    // preserving the same explicit inherited source-token handle path.
+    run_primary_caller_process_control(
+        L"bootstrap-localservice-thread-impersonation-exact-restore-source",
+        keeper_primary.value, std::vector<std::wstring>{},
+        L"S-1-5-19", true, true);
     // Everyone has an ordinary-group ACE path on standard Windows resources,
     // unlike the synthetic SID. This makes the restricted primary child a
     // meaningful API test rather than a possible image-loader access denial.
@@ -13231,7 +13242,7 @@ void RunBroker() {
 DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         const wchar_t* expected_restricting_sid_count_text,
         const wchar_t* expected_user_sid_text, const wchar_t* source_handle_text,
-        const wchar_t* service_sid_text) {
+        const wchar_t* service_sid_text, const wchar_t* impersonate_source_text) {
     try {
         if (!service_sid_text || !*service_sid_text)
             return ERROR_INVALID_SID;
@@ -13302,11 +13313,31 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             if (source_restricting_sids.size() != 4)
                 return ERROR_INVALID_DATA;
         }
+        const bool impersonate_source = impersonate_source_text &&
+            std::wstring(impersonate_source_text) == L"1";
+        Handle source_impersonation_token;
+        if (impersonate_source) {
+            Check(DuplicateTokenEx(source_token,
+                TOKEN_QUERY | TOKEN_IMPERSONATE,
+                nullptr, SecurityImpersonation, TokenImpersonation,
+                &source_impersonation_token.value),
+                "DuplicateTokenEx(exact Restore source impersonation token)");
+            if (_wcsicmp(TokenUserSid(source_impersonation_token.value).c_str(),
+                    L"S-1-5-19") != 0 ||
+                TokenSidList(source_impersonation_token.value,
+                    TokenRestrictedSids).size() != 4)
+                return ERROR_INVALID_DATA;
+            Check(SetThreadToken(nullptr, source_impersonation_token.value),
+                "SetThreadToken(exact Restore source impersonation control)");
+        }
+
         HANDLE appcontainer_raw = nullptr;
         SetLastError(ERROR_SUCCESS);
         const BOOL created = create_appcontainer_token(
             source_token, &security, &appcontainer_raw);
         const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
+        if (impersonate_source && !RevertToSelf())
+            return ERROR_GEN_FAILURE;
         Handle appcontainer_token;
         appcontainer_token.value = appcontainer_raw;
         if (!created) {
@@ -13452,9 +13483,9 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 7 && std::wstring(argv[1]) == L"--primary-caller-token-child")
+    if (argc == 8 && std::wstring(argv[1]) == L"--primary-caller-token-child")
         return static_cast<int>(RunPrimaryCallerTokenChild(
-            argv[2], argv[3], argv[4], argv[5], argv[6]));
+            argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]));
     if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
