@@ -7861,21 +7861,30 @@ void RunBroker() {
             DWORD child_exit = MAXDWORD;
             Check(GetExitCodeProcess(child_process.value, &child_exit),
                 "GetExitCodeProcess(primary-process caller child)");
-            const bool child_api_result_reached =
-                child_exit >= 0x10000UL && child_exit < 0x20000UL;
-            const DWORD child_api_error = child_api_result_reached
-                ? child_exit - 0x10000UL : ERROR_SUCCESS;
-            const bool child_api_succeeded =
-                child_api_result_reached && child_api_error == ERROR_SUCCESS;
             const bool child_api_failed_win32 =
-                child_api_result_reached && child_api_error != ERROR_SUCCESS;
+                child_exit >= 0x10000UL && child_exit < 0x20000UL;
+            const bool child_api_created =
+                child_exit == 0x20000UL ||
+                (child_exit >= 0x30000UL && child_exit < 0x40000UL);
+            const bool child_output_token_verified = child_exit == 0x20000UL;
+            const bool child_output_token_invalid =
+                child_exit >= 0x30000UL && child_exit < 0x40000UL;
+            const DWORD child_api_error = child_api_failed_win32
+                ? child_exit - 0x10000UL : ERROR_SUCCESS;
+            const DWORD child_token_validation_error = child_output_token_invalid
+                ? child_exit - 0x30000UL : ERROR_SUCCESS;
             AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
                 std::wstring(label) + L";user=" + expected_user_sid + L";primary-token=1;restricting-sid-count=" +
                 std::to_wstring(observed_restricting_sids.size()) +
                 L";job-contained=1;child-exited=1;api-result=" +
-                (child_api_succeeded ? L"created" :
+                (child_api_created ? L"created" :
                     child_api_failed_win32 ? L"failed" : L"not-reached") +
+                L";output-token=" +
+                (child_output_token_verified ? L"verified" :
+                    child_output_token_invalid ? L"invalid" : L"not-checked") +
                 L";api-win32=" + std::to_wstring(child_api_error) +
+                L";token-validation-win32=" +
+                std::to_wstring(child_token_validation_error) +
                 L";child-exit-code=" + std::to_wstring(child_exit));
         };
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
@@ -13025,9 +13034,48 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
         Handle appcontainer_token;
         appcontainer_token.value = appcontainer_raw;
-        // Reserve a distinct exit-code range for results returned by the API.
-        // Raw Win32 exit codes remain preflight/startup failures.
-        return 0x10000UL + create_error;
+        if (!created) {
+            // 0x10000-0x1FFFF identifies a reached API call that failed.
+            return 0x10000UL + create_error;
+        }
+
+        // A successful BOOL alone is not enough: verify the returned token is
+        // actually an AppContainer token for the requested package identity.
+        DWORD is_appcontainer = 0;
+        DWORD appcontainer_flag_bytes = 0;
+        if (!appcontainer_token.value ||
+            !GetTokenInformation(appcontainer_token.value, TokenIsAppContainer,
+                &is_appcontainer, sizeof(is_appcontainer),
+                &appcontainer_flag_bytes) ||
+            appcontainer_flag_bytes != sizeof(is_appcontainer) ||
+            is_appcontainer != 1)
+            return 0x30000UL + (GetLastError() ? GetLastError() : ERROR_INVALID_DATA);
+
+        const auto appcontainer_information =
+            TokenBuffer(appcontainer_token.value, TokenAppContainerSid);
+        if (appcontainer_information.size() < sizeof(TOKEN_APPCONTAINER_INFORMATION))
+            return 0x30000UL + ERROR_INVALID_DATA;
+        const auto* appcontainer_sid_information =
+            reinterpret_cast<const TOKEN_APPCONTAINER_INFORMATION*>(
+                appcontainer_information.data());
+        if (!appcontainer_sid_information->TokenAppContainer ||
+            !EqualSid(appcontainer_sid_information->TokenAppContainer,
+                package_sid.value))
+            return 0x30000UL + ERROR_INVALID_SID;
+
+        TOKEN_TYPE appcontainer_type = TokenImpersonation;
+        DWORD appcontainer_type_bytes = 0;
+        if (!GetTokenInformation(appcontainer_token.value, TokenType,
+                &appcontainer_type, sizeof(appcontainer_type),
+                &appcontainer_type_bytes) ||
+            appcontainer_type_bytes != sizeof(appcontainer_type) ||
+            appcontainer_type != TokenPrimary)
+            return 0x30000UL + (GetLastError() ? GetLastError() : ERROR_BAD_TOKEN_TYPE);
+
+        // 0x20000 means the API succeeded and its returned token passed
+        // AppContainer flag, package-SID, and primary-token validation.
+        // 0x30000-0x3FFFF means API succeeded but output validation failed.
+        return 0x20000UL;
     } catch (...) {
         return ERROR_GEN_FAILURE;
     }
