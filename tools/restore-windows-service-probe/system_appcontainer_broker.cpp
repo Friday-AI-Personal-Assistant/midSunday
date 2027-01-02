@@ -7938,6 +7938,42 @@ void RunBroker() {
             std::vector<std::wstring>{L"S-1-5-18", L"S-1-1-0"},
             L"S-1-5-18", true);
     }
+
+    // Matched primary-process control: retain SYSTEM as the sole restricting
+    // SID while keeping the same disabled-privilege policy and exact inherited
+    // Restore source token. This isolates whether Everyone is required for
+    // the successful SYSTEM+Everyone primary-process result.
+    {
+        LocalSid system_sid;
+        Check(ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value),
+            "ConvertStringSidToSidW(SYSTEM-only primary caller SID)");
+        SID_AND_ATTRIBUTES restricting_sid{};
+        restricting_sid.Sid = system_sid.value;
+        HANDLE system_only_raw = nullptr;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL system_only_created = CreateRestrictedToken(
+            own_token.value, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr,
+            1, &restricting_sid, &system_only_raw);
+        const DWORD system_only_error = system_only_created
+            ? ERROR_SUCCESS : GetLastError();
+        if (!system_only_created)
+            throw std::runtime_error("CreateRestrictedToken(SYSTEM-only primary caller) failed;win32=" +
+                std::to_string(system_only_error));
+        Handle system_only_primary;
+        system_only_primary.value = system_only_raw;
+        const auto actual_system_only_sids = TokenSidList(
+            system_only_primary.value, TokenRestrictedSids);
+        if (_wcsicmp(TokenUserSid(system_only_primary.value).c_str(),
+                L"S-1-5-18") != 0 ||
+            actual_system_only_sids.size() != 1 ||
+            !Contains(actual_system_only_sids, L"S-1-5-18"))
+            throw std::runtime_error("SYSTEM-only primary caller token failed exact SID validation");
+        run_primary_caller_process_control(L"system-only-restricted",
+            system_only_primary.value,
+            std::vector<std::wstring>{L"S-1-5-18"},
+            L"S-1-5-18", true);
+    }
+
     // Compare with the exact, unchanged primary token obtained from the SCM-
     // authenticated Restore LocalService process. Parent-side validation
     // checks every restricting SID before the child is resumed; the child
