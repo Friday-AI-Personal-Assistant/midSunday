@@ -10632,8 +10632,16 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                            L"localservice-create-appcontainer-token-child-registry-access;", 0) == 0) {
                 child_registry_access = report_line;
                 ++child_registry_access_count;
-            } else if (report_line.rfind(
-                           L"known-dll-section-access=case=", 0) == 0) {
+            } else if (
+                report_line.rfind(
+                    L"known-dll-section-access=case=system-only;", 0) == 0 ||
+                report_line.rfind(
+                    L"known-dll-section-access=case=system-plus-everyone;", 0) == 0) {
+                // Keep the stable 24-row baseline artifact limited to its two
+                // original token cases. The additional DACL-ACE candidate
+                // experiments use separate case labels and remain visible in
+                // the full service report without changing this artifact's
+                // established schema or row count.
                 known_dll_section_results.push_back(report_line);
             }
         }
