@@ -13388,6 +13388,11 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             expected_selected_sids.reserve(count);
             for (size_t i = first; i < first + count; ++i) {
                 selected_restrictions.push_back(source_restrictions->Groups[i]);
+                // CreateRestrictedToken requires Attributes == 0 for every
+                // SidsToRestrict entry. TokenRestrictedSids reports the
+                // source token's runtime attributes (0x7 here), which must
+                // not be copied into this API input structure.
+                selected_restrictions.back().Attributes = 0;
                 expected_selected_sids.push_back(
                     SidText(source_restrictions->Groups[i].Sid));
             }
