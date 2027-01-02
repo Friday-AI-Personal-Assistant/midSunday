@@ -7798,7 +7798,10 @@ void RunBroker() {
         [&](const wchar_t* label, HANDLE source_primary,
             const std::vector<std::wstring>& expected_restricting_sids,
             const wchar_t* expected_user_sid, bool use_restore_source_token = false,
-            unsigned long thread_impersonation_mode = 0) {
+            unsigned long thread_impersonation_mode = 0,
+            bool use_unrestricted_source_token = false) {
+            const bool use_inherited_source_token =
+                use_restore_source_token || use_unrestricted_source_token;
             Handle launch_token;
             Check(DuplicateTokenEx(source_primary,
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
@@ -7888,13 +7891,15 @@ void RunBroker() {
             }
 
             Handle inherited_source_token;
-            if (use_restore_source_token) {
+            if (use_inherited_source_token) {
                 HANDLE inherited_source_token_raw = nullptr;
-                Check(DuplicateHandle(GetCurrentProcess(), source_token.value,
+                const HANDLE api_source_token = use_restore_source_token
+                    ? source_token.value : keeper_primary.value;
+                Check(DuplicateHandle(GetCurrentProcess(), api_source_token,
                     GetCurrentProcess(), &inherited_source_token_raw,
                     TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
                     TRUE, 0),
-                    "DuplicateHandle(inheritable Restore source token for primary caller child)");
+                    "DuplicateHandle(inheritable API source token for primary caller child)");
                 inherited_source_token.value = inherited_source_token_raw;
             }
             const std::wstring command = L"\"" + module_path +
@@ -7926,7 +7931,7 @@ void RunBroker() {
             bool attribute_list_initialized = false;
             BOOL process_created = FALSE;
             DWORD launch_error = ERROR_SUCCESS;
-            if (use_restore_source_token) {
+            if (use_inherited_source_token) {
                 SIZE_T attribute_bytes = 0;
                 (void)InitializeProcThreadAttributeList(nullptr, 1, 0,
                     &attribute_bytes);
@@ -7953,10 +7958,10 @@ void RunBroker() {
                 }
             }
             const DWORD creation_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW |
-                (use_restore_source_token ? EXTENDED_STARTUPINFO_PRESENT : 0);
+                (use_inherited_source_token ? EXTENDED_STARTUPINFO_PRESENT : 0);
             process_created = CreateProcessAsUserW(launch_token.value,
                 module_path.c_str(), mutable_command.data(), nullptr, nullptr,
-                use_restore_source_token ? TRUE : FALSE, creation_flags, nullptr,
+                use_inherited_source_token ? TRUE : FALSE, creation_flags, nullptr,
                 g_staging_root.c_str(), &startup.StartupInfo, &information);
             if (!process_created) launch_error = GetLastError();
             if (attribute_list_initialized)
@@ -8063,6 +8068,13 @@ void RunBroker() {
     run_primary_caller_process_control(
         L"restore-source-primary-caller-exact-source",
         source_token.value, restore_restricting_sids, L"S-1-5-19", true);
+    // Keep the exact restricted SCM Restore token as the child's primary
+    // process token, but pass an unrestricted LocalService token as the API
+    // source. This separates caller restrictions from source-token restrictions.
+    run_primary_caller_process_control(
+        L"restore-restricted-primary-caller-unrestricted-api-source",
+        source_token.value, restore_restricting_sids, L"S-1-5-19",
+        false, 0, true);
 
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
         std::vector<std::wstring>{}, L"S-1-5-19");
@@ -13348,7 +13360,8 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
                 return ERROR_BAD_TOKEN_TYPE;
             const auto source_restricting_sids =
                 TokenSidList(source_token, TokenRestrictedSids);
-            if (source_restricting_sids.size() != 4)
+            if (source_restricting_sids.size() != 0 &&
+                source_restricting_sids.size() != 4)
                 return ERROR_INVALID_DATA;
         }
         const unsigned long impersonation_mode = impersonate_source_text
