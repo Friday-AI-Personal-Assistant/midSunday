@@ -10637,9 +10637,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 known_dll_section_results.push_back(report_line);
             }
         }
-        if (known_dll_section_results.size() != 6) {
+        if (known_dll_section_results.size() != 24) {
             throw std::runtime_error(
-                "KnownDll section diagnostic must produce exactly six records (two token cases x three sections); observed=" +
+                "KnownDll section diagnostic must produce exactly 24 records (two token cases x three sections x four access masks); observed=" +
                 std::to_string(known_dll_section_results.size()));
         }
         wchar_t runner_temp[MAX_PATH]{};
