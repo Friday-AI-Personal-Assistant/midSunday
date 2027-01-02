@@ -159,7 +159,7 @@ jobs:
       - name: Report Windows Restore workspace ACLs
         if: runner.os == 'Windows'
         working-directory: prototype/desktop-shell
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib report_read_only_dacl_for_restore_data_root_and_plaintext_workspace -- --exact --nocapture
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib report_read_only_dacl_for_restore_data_root_and_plaintext_workspace -- --nocapture
 
       - name: Test the same Rust core on this platform
         working-directory: prototype/desktop-shell
