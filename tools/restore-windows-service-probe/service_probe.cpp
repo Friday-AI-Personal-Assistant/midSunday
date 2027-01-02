@@ -8506,13 +8506,16 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
         if (parent_delete_child_error != ERROR_ACCESS_DENIED) unexpected_access |= 512;
     }
 
+    // The child stdout handles are not inherited by CreateProcessW, so
+    // return the exact parent-open Win32 result in the upper 16 bits. Keep
+    // access-result flags in the low bits so the parent retains strict checks.
     std::wcout << L"RESTORE-SAME-USER-CHILD-ERRORS: read=" << read_error
         << L";enumerate=" << list_error << L";create=" << write_error
         << L";marker-delete=" << marker_delete_error
         << L";parent-delete-child=" << parent_delete_child_error
         << L";unexpected-mask=0x" << std::hex << unexpected_access
         << std::dec << std::endl;
-    return unexpected_access;
+    return unexpected_access | ((parent_delete_child_error & 0xffff) << 10);
 }
 
 static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
@@ -8563,7 +8566,9 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         << L";create=" << ((result & 4) ? L"allowed" : L"denied")
         << L";marker-delete=" << ((result & 8) ? L"allowed" : L"denied")
         << L";parent-delete-child=" << ((result & 16) ? L"allowed" : L"denied")
-        << L";unexpected-win32-mask=0x" << std::hex << (result & (32 | 64 | 128 | 256 | 512)) << std::dec << std::endl;
+        << L";unexpected-win32-mask=0x" << std::hex << (result & (32 | 64 | 128 | 256 | 512))
+        << std::dec << L";parent-delete-child-win32=" << ((result >> 10) & 0xffff)
+        << std::endl;
     if ((result & expected_denial_mask) != 0)
         throw std::runtime_error("separate same-user process accessed protected AppContainer staging contents; " +
             DescribeDirectoryAcl(root));
