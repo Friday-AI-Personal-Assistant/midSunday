@@ -13392,13 +13392,18 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
                     SidText(source_restrictions->Groups[i].Sid));
             }
             HANDLE restricted_primary_raw = nullptr;
-            try {
-                Check(CreateRestrictedToken(caller_token.value, 0, 0, nullptr,
-                    0, nullptr, static_cast<DWORD>(selected_restrictions.size()),
-                    selected_restrictions.data(), &restricted_primary_raw),
-                    "CreateRestrictedToken(LocalService thread impersonation SID subset)");
-            } catch (...) {
-                return 0x40001UL;
+            SetLastError(ERROR_SUCCESS);
+            const BOOL restricted_token_created = CreateRestrictedToken(
+                caller_token.value, 0, 0, nullptr, 0, nullptr,
+                static_cast<DWORD>(selected_restrictions.size()),
+                selected_restrictions.data(), &restricted_primary_raw);
+            const DWORD restricted_token_error = restricted_token_created
+                ? ERROR_SUCCESS : GetLastError();
+            if (!restricted_token_created) {
+                // 0x41000 + the captured Win32 error identifies the exact
+                // CreateRestrictedToken failure without collapsing it into
+                // the generic stage marker used by the earlier probe.
+                return 0x41000UL + restricted_token_error;
             }
             Handle restricted_primary;
             restricted_primary.value = restricted_primary_raw;
