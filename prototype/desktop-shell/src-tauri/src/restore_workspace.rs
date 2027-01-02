@@ -826,9 +826,9 @@ $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
             );
             let report: serde_json::Value = serde_json::from_slice(&output.stdout)
                 .expect("PowerShell must return a valid JSON security-descriptor report");
-            assert!(report.get("OwnerSid").and_then(|v| v.as_str()).is_some());
+            assert!(report.get("OwnerSid").and_then(|v| v.as_str()).is_some_and(|sid| !sid.is_empty()));
             assert!(report.get("AreAccessRulesProtected").and_then(|v| v.as_bool()).is_some());
-            assert!(report.get("Sddl").and_then(|v| v.as_str()).is_some());
+            assert!(report.get("Sddl").and_then(|v| v.as_str()).is_some_and(|sddl| !sddl.is_empty()));
             assert!(report.get("Access").and_then(|v| v.as_array()).is_some());
             println!(
                 "RESTORE_ACL_PROBE {label}: {}",
