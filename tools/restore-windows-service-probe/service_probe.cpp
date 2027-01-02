@@ -10642,7 +10642,12 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 "KnownDll section diagnostic must produce exactly six records (two token cases x three sections); observed=" +
                 std::to_string(known_dll_section_results.size()));
         }
-        const auto known_dll_output_path = std::filesystem::temp_directory_path() /
+        wchar_t runner_temp[MAX_PATH]{};
+        const DWORD runner_temp_length = GetEnvironmentVariableW(
+            L"RUNNER_TEMP", runner_temp, static_cast<DWORD>(std::size(runner_temp)));
+        if (runner_temp_length == 0 || runner_temp_length >= std::size(runner_temp))
+            throw std::runtime_error("RUNNER_TEMP is unavailable for the KnownDll diagnostic artifact");
+        const auto known_dll_output_path = std::filesystem::path(runner_temp) /
             L"midsunday-known-dll-section-access.txt";
         std::ofstream known_dll_output(known_dll_output_path, std::ios::binary | std::ios::trunc);
         if (!known_dll_output.is_open())
