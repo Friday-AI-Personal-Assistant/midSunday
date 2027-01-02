@@ -13093,8 +13093,19 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
 
             const auto output_groups =
                 TokenSidList(appcontainer_token.value, TokenGroups);
-            if (!Contains(output_groups, g_service_sid))
-                return 0x30000UL + 1004UL; // validation stage 4: Restore service SID retained
+            if (!Contains(output_groups, g_service_sid)) {
+                const auto output_restricted_for_service =
+                    TokenSidList(appcontainer_token.value, TokenRestrictedSids);
+                const auto output_capabilities_for_service =
+                    TokenSidList(appcontainer_token.value, TokenCapabilities);
+                // Distinguish whether Windows moved the service SID into another
+                // token SID collection or omitted it from the returned token.
+                if (Contains(output_restricted_for_service, g_service_sid))
+                    return 0x30000UL + 1009UL; // service SID is restricting-only
+                if (Contains(output_capabilities_for_service, g_service_sid))
+                    return 0x30000UL + 1010UL; // service SID is capability-only
+                return 0x30000UL + 1011UL; // service SID absent from all three collections
+            }
             if (!TokenSidList(appcontainer_token.value, TokenCapabilities).empty())
                 return 0x30000UL + 1005UL; // validation stage 5: no unexpected capabilities
 
