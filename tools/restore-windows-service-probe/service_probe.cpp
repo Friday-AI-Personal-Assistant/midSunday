@@ -8528,10 +8528,14 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION information{};
-    Check(CreateProcessAsUserW(restricted_primary.value, executable.c_str(),
-        mutable_command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
-        nullptr, nullptr, &startup, &information),
-        "CreateProcessAsUserW(separate same-user private-staging probe)");
+    SetLastError(ERROR_SUCCESS);
+    const BOOL child_created = CreateProcessWithTokenW(restricted_primary.value, 0,
+        executable.c_str(), mutable_command.data(), CREATE_NO_WINDOW,
+        nullptr, nullptr, &startup, &information);
+    const DWORD child_create_error = child_created ? ERROR_SUCCESS : GetLastError();
+    if (!child_created)
+        throw std::runtime_error("CreateProcessWithTokenW(separate same-user private-staging probe) failed with Win32 error " +
+            std::to_string(child_create_error));
 
     ScopedFileHandle child_process;
     child_process.value = information.hProcess;
