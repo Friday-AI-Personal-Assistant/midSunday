@@ -767,4 +767,67 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn report_read_only_dacl_for_restore_data_root_and_plaintext_workspace() {
+        use std::{io::Write, process::Command};
+
+        // This probe creates an isolated app-data-shaped fixture under the
+        // runner's temporary directory. It reads ACLs only; it never changes
+        // owners, DACLs, inheritance, or permissions.
+        let data = TempDir::new().unwrap();
+        let manager = RestoreWorkspaceManager::acquire(data.path()).unwrap();
+        let workspace = manager.create_workspace().unwrap();
+        let script_dir = TempDir::new().unwrap();
+        let script_path = script_dir.path().join("inspect-restore-acl.ps1");
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+$path = $args[0]
+$acl = Get-Acl -LiteralPath $path
+$entries = @($acl.Access | ForEach-Object {
+    $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    [pscustomobject]@{
+        Sid = $sid
+        Type = [string]$_.AccessControlType
+        Rights = [string]$_.FileSystemRights
+        IsInherited = [bool]$_.IsInherited
+        InheritanceFlags = [string]$_.InheritanceFlags
+        PropagationFlags = [string]$_.PropagationFlags
+    }
+})
+$ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+[pscustomobject]@{
+    Path = $path
+    OwnerSid = $ownerSid
+    AreAccessRulesProtected = [bool]$acl.AreAccessRulesProtected
+    Sddl = $acl.Sddl
+    Access = $entries
+} | ConvertTo-Json -Depth 5 -Compress
+"#;
+        std::fs::File::create(&script_path).unwrap()
+            .write_all(script.as_bytes()).unwrap();
+
+        for (label, path) in [
+            ("restore data directory", data.path()),
+            ("restore workspace root", &data.path().join(WORKSPACE_ROOT)),
+            ("plaintext workspace", workspace.path()),
+        ] {
+            let output = Command::new("pwsh")
+                .args(["-NoProfile", "-NonInteractive", "-File"])
+                .arg(&script_path)
+                .arg(path)
+                .output()
+                .expect("PowerShell 7 must be available on the Windows CI runner");
+            assert!(
+                output.status.success(),
+                "read-only ACL inspection failed for {label}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            println!(
+                "RESTORE_ACL_PROBE {label}: {}",
+                String::from_utf8_lossy(&output.stdout).trim()
+            );
+        }
+    }
+
 }
