@@ -452,6 +452,11 @@ static std::wstring SnapshotToken(HANDLE token, const std::wstring& label, Token
     out << p << L"sandbox-inert=" << QueryDwordText(token, TokenSandBoxInert) << L"\n";
     out << p << L"elevation-type=" << QueryDwordText(token, TokenElevationType) << L"\n";
     out << p << L"ui-access=" << QueryDwordText(token, TokenUIAccess) << L"\n";
+    // Additional documented token-policy fields: compare SCM-created and simulated restricted tokens.
+    out << p << L"virtualization-allowed=" << QueryDwordText(token, 23) << L"\n";
+    out << p << L"virtualization-enabled=" << QueryDwordText(token, 24) << L"\n";
+    out << p << L"mandatory-policy=" << QueryDwordText(token, 27) << L"\n";
+    out << p << L"is-restricted=" << QueryDwordText(token, 40) << L"\n";
     {
         const QueryResult q = QueryToken(token, TokenAccessInformation);
         if (q.ok && q.data.size() >= sizeof(TOKEN_ACCESS_INFORMATION))
