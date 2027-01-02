@@ -838,6 +838,58 @@ $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
                 serde_json::to_string(&report).unwrap()
             );
         }
+
+        // A second, ordinary PowerShell process under the same Windows user
+        // checks whether the interactive user's inherited rights can reach a
+        // disposable plaintext canary. This never touches real app data.
+        let canary = workspace.path().join("same-user-access-canary.txt");
+        std::fs::write(&canary, "disposable restore ACL probe").unwrap();
+        let access_script_path = script_dir.path().join("probe-same-user-access.ps1");
+        let access_script = r#"
+$ErrorActionPreference = 'Stop'
+$directory = $args[0]
+$canary = Join-Path $directory 'same-user-access-canary.txt'
+$renamed = Join-Path $directory 'same-user-access-canary-renamed.txt'
+$identitySid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$listed = @(Get-ChildItem -LiteralPath $directory).Count -gt 0
+$read = [System.IO.File]::ReadAllText($canary) -eq 'disposable restore ACL probe'
+[System.IO.File]::WriteAllText((Join-Path $directory 'same-user-write-canary.txt'), 'write-ok')
+$written = Test-Path -LiteralPath (Join-Path $directory 'same-user-write-canary.txt')
+Rename-Item -LiteralPath $canary -NewName 'same-user-access-canary-renamed.txt'
+$renamedOk = Test-Path -LiteralPath $renamed
+Remove-Item -LiteralPath $renamed
+Remove-Item -LiteralPath (Join-Path $directory 'same-user-write-canary.txt')
+[pscustomobject]@{
+    UserSid = $identitySid
+    CanList = $listed
+    CanRead = $read
+    CanWrite = $written
+    CanRename = $renamedOk
+    CanDelete = -not (Test-Path -LiteralPath $renamed)
+} | ConvertTo-Json -Compress
+"#;
+        std::fs::File::create(&access_script_path).unwrap()
+            .write_all(access_script.as_bytes()).unwrap();
+        let access_output = Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-File"])
+            .arg(&access_script_path)
+            .arg(workspace.path())
+            .output()
+            .expect("PowerShell 7 must be available for the same-user access probe");
+        assert!(
+            access_output.status.success(),
+            "same-user disposable access probe failed: {}",
+            String::from_utf8_lossy(&access_output.stderr)
+        );
+        let access_report: serde_json::Value = serde_json::from_slice(&access_output.stdout)
+            .expect("same-user access probe must return valid JSON");
+        for field in ["UserSid", "CanList", "CanRead", "CanWrite", "CanRename", "CanDelete"] {
+            assert!(access_report.get(field).is_some(), "same-user report missing {field}");
+        }
+        eprintln!(
+            "RESTORE_SAME_USER_ACCESS_PROBE plaintext workspace: {}",
+            serde_json::to_string(&access_report).unwrap()
+        );
     }
 
 }
