@@ -8167,10 +8167,17 @@ void RunBroker() {
         candidate_entries[0].Sid = known_dll_system_sid.value;
         candidate_entries[1].Sid = candidate_sid.value;
         HANDLE candidate_raw = nullptr;
+        SetLastError(ERROR_SUCCESS);
         if (!CreateRestrictedToken(own_token.value, DISABLE_MAX_PRIVILEGE,
-                0, nullptr, 0, nullptr, 2, candidate_entries, &candidate_raw))
-            throw std::runtime_error("CreateRestrictedToken(KnownDll DACL candidate) failed;win32=" +
-                std::to_string(GetLastError()));
+                0, nullptr, 0, nullptr, 2, candidate_entries, &candidate_raw)) {
+            const DWORD candidate_create_error = GetLastError();
+            AppendReport(L"known-dll-dacl-candidate-token=case=system-plus-dacl-" +
+                std::wstring(candidate.label) + L";user=S-1-5-18;restricting-sids=S-1-5-18," +
+                std::wstring(candidate.sid) + L";token-creation=failed;win32=" +
+                std::to_wstring(candidate_create_error) +
+                L";candidate-skipped=1;other-candidates-continue=1");
+            continue;
+        }
         Handle candidate_primary;
         candidate_primary.value = candidate_raw;
         const auto observed_candidate_sids = TokenSidList(
