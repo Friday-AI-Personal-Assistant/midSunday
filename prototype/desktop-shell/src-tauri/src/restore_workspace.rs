@@ -829,8 +829,11 @@ $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
             assert!(report.get("OwnerSid").and_then(|v| v.as_str()).is_some_and(|sid| !sid.is_empty()));
             assert!(report.get("AreAccessRulesProtected").and_then(|v| v.as_bool()).is_some());
             assert!(report.get("Sddl").and_then(|v| v.as_str()).is_some_and(|sddl| !sddl.is_empty()));
-            assert!(report.get("Access").and_then(|v| v.as_array()).is_some());
-            println!(
+            assert!(
+                report.get("Access").and_then(|v| v.as_array()).is_some_and(|entries| !entries.is_empty()),
+                "Windows must return at least one access-control entry for {label}"
+            );
+            eprintln!(
                 "RESTORE_ACL_PROBE {label}: {}",
                 serde_json::to_string(&report).unwrap()
             );
