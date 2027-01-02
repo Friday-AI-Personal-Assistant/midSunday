@@ -13072,6 +13072,12 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             appcontainer_type != TokenPrimary)
             return 0x30000UL + (GetLastError() ? GetLastError() : ERROR_BAD_TOKEN_TYPE);
 
+        // Capture the API-returned token's complete group and restricting-SID
+        // snapshot before validation. The existing child-process snapshot uses
+        // the same label, allowing direct comparison of the returned handle
+        // with the token observed after process creation.
+        ReportTokenSnapshot(L"broker-child-appcontainer", appcontainer_token.value);
+
         // The exact Restore-source control must preserve the service
         // identity and source restrictions, and produce the same low-integrity,
         // capability-free AppContainer shape required by the worker verifier.
