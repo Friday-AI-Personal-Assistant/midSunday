@@ -8442,23 +8442,34 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring
 
 static int RunSameUserPrivateStagingChild(const std::wstring& root,
     const std::wstring& marker, const std::wstring& parent) {
-    // Bit flags report access that an ordinary process with the same user SID
-    // unexpectedly receives. This child runs with Administrators disabled and
-    // all privileges removed, in a distinct process.
+    // Bit flags report access unexpectedly granted to an ordinary process
+    // running under the same interactive user token. This is not a restricted
+    // token test: Administrators membership and privileges remain unchanged.
     int unexpected_access = 0;
+    DWORD read_error = ERROR_SUCCESS;
+    DWORD list_error = ERROR_SUCCESS;
+    DWORD write_error = ERROR_SUCCESS;
+    DWORD marker_delete_error = ERROR_SUCCESS;
+    DWORD parent_delete_child_error = ERROR_SUCCESS;
     SetLastError(ERROR_SUCCESS);
     ScopedFileHandle marker_read;
     marker_read.value = CreateFileW(marker.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker_read.value != INVALID_HANDLE_VALUE) unexpected_access |= 1;
-    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 32;
+    else {
+        read_error = GetLastError();
+        if (read_error != ERROR_ACCESS_DENIED) unexpected_access |= 32;
+    }
 
     WIN32_FIND_DATAW find_data{};
     ScopedFindHandle listing;
     listing.value = FindFirstFileW((root + L"\\*").c_str(), &find_data);
     if (listing.value != INVALID_HANDLE_VALUE) unexpected_access |= 2;
-    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 64;
+    else {
+        list_error = GetLastError();
+        if (list_error != ERROR_ACCESS_DENIED) unexpected_access |= 64;
+    }
 
     ScopedFileHandle marker_write;
     marker_write.value = CreateFileW((root + L"\\same-user-write-probe.bin").c_str(),
@@ -8467,8 +8478,9 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
         unexpected_access |= 4;
         marker_write.CloseChecked("CloseHandle(unexpected same-user staging write)");
         DeleteFileW((root + L"\\same-user-write-probe.bin").c_str());
-    } else if (GetLastError() != ERROR_ACCESS_DENIED) {
-        unexpected_access |= 128;
+    } else {
+        write_error = GetLastError();
+        if (write_error != ERROR_ACCESS_DENIED) unexpected_access |= 128;
     }
 
     ScopedFileHandle marker_delete;
@@ -8476,7 +8488,10 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker_delete.value != INVALID_HANDLE_VALUE) unexpected_access |= 8;
-    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 256;
+    else {
+        marker_delete_error = GetLastError();
+        if (marker_delete_error != ERROR_ACCESS_DENIED) unexpected_access |= 256;
+    }
 
     // The immediate parent may independently grant FILE_DELETE_CHILD. Report
     // that authority separately: it can permit rename/delete of the protected
@@ -8486,8 +8501,17 @@ static int RunSameUserPrivateStagingChild(const std::wstring& root,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (parent_delete_child.value != INVALID_HANDLE_VALUE) unexpected_access |= 16;
-    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 512;
+    else {
+        parent_delete_child_error = GetLastError();
+        if (parent_delete_child_error != ERROR_ACCESS_DENIED) unexpected_access |= 512;
+    }
 
+    std::wcout << L"RESTORE-SAME-USER-CHILD-ERRORS: read=" << read_error
+        << L";enumerate=" << list_error << L";create=" << write_error
+        << L";marker-delete=" << marker_delete_error
+        << L";parent-delete-child=" << parent_delete_child_error
+        << L";unexpected-mask=0x" << std::hex << unexpected_access
+        << std::dec << std::endl;
     return unexpected_access;
 }
 
@@ -8539,7 +8563,7 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         << L";create=" << ((result & 4) ? L"allowed" : L"denied")
         << L";marker-delete=" << ((result & 8) ? L"allowed" : L"denied")
         << L";parent-delete-child=" << ((result & 16) ? L"allowed" : L"denied")
-        << L";unexpected-win32=" << ((result >> 5) & 15) << std::endl;
+        << L";unexpected-win32-mask=0x" << std::hex << (result & (32 | 64 | 128 | 256 | 512)) << std::dec << std::endl;
     if ((result & expected_denial_mask) != 0)
         throw std::runtime_error("separate same-user process accessed protected AppContainer staging contents; " +
             DescribeDirectoryAcl(root));
