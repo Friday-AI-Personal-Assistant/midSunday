@@ -13072,8 +13072,62 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             appcontainer_type != TokenPrimary)
             return 0x30000UL + (GetLastError() ? GetLastError() : ERROR_BAD_TOKEN_TYPE);
 
+        // The exact Restore-source control must preserve the service
+        // identity and source restrictions, and produce the same low-integrity,
+        // capability-free AppContainer shape required by the worker verifier.
+        if (source_handle_value) {
+            if (_wcsicmp(TokenUserSid(appcontainer_token.value).c_str(),
+                    L"S-1-5-19") != 0)
+                return 0x30000UL + ERROR_INVALID_OWNER;
+
+            const auto output_restricted =
+                TokenSidList(appcontainer_token.value, TokenRestrictedSids);
+            if (output_restricted.empty())
+                return 0x30000UL + ERROR_INVALID_DATA;
+            const auto source_restricted =
+                TokenSidList(source_token, TokenRestrictedSids);
+            for (const auto& sid : source_restricted) {
+                if (!Contains(output_restricted, sid))
+                    return 0x30000UL + ERROR_INVALID_DATA;
+            }
+
+            const auto output_groups =
+                TokenSidList(appcontainer_token.value, TokenGroups);
+            if (!Contains(output_groups, g_service_sid))
+                return 0x30000UL + ERROR_INVALID_DATA;
+            if (!TokenSidList(appcontainer_token.value, TokenCapabilities).empty())
+                return 0x30000UL + ERROR_INVALID_DATA;
+
+            const auto integrity =
+                TokenBuffer(appcontainer_token.value, TokenIntegrityLevel);
+            if (integrity.size() < sizeof(TOKEN_MANDATORY_LABEL))
+                return 0x30000UL + ERROR_INVALID_DATA;
+            const auto* mandatory =
+                reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity.data());
+            if (!mandatory->Label.Sid || !IsValidSid(mandatory->Label.Sid))
+                return 0x30000UL + ERROR_INVALID_DATA;
+            const UCHAR* integrity_count =
+                GetSidSubAuthorityCount(mandatory->Label.Sid);
+            if (!integrity_count || *integrity_count == 0 ||
+                *GetSidSubAuthority(mandatory->Label.Sid,
+                    *integrity_count - 1) != SECURITY_MANDATORY_LOW_RID)
+                return 0x30000UL + ERROR_INVALID_DATA;
+
+            DWORD ui_access = 1, virtualization = 1, returned = 0;
+            if (!GetTokenInformation(appcontainer_token.value, TokenUIAccess,
+                    &ui_access, sizeof(ui_access), &returned) ||
+                returned != sizeof(ui_access) || ui_access != 0)
+                return 0x30000UL + (GetLastError() ? GetLastError() : ERROR_ACCESS_DENIED);
+            if (!GetTokenInformation(appcontainer_token.value,
+                    TokenVirtualizationEnabled, &virtualization,
+                    sizeof(virtualization), &returned) ||
+                returned != sizeof(virtualization) || virtualization != 0)
+                return 0x30000UL + (GetLastError() ? GetLastError() : ERROR_ACCESS_DENIED);
+        }
+
         // 0x20000 means the API succeeded and its returned token passed
-        // AppContainer flag, package-SID, and primary-token validation.
+        // AppContainer, package-SID, primary-token and (for the exact Restore
+        // source) identity, restrictions, integrity and capability checks.
         // 0x30000-0x3FFFF means API succeeded but output validation failed.
         return 0x20000UL;
     } catch (...) {
