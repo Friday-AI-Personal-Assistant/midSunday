@@ -7883,7 +7883,7 @@ void RunBroker() {
                 (child_output_token_verified ? L"verified" :
                     child_output_token_invalid ? L"invalid" : L"not-checked") +
                 L";api-win32=" + std::to_wstring(child_api_error) +
-                L";token-validation-win32=" +
+                L";token-validation-code=" +
                 std::to_wstring(child_token_validation_error) +
                 L";child-exit-code=" + std::to_wstring(child_exit));
         };
@@ -13078,40 +13078,40 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         if (source_handle_value) {
             if (_wcsicmp(TokenUserSid(appcontainer_token.value).c_str(),
                     L"S-1-5-19") != 0)
-                return 0x30000UL + ERROR_INVALID_OWNER;
+                return 0x30000UL + 1001UL; // validation stage 1: LocalService identity
 
             const auto output_restricted =
                 TokenSidList(appcontainer_token.value, TokenRestrictedSids);
             if (output_restricted.empty())
-                return 0x30000UL + ERROR_INVALID_DATA;
+                return 0x30000UL + 1002UL; // validation stage 2: restricting SID list is nonempty
             const auto source_restricted =
                 TokenSidList(source_token, TokenRestrictedSids);
             for (const auto& sid : source_restricted) {
                 if (!Contains(output_restricted, sid))
-                    return 0x30000UL + ERROR_INVALID_DATA;
+                    return 0x30000UL + 1003UL; // validation stage 3: source restrictions preserved
             }
 
             const auto output_groups =
                 TokenSidList(appcontainer_token.value, TokenGroups);
             if (!Contains(output_groups, g_service_sid))
-                return 0x30000UL + ERROR_INVALID_DATA;
+                return 0x30000UL + 1004UL; // validation stage 4: Restore service SID retained
             if (!TokenSidList(appcontainer_token.value, TokenCapabilities).empty())
-                return 0x30000UL + ERROR_INVALID_DATA;
+                return 0x30000UL + 1005UL; // validation stage 5: no unexpected capabilities
 
             const auto integrity =
                 TokenBuffer(appcontainer_token.value, TokenIntegrityLevel);
             if (integrity.size() < sizeof(TOKEN_MANDATORY_LABEL))
-                return 0x30000UL + ERROR_INVALID_DATA;
+                return 0x30000UL + 1006UL; // validation stage 6: integrity label present
             const auto* mandatory =
                 reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(integrity.data());
             if (!mandatory->Label.Sid || !IsValidSid(mandatory->Label.Sid))
-                return 0x30000UL + ERROR_INVALID_DATA;
+                return 0x30000UL + 1007UL; // validation stage 7: integrity SID valid
             const UCHAR* integrity_count =
                 GetSidSubAuthorityCount(mandatory->Label.Sid);
             if (!integrity_count || *integrity_count == 0 ||
                 *GetSidSubAuthority(mandatory->Label.Sid,
                     *integrity_count - 1) != SECURITY_MANDATORY_LOW_RID)
-                return 0x30000UL + ERROR_INVALID_DATA;
+                return 0x30000UL + 1008UL; // validation stage 8: low integrity
 
             DWORD ui_access = 1, virtualization = 1, returned = 0;
             if (!GetTokenInformation(appcontainer_token.value, TokenUIAccess,
