@@ -7018,8 +7018,8 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
         HANDLE section = nullptr;
         const LONG open_status = nt_open_section(&section, READ_CONTROL, &attributes);
         if (open_status < 0 || !section) {
-            wchar_t status_hex[16]{};
-            swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(open_status));
+            char status_hex[16]{};
+            sprintf_s(status_hex, "%08X", static_cast<unsigned long>(open_status));
             throw std::runtime_error("SYSTEM could not open KnownDll section for READ_CONTROL;ntstatus=" +
                 std::string(status_hex));
         }
@@ -7038,8 +7038,8 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
             static_cast<ULONG>(descriptor.size()), &required);
         if (query_status < 0) {
             CloseHandle(section);
-            wchar_t status_hex[16]{};
-            swprintf_s(status_hex, L"%08X", static_cast<unsigned long>(query_status));
+            char status_hex[16]{};
+            sprintf_s(status_hex, "%08X", static_cast<unsigned long>(query_status));
             throw std::runtime_error("NtQuerySecurityObject failed;ntstatus=" +
                 std::string(status_hex));
         }
