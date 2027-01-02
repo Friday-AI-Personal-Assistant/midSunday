@@ -7641,7 +7641,8 @@ void RunBroker() {
     // This removes SYSTEM-broker thread impersonation from the comparison.
     auto run_primary_caller_process_control =
         [&](const wchar_t* label, HANDLE source_primary,
-            const std::vector<std::wstring>& expected_restricting_sids) {
+            const std::vector<std::wstring>& expected_restricting_sids,
+            const wchar_t* expected_user_sid) {
             Handle launch_token;
             Check(DuplicateTokenEx(source_primary,
                 TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
@@ -7730,9 +7731,19 @@ void RunBroker() {
                 if (path_descriptor) LocalFree(path_descriptor);
             }
 
+            HANDLE inherited_source_token_raw = nullptr;
+            Check(DuplicateHandle(GetCurrentProcess(), source_token.value,
+                GetCurrentProcess(), &inherited_source_token_raw,
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                TRUE, 0),
+                "DuplicateHandle(inheritable Restore source token for primary caller child)");
+            Handle inherited_source_token;
+            inherited_source_token.value = inherited_source_token_raw;
             const std::wstring command = L"\"" + module_path +
                 L"\" --primary-caller-token-child \"" + g_package_sid +
-                L"\" \"" + std::to_wstring(expected_restricting_sids.size()) + L"\"";
+                L"\" \"" + std::to_wstring(expected_restricting_sids.size()) +
+                L"\" \"" + expected_user_sid + L"\" \"" +
+                std::to_wstring(reinterpret_cast<uintptr_t>(inherited_source_token.value)) + L"\"";
             std::vector<wchar_t> mutable_command(command.begin(), command.end());
             mutable_command.push_back(L'\0');
 
@@ -7752,12 +7763,12 @@ void RunBroker() {
             startup.cb = sizeof(startup);
             PROCESS_INFORMATION information{};
             if (!CreateProcessAsUserW(launch_token.value, module_path.c_str(),
-                    mutable_command.data(), nullptr, nullptr, FALSE,
+                    mutable_command.data(), nullptr, nullptr, TRUE,
                     CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
                     g_staging_root.c_str(), &startup, &information)) {
                 const DWORD launch_error = GetLastError();
                 AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
-                    std::wstring(label) + L";user=S-1-5-19;primary-token=1;restricting-sid-count=" +
+                    std::wstring(label) + L";user=" + expected_user_sid + L";primary-token=1;restricting-sid-count=" +
                     std::to_wstring(expected_restricting_sids.size()) +
                     L";job-contained=0;child-exited=0;api-result=not-launched;launch-win32=" +
                     std::to_wstring(launch_error));
@@ -7782,7 +7793,7 @@ void RunBroker() {
                 TokenSidList(observed_child_token.value, TokenRestrictedSids);
             const bool observed_user_matches =
                 _wcsicmp(TokenUserSid(observed_child_token.value).c_str(),
-                    L"S-1-5-19") == 0;
+                    expected_user_sid) == 0;
             bool observed_restrictions_match =
                 observed_restricting_sids.size() == expected_restricting_sids.size();
             for (const auto& expected_sid : expected_restricting_sids) {
@@ -7817,7 +7828,7 @@ void RunBroker() {
             const bool child_api_failed_win32 = child_exit > ERROR_SUCCESS &&
                 child_exit < 0xC0000000UL;
             AppendReport(L"bootstrap-localservice-primary-process-caller-control=case=" +
-                std::wstring(label) + L";user=S-1-5-19;primary-token=1;restricting-sid-count=" +
+                std::wstring(label) + L";user=" + expected_user_sid + L";primary-token=1;restricting-sid-count=" +
                 std::to_wstring(observed_restricting_sids.size()) +
                 L";job-contained=1;child-exited=1;api-result=" +
                 (child_api_succeeded ? L"created" :
@@ -7825,13 +7836,13 @@ void RunBroker() {
                 L";child-exit-code=" + std::to_wstring(child_exit));
         };
     run_primary_caller_process_control(L"unrestricted", keeper_primary.value,
-        std::vector<std::wstring>{});
+        std::vector<std::wstring>{}, L"S-1-5-19");
     // Everyone has an ordinary-group ACE path on standard Windows resources,
     // unlike the synthetic SID. This makes the restricted primary child a
     // meaningful API test rather than a possible image-loader access denial.
     run_primary_caller_process_control(L"everyone-restricted",
         everyone_sid_keeper_primary.value,
-        std::vector<std::wstring>{everyone_restricting_sid_text});
+        std::vector<std::wstring>{everyone_restricting_sid_text}, L"S-1-5-19");
     // Compare with the exact, unchanged primary token obtained from the SCM-
     // authenticated Restore LocalService process. Parent-side validation
     // checks every restricting SID before the child is resumed; the child
@@ -12856,7 +12867,8 @@ void RunBroker() {
 }
 
 DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
-        const wchar_t* expected_restricting_sid_count_text) {
+        const wchar_t* expected_restricting_sid_count_text,
+        const wchar_t* expected_user_sid_text, const wchar_t* source_handle_text) {
     try {
         LocalSid package_sid;
         Check(ConvertStringSidToSidW(package_sid_text, &package_sid.value),
@@ -12870,7 +12882,8 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
             &caller_token.value),
             "OpenProcessToken(primary caller child)");
-        if (_wcsicmp(TokenUserSid(caller_token.value).c_str(), L"S-1-5-19") != 0)
+        if (!expected_user_sid_text ||
+            _wcsicmp(TokenUserSid(caller_token.value).c_str(), expected_user_sid_text) != 0)
             return ERROR_INVALID_OWNER;
         TOKEN_TYPE token_type = TokenImpersonation;
         DWORD returned = 0;
@@ -12897,10 +12910,21 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
             : nullptr;
         if (!create_appcontainer_token) return ERROR_PROC_NOT_FOUND;
 
+        if (!source_handle_text) return ERROR_INVALID_HANDLE;
+        const uintptr_t source_handle_value = static_cast<uintptr_t>(
+            std::stoull(source_handle_text));
+        HANDLE source_token = reinterpret_cast<HANDLE>(source_handle_value);
+        if (!source_token || GetHandleInformation(source_token, nullptr) == FALSE) {
+            // GetHandleInformation requires an output pointer; validate via a
+            // minimal local flag so an invalid inherited handle fails safely.
+            DWORD source_flags = 0;
+            if (!GetHandleInformation(source_token, &source_flags))
+                return ERROR_INVALID_HANDLE;
+        }
         HANDLE appcontainer_raw = nullptr;
         SetLastError(ERROR_SUCCESS);
         const BOOL created = create_appcontainer_token(
-            caller_token.value, &security, &appcontainer_raw);
+            source_token, &security, &appcontainer_raw);
         const DWORD create_error = created ? ERROR_SUCCESS : GetLastError();
         Handle appcontainer_token;
         appcontainer_token.value = appcontainer_raw;
@@ -12941,8 +12965,8 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc == 4 && std::wstring(argv[1]) == L"--primary-caller-token-child")
-        return static_cast<int>(RunPrimaryCallerTokenChild(argv[2], argv[3]));
+    if (argc == 6 && std::wstring(argv[1]) == L"--primary-caller-token-child")
+        return static_cast<int>(RunPrimaryCallerTokenChild(argv[2], argv[3], argv[4], argv[5]));
     if (argc != 13 || std::wstring(argv[1]) != L"--service") return 2;
     g_service_name = argv[2];
     g_report_path = argv[3];
