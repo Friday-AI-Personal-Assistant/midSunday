@@ -10465,6 +10465,95 @@ void RunBroker() {
             };
             source_probe_result += L";" + restricted_system_caller_probe();
 
+            // Least-privilege follow-up: retain the same SYSTEM + Everyone
+            // restricting-SID shape that succeeded above, but disable all
+            // optional privileges in a disposable caller token. The SCM
+            // LocalService source token passed to CreateAppContainerToken is
+            // unchanged. This is an effective-thread-caller diagnostic only;
+            // the broker process primary token remains SYSTEM.
+            {
+                Handle system_process_token;
+                if (!OpenProcessToken(GetCurrentProcess(),
+                        TOKEN_QUERY | TOKEN_DUPLICATE, &system_process_token.value)) {
+                    source_probe_result += L";restricted-system-no-privileges=open-token-failed;win32=" +
+                        std::to_wstring(GetLastError());
+                } else {
+                    LocalSid system_sid;
+                    LocalSid everyone_sid;
+                    if (!ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value) ||
+                        !ConvertStringSidToSidW(L"S-1-1-0", &everyone_sid.value)) {
+                        source_probe_result += L";restricted-system-no-privileges=sid-conversion-failed;win32=" +
+                            std::to_wstring(GetLastError());
+                    } else {
+                        SID_AND_ATTRIBUTES restricting_sids[2]{};
+                        restricting_sids[0].Sid = system_sid.value;
+                        restricting_sids[1].Sid = everyone_sid.value;
+                        HANDLE restricted_primary_raw = nullptr;
+                        SetLastError(ERROR_SUCCESS);
+                        const BOOL restricted_created = CreateRestrictedToken(
+                            system_process_token.value, DISABLE_MAX_PRIVILEGE,
+                            0, nullptr, 0, nullptr, 2, restricting_sids,
+                            &restricted_primary_raw);
+                        const DWORD restricted_error = restricted_created
+                            ? ERROR_SUCCESS : GetLastError();
+                        Handle restricted_primary;
+                        restricted_primary.value = restricted_primary_raw;
+                        if (!restricted_created) {
+                            source_probe_result += L";restricted-system-no-privileges=token-create-failed;win32=" +
+                                std::to_wstring(restricted_error);
+                        } else {
+                            const auto actual_sids = TokenSidList(
+                                restricted_primary.value, TokenRestrictedSids);
+                            if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
+                                    L"S-1-5-18") != 0 ||
+                                actual_sids.size() != 2 ||
+                                !Contains(actual_sids, L"S-1-5-18") ||
+                                !Contains(actual_sids, L"S-1-1-0")) {
+                                source_probe_result += L";restricted-system-no-privileges=token-shape-invalid";
+                            } else {
+                                Handle restricted_impersonation;
+                                Check(DuplicateTokenEx(restricted_primary.value,
+                                    TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr,
+                                    SecurityImpersonation, TokenImpersonation,
+                                    &restricted_impersonation.value),
+                                    "DuplicateTokenEx(restricted SYSTEM no-privileges caller)");
+                                ReportTokenSnapshot(
+                                    L"broker-effective-caller-restricted-system-no-privileges",
+                                    restricted_impersonation.value);
+                                std::wcout << L"APPCONTAINER-DIAGNOSTIC: restricted-system-no-privileges-shape="
+                                    << FormatTokenComparison(
+                                        restricted_impersonation.value,
+                                        L"restricted-system-no-privileges")
+                                    << std::endl;
+                                if (!ImpersonateLoggedOnUser(restricted_impersonation.value)) {
+                                    source_probe_result += L";restricted-system-no-privileges=impersonation-failed;win32=" +
+                                        std::to_wstring(GetLastError());
+                                } else {
+                                    HANDLE appcontainer = nullptr;
+                                    SetLastError(ERROR_SUCCESS);
+                                    const BOOL created = create_appcontainer_token(
+                                        source_token.value, &security, &appcontainer);
+                                    const DWORD create_error = created
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    const BOOL reverted = RevertToSelf();
+                                    const DWORD revert_error = reverted
+                                        ? ERROR_SUCCESS : GetLastError();
+                                    if (appcontainer) CloseHandle(appcontainer);
+                                    if (!reverted)
+                                        throw std::runtime_error(
+                                            "RevertToSelf after restricted SYSTEM no-privileges probe failed;win32=" +
+                                            std::to_string(revert_error));
+                                    source_probe_result += L";restricted-system-no-privileges=verified;restricting-sids=SYSTEM+Everyone;appcontainer=" +
+                                        std::wstring(created ? L"created" : L"failed") +
+                                        L";create-win32=" + std::to_wstring(create_error) +
+                                        L";revert=1;revert-win32=0";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Isolate the caller's restricting-SID set: create a disposable
             // SYSTEM impersonation caller carrying the exact four restricting
             // SIDs from the real SCM LocalService source token. The source token
