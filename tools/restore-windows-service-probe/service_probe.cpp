@@ -10582,6 +10582,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wstring child_lowbox_result;
     std::wstring child_lowbox_access_matrix;
     std::wstring child_registry_access;
+    std::vector<std::wstring> known_dll_section_results;
     {
         std::wistringstream report_lines(report);
         std::wstring report_line;
@@ -10631,8 +10632,29 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                            L"localservice-create-appcontainer-token-child-registry-access;", 0) == 0) {
                 child_registry_access = report_line;
                 ++child_registry_access_count;
+            } else if (report_line.rfind(
+                           L"known-dll-section-access=case=", 0) == 0) {
+                known_dll_section_results.push_back(report_line);
             }
         }
+        if (known_dll_section_results.size() != 6) {
+            throw std::runtime_error(
+                "KnownDll section diagnostic must produce exactly six records (two token cases x three sections); observed=" +
+                std::to_string(known_dll_section_results.size()));
+        }
+        const auto known_dll_output_path = std::filesystem::temp_directory_path() /
+            L"midsunday-known-dll-section-access.txt";
+        std::ofstream known_dll_output(known_dll_output_path, std::ios::binary | std::ios::trunc);
+        if (!known_dll_output.is_open())
+            throw std::runtime_error("could not create dedicated KnownDll diagnostic artifact");
+        for (const auto& result : known_dll_section_results) {
+            for (wchar_t ch : result) known_dll_output.put(static_cast<char>(ch));
+            known_dll_output.put('\\n');
+        }
+        known_dll_output.flush();
+        if (!known_dll_output)
+            throw std::runtime_error("could not flush dedicated KnownDll diagnostic artifact");
+        known_dll_output.close();
         if (caller_state_count != 1 || before_count != 1 || after_count != 1) {
             throw std::runtime_error(
                 "direct LocalService CreateAppContainerToken caller/boundary records "
