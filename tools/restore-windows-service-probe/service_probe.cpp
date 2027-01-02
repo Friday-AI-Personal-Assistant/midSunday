@@ -8440,6 +8440,136 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUser(const std::wstring
             std::to_string(write_error) + "; " + DescribeDirectoryAcl(root));
 }
 
+static int RunSameUserPrivateStagingChild(const std::wstring& root,
+    const std::wstring& marker, const std::wstring& parent) {
+    // Bit flags report access that an ordinary process with the same user SID
+    // unexpectedly receives. This child runs with Administrators disabled and
+    // all privileges removed, in a distinct process.
+    int unexpected_access = 0;
+    SetLastError(ERROR_SUCCESS);
+    ScopedFileHandle marker_read;
+    marker_read.value = CreateFileW(marker.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (marker_read.value != INVALID_HANDLE_VALUE) unexpected_access |= 1;
+    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 32;
+
+    WIN32_FIND_DATAW find_data{};
+    ScopedFindHandle listing;
+    listing.value = FindFirstFileW((root + L"\\*").c_str(), &find_data);
+    if (listing.value != INVALID_HANDLE_VALUE) unexpected_access |= 2;
+    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 64;
+
+    ScopedFileHandle marker_write;
+    marker_write.value = CreateFileW((root + L"\\same-user-write-probe.bin").c_str(),
+        GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    if (marker_write.value != INVALID_HANDLE_VALUE) {
+        unexpected_access |= 4;
+        marker_write.CloseChecked("CloseHandle(unexpected same-user staging write)");
+        DeleteFileW((root + L"\\same-user-write-probe.bin").c_str());
+    } else if (GetLastError() != ERROR_ACCESS_DENIED) {
+        unexpected_access |= 128;
+    }
+
+    ScopedFileHandle marker_delete;
+    marker_delete.value = CreateFileW(marker.c_str(), DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (marker_delete.value != INVALID_HANDLE_VALUE) unexpected_access |= 8;
+    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 256;
+
+    // The immediate parent may independently grant FILE_DELETE_CHILD. Report
+    // that authority separately: it can permit rename/delete of the protected
+    // child directory even when the child's own DACL denies direct access.
+    ScopedFileHandle parent_delete_child;
+    parent_delete_child.value = CreateFileW(parent.c_str(), FILE_DELETE_CHILD,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (parent_delete_child.value != INVALID_HANDLE_VALUE) unexpected_access |= 16;
+    else if (GetLastError() != ERROR_ACCESS_DENIED) unexpected_access |= 512;
+
+    return unexpected_access;
+}
+
+static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
+    const std::wstring& executable, const std::wstring& root,
+    const std::wstring& marker, const std::wstring& parent) {
+    ScopedTokenHandle process_token;
+    Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE,
+        &process_token.value), "OpenProcessToken(separate same-user staging probe)");
+    const std::wstring expected_user = TokenUserSid(process_token.value);
+
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    ScopedSidAllocation administrators_sid;
+    Check(AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID,
+        DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &administrators_sid.value),
+        "AllocateAndInitializeSid(separate same-user Administrators)");
+    SID_AND_ATTRIBUTES disabled_group{};
+    disabled_group.Sid = administrators_sid.value;
+    disabled_group.Attributes = 0;
+    ScopedTokenHandle restricted_primary;
+    Check(CreateRestrictedToken(process_token.value, DISABLE_MAX_PRIVILEGE,
+        1, &disabled_group, 0, nullptr, 0, nullptr, &restricted_primary.value),
+        "CreateRestrictedToken(separate same-user staging probe)");
+    if (_wcsicmp(TokenUserSid(restricted_primary.value).c_str(),
+            expected_user.c_str()) != 0)
+        throw std::runtime_error("separate same-user probe changed the interactive user SID");
+    const DWORD administrators_attributes =
+        TokenGroupAttributesForSid(restricted_primary.value, L"S-1-5-32-544");
+    if ((administrators_attributes & SE_GROUP_ENABLED) != 0 ||
+        (administrators_attributes & SE_GROUP_USE_FOR_DENY_ONLY) == 0)
+        throw std::runtime_error("separate same-user probe did not disable Administrators membership");
+
+    const std::wstring command = Quote(executable) +
+        L" --same-user-private-staging-child " + Quote(root) + L" " +
+        Quote(marker) + L" " + Quote(parent);
+    std::vector<wchar_t> mutable_command(command.begin(), command.end());
+    mutable_command.push_back(L'\0');
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION information{};
+    Check(CreateProcessAsUserW(restricted_primary.value, executable.c_str(),
+        mutable_command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+        nullptr, nullptr, &startup, &information),
+        "CreateProcessAsUserW(separate same-user private-staging probe)");
+
+    ScopedProcessHandle child_process;
+    child_process.value = information.hProcess;
+    ScopedHandle child_thread;
+    child_thread.value = information.hThread;
+    const DWORD wait = WaitForSingleObject(child_process.value, 10000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(child_process.value, ERROR_TIMEOUT);
+        WaitForSingleObject(child_process.value, 5000);
+        throw std::runtime_error("separate same-user private-staging probe timed out");
+    }
+    DWORD result = 0;
+    Check(GetExitCodeProcess(child_process.value, &result),
+        "GetExitCodeProcess(separate same-user private-staging probe)");
+    const DWORD expected_denial_mask = 1 | 2 | 4 | 8;
+    std::wcout << L"RESTORE-SAME-USER-SEPARATE-PROCESS: same-user-sid=verified;"
+        << L"administrators=deny-only;privileges=disabled;"
+        << L"read=" << ((result & 1) ? L"allowed" : L"denied")
+        << L";enumerate=" << ((result & 2) ? L"allowed" : L"denied")
+        << L";create=" << ((result & 4) ? L"allowed" : L"denied")
+        << L";marker-delete=" << ((result & 8) ? L"allowed" : L"denied")
+        << L";parent-delete-child=" << ((result & 16) ? L"allowed" : L"denied")
+        << L";unexpected-win32=" << ((result >> 5) & 15) << std::endl;
+    if ((result & expected_denial_mask) != 0)
+        throw std::runtime_error("separate same-user process accessed protected AppContainer staging contents; " +
+            DescribeDirectoryAcl(root));
+    if ((result & (32 | 64 | 128 | 256 | 512)) != 0)
+        throw std::runtime_error("separate same-user staging probe encountered an unexpected Win32 access result");
+    if ((result & 16) != 0)
+        std::wcout << L"RESTORE-STAGING-BOUNDARY-WARNING: the same-user process can obtain "
+            << L"FILE_DELETE_CHILD on the staging parent; the child directory is not protected "
+            << L"against parent-authorized rename/delete." << std::endl;
+    Check(child_process.CloseChecked("CloseHandle(separate same-user staging process)"),
+        "CloseHandle(separate same-user staging process)");
+    Check(child_thread.CloseChecked("CloseHandle(separate same-user staging thread)"),
+        "CloseHandle(separate same-user staging thread)");
+}
+
 static void WriteBrokerMarker(const std::wstring& path) {
     ScopedFileHandle marker;
     marker.value = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
@@ -9764,6 +9894,9 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     const std::wstring appcontainer_private_marker = appcontainer_private_root + L"\\worker-marker.bin";
     VerifyPrivateAppContainerStagingDeniedForSameUser(
         appcontainer_private_root, appcontainer_private_marker);
+    VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
+        executable, appcontainer_private_root, appcontainer_private_marker,
+        cleanup.staging_root);
     const std::wstring pipe_name = L"\\\\.\\pipe\\midSundayRestoreProbe_" + unique;
     cleanup.pipe_progress = std::wstring(temp) + unique + L"-pipe-progress.txt";
     CreatePeerProgressFile(cleanup.pipe_progress, cleanup.peer_user_sid);
@@ -11575,6 +11708,8 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (argc == 4 && std::wstring(argv[1]) == L"--localservice-api-child")
             return RunLocalServiceApiCallerChild(argv[2], argv[3]);
+        if (argc == 5 && std::wstring(argv[1]) == L"--same-user-private-staging-child")
+            return RunSameUserPrivateStagingChild(argv[2], argv[3], argv[4]);
         // Dedicated child modes let the cleanup test exercise both a live
         // resumed process and one that exits naturally before guard teardown.
         if (argc == 2 && std::wstring(argv[1]) == L"--cleanup-guard-child") {
