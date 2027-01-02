@@ -807,9 +807,10 @@ $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
         std::fs::File::create(&script_path).unwrap()
             .write_all(script.as_bytes()).unwrap();
 
+        let workspace_root = data.path().join(WORKSPACE_ROOT);
         for (label, path) in [
             ("restore data directory", data.path()),
-            ("restore workspace root", &data.path().join(WORKSPACE_ROOT)),
+            ("restore workspace root", workspace_root.as_path()),
             ("plaintext workspace", workspace.path()),
         ] {
             let output = Command::new("pwsh")
