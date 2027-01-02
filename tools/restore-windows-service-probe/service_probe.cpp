@@ -10649,7 +10649,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
             throw std::runtime_error("could not create dedicated KnownDll diagnostic artifact");
         for (const auto& result : known_dll_section_results) {
             for (wchar_t ch : result) known_dll_output.put(static_cast<char>(ch));
-            known_dll_output.put('\\n');
+            known_dll_output.put('\n');
         }
         known_dll_output.flush();
         if (!known_dll_output)
