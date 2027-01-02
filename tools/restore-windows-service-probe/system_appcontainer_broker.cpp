@@ -7005,7 +7005,7 @@ void ProbeKnownDllSectionAccess(const wchar_t* label, HANDLE primary_token) {
     // Query the real object security descriptors while the broker retains its
     // SYSTEM process identity. This is read-only: no DACL or object state is changed.
     std::vector<std::wstring> section_security_descriptors;
-    section_security_descriptors.reserve(std::size(section_names));
+    section_security_descriptors.reserve(sizeof(section_names) / sizeof(section_names[0]));
     for (const wchar_t* section_name : section_names) {
         ProbeUnicodeString name{};
         name.Length = static_cast<USHORT>(wcslen(section_name) * sizeof(wchar_t));
