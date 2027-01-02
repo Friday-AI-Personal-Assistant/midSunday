@@ -8141,6 +8141,49 @@ void RunBroker() {
             L"S-1-5-18", true);
     }
 
+    // Probe each non-SYSTEM allow ACE from the observed KnownDll DACL as
+    // the second restricting SID, while retaining SYSTEM as the first.
+    // These disposable tokens are used only for read-only NtOpenSection
+    // checks; no child process or production token is changed.
+    struct KnownDllAceCandidate {
+        const wchar_t* label;
+        const wchar_t* sid;
+    };
+    const KnownDllAceCandidate known_dll_ace_candidates[] = {
+        {L"everyone", L"S-1-1-0"},
+        {L"all-restricted-app-packages", L"S-1-15-2-2"},
+        {L"restricted-code", L"S-1-5-12"},
+        {L"builtin-administrators", L"S-1-5-32-544"}
+    };
+    for (const auto& candidate : known_dll_ace_candidates) {
+        LocalSid candidate_sid;
+        Check(ConvertStringSidToSidW(candidate.sid, &candidate_sid.value),
+            "ConvertStringSidToSidW(KnownDll DACL candidate)");
+        SID_AND_ATTRIBUTES candidate_entries[2]{};
+        candidate_entries[0].Sid = system_sid.value;
+        candidate_entries[1].Sid = candidate_sid.value;
+        HANDLE candidate_raw = nullptr;
+        if (!CreateRestrictedToken(own_token.value, DISABLE_MAX_PRIVILEGE,
+                0, nullptr, 0, nullptr, 2, candidate_entries, &candidate_raw))
+            throw std::runtime_error("CreateRestrictedToken(KnownDll DACL candidate) failed;win32=" +
+                std::to_string(GetLastError()));
+        Handle candidate_primary;
+        candidate_primary.value = candidate_raw;
+        const auto observed_candidate_sids = TokenSidList(
+            candidate_primary.value, TokenRestrictedSids);
+        if (_wcsicmp(TokenUserSid(candidate_primary.value).c_str(), L"S-1-5-18") != 0 ||
+            observed_candidate_sids.size() != 2 ||
+            !Contains(observed_candidate_sids, L"S-1-5-18") ||
+            !Contains(observed_candidate_sids, candidate.sid))
+            throw std::runtime_error("KnownDll DACL candidate token failed exact restricting-SID validation");
+        const std::wstring candidate_label =
+            L"system-plus-dacl-" + std::wstring(candidate.label);
+        ProbeKnownDllSectionAccess(candidate_label.c_str(), candidate_primary.value);
+        AppendReport(L"known-dll-dacl-candidate-token=case=" + candidate_label +
+            L";user=S-1-5-18;restricting-sids=S-1-5-18," +
+            std::wstring(candidate.sid) + L";exact-validation=passed");
+    }
+
     // Compare with the exact, unchanged primary token obtained from the SCM-
     // authenticated Restore LocalService process. Parent-side validation
     // checks every restricting SID before the child is resumed; the child
