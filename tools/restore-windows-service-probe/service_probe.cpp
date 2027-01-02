@@ -8533,9 +8533,9 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         nullptr, nullptr, &startup, &information),
         "CreateProcessAsUserW(separate same-user private-staging probe)");
 
-    ScopedProcessHandle child_process;
+    ScopedFileHandle child_process;
     child_process.value = information.hProcess;
-    ScopedHandle child_thread;
+    ScopedFileHandle child_thread;
     child_thread.value = information.hThread;
     const DWORD wait = WaitForSingleObject(child_process.value, 10000);
     if (wait != WAIT_OBJECT_0) {
@@ -8564,10 +8564,8 @@ static void VerifyPrivateAppContainerStagingDeniedForSameUserProcess(
         std::wcout << L"RESTORE-STAGING-BOUNDARY-WARNING: the same-user process can obtain "
             << L"FILE_DELETE_CHILD on the staging parent; the child directory is not protected "
             << L"against parent-authorized rename/delete." << std::endl;
-    Check(child_process.CloseChecked("CloseHandle(separate same-user staging process)"),
-        "CloseHandle(separate same-user staging process)");
-    Check(child_thread.CloseChecked("CloseHandle(separate same-user staging thread)"),
-        "CloseHandle(separate same-user staging thread)");
+    child_process.CloseChecked("CloseHandle(separate same-user staging process)");
+    child_thread.CloseChecked("CloseHandle(separate same-user staging thread)");
 }
 
 static void WriteBrokerMarker(const std::wstring& path) {
