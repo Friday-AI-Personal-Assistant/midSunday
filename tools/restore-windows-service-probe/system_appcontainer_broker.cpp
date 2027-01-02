@@ -8145,12 +8145,16 @@ void RunBroker() {
     // the second restricting SID, while retaining SYSTEM as the first.
     // These disposable tokens are used only for read-only NtOpenSection
     // checks; no child process or production token is changed.
+    LocalSid known_dll_system_sid;
+    Check(ConvertStringSidToSidW(L"S-1-5-18", &known_dll_system_sid.value),
+        "ConvertStringSidToSidW(KnownDll DACL SYSTEM restricting SID)");
     struct KnownDllAceCandidate {
         const wchar_t* label;
         const wchar_t* sid;
     };
     const KnownDllAceCandidate known_dll_ace_candidates[] = {
         {L"everyone", L"S-1-1-0"},
+        {L"all-application-packages", L"S-1-15-2-1"},
         {L"all-restricted-app-packages", L"S-1-15-2-2"},
         {L"restricted-code", L"S-1-5-12"},
         {L"builtin-administrators", L"S-1-5-32-544"}
@@ -8160,7 +8164,7 @@ void RunBroker() {
         Check(ConvertStringSidToSidW(candidate.sid, &candidate_sid.value),
             "ConvertStringSidToSidW(KnownDll DACL candidate)");
         SID_AND_ATTRIBUTES candidate_entries[2]{};
-        candidate_entries[0].Sid = system_sid.value;
+        candidate_entries[0].Sid = known_dll_system_sid.value;
         candidate_entries[1].Sid = candidate_sid.value;
         HANDLE candidate_raw = nullptr;
         if (!CreateRestrictedToken(own_token.value, DISABLE_MAX_PRIVILEGE,
