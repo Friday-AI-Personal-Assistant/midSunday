@@ -167,6 +167,40 @@ static std::wstring RegistryAccessCheckText(HKEY key, HANDLE impersonation_token
         L";granted=0x" + Hex(granted) + L";error=" + std::to_wstring(error);
 }
 
+// Read-only comparison of the same AppContainer mapping-key DACL against a
+// supplied token. The key is opened for KEY_READ only; AccessCheck evaluates
+// write rights without attempting any registry modification.
+static std::wstring ProbeMappingWriteAccessForToken(HANDLE source_token) {
+    HANDLE impersonation = nullptr;
+    SetLastError(ERROR_SUCCESS);
+    const BOOL duplicated = DuplicateTokenEx(source_token, TOKEN_QUERY, nullptr,
+        SecurityImpersonation, TokenImpersonation, &impersonation);
+    const DWORD duplicate_error = duplicated ? ERROR_SUCCESS : GetLastError();
+    if (!duplicated) return L"duplicate-failed;win32=" + std::to_wstring(duplicate_error);
+    HKEY current_user = nullptr;
+    const LSTATUS current_user_status = RegOpenCurrentUser(KEY_READ, &current_user);
+    if (current_user_status != ERROR_SUCCESS) {
+        CloseHandle(impersonation);
+        return L"current-user-open-failed;status=" + std::to_wstring(current_user_status);
+    }
+    const std::wstring path =
+        L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+    HKEY mapping = nullptr;
+    const LSTATUS mapping_status = RegOpenKeyExW(current_user, path.c_str(), 0,
+        KEY_READ, &mapping);
+    std::wstring result;
+    if (mapping_status == ERROR_SUCCESS) {
+        result = L"set-value={" + RegistryAccessCheckText(mapping, impersonation, KEY_SET_VALUE) +
+            L"};create-subkey={" + RegistryAccessCheckText(mapping, impersonation, KEY_CREATE_SUB_KEY) + L"}";
+        RegCloseKey(mapping);
+    } else {
+        result = L"mapping-read-open-failed;status=" + std::to_wstring(mapping_status);
+    }
+    RegCloseKey(current_user);
+    CloseHandle(impersonation);
+    return result;
+}
+
 // ---------------------------------------------------------------- token snapshots
 struct SidAttr {
     std::wstring sid;
@@ -1101,6 +1135,10 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
          spec.id == L"R-adjust-service-sid-group" ||
         spec.id == L"S0-adjust-control-group") {
         HANDLE test_token = spec.direct ? source : derived;
+        if (spec.id == L"M5-full" || spec.id == L"R-direct") {
+            ReportText(L"mx.case[" + label + L"].mapping-write-access-token={" +
+                ProbeMappingWriteAccessForToken(test_token) + L"}");
+        }
         using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
             HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
         HMODULE kernelbase = GetModuleHandleW(L"kernelbase.dll");
