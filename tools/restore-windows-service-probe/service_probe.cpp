@@ -10921,6 +10921,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wstring child_lowbox_result;
     std::wstring child_lowbox_access_matrix;
     std::wstring child_registry_access;
+    std::wstring same_caller_impersonation;
     std::vector<std::wstring> known_dll_section_results;
     {
         std::wistringstream report_lines(report);
@@ -10934,6 +10935,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
         size_t child_lowbox_result_count = 0;
         size_t child_lowbox_access_matrix_count = 0;
         size_t child_registry_access_count = 0;
+        size_t same_caller_impersonation_count = 0;
         while (std::getline(report_lines, report_line)) {
             if (report_line.rfind(
                     L"localservice-create-appcontainer-token-caller-state;", 0) == 0) {
@@ -10971,6 +10973,10 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                            L"localservice-create-appcontainer-token-child-registry-access;", 0) == 0) {
                 child_registry_access = report_line;
                 ++child_registry_access_count;
+            } else if (report_line.rfind(
+                           L"localservice-create-appcontainer-token-same-caller-impersonation=", 0) == 0) {
+                same_caller_impersonation = report_line;
+                ++same_caller_impersonation_count;
             } else if (
                 report_line.rfind(
                     L"known-dll-section-access=case=system-only;", 0) == 0 ||
@@ -10983,6 +10989,11 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
                 // established schema or row count.
                 known_dll_section_results.push_back(report_line);
             }
+        }
+        if (same_caller_impersonation_count != 1) {
+            throw std::runtime_error(
+                "same-caller impersonation API diagnostic must produce exactly one record; observed=" +
+                std::to_string(same_caller_impersonation_count));
         }
         if (known_dll_section_results.size() != 24) {
             throw std::runtime_error(
@@ -11040,6 +11051,7 @@ static int RunTestBody(const std::wstring& executable, const std::wstring& minim
     std::wcout << L"DIAGNOSTIC: " << child_lowbox_result << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_lowbox_access_matrix << L"\n";
     std::wcout << L"DIAGNOSTIC: " << child_registry_access << L"\n";
+    std::wcout << L"DIAGNOSTIC: " << same_caller_impersonation << L"\n";
     if (report.find(L"staging=deleted") == std::wstring::npos)
         throw std::runtime_error("service did not prove successful staging marker deletion");
     if (std::filesystem::exists(cleanup.staging_root + L"\\service-marker.txt"))
