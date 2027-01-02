@@ -824,9 +824,15 @@ $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
                 "read-only ACL inspection failed for {label}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+                .expect("PowerShell must return a valid JSON security-descriptor report");
+            assert!(report.get("OwnerSid").and_then(|v| v.as_str()).is_some());
+            assert!(report.get("AreAccessRulesProtected").and_then(|v| v.as_bool()).is_some());
+            assert!(report.get("Sddl").and_then(|v| v.as_str()).is_some());
+            assert!(report.get("Access").and_then(|v| v.as_array()).is_some());
             println!(
                 "RESTORE_ACL_PROBE {label}: {}",
-                String::from_utf8_lossy(&output.stdout).trim()
+                serde_json::to_string(&report).unwrap()
             );
         }
     }
