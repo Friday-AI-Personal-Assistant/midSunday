@@ -929,6 +929,74 @@ static CaseResult RunCase(HANDLE source, DWORD source_gle, const CaseSpec& spec,
                     std::wstring(level_query ? L"ok" : L"failed") + L";level=" +
                     std::to_wstring(static_cast<DWORD>(observed_level)) +
                     L";gle=" + std::to_wstring(level_query ? ERROR_SUCCESS : GetLastError()));
+                // On the service-SID case, test an unchanged impersonation duplicate
+                // before AdjustTokenGroups. This isolates token type from any group
+                // mutation: same SCM source token and same LocalService caller, but
+                // a disposable SecurityImpersonation handle with its original groups
+                // and restricting SIDs intact.
+                if (spec.id == L"R-adjust-service-sid-group") {
+                    HANDLE unchanged_impersonation = nullptr;
+                    SetLastError(ERROR_SUCCESS);
+                    const BOOL unchanged_duplicated = DuplicateTokenEx(
+                        source, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation,
+                        TokenImpersonation, &unchanged_impersonation);
+                    const DWORD unchanged_duplicate_error =
+                        unchanged_duplicated ? ERROR_SUCCESS : GetLastError();
+                    ReportText(L"mx.case[" + label + L"].unchanged-impersonation-duplicate=" +
+                        std::wstring(unchanged_duplicated ? L"success" : L"failed") +
+                        L";win32=" + std::to_wstring(unchanged_duplicate_error));
+                    if (unchanged_duplicated) {
+                        TokenFacts unchanged_facts;
+                        ReportText(SnapshotToken(unchanged_impersonation,
+                            label + L":unchanged-impersonation", &unchanged_facts));
+                        using CreateAppContainerTokenFunction = BOOL (WINAPI*)(
+                            HANDLE, PSECURITY_CAPABILITIES, PHANDLE);
+                        HMODULE unchanged_kernelbase = GetModuleHandleW(L"kernelbase.dll");
+                        auto unchanged_create = unchanged_kernelbase
+                            ? reinterpret_cast<CreateAppContainerTokenFunction>(
+                                GetProcAddress(unchanged_kernelbase, "CreateAppContainerToken"))
+                            : nullptr;
+                        if (!unchanged_create) {
+                            ReportText(L"mx.case[" + label +
+                                L"].create-appcontainer-token-unchanged-impersonation=export-missing");
+                        } else {
+                            SECURITY_CAPABILITIES unchanged_security{};
+                            unchanged_security.AppContainerSid = ctx.package_sid;
+                            HANDLE unchanged_appcontainer = nullptr;
+                            SetLastError(ERROR_SUCCESS);
+                            const BOOL unchanged_created = unchanged_create(
+                                unchanged_impersonation, &unchanged_security,
+                                &unchanged_appcontainer);
+                            const DWORD unchanged_create_error =
+                                unchanged_created ? ERROR_SUCCESS : GetLastError();
+                            DWORD unchanged_is_appcontainer = 0;
+                            DWORD unchanged_returned = 0;
+                            SetLastError(ERROR_SUCCESS);
+                            const BOOL unchanged_query_ok =
+                                unchanged_created && unchanged_appcontainer &&
+                                GetTokenInformation(unchanged_appcontainer,
+                                    TokenIsAppContainer, &unchanged_is_appcontainer,
+                                    sizeof(unchanged_is_appcontainer), &unchanged_returned);
+                            const DWORD unchanged_query_error =
+                                unchanged_query_ok ? ERROR_SUCCESS : GetLastError();
+                            ReportText(L"mx.case[" + label +
+                                L"].create-appcontainer-token-unchanged-impersonation=" +
+                                std::wstring(unchanged_created ? L"success" : L"failed") +
+                                L";win32=" + std::to_wstring(unchanged_create_error) +
+                                L";is-appcontainer=" +
+                                std::to_wstring(unchanged_query_ok && unchanged_is_appcontainer ? 1 : 0) +
+                                L";query-win32=" + std::to_wstring(unchanged_query_error));
+                            if (unchanged_appcontainer && !CloseHandle(unchanged_appcontainer))
+                                throw std::runtime_error(
+                                    "CloseHandle(unchanged-impersonation AppContainer result) failed with Win32 error " +
+                                    std::to_string(GetLastError()));
+                        }
+                        if (!CloseHandle(unchanged_impersonation))
+                            throw std::runtime_error(
+                                "CloseHandle(unchanged impersonation duplicate) failed with Win32 error " +
+                                std::to_string(GetLastError()));
+                    }
+                }
                 struct OneGroupState { DWORD GroupCount; SID_AND_ATTRIBUTES Groups[1]; } state{};
                 state.GroupCount = 1;
                 state.Groups[0].Sid = reinterpret_cast<PSID>(disabled_sid_storage[0].data());
