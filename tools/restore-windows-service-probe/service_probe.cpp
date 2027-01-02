@@ -1673,6 +1673,124 @@ static void RunLocalServiceAppContainerStagingProbe() {
                     L";query-win32=" + std::to_wstring(query_ok ? ERROR_SUCCESS : GetLastError()));
                 if (appcontainer_token) CloseHandle(appcontainer_token);
 
+                // Repeat the helper call while the current thread impersonates
+                // an exact duplicate of this process's own LocalService primary
+                // token. Identity and restricting SIDs must match before the
+                // call. This isolates thread-effective-token handling without
+                // elevating the caller, disabling restrictions, or changing ACLs.
+                {
+                    ScopedTokenHandle same_caller_impersonation;
+                    const BOOL duplicate_ok = DuplicateTokenEx(
+                        caller_process_token.value,
+                        TOKEN_QUERY | TOKEN_IMPERSONATE,
+                        nullptr, SecurityImpersonation, TokenImpersonation,
+                        &same_caller_impersonation.value);
+                    const DWORD duplicate_error = duplicate_ok
+                        ? ERROR_SUCCESS : GetLastError();
+                    if (!duplicate_ok) {
+                        AppendServiceReport(
+                            L"localservice-create-appcontainer-token-same-caller-impersonation="
+                            L"duplicate-failed;win32=" + std::to_wstring(duplicate_error));
+                    } else {
+                        const bool same_user =
+                            TokenUserSid(same_caller_impersonation.value) ==
+                            TokenUserSid(caller_process_token.value);
+                        const bool same_restricting_sids =
+                            TokenSidList(same_caller_impersonation.value, TokenRestrictedSids) ==
+                            TokenSidList(caller_process_token.value, TokenRestrictedSids);
+                        DWORD impersonation_restricted = 0;
+                        DWORD primary_restricted = 0;
+                        DWORD returned = 0;
+                        const BOOL impersonation_query = GetTokenInformation(
+                            same_caller_impersonation.value, TokenIsRestricted,
+                            &impersonation_restricted, sizeof(impersonation_restricted),
+                            &returned);
+                        const DWORD impersonation_query_error =
+                            impersonation_query ? ERROR_SUCCESS : GetLastError();
+                        const BOOL primary_query = GetTokenInformation(
+                            caller_process_token.value, TokenIsRestricted,
+                            &primary_restricted, sizeof(primary_restricted), &returned);
+                        const DWORD primary_query_error =
+                            primary_query ? ERROR_SUCCESS : GetLastError();
+                        const bool same_restriction_state = impersonation_query &&
+                            primary_query && impersonation_restricted == primary_restricted;
+                        if (!same_user || !same_restricting_sids || !same_restriction_state) {
+                            AppendServiceReport(
+                                L"localservice-create-appcontainer-token-same-caller-impersonation="
+                                L"clone-validation-failed;same-user=" +
+                                std::to_wstring(same_user ? 1 : 0) +
+                                L";same-restricting-sids=" +
+                                std::to_wstring(same_restricting_sids ? 1 : 0) +
+                                L";same-restriction-state=" +
+                                std::to_wstring(same_restriction_state ? 1 : 0) +
+                                L";impersonation-query-win32=" +
+                                std::to_wstring(impersonation_query_error) +
+                                L";primary-query-win32=" +
+                                std::to_wstring(primary_query_error));
+                        } else if (!SetThreadToken(nullptr, same_caller_impersonation.value)) {
+                            AppendServiceReport(
+                                L"localservice-create-appcontainer-token-same-caller-impersonation="
+                                L"set-thread-token-failed;win32=" +
+                                std::to_wstring(GetLastError()));
+                        } else {
+                            HANDLE effective_thread_token = nullptr;
+                            const BOOL thread_token_opened = OpenThreadToken(
+                                GetCurrentThread(), TOKEN_QUERY, TRUE, &effective_thread_token);
+                            const DWORD thread_token_error = thread_token_opened
+                                ? ERROR_SUCCESS : GetLastError();
+                            const bool effective_token_verified = thread_token_opened &&
+                                TokenUserSid(effective_thread_token) ==
+                                    TokenUserSid(caller_process_token.value) &&
+                                TokenSidList(effective_thread_token, TokenRestrictedSids) ==
+                                    TokenSidList(caller_process_token.value, TokenRestrictedSids);
+                            if (effective_thread_token) CloseHandle(effective_thread_token);
+                            HANDLE impersonated_appcontainer_raw = nullptr;
+                            BOOL impersonated_created = FALSE;
+                            DWORD impersonated_error = ERROR_SUCCESS;
+                            if (effective_token_verified) {
+                                SetLastError(ERROR_SUCCESS);
+                                impersonated_created = create_appcontainer_token(
+                                    lowbox_source_token.value, &security,
+                                    &impersonated_appcontainer_raw);
+                                impersonated_error = impersonated_created
+                                    ? ERROR_SUCCESS : GetLastError();
+                            }
+                            const BOOL reverted = RevertToSelf();
+                            const DWORD revert_error = reverted
+                                ? ERROR_SUCCESS : GetLastError();
+                            ScopedTokenHandle impersonated_appcontainer;
+                            impersonated_appcontainer.value = impersonated_appcontainer_raw;
+                            DWORD is_appcontainer = 0;
+                            DWORD query_bytes = 0;
+                            const BOOL query_ok = impersonated_created &&
+                                impersonated_appcontainer.value &&
+                                GetTokenInformation(impersonated_appcontainer.value,
+                                    TokenIsAppContainer, &is_appcontainer,
+                                    sizeof(is_appcontainer), &query_bytes);
+                            const DWORD query_error = query_ok
+                                ? ERROR_SUCCESS : GetLastError();
+                            AppendServiceReport(
+                                L"localservice-create-appcontainer-token-same-caller-impersonation=" +
+                                std::wstring(!effective_token_verified
+                                    ? L"thread-token-verification-failed"
+                                    : impersonated_created ? L"success" : L"failed") +
+                                L";effective-token-verified=" +
+                                std::to_wstring(effective_token_verified ? 1 : 0) +
+                                L";thread-token-win32=" + std::to_wstring(thread_token_error) +
+                                L";win32=" + std::to_wstring(impersonated_error) +
+                                L";is-appcontainer=" +
+                                std::to_wstring(query_ok && is_appcontainer ? 1 : 0) +
+                                L";query-win32=" + std::to_wstring(query_error) +
+                                L";revert-to-self=" + std::to_wstring(reverted ? 1 : 0) +
+                                L";revert-win32=" + std::to_wstring(revert_error));
+                            if (!reverted)
+                                throw std::runtime_error(
+                                    "RevertToSelf(after same-caller AppContainer diagnostic) failed;win32=" +
+                                    std::to_string(revert_error));
+                        }
+                    }
+                }
+
                 // Compare the same SCM source token through a separately opened
                 // handle that also grants TOKEN_QUERY_SOURCE, matching the
                 // successful bootstrap handle's requested access mask. This is
