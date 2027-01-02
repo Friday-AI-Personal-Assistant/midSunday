@@ -7843,6 +7843,48 @@ void RunBroker() {
     run_primary_caller_process_control(L"everyone-restricted",
         everyone_sid_keeper_primary.value,
         std::vector<std::wstring>{everyone_restricting_sid_text}, L"S-1-5-19");
+
+    // Separate-process least-privilege control. The child receives a primary
+    // SYSTEM token with optional privileges disabled and SYSTEM+Everyone
+    // restricting SIDs. It calls CreateAppContainerToken with the unchanged
+    // SCM Restore LocalService source token inherited through one explicit
+    // disposable handle. The child is suspended, job-contained, token-checked,
+    // then resumed by the existing primary-process control helper.
+    {
+        LocalSid system_sid;
+        LocalSid everyone_sid;
+        Check(ConvertStringSidToSidW(L"S-1-5-18", &system_sid.value),
+            "ConvertStringSidToSidW(reduced SYSTEM primary caller SID)");
+        Check(ConvertStringSidToSidW(L"S-1-1-0", &everyone_sid.value),
+            "ConvertStringSidToSidW(reduced SYSTEM primary caller Everyone SID)");
+        SID_AND_ATTRIBUTES restricting_sids[2]{};
+        restricting_sids[0].Sid = system_sid.value;
+        restricting_sids[1].Sid = everyone_sid.value;
+        HANDLE reduced_system_raw = nullptr;
+        SetLastError(ERROR_SUCCESS);
+        const BOOL reduced_system_created = CreateRestrictedToken(
+            own_token.value, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr,
+            2, restricting_sids, &reduced_system_raw);
+        const DWORD reduced_system_error = reduced_system_created
+            ? ERROR_SUCCESS : GetLastError();
+        if (!reduced_system_created)
+            throw std::runtime_error("CreateRestrictedToken(reduced SYSTEM primary caller) failed;win32=" +
+                std::to_string(reduced_system_error));
+        Handle reduced_system_primary;
+        reduced_system_primary.value = reduced_system_raw;
+        const auto actual_reduced_sids = TokenSidList(
+            reduced_system_primary.value, TokenRestrictedSids);
+        if (_wcsicmp(TokenUserSid(reduced_system_primary.value).c_str(),
+                L"S-1-5-18") != 0 ||
+            actual_reduced_sids.size() != 2 ||
+            !Contains(actual_reduced_sids, L"S-1-5-18") ||
+            !Contains(actual_reduced_sids, L"S-1-1-0"))
+            throw std::runtime_error("Reduced SYSTEM primary caller token failed exact SID validation");
+        run_primary_caller_process_control(L"system-reduced-privileges",
+            reduced_system_primary.value,
+            std::vector<std::wstring>{L"S-1-5-18", L"S-1-1-0"},
+            L"S-1-5-18");
+    }
     // Compare with the exact, unchanged primary token obtained from the SCM-
     // authenticated Restore LocalService process. Parent-side validation
     // checks every restricting SID before the child is resumed; the child
@@ -12914,13 +12956,9 @@ DWORD RunPrimaryCallerTokenChild(const wchar_t* package_sid_text,
         const uintptr_t source_handle_value = static_cast<uintptr_t>(
             std::stoull(source_handle_text));
         HANDLE source_token = reinterpret_cast<HANDLE>(source_handle_value);
-        if (!source_token || GetHandleInformation(source_token, nullptr) == FALSE) {
-            // GetHandleInformation requires an output pointer; validate via a
-            // minimal local flag so an invalid inherited handle fails safely.
-            DWORD source_flags = 0;
-            if (!GetHandleInformation(source_token, &source_flags))
-                return ERROR_INVALID_HANDLE;
-        }
+        DWORD source_flags = 0;
+        if (!source_token || !GetHandleInformation(source_token, &source_flags))
+            return ERROR_INVALID_HANDLE;
         HANDLE appcontainer_raw = nullptr;
         SetLastError(ERROR_SUCCESS);
         const BOOL created = create_appcontainer_token(
